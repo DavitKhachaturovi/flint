@@ -364,7 +364,8 @@ export class SpacedMeta {
   }
 
   private holder(id: string): TaskMetaFile | undefined {
-    if (this.spaces.size === 0) return this.personal.get(id) !== undefined ? this.personal : undefined;
+    if (this.spaces.size === 0)
+      return this.personal.get(id) !== undefined ? this.personal : undefined;
     return this.all().find((file) => file.get(id) !== undefined);
   }
 
