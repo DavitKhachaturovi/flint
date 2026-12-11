@@ -349,7 +349,10 @@ My Drive/Flint/                 ← found by its Drive ID, so renaming or moving
 %APPDATA%\Flint\
   accounts\<account id>.bin      ← each connected account's refresh token and address, safeStorage (several, Davit's decision 5); sync\account.bin moves here
   spaces\<space id>\state.json   ← the provider and account, the space file's ID and last revision, whose Drive it is in, the last sync time and status, removed or left
-  spaces\<space id>\base\        ← the last synced shared copies: the space's merge base (with the attachments index last synced)
+  spaces\<space id>\base\        ← the last synced shared copies: the space's merge base (with the attachments index last synced); as built, `base\space.flintspace`
+  spaces\<space id>\round.json   ← the sync round's own state: your fields on tasks it couldn't place yet, renames left half done, a write whose gap check didn't run (Proposed, S2)
+  spaces\<space id>\meta\        ← the space's bookkeeping files as last merged, until each is made from the space's own files (Proposed, S2)
 ```
 - The upload of a list just moved into a shared space waits until its undo toast is gone (SPACE-07): the move is held in `state.json` as pending and dropped by Undo.
+- **The round on this PC (S2, Proposed):** each write to a space's folder runs in the workspace's queue with the check that allows it, so none of Flint's own writes lands in between; it is atomic, and the workspace reads it as another program's edit (open views and the editor keep their place). A new list is written whole and then linked in under its name, which fails if the name was taken meanwhile; a rename checks the name is free (a change of case only renames in place); a list the merge dropped goes through Flint's own delete (the space's Trash, Undo-able); a note being typed in with nothing saved waits for the next round. A list file that can't be read, or reads empty (another program writing it), stops the round before anything goes up: read as deleted, it would be deleted for everyone. A `space.json` from another member may rename the space, never change its ID.
 - Losing `base\` turns the next merge into a first meeting (§7), never lost data; losing `state.json` is like joining again (the join link or Join with an invite link).

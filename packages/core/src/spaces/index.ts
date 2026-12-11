@@ -104,6 +104,8 @@ export {
 } from './untrusted-names.js';
 export { mergeSpaceLists, spaceMerge3, type SpaceListsMerge } from './space-merge.js';
 export {
+  MOVING_PREFIX,
+  SpaceRoundError,
   spaceRound,
   type LocalSpace,
   type SpaceBase,

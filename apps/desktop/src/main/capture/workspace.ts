@@ -3840,6 +3840,28 @@ export class Workspace {
     return this.fileChanged(path);
   }
 
+  /**
+   * SPACE-02: a space round's local step (a check and the write it allows) as one run of the
+   * queue, so none of Flint's own writes lands between them. Inside it, the workspace's other
+   * calls (a delete, `syncWritten`) run at once rather than queueing behind it.
+   */
+  spaceRun<T>(work: () => Promise<T>): Promise<T> {
+    if (this.exclusive.getStore()) return work();
+    return this.serial(() => this.exclusive.run({ agent: null, applied: [] }, work));
+  }
+
+  /** SPACE-02: the list a file holds, by its path (names compared as Windows does). */
+  listAt(path: string): string | null {
+    const lower = path.toLowerCase();
+    const list = this.lists.find(({ entry }) => entry.path.toLowerCase() === lower);
+    return list ? this.listId(list.entry) : null;
+  }
+
+  /** SPACE-02: the spaces read again (a round wrote a space's `space.json`: its name). */
+  spacesChanged(): Promise<void> {
+    return this.serial(() => this.refreshSpaces());
+  }
+
   /** SYNC-01: the task IDs of a list, for the times sync carries (D-161 Q3). */
   syncTaskIds(id: string): string[] {
     const list = this.find(id);
