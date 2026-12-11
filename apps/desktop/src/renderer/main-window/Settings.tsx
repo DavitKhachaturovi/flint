@@ -271,6 +271,7 @@ export function SettingsScreen(props: {
   readonly onNewSpace: () => void;
   readonly onInviteSpace: (space: SpaceView) => void;
   readonly onSyncSpace: (space: SpaceView) => void;
+  readonly onJoinLink: () => void;
   readonly onAddOffer: (space: string) => void;
   readonly onAddAccount: () => void;
   readonly onRemoveAccount: (email: string) => void;
@@ -980,10 +981,13 @@ export function SettingsScreen(props: {
           filter={filter}
           name="Add a space"
           words="new shared space join"
-          note="Make a space for this PC, your devices or other people."
+          note="Make a space for this PC, your devices or other people. To join one, click the link in its invite; if it can’t be clicked, paste it here."
         >
           <button type="button" className="secondary-button" onClick={props.onNewSpace}>
             New space…
+          </button>
+          <button type="button" className="secondary-button" onClick={props.onJoinLink}>
+            Join with a link…
           </button>
         </Row>
       </Section>

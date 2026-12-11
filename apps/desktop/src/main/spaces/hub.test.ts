@@ -151,3 +151,54 @@ describe('your other devices’ spaces, offered (D-190 Q23)', () => {
     expect(await laptop.hub.offers()).toEqual([]);
   });
 });
+
+describe('joining (SPACE-06, S3b)', () => {
+  it('Sam joins Alex’s space: made here under its ID, its lists synced down; twice says it’s here', async () => {
+    const cloud = new FakeSpaceStore();
+    const alex = await pc('ALEX-PC', 'alex@example.com', cloud);
+    const made = await alex.hub.createSpace({
+      name: 'Trip crew',
+      kind: 'people',
+      account: 'alex@example.com',
+      people: ['sam@example.com'],
+    });
+    if (!made.ok) throw new Error(made.problem);
+    await writeFile(
+      join(alex.spaceFolder(made.space), 'Packing.md'),
+      '---\nflint: 1\nid: pac1\nmode: tasks\n---\n- [ ] Passport [id:: pa01]\n',
+    );
+    await alex.workspace.syncWritten(join(alex.spaceFolder(made.space), 'Packing.md'));
+    await alex.sync();
+    const [link] = await linkedSpaces(alex.userData);
+    const sam = await pc('SAM-PC', 'sam@example.com', cloud);
+    const request = {
+      spaceFile: link?.fileId ?? '',
+      filesFile: link?.filesId ?? '',
+      account: 'sam@example.com',
+    };
+    const joined = await sam.hub.join(request);
+    expect(joined).toMatchObject({ ok: true, space: made.space, name: 'Trip crew' });
+    expect(await readFile(join(sam.spaceFolder(made.space), 'Packing.md'), 'utf8')).toBe(
+      '---\nflint: 1\nid: pac1\nmode: tasks\n---\n- [ ] Passport [id:: pa01]\n',
+    );
+    expect(await sam.hub.join(request)).toEqual({
+      ok: false,
+      problem: 'Trip crew is already on this PC',
+    });
+  });
+
+  it('a file that isn’t a Flint space is refused before anything is made', async () => {
+    const cloud = new FakeSpaceStore();
+    const owner = cloud.as('alex@example.com');
+    const other = await owner.create('notes.txt', 'text/plain', new TextEncoder().encode('hello'));
+    await owner.share([other.id], 'sam@example.com');
+    const sam = await pc('SAM-PC', 'sam@example.com', cloud);
+    const joined = await sam.hub.join({
+      spaceFile: other.id,
+      filesFile: other.id,
+      account: 'sam@example.com',
+    });
+    expect(joined).toEqual({ ok: false, problem: 'The space’s file couldn’t be read safely' });
+    expect(sam.workspace.spaces().map((space) => space.name)).toEqual(['Personal']);
+  });
+});

@@ -292,6 +292,7 @@ interface SpaceHooks {
   copied?: string[];
   spacesNow?: () => Promise<void>;
   spaceCloud?: { person(address: string, name: string): void };
+  seedSpace?: (owner: string, name: string, lists: Record<string, string>) => Promise<string>;
 }
 const opened = (): Promise<string[]> =>
   app.evaluate(() => (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.opened);
@@ -392,4 +393,29 @@ test('S3a: an On this PC space synced to your devices from Ctrl+K; its own cloud
   await expect(
     main.locator('#settings-spaces .settings-row', { hasText: 'Home' }).locator('.settings-note'),
   ).toContainText('Your devices · Google Drive');
+});
+
+test('S3b: Join with an invite link from Ctrl+K: a bad link is refused; Sam’s space is joined, synced down, the sidebar on it (SPACE-06)', async () => {
+  const link = await app.evaluate(async () => {
+    const hooks = (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E;
+    return (
+      (await hooks.seedSpace?.('sam@example.com', 'Book club', {
+        Reading: '---\nflint: 1\nid: rea1\nmode: tasks\n---\n- [ ] Finish chapter 3 [id:: ch03]\n',
+      })) ?? ''
+    );
+  });
+  expect(link).toMatch(/^https:\/\/flintnotes\.app\/join#/);
+  await main.keyboard.press('Control+k');
+  await main.keyboard.type('Join with');
+  await main.locator('.palette-item', { hasText: 'Join with an invite link…' }).click();
+  const field = main.locator('.space-link');
+  await expect(field).toBeFocused();
+  await field.fill('https://example.com/not-a-link');
+  await field.press('Enter');
+  await expect(main.locator('.space-field-problem')).toHaveText('That isn’t a Flint invite link');
+  await field.fill(link);
+  await field.press('Enter');
+  await expect(main.locator('.toast', { hasText: 'Joined Book club' })).toContainText('with Sam');
+  await expect(switcherName()).toHaveText('Book club');
+  await expect(main.locator('.space-body .nav', { hasText: 'Reading' })).toBeVisible();
 });

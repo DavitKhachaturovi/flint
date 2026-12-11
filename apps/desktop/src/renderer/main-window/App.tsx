@@ -88,7 +88,15 @@ import {
 import { CloudIcon, FocusIcon, MoreIcon, SettingsIcon as GearIcon } from './icons.js';
 import { FOCUS_ID, type FocusAction } from '../../shared/focus.js';
 import { NewSpaceDialog, PERSONAL_SPACE, SpaceHead, SpaceMenu } from './Spaces.js';
-import { InviteDialog, PeopleLine, ShareSheet, SpaceCard, SyncSpaceDialog } from './SpaceShare.js';
+import {
+  InviteDialog,
+  JoinLinkDialog,
+  JoiningDialog,
+  PeopleLine,
+  ShareSheet,
+  SpaceCard,
+  SyncSpaceDialog,
+} from './SpaceShare.js';
 import { flyToSwitcher, land } from './space-flight.js';
 import { attachTarget, setAttachTarget } from '../attach-target.js';
 import { createPortal } from 'react-dom';
@@ -486,6 +494,9 @@ export function App(): ReactElement {
   const [accounts, setAccounts] = useState<readonly AccountView[]>([]);
   const [inviteTo, setInviteTo] = useState<SpaceView | null>(null);
   const [syncTo, setSyncTo] = useState<SpaceView | null>(null);
+  // S3b (SPACE-06): the join under way (its link's name), and Join with an invite link.
+  const [joiningName, setJoiningName] = useState<string | null>(null);
+  const [joinLink, setJoinLink] = useState(false);
   const [shareSheet, setShareSheet] = useState<{
     readonly space: SpaceView;
     readonly invite: Extract<SpaceInviteView, { ok: true }>;
@@ -500,6 +511,19 @@ export function App(): ReactElement {
   };
   // S3a: a space, its people or its sync state changed in main: the spaces are read again.
   useEffect(() => {
+    window.flintMain.onSpaceJoining(({ name }) => setJoiningName(name));
+    window.flintMain.onSpaceJoined((joined) => {
+      setJoiningName(null);
+      if (!joined.ok) {
+        if (joined.problem) showToastRef.current(joined.problem, false);
+        return;
+      }
+      void refreshRef.current().then(() => switchSpaceRef.current(joined.space, true));
+      const who = joined.with;
+      const list =
+        who.length < 2 ? who.join('') : `${who.slice(0, -1).join(', ')} and ${who.at(-1) ?? ''}`;
+      showToastRef.current(`Joined ${joined.name}${list ? ` · with ${list}` : ''}`, false);
+    });
     window.flintMain.onSpacesChanged(() => {
       void refreshRef.current();
       // Settings → Accounts names the spaces each account syncs.
@@ -865,6 +889,8 @@ export function App(): ReactElement {
     setSpaceSlide((now) => ({ key: (now?.key ?? 0) + 1, dx }));
     setSpaceState(id);
   }, []);
+  const switchSpaceRef = useRef(switchSpace);
+  switchSpaceRef.current = switchSpace;
   // SPACE-02 (D-189 Q2): the sidebar follows the open list: a list of another space (from Today,
   // Ctrl+K, Back) switches the line to its space. Inbox and quick notes are above the line.
   /** SPACE-03: a list's space when it isn't Personal, for the letter on rows outside the sidebar. */
@@ -5023,6 +5049,12 @@ export function App(): ReactElement {
           setNewSpace(true);
         },
       },
+      {
+        id: 'space:join',
+        label: 'Join with an invite link…',
+        keywords: 'space join shared invite paste',
+        run: () => setJoinLink(true),
+      },
       // S3a (D-106): Invite people to the space in the sidebar.
       ...(() => {
         const here = spaces.find((each) => each.id === space);
@@ -6322,6 +6354,7 @@ export function App(): ReactElement {
                       loadAccounts();
                       setInviteTo(each);
                     }}
+                    onJoinLink={() => setJoinLink(true)}
                     onSyncSpace={(each) => {
                       loadAccounts();
                       setSyncTo(each);
@@ -7156,6 +7189,26 @@ export function App(): ReactElement {
               await refresh();
               setShareSheet({ space: inviteTo, invite });
               return null;
+            }}
+          />
+        )}
+        {joiningName !== null && (
+          <JoiningDialog
+            name={joiningName}
+            onShow={() => void window.flintMain.spaceJoinShow()}
+            onCancel={() => {
+              setJoiningName(null);
+              void window.flintMain.spaceJoinCancel();
+            }}
+          />
+        )}
+        {joinLink && (
+          <JoinLinkDialog
+            onClose={() => setJoinLink(false)}
+            onJoin={async (link) => {
+              const started = await window.flintMain.spaceJoinLink(link);
+              if (!started) return 'Flint could not read the link';
+              return started.ok ? null : started.problem;
             }}
           />
         )}

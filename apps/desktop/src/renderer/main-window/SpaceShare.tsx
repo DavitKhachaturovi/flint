@@ -727,3 +727,135 @@ export function SyncSpaceDialog(props: {
     </SyncDialog>
   );
 }
+
+/**
+ * Joining (SPACE-06, D-189 Q6; mockup 18's "Join · Google"): Google's picker is open in the
+ * browser showing only the space; Select there joins. The name is the link's until Flint can check.
+ */
+export function JoiningDialog(props: {
+  readonly name: string;
+  readonly onShow: () => void;
+  readonly onCancel: () => void;
+}): ReactElement {
+  return (
+    <SyncDialog
+      label={`Joining ${props.name}`}
+      className="space-dialog space-joining"
+      onClose={props.onCancel}
+    >
+      {(close) => (
+        <>
+          <span className="space-section-label space-from-link">
+            <LinkIcon size={12} />
+            From the invite link
+          </span>
+          <div className="space-dialog-head">
+            <SpaceTile space={{ name: props.name, kind: 'people' }} size="xl" />
+            <div className="space-dialog-titles">
+              <span className="space-dialog-title">Joining {props.name}</span>
+              <span className="space-dialog-sub">
+                Google Drive · as the link says; Flint checks it once it can open it
+              </span>
+            </div>
+          </div>
+          <div className="space-well">
+            <div className="space-fact">
+              <CloudIcon size={15} mark="arrow" />
+              <span>
+                Google’s picker is open in your browser, showing only this space. Select both files
+                there, then click Select, and Flint joins: Google lets Flint open a file someone
+                shared with you only after you pick it.
+              </span>
+            </div>
+            <div className="space-fact">
+              <PeopleIcon size={15} />
+              <span>No Google account in Flint yet? The same step connects it.</span>
+            </div>
+          </div>
+          <div className="sync-dialog-foot">
+            <span className="sync-caption">Waiting for Google…</span>
+            <div className="sync-dialog-buttons">
+              <button type="button" className="quiet-button" onClick={props.onShow}>
+                Show the browser
+              </button>
+              <button type="button" className="secondary-button" onClick={close}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </SyncDialog>
+  );
+}
+
+/**
+ * Join with an invite link… (SPACE-06; mockup 18's "Join · paste a link"): for a link that can't be
+ * clicked. Filled in when a link is already copied (read once, by main).
+ */
+export function JoinLinkDialog(props: {
+  readonly onJoin: (link: string) => Promise<string | null>;
+  readonly onClose: () => void;
+}): ReactElement {
+  const [link, setLink] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    field.current?.focus();
+    void window.flintMain.spaceClipboardLink().then((copied) => {
+      if (copied) setLink((now) => now || copied);
+    });
+  }, []);
+  return (
+    <SyncDialog label="Join with an invite link" className="space-dialog" onClose={props.onClose}>
+      {(close) => {
+        const join = async (): Promise<void> => {
+          const answer = await props.onJoin(link);
+          if (answer) setProblem(answer);
+          else close();
+        };
+        return (
+          <>
+            <span className="space-dialog-title">Join with an invite link</span>
+            <p className="space-dialog-text">
+              For when the link in the invite can’t be clicked. Paste it here.
+            </p>
+            <input
+              ref={field}
+              className={problem ? 'space-field space-link problem' : 'space-field space-link'}
+              value={link}
+              placeholder="https://flintnotes.app/join#…"
+              aria-label="Invite link"
+              onChange={(event) => {
+                setLink(event.target.value);
+                setProblem(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void join();
+                }
+              }}
+            />
+            {problem && <span className="space-field-problem">{problem}</span>}
+            <div className="sync-dialog-foot">
+              <div className="sync-dialog-buttons">
+                <button type="button" className="quiet-button" onClick={close}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={link.trim() === ''}
+                  onClick={() => void join()}
+                >
+                  Continue
+                </button>
+              </div>
+            </div>
+          </>
+        );
+      }}
+    </SyncDialog>
+  );
+}

@@ -63,6 +63,13 @@ export const Channels = {
   mainAccounts: 'main:accounts',
   mainAddAccount: 'main:add-account',
   mainRemoveAccount: 'main:remove-account',
+  /** S3b (SPACE-06): joining: main → window (Joining…, Joined), window → main (cancel, show, a link). */
+  mainSpaceJoining: 'main:space-joining',
+  mainSpaceJoined: 'main:space-joined',
+  mainSpaceJoinCancel: 'main:space-join-cancel',
+  mainSpaceJoinShow: 'main:space-join-show',
+  mainSpaceJoinLink: 'main:space-join-link',
+  mainSpaceClipboardLink: 'main:space-clipboard-link',
   /** Main → main window: a space, its people or its sync state changed (S3a). */
   mainSpacesChanged: 'main:spaces-changed',
 
@@ -476,6 +483,17 @@ export interface AccountView {
   /** The spaces that sync with it, by name. */
   readonly spaces: readonly string[];
 }
+
+/** S3b (SPACE-06): a join finished: joined (the space, its name, its people) or not (why; null: cancelled). */
+export type SpaceJoinedView =
+  | {
+      readonly ok: true;
+      readonly space: string;
+      readonly name: string;
+      /** The others in it, by name ("Joined Trip crew · with Alex and Nino"). */
+      readonly with: readonly string[];
+    }
+  | { readonly ok: false; readonly problem: string | null };
 
 /** New space… (SPACE-05, D-190 Q14). */
 export interface NewSpaceRequest {

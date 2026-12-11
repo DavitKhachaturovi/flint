@@ -182,7 +182,18 @@ import {
   googleDriveFor,
   testConnection,
 } from './sync/connection.js';
-import { FakeSpaceStore, findJoinAppLink } from '@flint/core/spaces';
+import {
+  FILES_MIME_TYPE,
+  FakeSpaceStore,
+  SPACE_MIME_TYPE,
+  findJoinAppLink,
+  joinPageLink,
+  parseJoinPageLink,
+  writeFilesArchive,
+  writeSpaceArchive,
+  writeSpaceFile,
+  type GoogleJoin,
+} from '@flint/core/spaces';
 import { AccountStore } from './spaces/accounts.js';
 import { googleSpaceStore } from './spaces/google-store.js';
 import { SpaceHub, isNewSpaceRequest, type InviteOutcome, type SpaceOffer } from './spaces/hub.js';
@@ -190,7 +201,6 @@ import { spaceCodec, spaceHash } from './spaces/platform.js';
 import {
   accessCheck,
   createAndInvite,
-  joinGoogleSpace,
   parseAccessCheck,
   parseInviteCheck,
   type SpacesCheckDeps,
@@ -2547,7 +2557,10 @@ async function start(): Promise<void> {
   const syncFake = syncHooks ? new FakeDrive() : null;
   const syncSession = session.fromPartition(SYNC_SESSION, { cache: false });
   syncSessionRef = syncSession;
+  /** The last page opened in the browser (Joining's Show the browser opens it again). */
+  let lastOpened: string | null = null;
   const openExternal = (url: string): void => {
+    lastOpened = url;
     if (syncHooks) syncHooks.opened.push(url);
     else void shell.openExternal(url);
   };
@@ -2679,6 +2692,34 @@ async function start(): Promise<void> {
     app.on('before-quit', () => void hub.stop());
     if (syncHooks && spaceCloud) {
       syncHooks.spaceCloud = spaceCloud;
+      syncHooks.seedSpace = async (owner, name, lists) => {
+        const store = spaceCloud.as(owner);
+        const id = `s-seed${Math.random().toString(36).slice(2, 8)}`;
+        const files = await store.create(
+          `${name}.flintfiles`,
+          FILES_MIME_TYPE,
+          writeFilesArchive({ index: new Map(), data: new Map() }, spaceCodec),
+        );
+        const text = await store.create(
+          `${name}.flintspace`,
+          SPACE_MIME_TYPE,
+          writeSpaceArchive(
+            {
+              lists: new Map(Object.entries(lists)),
+              meta: new Map([['space.json', writeSpaceFile({ id, name, extra: {} })]]),
+            },
+            spaceCodec,
+          ),
+        );
+        await store.share([text.id, files.id], 'you@gmail.com');
+        return joinPageLink({
+          provider: 'google',
+          spaceFile: text.id,
+          filesFile: files.id,
+          name,
+          development: false,
+        });
+      };
       syncHooks.spacesNow = async () => {
         await refreshAccounts();
         await hub.service.reload();
@@ -3195,18 +3236,106 @@ async function start(): Promise<void> {
       spacesBusy = Math.max(0, spacesBusy + (on ? 1 : -1));
     },
   };
+  /** SPACE-06 (S3b): the join under way (one at a time), and how to cancel its sign-in. */
+  let joining: { readonly cancel: () => void } | null = null;
+  /**
+   * Join (SPACE-06, D-189 Q6): Flint comes to the front saying what it is joining, Google's picker
+   * opens in the browser showing only the space's two files, and Select there joins: the account
+   * is added (or found), the space checked, made here and synced down.
+   */
+  const startJoin = (request: GoogleJoin): void => {
+    if (!spaceHub || joining) return;
+    const hub = spaceHub;
+    showMain();
+    mainWindow.webContents.send(Channels.mainSpaceJoining, { name: request.name });
+    const pending = syncConnection.pickSpace([request.spaceFile, request.filesFile]);
+    let cancelled = false;
+    joining = {
+      cancel: () => {
+        cancelled = true;
+        pending.cancel();
+      },
+    };
+    const done = (outcome: object): void => {
+      joining = null;
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send(Channels.mainSpaceJoined, outcome);
+    };
+    spacesBusy++;
+    void pending.result
+      .then(async (signed) => {
+        if (!signed.picked.includes(request.spaceFile))
+          return {
+            ok: false as const,
+            problem: 'Select the space’s files in Google’s picker (both, then Select)',
+          };
+        await spaceAccounts?.add({ email: signed.email, refreshToken: signed.refreshToken });
+        await refreshAccounts();
+        return hub.join({
+          spaceFile: request.spaceFile,
+          filesFile: request.filesFile,
+          account: signed.email,
+        });
+      })
+      .then(async (outcome) => {
+        if (!outcome.ok) return done(outcome);
+        const space = (await spaceViews()).find((each) => each.id === outcome.space);
+        done({
+          ok: true,
+          space: outcome.space,
+          name: space?.name ?? request.name,
+          with: (space?.people ?? [])
+            .filter((person) => person.address.toLowerCase() !== space?.account?.toLowerCase())
+            .map((person) => person.name),
+        });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return done({ ok: false, problem: null });
+        log(`spaces: joining failed: ${String(error)}`);
+        done({ ok: false, problem: 'The sign-in didn’t finish' });
+      })
+      .finally(() => {
+        spacesBusy = Math.max(0, spacesBusy - 1);
+      });
+  };
+  ipcMain.handle(Channels.mainSpaceJoinCancel, (event) => {
+    if (owns(event.sender)) joining?.cancel();
+  });
+  ipcMain.handle(Channels.mainSpaceJoinShow, (event) => {
+    if (owns(event.sender) && joining && lastOpened) openExternal(lastOpened);
+  });
+  // Join with an invite link… (SPACE-06): the pasted link, read as the join page would.
+  ipcMain.handle(Channels.mainSpaceJoinLink, (event, text: unknown) => {
+    if (!owns(event.sender) || typeof text !== 'string') return null;
+    const request = parseJoinPageLink(text.trim());
+    if (!request) return { ok: false, problem: 'That isn’t a Flint invite link' };
+    if (!googleAvailable() && !syncHooks)
+      return { ok: false, problem: 'This build can’t reach Google' };
+    startJoin(request);
+    return { ok: true };
+  });
+  // The link already copied, read once when the dialog opens (never in test runs, D-93).
+  ipcMain.handle(Channels.mainSpaceClipboardLink, async (event) => {
+    if (!owns(event.sender) || syncHooks) return null;
+    const text = (await clipboard.readText()).trim();
+    return parseJoinPageLink(text) ? text : null;
+  });
   const handleSpacesLaunch = (argv: readonly string[]): boolean => {
     if (!protocol) return false;
     const join = findJoinAppLink(argv, protocol);
     const invite = argv.map((argument) => parseInviteCheck(argument, protocol)).find(Boolean);
     const access = argv.map((argument) => parseAccessCheck(argument, protocol)).find(Boolean);
     if (!join && !invite && !access) return false;
+    // SPACE-06 (S3b): a join link joins in every build that can reach Google (the fake one in test
+    // runs); the R-S1/R-S2 checks stay development-only.
+    if (join && (googleAvailable() || syncHooks)) {
+      startJoin(join);
+      return true;
+    }
     if (BUILD !== 'development' || syncHooks || !googleAvailable()) {
       log('spaces: a join link or spaces check arrived; spaces are not in this build yet');
       return true;
     }
-    if (join) void joinGoogleSpace(spacesDeps, join);
-    else if (invite) void createAndInvite(spacesDeps, invite);
+    if (invite) void createAndInvite(spacesDeps, invite);
     else if (access) void accessCheck(spacesDeps, access);
     return true;
   };

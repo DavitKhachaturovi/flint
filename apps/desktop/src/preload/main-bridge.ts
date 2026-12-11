@@ -35,6 +35,7 @@ import {
   type AccountView,
   type NewSpaceRequest,
   type SpaceInviteView,
+  type SpaceJoinedView,
   type SpaceOfferView,
   type SpaceView,
   type RestoredItem,
@@ -541,6 +542,29 @@ export const main = {
   },
   removeAccount(email: string): Promise<boolean | null> {
     return invoke(Channels.mainRemoveAccount, email) as Promise<boolean | null>;
+  },
+  /** S3b (SPACE-06): joining a space. */
+  onSpaceJoining(listener: (joining: { name: string }) => void): void {
+    ipcRenderer.on(Channels.mainSpaceJoining, (_event, joining: { name: string }) =>
+      listener(joining),
+    );
+  },
+  onSpaceJoined(listener: (joined: SpaceJoinedView) => void): void {
+    ipcRenderer.on(Channels.mainSpaceJoined, (_event, joined: SpaceJoinedView) => listener(joined));
+  },
+  spaceJoinCancel(): Promise<void> {
+    return invoke(Channels.mainSpaceJoinCancel) as Promise<void>;
+  },
+  spaceJoinShow(): Promise<void> {
+    return invoke(Channels.mainSpaceJoinShow) as Promise<void>;
+  },
+  spaceJoinLink(text: string): Promise<{ ok: true } | { ok: false; problem: string } | null> {
+    return invoke(Channels.mainSpaceJoinLink, text) as Promise<
+      { ok: true } | { ok: false; problem: string } | null
+    >;
+  },
+  spaceClipboardLink(): Promise<string | null> {
+    return invoke(Channels.mainSpaceClipboardLink) as Promise<string | null>;
   },
   onSpacesChanged(listener: () => void): void {
     ipcRenderer.on(Channels.mainSpacesChanged, () => listener());

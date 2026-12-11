@@ -47,7 +47,8 @@ export class FakeSpaceStore {
 
   private next(prefix: string): string {
     this.counter++;
-    return `${prefix}${this.counter}`;
+    // As long as a real provider's IDs (Drive's are 10 or more characters: a join link checks it).
+    return `${prefix}${String(this.counter).padStart(10, '0')}`;
   }
 
   private later<T>(call: () => T): Promise<T> {

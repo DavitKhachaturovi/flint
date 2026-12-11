@@ -69,6 +69,22 @@ export function googleConnection(fetch: Fetch, open: (url: string) => void): Syn
       });
       return { result, cancel: () => pending.cancel() };
     },
+    pickSpace(fileIds) {
+      const pending = signIn(CLIENT, open, fetch, {
+        fileIds: [...fileIds],
+        allowMultiple: true,
+        chooseAccount: true,
+      });
+      const result = pending.result.then(async (tokens) => {
+        const drive = new GoogleDrive({ fetch, token: () => Promise.resolve(tokens.accessToken) });
+        return {
+          email: await drive.email(),
+          refreshToken: tokens.refreshToken,
+          picked: tokens.picked ?? [],
+        };
+      });
+      return { result, cancel: () => pending.cancel() };
+    },
     drive: (refreshToken) => googleDriveFor(fetch, refreshToken),
     revoke: (refreshToken) => revoke(refreshToken, fetch),
     open,
@@ -85,6 +101,17 @@ export function testConnection(fake: FakeDrive, open: (url: string) => void): Sy
     signIn() {
       return {
         result: Promise.resolve({ email: 'you@gmail.com', refreshToken: 'test-token' }),
+        cancel: () => undefined,
+      };
+    },
+    // Test runs: the picker answers at once, both files picked.
+    pickSpace(fileIds) {
+      return {
+        result: Promise.resolve({
+          email: 'you@gmail.com',
+          refreshToken: 'test-token',
+          picked: [...fileIds],
+        }),
         cancel: () => undefined,
       };
     },

@@ -36,6 +36,14 @@ export interface SyncConnection {
   readonly available: boolean;
   /** Opens the sign-in; resolves with the account's address and refresh token. */
   signIn(): { readonly result: Promise<{ email: string; refreshToken: string }>; cancel(): void };
+  /**
+   * SPACE-06 (D-189 Q6, S3b): the sign-in with Google's picker showing only these files (a space's
+   * two); resolves with the account chosen and the files picked (`drive.file` opens only those).
+   */
+  pickSpace(fileIds: readonly string[]): {
+    readonly result: Promise<{ email: string; refreshToken: string; picked: readonly string[] }>;
+    cancel(): void;
+  };
   /** The Drive for a signed-in account. */
   drive(refreshToken: string): Drive;
   /** Disconnect: Google forgets Flint's access (best effort). */

@@ -9990,3 +9990,14 @@ body[data-tour-step='5'] .main .row .pin-hover {
     animation: none;
   }
 }
+
+/* S3b (SPACE-06): Joining and Join with an invite link. */
+.space-from-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.space-link {
+  font-family: var(--fl-font-mono);
+  font-size: 12px;
+}

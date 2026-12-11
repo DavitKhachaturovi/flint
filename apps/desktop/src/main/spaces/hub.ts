@@ -14,7 +14,10 @@ import {
   inviteEmail,
   joinPageLink,
   readMineFile,
+  readSpaceArchive,
+  readSpaceFile,
   readSpacePeople,
+  SpaceArchiveError,
   writeFilesArchive,
   writeSpaceArchive,
   writeSpaceFile,
@@ -406,6 +409,62 @@ export class SpaceHub {
       }
     }
     return out;
+  }
+
+  /**
+   * Join (SPACE-06, D-189 Q6; S3b): after Google's picker gave this account the space's files.
+   * The space's file is read and checked first (D-190 Q11: it comes from someone else's Flint),
+   * its ID and name taken from its `space.json`; then the space is made here under that ID (a
+   * name taken on this PC gets a number) and synced down. Joining a space already here says so.
+   */
+  async join(request: {
+    readonly spaceFile: string;
+    readonly filesFile: string;
+    readonly account: string;
+  }): Promise<CreateOutcome & { readonly name?: string }> {
+    const store = this.storeOf(request.account);
+    if (!store) return { ok: false, problem: 'Connect a Google account first' };
+    let id: string;
+    let name: string;
+    try {
+      const read = await store.read(request.spaceFile);
+      const archive = readSpaceArchive(read.content, this.options.codec);
+      const file = readSpaceFile(archive.meta.get('space.json') ?? null);
+      if (!file) return { ok: false, problem: 'That isn’t a Flint space' };
+      await store.info(request.filesFile);
+      ({ id, name } = file);
+    } catch (error) {
+      this.options.log(`spaces: joining failed: ${String(error)}`);
+      return {
+        ok: false,
+        problem:
+          error instanceof SpaceArchiveError
+            ? 'The space’s file couldn’t be read safely'
+            : problemText(error),
+      };
+    }
+    const here = this.options
+      .workspace()
+      .spaces()
+      .find((space) => space.id === id);
+    if (here) return { ok: false, problem: `${here.name} is already on this PC` };
+    let made = await this.options.workspace().createSpace(name, id);
+    for (let n = 2; !made.ok && made.problem === 'A space with that name exists' && n < 100; n++)
+      made = await this.options.workspace().createSpace(`${name} ${n}`, id);
+    if (!made.ok) return made;
+    await this.data(id).writeLink({
+      space: id,
+      provider: 'google',
+      account: request.account,
+      fileId: request.spaceFile,
+      filesId: request.filesFile,
+    });
+    await this.service.reload();
+    this.service.askPeopleSoon(id);
+    await this.service.request(id);
+    await this.service.idle();
+    this.options.onChange();
+    return { ok: true, space: id, name: made.space.name };
   }
 
   /** Add to this PC (D-190 Q23): the space made here under its own ID, then synced down. */

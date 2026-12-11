@@ -159,6 +159,8 @@ export interface E2EHooks {
   spaceCloud?: import('@flint/core/spaces').FakeSpaceStore;
   /** Runs every space's sync now and resolves when they are done. */
   spacesNow?: () => Promise<void>;
+  /** S3b: another member's space on the fake provider, shared with `you@gmail.com`: its invite link. */
+  seedSpace?: (owner: string, name: string, lists: Record<string, string>) => Promise<string>;
 }
 
 export function e2eHooks(): E2EHooks | undefined {
