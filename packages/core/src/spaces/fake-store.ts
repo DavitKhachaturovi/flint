@@ -165,6 +165,7 @@ export class FakeSpaceStore {
           check(`unshare ${to}`);
           for (const fileId of fileIds) this.stored(fileId, address).shared.delete(to);
         }),
+      // Found by account and space, as Drive's search would (`known` changes nothing here).
       mine: (space, name) =>
         this.later(() => {
           check(`mine ${space}`);

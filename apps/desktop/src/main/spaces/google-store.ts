@@ -111,9 +111,9 @@ export function googleSpaceStore(options: GoogleStoreOptions): SpaceStore {
             if (permission.email.toLowerCase() === wanted && permission.role !== 'owner')
               await drive.removePermission(fileId, permission.id);
       }),
-    mine: (space, name) =>
+    mine: (space, name, known) =>
       call(async () => {
-        const found = await drive.findMine(space);
+        const found = await drive.findMine(space, known);
         if (found) return ref(found);
         const folder = await drive.spacesFolder(folderName);
         return ref(

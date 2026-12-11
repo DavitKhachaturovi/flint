@@ -19,8 +19,9 @@
  * 4. The next base, per list ID: the merged space, except what was left alone this round, whose
  *    base stays what its local text was made from. Your fields on tasks that couldn't be put in
  *    place this round (moved into a list left alone) are kept for the next (`carried`).
- * Nothing is written locally before the provider has the merged space. The app holds its own
- * writes to the space's files while a round applies, and flushes unsaved typing before `lists()`.
+ * Nothing is written locally before the provider has the merged space. The app runs each local
+ * check and write in the workspace's queue (none of its own saves lands between them), and a note
+ * being typed in with nothing saved yet counts as changed (`changedSince`), so it waits a round.
  */
 import {
   allTasks,
@@ -58,8 +59,11 @@ export interface LocalSpace {
    * `lists()`): the round then leaves that list for the next one.
    */
   changedSince(name: string, text: string): Promise<boolean>;
-  /** Writes a list `lists()` returned under this name (and that `changedSince` says is unchanged). */
-  write(name: string, text: string): Promise<void>;
+  /**
+   * Writes a list `lists()` returned under this name (and that `changedSince` says is unchanged).
+   * False when it changed here meanwhile after all: it is left as it is, for the next round.
+   */
+  write(name: string, text: string): Promise<boolean>;
   /** Makes a new list; throws when a file of that name exists (never replaces one). */
   create(name: string, text: string): Promise<void>;
   /**
@@ -396,7 +400,10 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
         report.trashedTasks.push([target.name, task.key]);
       }
       if (here.text !== text) {
-        await local.write(target.name, text);
+        if (!(await local.write(target.name, text))) {
+          skip(id, target.name);
+          continue;
+        }
         report.written.push(target.name);
       }
     } else if (holder.has(nameKey(target.name))) {

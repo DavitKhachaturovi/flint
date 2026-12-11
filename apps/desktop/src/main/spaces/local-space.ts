@@ -7,7 +7,8 @@
  * list or a rename onto a taken name throws, and a list changed since the round read it is never
  * written over.
  */
-import { link, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, link, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { parseDocument, type TaskNode } from '@flint/core';
@@ -62,6 +63,35 @@ async function exists(path: string): Promise<boolean> {
     () => true,
     () => false,
   );
+}
+
+/**
+ * A file written whole under a temporary name put in under its own, never over a file of that
+ * name: a hard link fails when the name is taken. Where hard links don't work (exFAT, FAT32, some
+ * network shares: the review of S2's app side), a copy that likewise refuses a taken name.
+ */
+async function placeNew(temp: string, path: string, name: string): Promise<void> {
+  const taken = (error: unknown): boolean => (error as { code?: string }).code === 'EEXIST';
+  try {
+    await link(temp, path);
+  } catch (error) {
+    if (taken(error)) throw new SpaceFolderError('taken', `${name} exists`);
+    try {
+      await copyFile(temp, path, constants.COPYFILE_EXCL);
+    } catch (copyError) {
+      if (taken(copyError)) throw new SpaceFolderError('taken', `${name} exists`);
+      throw copyError;
+    }
+  }
+}
+
+/** Whether two paths are one file (a name in another case or Unicode form may be another file). */
+async function sameFile(a: string, b: string): Promise<boolean> {
+  const [x, y] = await Promise.all([
+    stat(a, { bigint: true }).catch(() => null),
+    stat(b, { bigint: true }).catch(() => null),
+  ]);
+  return x !== null && y !== null && x.ino === y.ino && x.dev === y.dev;
 }
 
 export class FolderSpace implements LocalSpace {
@@ -146,16 +176,19 @@ export class FolderSpace implements LocalSpace {
     return (await this.text(name)) !== text;
   }
 
-  write(name: string, text: string): Promise<void> {
+  write(name: string, text: string): Promise<boolean> {
     return this.workspace.spaceRun(async () => {
       const path = this.path(name);
       const now = await this.text(name);
-      // Only over what the round read (or wrote) under this name: anything else is a change here.
-      if (now === null || now !== this.seen.get(keyOf(name)))
-        throw new SpaceFolderError('changed', `${name} changed during the round`);
+      // Only over what the round read (or wrote) under this name, and never while a note is being
+      // typed in: anything else is a change here, left for the next round.
+      if (now === null || now !== this.seen.get(keyOf(name))) return false;
+      const id = this.workspace.listAt(path);
+      if (id !== null && this.options.busy(id)) return false;
       await writeFileAtomic(path, text, { tempDirectory: tempDirectoryFor(path) });
       this.seen.set(keyOf(name), text);
       await this.workspace.syncWritten(path);
+      return true;
     });
   }
 
@@ -168,11 +201,7 @@ export class FolderSpace implements LocalSpace {
       const temp = join(tempDirectoryFor(path), `${randomBytes(6).toString('hex')}.new`);
       await writeFileAtomic(temp, text, { tempDirectory: tempDirectoryFor(path) });
       try {
-        await link(temp, path).catch((error: unknown) => {
-          throw (error as { code?: string }).code === 'EEXIST'
-            ? new SpaceFolderError('taken', `${name} exists`)
-            : error;
-        });
+        await placeNew(temp, path, name);
       } finally {
         await rm(temp, { force: true });
       }
@@ -188,9 +217,12 @@ export class FolderSpace implements LocalSpace {
       const text = await this.text(from);
       if (text === null || text !== this.seen.get(keyOf(from)))
         throw new SpaceFolderError('changed', `${from} changed during the round`);
-      // A name differing only in case is the same file to Windows: renamed in place.
-      if (keyOf(from) !== keyOf(to) && (await exists(target)))
-        throw new SpaceFolderError('taken', `${to} exists`);
+      // A name differing only in case is the same file to Windows: renamed in place. Only when it
+      // really is the same file: two Unicode forms of a name are two files to NTFS.
+      if (await exists(target)) {
+        if (keyOf(from) !== keyOf(to) || !(await sameFile(source, target)))
+          throw new SpaceFolderError('taken', `${to} exists`);
+      }
       await rename(source, target);
       this.seen.delete(keyOf(from));
       this.seen.set(keyOf(to), text);
@@ -278,6 +310,15 @@ export class SpaceAttachments implements LocalFiles {
     return data ? new Uint8Array(data) : null;
   }
 
+  async size(name: string): Promise<number | null> {
+    const path = this.path(name);
+    if (path === null) return null;
+    return stat(path).then(
+      (info) => (info.isFile() ? info.size : null),
+      () => null,
+    );
+  }
+
   async write(name: string, data: Uint8Array): Promise<void> {
     const path = this.path(name);
     if (path === null) throw new SpaceFolderError('taken', `${name} isn't an attachment name`);
@@ -287,14 +328,14 @@ export class SpaceAttachments implements LocalFiles {
     const temp = join(this.folder(), '.flint', 'tmp', `${randomBytes(6).toString('hex')}.new`);
     await writeFileAtomic(temp, data, { tempDirectory: join(this.folder(), '.flint', 'tmp') });
     try {
-      await link(temp, path).catch((error: unknown) => {
-        throw (error as { code?: string }).code === 'EEXIST'
-          ? new SpaceFolderError('taken', `${name} exists`)
-          : error;
-      });
+      // Marked before it is put in place: never an unmarked file from someone else, even after a
+      // crash (the stream belongs to the file, so the link has it too).
+      await this.mark(temp);
+      await placeNew(temp, path, name);
     } finally {
       await rm(temp, { force: true });
     }
+    // Again on the file in place, for a copy (where hard links don't work) on a drive that keeps it.
     await this.mark(path);
   }
 }

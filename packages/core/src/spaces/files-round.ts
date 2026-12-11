@@ -2,22 +2,26 @@
  * D-190 Q8, Q11 (docs/04 §9): one round of a space's attachments with its `.flintfiles`. Run after
  * the space's text round, on the same lists:
  * - Only attachments the space's lists link take part (`attachments/<name>` links).
- * - One linked here that the file didn't have when this device last synced it (by name: Flint
- *   never rewrites an attachment) goes up, merged as a union by hash (`writeSafely`, Q9). Nothing
- *   new here: nothing is written, and the provider is asked only when a linked attachment is
- *   missing here and the file changed since this device last read it.
- * - An attachment is dropped only by a device that knew it (it was in the file it last synced)
- *   and whose lists no longer link it: one another member added a moment ago, whose list hasn't
- *   reached this device yet, is never dropped.
+ * - The file's revision is asked each round (when anything is linked); when it changed since this
+ *   device last synced it, the file is read and its index is what this device knows.
+ * - One linked here that the file doesn't hold goes up, merged as a union by name (`writeSafely`,
+ *   Q9, with its journal); nothing new here, nothing is written.
+ * - An attachment is dropped only by a device that knew it (it was in the file this device last
+ *   synced) and whose lists no longer link it: one another member added a moment ago, whose list
+ *   hasn't reached this device yet, is never dropped; one dropped and linked again since goes up
+ *   again from the device that links it.
  * - At most 100 MB: past that, this device's new attachments stay out, largest first, and stay
- *   only on this PC until there is room (`leftOut`, MEDIA-03's "only on ALEX-PC").
+ *   only on this PC until there is room (`leftOut`, MEDIA-03's "only on ALEX-PC"); they aren't
+ *   offered again until the file changes.
  * - Linked attachments missing here are written from the file, never over an existing file (the
- *   app marks them as from the internet).
+ *   app marks them as from the internet); one that can't be written isn't fetched again until the
+ *   file changes.
  * The file comes from other people's Flint and is checked whole before anything is written (Q11).
  */
 import { attachmentNames } from '../sync/engine.js';
 import {
   FILES_MAX_BYTES,
+  filesTotal,
   mergeFiles,
   readFilesArchive,
   writeFilesArchive,
@@ -27,11 +31,13 @@ import {
 import type { LocalSpace } from './space-sync.js';
 import type { SpaceStore } from './store.js';
 import { windowsKeys } from './untrusted-names.js';
-import { writeSafely } from './write-safely.js';
+import { writeSafely, type PendingWrite, type WriteJournal } from './write-safely.js';
 import type { ZipCodec } from './zip.js';
 
 /** The space's `attachments/` folder on this device. */
 export interface LocalFiles {
+  /** An attachment's size; null when there is none of that name. */
+  size(name: string): Promise<number | null>;
   /** An attachment's bytes; null when there is none of that name. */
   read(name: string): Promise<Uint8Array | null>;
   /** Writes an attachment from the space; throws when a file of that name exists. */
@@ -67,66 +73,128 @@ export interface FilesRoundReport {
 
 interface Synced {
   revision: string | null;
-  /** Hash → name of each attachment in the file last synced. */
-  index: Map<string, string>;
+  /** Each attachment's name in the file last synced (by Windows' key) → its name. */
+  names: Map<string, string>;
+  /** Left out for room, at that revision: not offered again until the file changes. */
+  leftOut: Set<string>;
+  /** Couldn't be written here, at that revision: not fetched again until the file changes. */
+  stuck: Set<string>;
+  /** A write whose gap check didn't run (Q9's journal). */
+  pending: PendingWrite | null;
 }
 
 const keyOf = (name: string): string => windowsKeys(name)[0] ?? name;
 
+function strings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((each): each is string => typeof each === 'string')
+    : [];
+}
+
 function readSynced(text: string | null): Synced {
-  const synced: Synced = { revision: null, index: new Map() };
+  const synced: Synced = {
+    revision: null,
+    names: new Map(),
+    leftOut: new Set(),
+    stuck: new Set(),
+    pending: null,
+  };
   if (text === null) return synced;
   try {
-    const data = JSON.parse(text) as { revision?: unknown; index?: unknown };
-    if (typeof data.revision === 'string') synced.revision = data.revision;
-    if (typeof data.index === 'object' && data.index !== null)
-      for (const [hash, name] of Object.entries(data.index as Record<string, unknown>))
-        if (typeof name === 'string') synced.index.set(hash, name);
+    const data = JSON.parse(text) as Record<string, unknown>;
+    if (typeof data['revision'] === 'string') synced.revision = data['revision'];
+    for (const name of strings(data['names'])) synced.names.set(keyOf(name), name);
+    for (const name of strings(data['leftOut'])) synced.leftOut.add(keyOf(name));
+    for (const name of strings(data['stuck'])) synced.stuck.add(keyOf(name));
+    const pending = data['pending'] as Record<string, unknown> | null | undefined;
+    if (pending && typeof pending['revision'] === 'string' && typeof pending['hash'] === 'string')
+      synced.pending = { revision: pending['revision'], hash: pending['hash'] };
   } catch {
     // Unreadable: as if never synced (every linked attachment here is offered again).
   }
   return synced;
 }
 
-function writeSynced(revision: string, archive: FilesArchive): string {
-  const index: Record<string, string> = {};
-  for (const [hash, entry] of [...archive.index].sort(([a], [b]) => (a < b ? -1 : 1)))
-    index[hash] = entry.name;
-  return `${JSON.stringify({ revision, index })}\n`;
+function writeSynced(synced: Synced): string {
+  return `${JSON.stringify({
+    revision: synced.revision,
+    names: [...synced.names.values()].sort(),
+    leftOut: [...synced.leftOut].sort(),
+    stuck: [...synced.stuck].sort(),
+    pending: synced.pending,
+  })}\n`;
 }
-
-const total = (archive: FilesArchive): number =>
-  [...archive.index.values()].reduce((sum, entry) => sum + entry.size, 0);
 
 export async function filesRound(options: FilesRoundOptions): Promise<FilesRoundReport> {
   const { store, fileId, local, files, state, codec, hash, member } = options;
+  const report = { uploaded: [] as string[], downloaded: [] as string[], leftOut: [] as string[] };
   const lists = await local.lists();
   const linked = new Map<string, string>();
   for (const text of lists.values())
     for (const name of attachmentNames(text)) linked.set(keyOf(name), name);
   const synced = readSynced(await state.readFiles());
-  const knownNames = new Set([...synced.index.values()].map(keyOf));
+  const save = (): Promise<void> => state.writeFiles(writeSynced(synced));
+  if (linked.size === 0 && synced.pending === null) return report;
 
-  // This side: linked attachments here; the new ones (not in the file last synced) go up.
-  const fresh: { hash: string; entry: SpaceAttachment; data: Uint8Array }[] = [];
-  const missing: string[] = [];
+  // Here: which linked attachments this device has (by size: bytes are read only to go up).
+  const here = new Map<string, number>();
   for (const [key, name] of linked) {
-    const data = await files.read(name);
-    if (data === null) missing.push(name);
-    else if (!knownNames.has(key))
-      fresh.push({ hash: hash(data), entry: { name, size: data.length, addedBy: member }, data });
+    const size = await files.size(name);
+    if (size !== null) here.set(key, size);
   }
 
-  const report = { uploaded: [] as string[], downloaded: [] as string[], leftOut: [] as string[] };
-  let merged: FilesArchive;
-  let revision: string;
-  if (fresh.length > 0) {
-    const ours: FilesArchive = {
-      index: new Map(fresh.map((each) => [each.hash, each.entry])),
-      data: new Map(fresh.map((each) => [each.hash, each.data])),
-    };
-    const oursOnly = new Set(ours.index.keys());
+  // What the file holds: as last synced, or read again when it changed since.
+  const info = await store.info(fileId);
+  const lastSynced = new Map(synced.names);
+  let current: FilesArchive | null = null;
+  let revision = info.revision;
+  if (info.revision !== synced.revision) {
+    const read = await store.read(fileId);
+    current = readFilesArchive(read.content, codec, hash);
+    revision = read.ref.revision;
+    synced.leftOut.clear();
+    synced.stuck.clear();
+  }
+  // Something this device knew and no longer links: its next write drops it and makes room.
+  if ([...lastSynced.keys()].some((key) => !linked.has(key))) synced.leftOut.clear();
+  const currentKeys = current ? new Set([...current.index.keys()].map(keyOf)) : null;
+  const holds = (key: string): boolean =>
+    currentKeys ? currentKeys.has(key) : lastSynced.has(key);
+
+  // New here: linked, here, not in the file (and not left out for room at this revision).
+  const fresh: { name: string; size: number }[] = [];
+  for (const [key, size] of here)
+    if (!holds(key) && !synced.leftOut.has(key)) fresh.push({ name: linked.get(key) ?? key, size });
+
+  let merged: FilesArchive | null = current;
+  if (fresh.length > 0 || synced.pending !== null) {
+    // Largest first out until this side's new ones fit on their own (the merge checks the rest).
+    fresh.sort((a, b) => b.size - a.size || (a.name < b.name ? -1 : 1));
     const leftOut = new Set<string>();
+    let sum = fresh.reduce((total, each) => total + each.size, 0);
+    while (sum > FILES_MAX_BYTES) {
+      const out = fresh.shift();
+      if (!out) break;
+      sum -= out.size;
+      leftOut.add(out.name);
+    }
+    const index = new Map<string, SpaceAttachment>();
+    const data = new Map<string, Uint8Array>();
+    for (const each of fresh) {
+      const bytes = await files.read(each.name);
+      if (bytes === null) continue;
+      const entry: SpaceAttachment = { hash: hash(bytes), size: bytes.length, addedBy: member };
+      index.set(each.name, entry);
+      data.set(entry.hash, bytes);
+    }
+    const ours: FilesArchive = { index, data };
+    const journal: WriteJournal = {
+      read: () => Promise.resolve(synced.pending),
+      write: (pending) => {
+        synced.pending = pending;
+        return save();
+      },
+    };
     const written = await writeSafely(
       store,
       fileId,
@@ -136,60 +204,71 @@ export async function filesRound(options: FilesRoundOptions): Promise<FilesRound
         const a = readFilesArchive(mine, codec, hash);
         const b = readFilesArchive(theirs, codec, hash);
         const union = mergeFiles(a, b);
-        const index = new Map(union.index);
-        const data = new Map(union.data);
-        // Dropped only what this device knew and no longer links.
-        for (const [each, name] of synced.index)
-          if (!linked.has(keyOf(name))) {
-            index.delete(each);
-            data.delete(each);
-          }
-        // Past 100 MB, this device's new ones wait, largest first.
-        const kept: FilesArchive = { index, data };
-        const waiting = [...index]
-          .filter(([each]) => oursOnly.has(each) && !b.index.has(each))
-          .sort(([, x], [, y]) => y.size - x.size || (x.name < y.name ? -1 : 1));
-        for (const [each, entry] of waiting) {
-          if (total(kept) <= FILES_MAX_BYTES) break;
-          index.delete(each);
-          data.delete(each);
-          leftOut.add(entry.name);
+        const kept = new Map(union.index);
+        // Dropped only what this device knew when it last synced and no longer links.
+        for (const name of [...kept.keys()]) {
+          const key = keyOf(name);
+          if (lastSynced.has(key) && !linked.has(key)) kept.delete(name);
         }
-        return writeFilesArchive(kept, codec);
+        const withData = (): FilesArchive => {
+          const used = new Map<string, Uint8Array>();
+          for (const entry of kept.values()) {
+            const bytes = union.data.get(entry.hash);
+            if (bytes) used.set(entry.hash, bytes);
+          }
+          return { index: kept, data: used };
+        };
+        // Past 100 MB, this device's new ones wait, largest first.
+        const waiting = [...kept]
+          .filter(([name]) => ours.index.has(name) && !b.index.has(name))
+          .sort(([x, p], [y, q]) => q.size - p.size || (x < y ? -1 : 1));
+        let result = withData();
+        for (const [name] of waiting) {
+          if (filesTotal(result) <= FILES_MAX_BYTES) break;
+          kept.delete(name);
+          leftOut.add(name);
+          result = withData();
+        }
+        return writeFilesArchive(result, codec);
       },
+      { journal, hash },
     );
     merged = readFilesArchive(written.content, codec, hash);
     revision = written.ref.revision;
-    report.leftOut.push(...[...leftOut].sort());
-    for (const each of fresh)
-      if (merged.index.has(each.hash) && written.wrote) report.uploaded.push(each.entry.name);
-  } else {
-    if (missing.length === 0) return { ...report };
-    // Something linked is missing here: read the file only if it changed since last read.
-    // Unchanged since last read and none of them in it then: nothing to fetch. One that was in it
-    // (linked here only since) is fetched whether the file changed or not.
-    const known = missing.some((name) => knownNames.has(keyOf(name)));
-    const info = await store.info(fileId);
-    if (!known && info.revision === synced.revision) return { ...report };
+    for (const name of [...leftOut].sort()) {
+      if (merged.index.has(name)) continue;
+      report.leftOut.push(name);
+      synced.leftOut.add(keyOf(name));
+    }
+    if (written.wrote)
+      for (const name of ours.index.keys()) if (merged.index.has(name)) report.uploaded.push(name);
+  }
+
+  // Linked attachments missing here that the file holds: fetched (once per revision of the file).
+  const missing = [...linked].filter(([key]) => !here.has(key) && !synced.stuck.has(key));
+  if (!merged && missing.some(([key]) => lastSynced.has(key))) {
     const read = await store.read(fileId);
     merged = readFilesArchive(read.content, codec, hash);
     revision = read.ref.revision;
   }
-
-  // Linked attachments missing here, from the file (never over an existing file).
-  const byName = new Map<string, string>();
-  for (const [each, entry] of merged.index) byName.set(keyOf(entry.name), each);
-  for (const name of missing) {
-    const each = byName.get(keyOf(name));
-    const data = each === undefined ? undefined : merged.data.get(each);
-    if (data === undefined) continue;
-    try {
-      await files.write(name, data);
-      report.downloaded.push(name);
-    } catch {
-      // A file of that name appeared meanwhile: it stays; the next round sees it.
+  if (merged) {
+    const byKey = new Map([...merged.index].map(([name, entry]) => [keyOf(name), entry]));
+    for (const [key, name] of missing) {
+      const entry = byKey.get(key);
+      const bytes = entry ? merged.data.get(entry.hash) : undefined;
+      if (!bytes) continue;
+      try {
+        await files.write(name, bytes);
+        report.downloaded.push(name);
+      } catch {
+        // A file of that name here (in another case or form), or the folder refused it: it stays
+        // as it is, and isn't fetched again until the file changes.
+        synced.stuck.add(key);
+      }
     }
+    synced.names = new Map([...merged.index.keys()].map((name) => [keyOf(name), name]));
   }
-  await state.writeFiles(writeSynced(revision, merged));
+  synced.revision = revision;
+  await save();
   return report;
 }

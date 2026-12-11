@@ -23,9 +23,9 @@ function archive(...files: [name: string, content: string, by?: string][]): File
   const index = new Map();
   const data = new Map();
   for (const [name, content, by = 'alex@example.com'] of files) {
-    const { hash, entry } = attachmentEntry(name, bytes(content), by);
-    index.set(hash, entry);
-    data.set(hash, bytes(content));
+    const entry = attachmentEntry(bytes(content), by);
+    index.set(name, entry);
+    data.set(entry.hash, bytes(content));
   }
   return { index, data };
 }
@@ -56,7 +56,7 @@ describe('.flintfiles (D-190 Q8, Q11)', () => {
     const back = readFilesArchive(writeFilesArchive(files, codec), codec);
     expect(back.index).toEqual(files.index);
     expect(back.data).toEqual(files.data);
-    expect([...back.index.keys()]).toContain(sha256(bytes('png bytes')));
+    expect(back.index.get('20260310-ab12.png')?.hash).toBe(sha256(bytes('png bytes')));
   });
 
   it('two members adding at once merge as a union; the same either way round', () => {
@@ -64,24 +64,24 @@ describe('.flintfiles (D-190 Q8, Q11)', () => {
     const sam = archive(['b.png', 'B', 'sam@example.com'], ['a.png', 'A']);
     const one = mergeFiles(alex, sam);
     const other = mergeFiles(sam, alex);
-    expect([...one.index.values()].map((entry) => entry.name).sort()).toEqual(['a.png', 'b.png']);
+    expect([...one.index.keys()].sort()).toEqual(['a.png', 'b.png']);
     expect(writeFilesArchive(one, codec)).toEqual(writeFilesArchive(other, codec));
   });
 
   it('an attachment no list links any more is dropped', () => {
     const files = archive(['a.png', 'A'], ['b.png', 'B']);
     const kept = pruneFiles(files, new Set(['b.png']));
-    expect([...kept.index.values()].map((entry) => entry.name)).toEqual(['b.png']);
+    expect([...kept.index.keys()]).toEqual(['b.png']);
   });
 
   it('refuses bytes that don’t hash to their name, an index that doesn’t match, and missing files', () => {
     const real = sha256(bytes('A'));
-    expect(problem(raw({ [real]: { name: 'a.png', size: 1, addedBy: 'x' } }, [[real, 'B']]))).toBe(
+    expect(problem(raw({ 'a.png': { hash: real, size: 1, addedBy: 'x' } }, [[real, 'B']]))).toBe(
       'hash-mismatch',
     );
     expect(problem(raw({}, [[real, 'A']]))).toBe('missing');
-    expect(problem(raw({ [real]: { name: 'a.png', size: 1, addedBy: 'x' } }, []))).toBe('missing');
-    expect(problem(raw({ [real]: { name: 'a.png', size: 9, addedBy: 'x' } }, [[real, 'A']]))).toBe(
+    expect(problem(raw({ 'a.png': { hash: real, size: 1, addedBy: 'x' } }, []))).toBe('missing');
+    expect(problem(raw({ 'a.png': { hash: real, size: 9, addedBy: 'x' } }, [[real, 'A']]))).toBe(
       'hash-mismatch',
     );
     expect(problem(writeZip([{ name: real, data: bytes('A') }], codec))).toBe('no-index');
@@ -94,13 +94,13 @@ describe('.flintfiles (D-190 Q8, Q11)', () => {
     const a = sha256(bytes('A'));
     const b = sha256(bytes('B'));
     for (const name of ['../evil.exe', 'sub/a.png', '.hidden', 'CON.png', 'C:\\x.png', 'a.png '])
-      expect([name, problem(raw({ [a]: { name, size: 1, addedBy: 'x' } }, [[a, 'A']]))]).toEqual([
+      expect([
         name,
-        'bad-name',
-      ]);
+        problem(raw({ [name]: { hash: a, size: 1, addedBy: 'x' } }, [[a, 'A']])),
+      ]).toEqual([name, 'bad-name']);
     expect(
       problem(
-        raw({ [a]: { name: 'a.png', size: 1, addedBy: 'x' } }, [
+        raw({ 'a.png': { hash: a, size: 1, addedBy: 'x' } }, [
           [a, 'A'],
           ['x.png', 'A'],
         ]),
@@ -110,8 +110,8 @@ describe('.flintfiles (D-190 Q8, Q11)', () => {
       problem(
         raw(
           {
-            [a]: { name: 'a.png', size: 1, addedBy: 'x' },
-            [b]: { name: 'A.PNG', size: 1, addedBy: 'x' },
+            'a.png': { hash: a, size: 1, addedBy: 'x' },
+            'A.PNG': { hash: b, size: 1, addedBy: 'x' },
           },
           [
             [a, 'A'],
@@ -122,14 +122,28 @@ describe('.flintfiles (D-190 Q8, Q11)', () => {
     ).toBe('name-clash');
   });
 
+  it('two names with the same bytes both stay: one entry holds them (the app side’s review, 1)', () => {
+    const files = archive(['a.png', 'same'], ['b.png', 'same', 'sam@example.com']);
+    const back = readFilesArchive(writeFilesArchive(files, codec), codec);
+    expect([...back.index.keys()].sort()).toEqual(['a.png', 'b.png']);
+    expect(back.data.size).toBe(1);
+    const merged = mergeFiles(archive(['a.png', 'same']), archive(['b.png', 'same']));
+    expect([...merged.index.keys()].sort()).toEqual(['a.png', 'b.png']);
+    // One name unlinked: the bytes stay for the other.
+    const kept = pruneFiles(files, new Set(['b.png']));
+    expect([...kept.index.keys()]).toEqual(['b.png']);
+    expect(kept.data.size).toBe(1);
+  });
+
   it('never writes past 100 MB', () => {
     const big = new Uint8Array(101 * 1024 * 1024);
     // The size is refused before anything is hashed or packed: a stand-in hash will do.
-    const { hash, entry } = attachmentEntry('big.bin', big, 'alex@example.com', () =>
-      'f'.repeat(64),
-    );
+    const entry = attachmentEntry(big, 'alex@example.com', () => 'f'.repeat(64));
     expect(() =>
-      writeFilesArchive({ index: new Map([[hash, entry]]), data: new Map([[hash, big]]) }, codec),
+      writeFilesArchive(
+        { index: new Map([['big.bin', entry]]), data: new Map([[entry.hash, big]]) },
+        codec,
+      ),
     ).toThrow(FilesArchiveError);
   });
 });

@@ -261,6 +261,20 @@ describe('spaces’ sync in the app (SPACE-02)', () => {
     expect(await alex.file('Groceries')).toBe(list('gro1', '- [ ] Eggs [id:: eg01]\n'));
   });
 
+  it('the review’s 10: a file here that stays unreadable is said after 3 rounds, still retried', async () => {
+    const { pc } = await members();
+    const alex = await pc('ALEX-PC', 'alex@example.com');
+    await alex.edit('Groceries', list('gro1', '- [ ] Eggs [id:: eg01]\n'));
+    await alex.sync();
+    await writeFile(join(alex.space, 'Groceries.md'), '');
+    for (let round = 1; round <= 3; round++) {
+      await alex.sync();
+      expect(alex.status()?.phase).toBe(round < 3 ? 'syncing' : 'attention');
+      expect(alex.clock.waiting()).toEqual([AFTER_CHANGE_MS]);
+    }
+    expect(alex.status()?.problem).toContain('Groceries');
+  });
+
   it('signed out: Sign in again, and nothing is read or written', async () => {
     const { cloud, pc } = await members();
     const alex = await pc('ALEX-PC', 'alex@example.com');

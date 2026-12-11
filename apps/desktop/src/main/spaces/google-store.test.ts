@@ -151,6 +151,43 @@ describe('Google Drive as a space store (D-190)', () => {
     ).toBe(true);
   });
 
+  it('the review’s 8: the .flintmine found before is used while it is still yours; else searched', async () => {
+    for (const owned of [true, false]) {
+      const drive = scriptedDrive();
+      const fetch = drive.fetch;
+      const store = googleSpaceStore({
+        drive: new GoogleDrive({
+          fetch: async (url, init) => {
+            if (url.includes('ownedByMe')) {
+              return new Response(
+                JSON.stringify({
+                  id: 'f1',
+                  ownedByMe: owned,
+                  mimeType: 'application/vnd.flintnotes.space-mine',
+                  appProperties: { flintMine: 's-home1' },
+                }),
+                { headers: { 'Content-Type': 'application/json' } },
+              );
+            }
+            if (url.includes('flintMine')) {
+              drive.calls.push({ method: init?.method ?? 'GET', url });
+              return new Response(JSON.stringify({ files: [{ id: 'f1' }] }), {
+                headers: { 'Content-Type': 'application/json' },
+              });
+            }
+            return fetch(url, init);
+          },
+          token: () => Promise.resolve('token'),
+        }),
+        folderName: 'Flint spaces (test)',
+        device: 'ALEX-LAPTOP',
+      });
+      expect((await store.mine('s-home1', 'Home.flintmine', 'f1')).id).toBe('f1');
+      // Searched only when the known one isn't this account's any more.
+      expect(drive.calls.some((call) => call.url.includes('flintMine'))).toBe(!owned);
+    }
+  });
+
   it('your .flintmine is found by the space’s ID on any of your PCs, never by name, nothing made', async () => {
     const drive = scriptedDrive();
     const fetch = drive.fetch;
@@ -175,6 +212,9 @@ describe('Google Drive as a space store (D-190)', () => {
     const url = new URL(drive.calls.find((call) => call.url.includes('flintMine'))?.url ?? '');
     const query = `${url.searchParams.get('q') ?? ''} orderBy=${url.searchParams.get('orderBy') ?? ''}`;
     expect(query).toContain("appProperties has { key='flintMine' and value='s-home1' }");
+    // Only this account's own files of the type (the review's 8).
+    expect(query).toContain("'me' in owners");
+    expect(query).toContain("mimeType = 'application/vnd.flintnotes.space-mine'");
     expect(query).toContain('orderBy=createdTime');
     expect(query).not.toContain('Renamed');
     expect(drive.calls.some((call) => call.method === 'POST')).toBe(false);

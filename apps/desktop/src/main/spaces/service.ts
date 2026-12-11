@@ -25,6 +25,7 @@ import {
   type MineState,
   type SpaceBase,
   type SpaceStore,
+  type WriteJournal,
   type ZipCodec,
 } from '@flint/core/spaces';
 import type { ListsMergeContext } from '@flint/core/sync';
@@ -45,6 +46,7 @@ export interface SpaceStatus {
 /** What a space's sync keeps on this PC (app data, `SpaceData`). */
 export interface SpaceSyncData extends SpaceBase, MineState, FilesState {
   writeLink(link: SpaceLink): Promise<void>;
+  readonly mineJournal: WriteJournal;
 }
 
 /** Timers, replaceable in tests (they fire what was scheduled when the test says). */
@@ -98,9 +100,13 @@ interface Runner {
   queued: boolean;
   retry: unknown;
   retryDelay: number;
+  /** Rounds in a row stopped by a file here that couldn't be read (shown after a few). */
+  stalled: number;
 }
 
 const FIRST_RETRY_MS = 2_000;
+/** Rounds in a row a file here may stop before the space says so. */
+const STALLED_ROUNDS = 3;
 
 /** What a problem means for the space: its status, and whether to try again by itself. */
 function verdict(
@@ -210,6 +216,7 @@ export class SpaceSyncService {
           queued: false,
           retry: null,
           retryDelay: FIRST_RETRY_MS,
+          stalled: 0,
         });
     }
     this.emit();
@@ -305,7 +312,7 @@ export class SpaceSyncService {
         codec: this.options.codec,
         context: this.options.context(space),
       });
-      const mineFile = await store.mine(space, `${name}.flintmine`);
+      const mineFile = await store.mine(space, `${name}.flintmine`, runner.link.mineId);
       if (mineFile.id !== runner.link.mineId) {
         // Another file than the last one applied (the first round, or two made at once): your
         // fields here are recorded afresh, so none is lost to the other file's history.
@@ -320,6 +327,7 @@ export class SpaceSyncService {
         local,
         state: data,
         now: () => new Date(this.now()),
+        journal: data.mineJournal,
       });
       const files = runner.link.filesId
         ? await filesRound({
@@ -338,6 +346,7 @@ export class SpaceSyncService {
           `space ${space}: ${files.leftOut.length} attachments wait for room (100 MB)`,
         );
       runner.retryDelay = FIRST_RETRY_MS;
+      runner.stalled = 0;
       runner.status = { space, phase: 'synced', problem: null, lastSync: this.now() };
       this.emit();
       const changed =
@@ -351,7 +360,11 @@ export class SpaceSyncService {
       if (text.skipped.length > 0 || mine.skipped.length > 0) this.soon(runner);
     } catch (error) {
       const result = verdict(error, name);
-      this.set(runner, result.phase, result.problem);
+      // A file here that stays unreadable: said after a few rounds, still retried.
+      runner.stalled = result.again ? runner.stalled + 1 : 0;
+      if (result.again && runner.stalled >= STALLED_ROUNDS && error instanceof SpaceFolderError)
+        this.set(runner, 'attention', `${name}: ${error.message}`);
+      else this.set(runner, result.phase, result.problem);
       if (result.phase === 'attention' || !(error instanceof SpaceStoreError))
         this.options.log(`space ${space}: ${String(error)}`);
       if (result.retry) this.retry(runner);

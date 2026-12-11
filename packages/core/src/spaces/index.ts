@@ -60,7 +60,14 @@ export {
   type SpaceStoreProblem,
 } from './store.js';
 export { FakeSpaceStore } from './fake-store.js';
-export { WRITE_TRIES, writeSafely, type Merge3, type Written } from './write-safely.js';
+export {
+  WRITE_TRIES,
+  writeSafely,
+  type Merge3,
+  type PendingWrite,
+  type WriteJournal,
+  type Written,
+} from './write-safely.js';
 export {
   crc32,
   readZip,
@@ -87,6 +94,7 @@ export {
   FILES_MAX_BYTES,
   FilesArchiveError,
   attachmentEntry,
+  filesTotal,
   isAttachmentName,
   mergeFiles,
   pruneFiles,

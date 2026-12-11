@@ -30,9 +30,15 @@ class Memory implements LocalSpace {
     edit?.(name);
     return Promise.resolve(this.files.get(name) !== text);
   }
-  write(name: string, text: string): Promise<void> {
+  /** A list whose next write meets a change made meanwhile (refused once). */
+  refuse: string | null = null;
+  write(name: string, text: string): Promise<boolean> {
+    if (this.refuse === name) {
+      this.refuse = null;
+      return Promise.resolve(false);
+    }
     this.files.set(name, text);
-    return Promise.resolve();
+    return Promise.resolve(true);
   }
   create(): Promise<void> {
     return Promise.reject(new Error('the mine round never creates a list'));
@@ -159,6 +165,51 @@ describe('your fields across your devices (SPACE-09)', () => {
     await pc.round();
     expect(pc.line('Milk')).toContain('[muted:: true]');
     expect(pc.line('Eggs')).toContain('[pinned:: true]');
+  });
+
+  it('the review’s 3: a list with a task Flint hasn’t saved (no ID) is never rewritten', async () => {
+    const { device } = await devices();
+    const pc = device();
+    const laptop = device();
+    await pc.round();
+    await laptop.round();
+    pc.local.files.set(
+      'Groceries',
+      list('- [ ] Eggs [pinned:: true] [id:: eg01]\n- [ ] Milk [id:: mi01]\n'),
+    );
+    await pc.round();
+    // Another editor added a task with its own reminder and no ID yet.
+    const typed = list(
+      '- [ ] Eggs [id:: eg01]\n- [ ] Milk [id:: mi01]\n- [ ] Call [reminder:: 2026-03-11T09:00]\n',
+    );
+    laptop.local.files.set('Groceries', typed);
+    const report = await laptop.round();
+    expect(report.skipped).toEqual(['Groceries']);
+    expect(laptop.local.files.get('Groceries')).toBe(typed);
+  });
+
+  it('the review’s 9: a write that meets a change waits; another device’s clear is never undone', async () => {
+    const { device } = await devices();
+    const pc = device();
+    const laptop = device();
+    await pc.round();
+    await laptop.round();
+    pc.local.files.set(
+      'Groceries',
+      list('- [ ] Eggs [pinned:: true] [id:: eg01]\n- [ ] Milk [id:: mi01]\n'),
+    );
+    await pc.round();
+    laptop.local.refuse = 'Groceries';
+    expect((await laptop.round()).skipped).toEqual(['Groceries']);
+    await laptop.round();
+    expect(laptop.line('Eggs')).toContain('[pinned:: true]');
+    // The PC clears it; the laptop's next rounds take the clear, never put the pin back.
+    pc.local.files.set('Groceries', list('- [ ] Eggs [id:: eg01]\n- [ ] Milk [id:: mi01]\n'));
+    await pc.round();
+    await laptop.round();
+    await pc.round();
+    expect(laptop.line('Eggs')).toBe('- [ ] Eggs [id:: eg01]');
+    expect(pc.line('Eggs')).toBe('- [ ] Eggs [id:: eg01]');
   });
 
   it('a copy written by a newer Flint is never overwritten', async () => {

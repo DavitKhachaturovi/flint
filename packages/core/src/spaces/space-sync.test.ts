@@ -64,10 +64,10 @@ class Folder implements LocalSpace {
     }
     return Promise.resolve(this.files.get(name) !== text);
   }
-  write(name: string, text: string): Promise<void> {
-    if (this.stopped()) return Promise.resolve();
+  write(name: string, text: string): Promise<boolean> {
+    if (this.stopped()) return Promise.resolve(true);
     this.files.set(name, text);
-    return Promise.resolve();
+    return Promise.resolve(true);
   }
   /** Windows: names compared without case. */
   private taken(name: string, except?: string): boolean {

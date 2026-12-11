@@ -188,7 +188,7 @@ describe('the Q11 review round’s findings (D-190 Q11)', () => {
           data: bytes(
             JSON.stringify({
               flint: 1,
-              files: { [hash]: { name: 'a.png', size: 1, addedBy: 'Sam‮moc.elpmaxe' } },
+              files: { 'a.png': { hash: hash, size: 1, addedBy: 'Sam‮moc.elpmaxe' } },
             }),
           ),
         },
@@ -200,9 +200,9 @@ describe('the Q11 review round’s findings (D-190 Q11)', () => {
   });
 
   it('L5: an attachment linked in another case is kept by pruning', () => {
-    const { hash, entry } = attachmentEntry('Photo.PNG', bytes('A'), 'alex@example.com');
+    const entry = attachmentEntry(bytes('A'), 'alex@example.com');
     const kept = pruneFiles(
-      { index: new Map([[hash, entry]]), data: new Map([[hash, bytes('A')]]) },
+      { index: new Map([['Photo.PNG', entry]]), data: new Map([[entry.hash, bytes('A')]]) },
       new Set(['photo.png']),
     );
     expect(kept.index.size).toBe(1);

@@ -5,6 +5,7 @@
  * the PC that wrote it), so nothing is matched by name alone. Requests go through sync's own
  * session (`fetch`), with the access token from `token()`.
  */
+import { MINE_MIME_TYPE } from '@flint/core/spaces';
 import { DriveError, type Drive, type RemoteFile, type RemoteFolder } from '@flint/core/sync';
 import { DRIVE_API, DRIVE_UPLOAD } from './google.js';
 import type { Fetch } from './oauth.js';
@@ -548,10 +549,24 @@ export class GoogleDrive implements Drive {
    * SPACE-09: this account's `.flintmine` for a space, found by its mark (`flintMine`: the space's
    * ID), the oldest when there are two; null when none was made yet.
    */
-  async findMine(spaceId: string): Promise<SpaceFacts | null> {
+  async findMine(spaceId: string, known?: string): Promise<SpaceFacts | null> {
+    // The file found before, as long as it is still this account's, of its type, for this space.
+    if (known !== undefined && /^[A-Za-z0-9_-]{1,128}$/.test(known)) {
+      const file = await this.json<ApiFile & { ownedByMe?: boolean }>(
+        `${DRIVE_API}/files/${encodeURIComponent(known)}?fields=id,trashed,mimeType,ownedByMe,appProperties`,
+      ).catch(() => null);
+      if (
+        file &&
+        file.trashed !== true &&
+        file.ownedByMe === true &&
+        file.mimeType === MINE_MIME_TYPE &&
+        file.appProperties?.['flintMine'] === spaceId
+      )
+        return this.spaceFacts(known);
+    }
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(spaceId)) throw new Error(`not a space ID: ${spaceId}`);
     const params = new URLSearchParams({
-      q: `trashed = false and appProperties has { key='flintMine' and value='${spaceId}' }`,
+      q: `trashed = false and 'me' in owners and mimeType = '${MINE_MIME_TYPE}' and appProperties has { key='flintMine' and value='${spaceId}' }`,
       fields: 'files(id)',
       orderBy: 'createdTime',
       spaces: 'drive',

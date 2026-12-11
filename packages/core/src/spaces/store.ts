@@ -83,8 +83,10 @@ export interface SpaceStore {
    * SPACE-09 (D-190 Q10): this account's own `.flintmine` for a space (`name`, made on first use
    * in this account's spaces folder, never shared). Found again from any of the account's devices
    * by the space's ID, never by its name; were two made at once, every device takes the oldest.
+   * `known`: the one found before, used as long as it is still this account's file for the space
+   * (the provider is searched only otherwise: a search can lag behind a file just made).
    */
-  mine(space: string, name: string): Promise<SpaceFileRef>;
+  mine(space: string, name: string, known?: string): Promise<SpaceFileRef>;
 }
 
 /** The `.flintmine` file's type (Proposed). */

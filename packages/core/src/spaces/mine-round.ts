@@ -32,7 +32,7 @@ import { applyPersonal, splitPersonal, type PersonalFields } from './personal.js
 import type { LocalSpace } from './space-sync.js';
 import type { SpaceStore } from './store.js';
 import { decodeUtf8, encodeUtf8 } from '../sync/utf8.js';
-import { writeSafely } from './write-safely.js';
+import { writeSafely, type WriteJournal } from './write-safely.js';
 
 /** The `.flintmine` last applied to this device's files (local only, app data). */
 export interface MineState {
@@ -49,6 +49,8 @@ export interface MineRoundOptions {
   readonly local: LocalSpace;
   readonly state: MineState;
   readonly now: () => Date;
+  /** Q9's journal: a write whose gap check didn't run, finished by the next run. */
+  readonly journal?: WriteJournal;
 }
 
 export interface MineRoundReport {
@@ -123,6 +125,7 @@ export async function mineRound(options: MineRoundOptions): Promise<MineRoundRep
           ),
         ),
       ),
+    options.journal ? { journal: options.journal } : {},
   );
   // Bounded by its upload too (the clock rule, also for this device's own copy): a clock running
   // ahead never keeps winning with its own old change.
@@ -137,12 +140,17 @@ export async function mineRound(options: MineRoundOptions): Promise<MineRoundRep
     const document = parseDocument(text);
     const split = splitPersonal(document);
     if (keys.every((id) => sameMine(split.mine.get(id), fields.get(id)))) continue;
-    if (await local.changedSince(name, text)) {
+    // A list changed meanwhile, or one with tasks Flint hasn't saved yet (no ID: putting the fields
+    // back would strip theirs, the review of S2's app side): it waits.
+    if (
+      split.unkeyed > 0 ||
+      (await local.changedSince(name, text)) ||
+      !(await local.write(name, serializeDocument(applyPersonal(split.shared, fields))))
+    ) {
       for (const id of keys) waiting.add(id);
       report.skipped.push(name);
       continue;
     }
-    await local.write(name, serializeDocument(applyPersonal(split.shared, fields)));
     report.written.push(name);
   }
 

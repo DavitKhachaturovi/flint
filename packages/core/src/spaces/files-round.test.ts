@@ -38,16 +38,27 @@ class Member implements LocalSpace {
   changedSince(): Promise<boolean> {
     return Promise.resolve(false);
   }
-  /** The attachments folder. */
+  /** The attachments folder, its names compared as Windows does. */
+  private find(name: string): Uint8Array | null {
+    for (const [each, data] of this.attachments)
+      if (each.toUpperCase() === name.toUpperCase()) return data;
+    return null;
+  }
   readonly files: LocalFiles = {
-    read: (name) => Promise.resolve(this.attachments.get(name) ?? null),
+    size: (name) => Promise.resolve(this.find(name)?.length ?? null),
+    read: (name) => {
+      this.reads.push(name);
+      return Promise.resolve(this.find(name));
+    },
     write: (name, data) => {
-      if (this.attachments.has(name)) return Promise.reject(new Error(`${name} exists`));
+      if (this.find(name)) return Promise.reject(new Error(`${name} exists`));
       this.attachments.set(name, data);
       return Promise.resolve();
     },
   };
-  write(): Promise<void> {
+  /** Attachments whose bytes were read (only to go up). */
+  readonly reads: string[] = [];
+  write(): Promise<boolean> {
     return Promise.reject(new Error('not in the files round'));
   }
   create(): Promise<void> {
@@ -100,9 +111,7 @@ async function space() {
     return { local, round };
   };
   const names = () =>
-    [...readFilesArchive(cloud.content(id) ?? new Uint8Array(), codec).index.values()]
-      .map((entry) => entry.name)
-      .sort();
+    [...readFilesArchive(cloud.content(id) ?? new Uint8Array(), codec, hash).index.keys()].sort();
   return { cloud, id, member, names };
 }
 
@@ -128,12 +137,16 @@ describe('a space’s attachments (D-190 Q8)', () => {
     alex.local.attachments.set('a.png', bytes('a'));
     await alex.round();
     const calls = cloud.calls.length;
+    const reads = alex.local.reads.length;
     await alex.round();
-    expect(cloud.calls.length).toBe(calls);
+    // Only the file's revision asked; the attachment's bytes never read again.
+    const asked = () => cloud.calls.slice(calls);
+    expect(asked().every((call) => call.includes(' info '))).toBe(true);
     // Unlinked attachments in the folder are never sent.
     alex.local.attachments.set('private.png', bytes('p'));
     await alex.round();
-    expect(cloud.calls.length).toBe(calls);
+    expect(asked().every((call) => call.includes(' info '))).toBe(true);
+    expect(alex.local.reads.length).toBe(reads);
   });
 
   it('two members adding at once: both kept (a union, never a conflict)', async () => {
@@ -180,7 +193,7 @@ describe('a space’s attachments (D-190 Q8)', () => {
   });
 
   it('past 100 MB, a new picture stays on this PC until there is room', async () => {
-    const { member, names } = await space();
+    const { cloud, member, names } = await space();
     const alex = member('alex@example.com');
     const big = new Uint8Array(FILES_MAX_BYTES - 10);
     alex.local.lists_.set('Flat', note('big.bin'));
@@ -191,6 +204,10 @@ describe('a space’s attachments (D-190 Q8)', () => {
     const report = await alex.round();
     expect(report.leftOut).toEqual(['more.png']);
     expect(names()).toEqual(['big.bin']);
+    // Not offered (nor the whole file read) again while nothing changed (the review's 5).
+    const calls = cloud.calls.length;
+    expect((await alex.round()).leftOut).toEqual([]);
+    expect(cloud.calls.slice(calls).every((call) => call.includes(' info '))).toBe(true);
     // Room again (big.bin no longer linked): it goes up at the next round.
     alex.local.lists_.set('Flat', note('more.png'));
     await alex.round();
@@ -241,6 +258,55 @@ describe('a space’s attachments (D-190 Q8)', () => {
       ],
     });
   });
+
+  it('the review’s 1: two names with the same bytes both reach everyone', async () => {
+    const { member, names } = await space();
+    const alex = member('alex@example.com');
+    const sam = member('sam@example.com');
+    const nino = member('nino@example.com');
+    alex.local.lists_.set('Flat', note('a.png'));
+    alex.local.attachments.set('a.png', bytes('same'));
+    await alex.round();
+    sam.local.lists_.set('Flat', note('b.png'));
+    sam.local.attachments.set('b.png', bytes('same'));
+    await sam.round();
+    expect(names()).toEqual(['a.png', 'b.png']);
+    nino.local.lists_.set('Flat', note('a.png', 'b.png'));
+    await nino.round();
+    expect([...nino.local.attachments.keys()].sort()).toEqual(['a.png', 'b.png']);
+  });
+
+  it('the review’s 2: dropped by one who knew it, linked again elsewhere: it goes up again', async () => {
+    const { member, names } = await space();
+    const alex = member('alex@example.com');
+    const sam = member('sam@example.com');
+    alex.local.lists_.set('Flat', note('a.png'));
+    alex.local.attachments.set('a.png', bytes('a'));
+    await alex.round();
+    sam.local.lists_.set('Flat', note('a.png'));
+    await sam.round();
+    // Sam unlinks it; Alex (who knew it, no longer links it) adds another: a.png is dropped.
+    sam.local.lists_.set('Flat', note());
+    alex.local.lists_.set('Flat', note('b.png'));
+    alex.local.attachments.set('b.png', bytes('b'));
+    await alex.round();
+    expect(names()).toEqual(['b.png']);
+    // Sam's Undo links it again: Sam's view is stale, but it goes up again.
+    sam.local.lists_.set('Flat', note('a.png', 'b.png'));
+    await sam.round();
+    expect(names()).toEqual(['a.png', 'b.png']);
+  });
+
+  it('the review’s 4: more than 100 MB of new attachments at once: the rest still go up', async () => {
+    const { member, names } = await space();
+    const alex = member('alex@example.com');
+    alex.local.lists_.set('Flat', note('huge.bin', 'small.png'));
+    alex.local.attachments.set('huge.bin', new Uint8Array(FILES_MAX_BYTES + 1));
+    alex.local.attachments.set('small.png', bytes('s'));
+    const report = await alex.round();
+    expect(report.leftOut).toEqual(['huge.bin']);
+    expect(names()).toEqual(['small.png']);
+  }, 60_000);
 
   it('fuzzed: whatever members add and unlink, every linked attachment reaches everyone', async () => {
     const step = fc.record({

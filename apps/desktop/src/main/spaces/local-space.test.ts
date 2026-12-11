@@ -229,7 +229,9 @@ describe('a space round on real folders (SPACE-02)', () => {
     );
     await files.write('20260310-ab12.png', new TextEncoder().encode('png'));
     expect(await readFile(join(sam.space, 'attachments', '20260310-ab12.png'), 'utf8')).toBe('png');
-    expect(marked).toEqual([join(sam.space, 'attachments', '20260310-ab12.png')]);
+    // Marked before it was put in place (the review's 7), then in place.
+    expect(marked[0]).toMatch(/\.new$/);
+    expect(marked.at(-1)).toBe(join(sam.space, 'attachments', '20260310-ab12.png'));
     await expect(
       files.write('20260310-AB12.PNG', new TextEncoder().encode('other')),
     ).rejects.toMatchObject({ problem: 'taken' });
@@ -240,5 +242,21 @@ describe('a space round on real folders (SPACE-02)', () => {
       });
       expect(await files.read(name)).toBeNull();
     }
+  });
+
+  it('the review’s 11: a rename onto another Unicode form of a name never replaces that file', async () => {
+    const { sam } = await members();
+    const composed = 'Caf\u00e9';
+    const decomposed = 'Cafe\u0301';
+    await sam.edit(composed, list('caf1', '- [ ] Beans [id:: be01]\n'));
+    await sam.edit(decomposed, list('caf2', '- [ ] Milk [id:: mi02]\n'));
+    const names = await readdir(sam.space);
+    // NTFS keeps both forms as two files (when the drive doesn't, there is nothing to test).
+    if (!names.includes(`${composed}.md`) || !names.includes(`${decomposed}.md`)) return;
+    await sam.local.lists();
+    await expect(sam.local.rename(composed, decomposed)).rejects.toMatchObject({
+      problem: 'taken',
+    });
+    expect(await sam.file(decomposed)).toBe(list('caf2', '- [ ] Milk [id:: mi02]\n'));
   });
 });

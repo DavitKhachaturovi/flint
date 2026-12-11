@@ -9,7 +9,14 @@
  */
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { FilesState, MineState, SpaceBase, SpaceMetaName } from '@flint/core/spaces';
+import type {
+  FilesState,
+  MineState,
+  PendingWrite,
+  SpaceBase,
+  SpaceMetaName,
+  WriteJournal,
+} from '@flint/core/spaces';
 import { SPACE_META } from '@flint/core/spaces';
 import { writeFileAtomic } from '../storage/atomic.js';
 import type { SpaceMetaStore } from './local-space.js';
@@ -152,6 +159,23 @@ export class SpaceData implements SpaceBase, SpaceMetaStore, MineState, FilesSta
   writeFiles(text: string): Promise<void> {
     return this.save(join(this.folder, 'files.json'), text);
   }
+
+  /** Q9's journal for your `.flintmine`'s writes (`mine-pending.json`). */
+  readonly mineJournal: WriteJournal = {
+    read: async () => {
+      const text = (await readOrNull(join(this.folder, 'mine-pending.json')))?.toString('utf8');
+      try {
+        const data = text ? (JSON.parse(text) as Partial<PendingWrite> | null) : null;
+        return data && typeof data.revision === 'string' && typeof data.hash === 'string'
+          ? { revision: data.revision, hash: data.hash }
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    write: (pending) =>
+      this.save(join(this.folder, 'mine-pending.json'), `${JSON.stringify(pending)}\n`),
+  };
 
   async readMine(): Promise<string | null> {
     return (await readOrNull(join(this.folder, 'mine.json')))?.toString('utf8') ?? null;
