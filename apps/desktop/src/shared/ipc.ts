@@ -51,6 +51,20 @@ export const Channels = {
   /** SPACE-03 (D-190 Q21): every space's sidebar at once (a switch then needs no request). */
   mainSidebars: 'main:sidebars',
   mainNewSpace: 'main:new-space',
+  /** S3a (SPACE-05, D-190 Q18, Q19): invite people to a space; then send the invite (Gmail / copy). */
+  mainSpaceInvite: 'main:space-invite',
+  mainSpaceShareOut: 'main:space-share-out',
+  /** S3a (D-190 Q14): an On this PC space synced to your devices through an account. */
+  mainSpaceSync: 'main:space-sync',
+  /** S3a (D-190 Q23): spaces your other devices have, offered here; Add to this PC. */
+  mainSpaceOffers: 'main:space-offers',
+  mainSpaceAddOffer: 'main:space-add-offer',
+  /** S3a (SPACE-10): the accounts spaces can live with; add one (the browser sign-in), disconnect. */
+  mainAccounts: 'main:accounts',
+  mainAddAccount: 'main:add-account',
+  mainRemoveAccount: 'main:remove-account',
+  /** Main → main window: a space, its people or its sync state changed (S3a). */
+  mainSpacesChanged: 'main:spaces-changed',
 
   mainChange: 'main:change',
   mainReserveId: 'main:reserve-id',
@@ -411,8 +425,65 @@ export interface SpaceView {
   /** `personal` for the Flint folder itself. */
   readonly id: string;
   readonly name: string;
-  /** SPACE-01 (D-190 Q14): Personal, or a space on this PC (Your devices / With people come in S3). */
-  readonly kind: 'personal' | 'local';
+  /** SPACE-01 (D-190 Q14): Personal, On this PC, Your devices, or With people. */
+  readonly kind: 'personal' | 'local' | 'devices' | 'people';
+  /** The account it syncs with (Your devices, With people). */
+  readonly account?: string;
+  /** Its files are in your Drive (you made it). */
+  readonly owned?: boolean;
+  /** Everyone in it, you included, the owner first (With people). */
+  readonly people?: readonly SpacePersonView[];
+  /** Its sync (SPACE-08's card, the switcher's cloud). */
+  readonly sync?: SpaceSyncView;
+}
+
+export interface SpacePersonView {
+  readonly name: string;
+  readonly address: string;
+  readonly owner: boolean;
+}
+
+export interface SpaceSyncView {
+  readonly phase: 'syncing' | 'synced' | 'offline' | 'attention';
+  /** What needs doing, in plain words. */
+  readonly problem: string | null;
+  readonly lastSync: number | null;
+}
+
+/** D-190 Q23: a space your other devices have, offered on this PC. */
+export interface SpaceOfferView {
+  readonly space: string;
+  readonly name: string;
+  readonly account: string;
+}
+
+/** D-190 Q18: an invite made: who it was shared with, who has no account, the message to send. */
+export type SpaceInviteView =
+  | {
+      readonly ok: true;
+      readonly shared: readonly string[];
+      readonly noAccount: readonly string[];
+      /** The message (the e-mail's body), shown in the share sheet. */
+      readonly message: string;
+    }
+  | { readonly ok: false; readonly problem: string };
+
+/** SPACE-10: an account spaces can live with. */
+export interface AccountView {
+  readonly email: string;
+  /** Personal sync's account (disconnected from Settings → Sync). */
+  readonly personal: boolean;
+  /** The spaces that sync with it, by name. */
+  readonly spaces: readonly string[];
+}
+
+/** New space… (SPACE-05, D-190 Q14). */
+export interface NewSpaceRequest {
+  readonly name: string;
+  readonly kind: 'local' | 'devices' | 'people';
+  readonly account?: string;
+  readonly people?: readonly string[];
+  readonly note?: string;
 }
 
 /** A task as a row (TASK-01..06). */

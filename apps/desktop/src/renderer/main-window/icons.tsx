@@ -279,3 +279,45 @@ export const MoreIcon = ({ size = 15 }: IconProps): ReactElement => (
     <circle cx="19" cy="12" r="1.8" />
   </svg>
 );
+
+/** S3a (mockup 18): people, mail, this PC, a folder, an AI agent. */
+export const PeopleIcon = ({ size = 14 }: IconProps): ReactElement =>
+  svg(
+    size,
+    [
+      <circle key="a" cx="9" cy="8.5" r="3.3" />,
+      <path key="b" d="M2.8 20a6.2 6.2 0 0 1 12.4 0" />,
+      <path key="c" d="M15.6 5.3a3.3 3.3 0 0 1 0 6.4M18 14.3a6.2 6.2 0 0 1 3.2 5.7" />,
+    ],
+    1.9,
+  );
+
+export const MailIcon = ({ size = 15 }: IconProps): ReactElement =>
+  svg(
+    size,
+    [
+      <rect key="a" x="3" y="5" width="18" height="14" rx="2.5" />,
+      <path key="b" d="m4 7 8 6 8-6" />,
+    ],
+    1.9,
+  );
+
+export const PcIcon = ({ size = 15 }: IconProps): ReactElement =>
+  svg(
+    size,
+    [
+      <rect key="a" x="3" y="4" width="18" height="12" rx="2.5" />,
+      <path key="b" d="M8 20h8M12 16v4" />,
+    ],
+    1.9,
+  );
+
+export const FolderIcon = ({ size = 15 }: IconProps): ReactElement =>
+  svg(
+    size,
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />,
+    1.9,
+  );
+
+export const AgentIcon = ({ size = 15 }: IconProps): ReactElement =>
+  svg(size, <path d="M12 4l1.8 5.2L19 11l-5.2 1.8L12 18l-1.8-5.2L5 11l5.2-1.8Z" />, 1.9);

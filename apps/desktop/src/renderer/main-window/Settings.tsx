@@ -15,6 +15,9 @@ import type {
   FolderChange,
   FolderChoice,
   ClaudeState,
+  AccountView,
+  SpaceOfferView,
+  SpaceView,
 } from '../../shared/ipc.js';
 import type { AgentsSettingsView } from '../../shared/agents.js';
 import { SHORTCUTS } from '../../shared/shortcuts.js';
@@ -32,6 +35,8 @@ import {
 } from './AgentsSettings.js';
 import { syncedAgo, type SyncMode, type SyncStatusView } from '../../shared/sync.js';
 import { CloudIcon } from './icons.js';
+import { SpaceTile } from './Spaces.js';
+import { othersIn, names } from './SpaceShare.js';
 import { clipboardChanged } from './ClipboardSection.js';
 import {
   compileLinkPatterns,
@@ -59,6 +64,9 @@ export const SETTINGS_SECTIONS = [
   { id: 'mini', name: 'Mini mode' },
   { id: 'today', name: 'Today & lists' },
   { id: 'sync', name: 'Sync' },
+  // SPACE-10 (mockup 18's Settings; S3a).
+  { id: 'spaces', name: 'Spaces' },
+  { id: 'accounts', name: 'Accounts' },
   { id: 'links', name: 'Links' },
   { id: 'clipboard', name: 'Clipboard' },
   { id: 'claude', name: 'Claude' },
@@ -140,6 +148,17 @@ function rowMatches(props: Pick<RowProps, 'name' | 'note' | 'words'>, filter: st
     filter === '' ||
     `${name} ${typeof note === 'string' ? note : ''} ${words}`.toLowerCase().includes(filter)
   );
+}
+
+/** SPACE-10: a space's line in Settings → Spaces (who it's with, where it lives). */
+function spaceNote(space: SpaceView): string {
+  if (space.kind === 'personal')
+    return 'Only you. Settings → Sync chooses what reaches your devices.';
+  if (space.kind === 'local') return 'Only you · on this PC. Invite people to share it.';
+  const where = space.owned === false ? 'in another member’s Drive' : 'in your Drive';
+  const account = space.account ? ` (${space.account})` : '';
+  if (space.kind === 'devices') return `Your devices · Google Drive, ${where}${account}`;
+  return `With ${names(othersIn(space))} · Google Drive, ${where}${account}`;
 }
 
 function Row(props: RowProps): ReactElement | null {
@@ -245,6 +264,15 @@ export function SettingsScreen(props: {
   readonly onWhatsNew: () => void;
   /** APP-06, D-136: what the updater is doing (About's status line and button). */
   readonly updates: UpdateView;
+  /** SPACE-10 (S3a): the spaces, those your other devices have, and the accounts. */
+  readonly spaces: readonly SpaceView[];
+  readonly spaceOffers: readonly SpaceOfferView[];
+  readonly accounts: readonly AccountView[];
+  readonly onNewSpace: () => void;
+  readonly onInviteSpace: (space: SpaceView) => void;
+  readonly onAddOffer: (space: string) => void;
+  readonly onAddAccount: () => void;
+  readonly onRemoveAccount: (email: string) => void;
   /** SYNC-01, D-161: Google Drive sync (Settings → Sync). */
   readonly sync: SyncStatusView;
   /** "3 lists, 1 note, 1 group" and the chosen items' names. */
@@ -897,6 +925,92 @@ export function SettingsScreen(props: {
       {/* SYNC-01, D-161 (mockup 13): Google Drive sync. */}
       <Section id="sync" filter={filter}>
         {syncRows()}
+      </Section>
+
+      {/* SPACE-10 (S3a; mockup 18's Settings): the spaces, your other devices' ones, the accounts. */}
+      <Section id="spaces" filter={filter}>
+        {props.spaces.map((space) => (
+          <Row
+            key={space.id}
+            filter={filter}
+            name={space.name}
+            lead={<SpaceTile space={space} size="menu" />}
+            note={spaceNote(space)}
+          >
+            {space.kind !== 'personal' && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => props.onInviteSpace(space)}
+              >
+                Invite…
+              </button>
+            )}
+          </Row>
+        ))}
+        {props.spaceOffers.map((offer) => (
+          <Row
+            key={`offer-${offer.space}`}
+            filter={filter}
+            name={offer.name}
+            extra={<span className="settings-note">On your other devices</span>}
+            lead={<SpaceTile space={{ name: offer.name, kind: 'devices' }} size="menu" />}
+            note={`Your devices · Google Drive (${offer.account}) · not on this PC yet`}
+          >
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => props.onAddOffer(offer.space)}
+            >
+              Add to this PC
+            </button>
+          </Row>
+        ))}
+        <Row
+          filter={filter}
+          name="Add a space"
+          words="new shared space join"
+          note="Make a space for this PC, your devices or other people."
+        >
+          <button type="button" className="secondary-button" onClick={props.onNewSpace}>
+            New space…
+          </button>
+        </Row>
+      </Section>
+
+      <Section id="accounts" filter={filter}>
+        {props.accounts.map((account) => (
+          <Row
+            key={account.email}
+            filter={filter}
+            name={`Google · ${account.email}`}
+            note={
+              [account.personal ? 'Personal sync' : '', ...account.spaces]
+                .filter(Boolean)
+                .join(', ') || 'Not used yet'
+            }
+          >
+            {!account.personal && (
+              <button
+                type="button"
+                className="quiet-button"
+                onClick={() => props.onRemoveAccount(account.email)}
+              >
+                Disconnect
+              </button>
+            )}
+          </Row>
+        ))}
+        <Row
+          filter={filter}
+          name="Add an account"
+          words="google sign in"
+          note="A space lives with one account; everyone in it needs an account there."
+        >
+          <button type="button" className="secondary-button" onClick={props.onAddAccount}>
+            Add…
+          </button>
+        </Row>
       </Section>
 
       <Section id="links" filter={filter}>

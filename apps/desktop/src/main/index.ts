@@ -43,6 +43,9 @@ import {
   type ClipboardItemView,
   type ClipboardView,
   type ClaudeState,
+  type AccountView,
+  type SpaceInviteView,
+  type SpaceView,
 } from '../shared/ipc.js';
 import { isOpenableLink } from '../shared/inline-markdown.js';
 import { runBench } from './bench.js';
@@ -173,8 +176,17 @@ import {
 import { announceEnvironmentChange, clipboardSequence, VirtualKey } from './win32.js';
 import { classifyPaste } from '@flint/core/shorthand';
 import { FakeDrive } from '@flint/core/sync';
-import { googleAvailable, googleConnection, testConnection } from './sync/connection.js';
-import { findJoinAppLink } from '@flint/core/spaces';
+import {
+  googleAvailable,
+  googleConnection,
+  googleDriveFor,
+  testConnection,
+} from './sync/connection.js';
+import { FakeSpaceStore, findJoinAppLink } from '@flint/core/spaces';
+import { AccountStore } from './spaces/accounts.js';
+import { googleSpaceStore } from './spaces/google-store.js';
+import { SpaceHub, isNewSpaceRequest, type InviteOutcome, type SpaceOffer } from './spaces/hub.js';
+import { spaceCodec, spaceHash } from './spaces/platform.js';
 import {
   accessCheck,
   createAndInvite,
@@ -1268,25 +1280,101 @@ async function start(): Promise<void> {
   ipcMain.handle(Channels.mainSidebars, (event) =>
     owns(event.sender) ? workspace.sidebars() : null,
   );
-  // SPACE-01, SPACE-05 (D-190 Q14): the spaces, and a new one "On this PC".
-  ipcMain.handle(Channels.mainSpaces, (event) =>
-    owns(event.sender)
-      ? workspace.spaces().map((space) => ({
-          id: space.id,
-          name: space.name,
-          kind: space.id === 'personal' ? ('personal' as const) : ('local' as const),
-        }))
-      : null,
-  );
-  ipcMain.handle(Channels.mainNewSpace, async (event, name: unknown) => {
-    if (!owns(event.sender) || typeof name !== 'string') return null;
-    const made = await workspace.createSpace(name).catch((error: unknown) => {
+  // S3a: the spaces hub and the accounts it uses are made with sync, below.
+  let spaceHub: SpaceHub | null = null;
+  let spaceAccounts: AccountStore | null = null;
+  /** The last invite made per space: what the share sheet sends (main keeps the URLs). */
+  const lastInvite = new Map<string, Extract<InviteOutcome, { ok: true }>>();
+  let lastOffers: SpaceOffer[] = [];
+  // SPACE-01, SPACE-05, SPACE-10 (D-190 Q14, Q18, Q19, Q23; S3a): the spaces with their kind,
+  // people and sync; New space of each kind; invites; spaces from your other devices; accounts.
+  ipcMain.handle(Channels.mainSpaces, async (event) => (owns(event.sender) ? spaceViews() : null));
+  ipcMain.handle(Channels.mainNewSpace, async (event, request: unknown) => {
+    if (!owns(event.sender) || !isNewSpaceRequest(request)) return null;
+    if (!spaceHub) return { ok: false, problem: 'Spaces aren’t available in this build' };
+    const made = await spaceWork(() => spaceHub?.createSpace(request)).catch((error: unknown) => {
       log(`new space failed: ${String(error)}`);
       return { ok: false, problem: 'Flint could not make the space' } as const;
     });
-    return made.ok
-      ? { ok: true, space: { id: made.space.id, name: made.space.name, kind: 'local' as const } }
-      : made;
+    if (!made || !made.ok) return made ?? null;
+    if (made.invite?.ok) lastInvite.set(made.space, made.invite);
+    const space = (await spaceViews()).find((each) => each.id === made.space);
+    return space
+      ? { ok: true, space, ...(made.invite && { invite: inviteView(made.invite) }) }
+      : null;
+  });
+  ipcMain.handle(
+    Channels.mainSpaceInvite,
+    async (event, space: unknown, people: unknown, note: unknown) => {
+      if (!owns(event.sender) || !spaceHub || typeof space !== 'string' || typeof note !== 'string')
+        return null;
+      if (!Array.isArray(people) || !people.every((each) => typeof each === 'string')) return null;
+      const outcome = await spaceWork(() => spaceHub?.invite(space, people, note));
+      if (!outcome) return null;
+      if (outcome.ok) lastInvite.set(space, outcome);
+      return inviteView(outcome);
+    },
+  );
+  ipcMain.handle(Channels.mainSpaceShareOut, async (event, space: unknown, how: unknown) => {
+    if (!owns(event.sender) || typeof space !== 'string') return false;
+    const invite = lastInvite.get(space);
+    if (!invite) return false;
+    // Only what main made: Gmail's compose page, or the invite's own text (D-190 Q19).
+    if (how === 'gmail') {
+      if (syncHooks) syncHooks.opened.push(invite.gmail);
+      else void shell.openExternal(invite.gmail);
+      return true;
+    }
+    if (how === 'copy') {
+      const text = invite.email.body;
+      if (testHooks) (testHooks.copied ??= []).push(text);
+      else await clipboard.writeText(text);
+      return true;
+    }
+    return false;
+  });
+  ipcMain.handle(Channels.mainSpaceSync, async (event, space: unknown, account: unknown) => {
+    if (
+      !owns(event.sender) ||
+      !spaceHub ||
+      typeof space !== 'string' ||
+      typeof account !== 'string'
+    )
+      return null;
+    return spaceWork(() => spaceHub?.syncSpace(space, account));
+  });
+  ipcMain.handle(Channels.mainSpaceOffers, async (event) => {
+    if (!owns(event.sender) || !spaceHub) return [];
+    const offers = await spaceWork(() => spaceHub?.offers());
+    lastOffers = offers ?? [];
+    return lastOffers.map(({ space, name, account }) => ({ space, name, account }));
+  });
+  ipcMain.handle(Channels.mainSpaceAddOffer, async (event, space: unknown) => {
+    if (!owns(event.sender) || !spaceHub || typeof space !== 'string') return null;
+    const offer = lastOffers.find((each) => each.space === space);
+    if (!offer) return { ok: false, problem: 'That space isn’t offered any more' };
+    return spaceWork(() => spaceHub?.addOffer(offer));
+  });
+  ipcMain.handle(Channels.mainAccounts, async (event) =>
+    owns(event.sender) ? accountViews() : [],
+  );
+  ipcMain.handle(Channels.mainAddAccount, async (event) => {
+    if (!owns(event.sender) || !spaceAccounts) return null;
+    try {
+      const signed = await syncConnection.signIn().result;
+      await spaceAccounts.add(signed);
+      await refreshAccounts();
+      return { ok: true, email: signed.email };
+    } catch (error) {
+      log(`spaces: adding an account failed: ${String(error)}`);
+      return { ok: false, problem: 'The sign-in didn’t finish' };
+    }
+  });
+  ipcMain.handle(Channels.mainRemoveAccount, async (event, email: unknown) => {
+    if (!owns(event.sender) || !spaceAccounts || typeof email !== 'string') return null;
+    await spaceAccounts.remove(email);
+    await refreshAccounts();
+    return true;
   });
   ipcMain.handle(Channels.mainSidebarAction, (event, action: unknown, space: unknown) => {
     if (!owns(event.sender) || typeof action !== 'object' || action === null) return null;
@@ -2515,7 +2603,8 @@ async function start(): Promise<void> {
           },
         });
   if (sync) {
-    syncNetworkAllowed = () => sync.networkAllowed() || spacesBusy > 0;
+    // Spaces with an account sync through the same session (S3a).
+    syncNetworkAllowed = () => sync.networkAllowed() || spacesBusy > 0 || accountTokens.size > 0;
     workspace.onChange(() => sync.changed());
     powerMonitor.on('resume', () => sync.wake());
     app.on('before-quit', () => void sync.close());
@@ -2525,6 +2614,131 @@ async function start(): Promise<void> {
     }
     void sync.start().catch((error: unknown) => log(`sync not started: ${String(error)}`));
   }
+  // S3a (SPACE-05, SPACE-10, D-190): spaces with people or your devices, through each account's
+  // Drive (the fake one in test runs). Their sync runs as personal sync's does: 5 s after a change,
+  // every 3 minutes, on waking.
+  const spaceCloud = syncHooks ? new FakeSpaceStore() : null;
+  spaceAccounts = new AccountStore(
+    join(app.getPath('userData'), 'accounts'),
+    {
+      encrypt: (text) =>
+        syncHooks || !safeStorage.isEncryptionAvailable()
+          ? Buffer.from(text, 'utf8')
+          : safeStorage.encryptString(text),
+      decrypt: (data) =>
+        syncHooks || !safeStorage.isEncryptionAvailable()
+          ? data.toString('utf8')
+          : safeStorage.decryptString(data),
+    },
+    () => syncStore.readAccount(),
+  );
+  /** Each connected account's sign-in, by address (the hub asks for a provider synchronously). */
+  let accountTokens = new Map<string, string>();
+  const refreshAccounts = async (): Promise<void> => {
+    const list = (await spaceAccounts?.list()) ?? [];
+    accountTokens = new Map(
+      list.map((account) => [account.email.toLowerCase(), account.refreshToken]),
+    );
+    mainWindowSend(Channels.mainSpacesChanged);
+  };
+  const mainWindowSend = (channel: string): void => {
+    if (!mainWindow.isDestroyed()) mainWindow.webContents.send(channel);
+  };
+  if (BUILD !== 'bench') {
+    spaceHub = new SpaceHub({
+      userData: app.getPath('userData'),
+      workspace: () => workspace,
+      accounts: () => Promise.resolve([...accountTokens.keys()]),
+      storeFor: (account) => {
+        const key = account.toLowerCase();
+        if (spaceCloud) return accountTokens.has(key) ? spaceCloud.as(key) : null;
+        const token = accountTokens.get(key);
+        return token === undefined
+          ? null
+          : googleSpaceStore({
+              drive: googleDriveFor((url, init) => syncSession.fetch(url, init), token),
+              folderName: BUILD === 'installed' ? 'Flint spaces' : 'Flint spaces (development)',
+              device: deviceName(),
+            });
+      },
+      codec: spaceCodec,
+      hash: spaceHash,
+      device: { device: deviceName(), app: 'Flint', version: app.getVersion() },
+      development: BUILD !== 'installed',
+      busy: (listId) => noteEditors.busy(listId),
+      log,
+      onChange: () => mainWindowSend(Channels.mainSpacesChanged),
+    });
+    const hub = spaceHub;
+    workspace.onChange(() => hub.service.changed());
+    powerMonitor.on('resume', () => hub.service.wake());
+    app.on('before-quit', () => void hub.stop());
+    if (syncHooks && spaceCloud) {
+      syncHooks.spaceCloud = spaceCloud;
+      syncHooks.spacesNow = async () => {
+        await refreshAccounts();
+        await hub.service.reload();
+        await hub.service.requestAll();
+        await hub.service.idle();
+      };
+    }
+    void refreshAccounts()
+      .then(() => hub.start())
+      .catch((error: unknown) => log(`spaces not started: ${String(error)}`));
+  }
+  /** A spaces step that reaches the provider: sync's session may reach Google meanwhile. */
+  const spaceWork = async <T>(work: () => Promise<T> | undefined): Promise<T | undefined> => {
+    spacesBusy++;
+    try {
+      return await work();
+    } finally {
+      spacesBusy = Math.max(0, spacesBusy - 1);
+    }
+  };
+  const spaceViews = async (): Promise<SpaceView[]> => {
+    const details = new Map((await spaceHub?.details())?.map((space) => [space.id, space]) ?? []);
+    return workspace.spaces().map((space): SpaceView => {
+      if (space.id === 'personal') return { id: space.id, name: space.name, kind: 'personal' };
+      const found = details.get(space.id);
+      if (!found || found.kind === 'local')
+        return { id: space.id, name: space.name, kind: 'local' };
+      return {
+        id: space.id,
+        name: space.name,
+        kind: found.kind,
+        ...(found.account !== null && { account: found.account }),
+        owned: found.owned,
+        people: found.people,
+        ...(found.status && {
+          sync: {
+            phase: found.status.phase,
+            problem: found.status.problem,
+            lastSync: found.status.lastSync,
+          },
+        }),
+      };
+    });
+  };
+  const inviteView = (outcome: InviteOutcome): SpaceInviteView =>
+    outcome.ok
+      ? {
+          ok: true,
+          shared: outcome.shared,
+          noAccount: outcome.noAccount,
+          message: outcome.email.body,
+        }
+      : outcome;
+  const accountViews = async (): Promise<AccountView[]> => {
+    const personal = (await syncStore.readAccount())?.email.toLowerCase();
+    const spaces = await spaceViews();
+    return ((await spaceAccounts?.list()) ?? []).map((account) => ({
+      email: account.email,
+      personal: account.email.toLowerCase() === personal,
+      spaces: spaces
+        .filter((space) => space.account?.toLowerCase() === account.email.toLowerCase())
+        .map((space) => space.name),
+    }));
+  };
   const syncOff: SyncStatusView = {
     phase: 'unavailable',
     email: null,

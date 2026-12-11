@@ -88,10 +88,11 @@ import {
 import { CloudIcon, FocusIcon, MoreIcon, SettingsIcon as GearIcon } from './icons.js';
 import { FOCUS_ID, type FocusAction } from '../../shared/focus.js';
 import { NewSpaceDialog, PERSONAL_SPACE, SpaceHead, SpaceMenu } from './Spaces.js';
+import { InviteDialog, PeopleLine, ShareSheet, SpaceCard } from './SpaceShare.js';
 import { flyToSwitcher, land } from './space-flight.js';
 import { attachTarget, setAttachTarget } from '../attach-target.js';
 import { createPortal } from 'react-dom';
-import type { SpaceView } from '../../shared/ipc.js';
+import type { AccountView, SpaceInviteView, SpaceOfferView, SpaceView } from '../../shared/ipc.js';
 import {
   FocusActiveLine,
   FocusCount,
@@ -481,6 +482,34 @@ export function App(): ReactElement {
   /** SPACE-03: the space menu, open under the switcher; New space's dialog; the tile's pop. */
   const [spaceMenu, setSpaceMenu] = useState<DOMRect | null>(null);
   const [newSpace, setNewSpace] = useState(false);
+  // S3a: accounts for New space and Invite; the Invite dialog, the share sheet, the space's card.
+  const [accounts, setAccounts] = useState<readonly AccountView[]>([]);
+  const [inviteTo, setInviteTo] = useState<SpaceView | null>(null);
+  const [shareSheet, setShareSheet] = useState<{
+    readonly space: SpaceView;
+    readonly invite: Extract<SpaceInviteView, { ok: true }>;
+  } | null>(null);
+  const [spaceCard, setSpaceCard] = useState<DOMRect | null>(null);
+  const [spaceOffers, setSpaceOffers] = useState<readonly SpaceOfferView[]>([]);
+  const loadOffers = (): void => {
+    void window.flintMain.spaceOffers().then(setSpaceOffers);
+  };
+  const loadAccounts = (): void => {
+    void window.flintMain.accounts().then(setAccounts);
+  };
+  // S3a: a space, its people or its sync state changed in main: the spaces are read again.
+  useEffect(() => {
+    window.flintMain.onSpacesChanged(() => {
+      void refreshRef.current();
+      // Settings → Accounts names the spaces each account syncs.
+      void window.flintMain.accounts().then(setAccounts);
+    });
+  }, []);
+  const addAccount = async (): Promise<void> => {
+    const added = await window.flintMain.addAccount();
+    if (added && !added.ok) showToast(added.problem, false);
+    loadAccounts();
+  };
   const [tilePop, setTilePop] = useState(0);
   /** SPACE-03's motion: the direction the lists slide on a switch (from the spaces' order). */
   const [spaceSlide, setSpaceSlide] = useState<{
@@ -494,6 +523,12 @@ export function App(): ReactElement {
   const [sidebarFocus, setSidebarFocus] = useState<string | null>(null);
   // TODAY-01 (M6, D-89): the main window opens on Today.
   const [listId, setListId] = useState<string>(TODAY_ID);
+  // SPACE-10 (S3a): Settings shows the accounts and your other devices' spaces, read on opening.
+  useEffect(() => {
+    if (listId !== SETTINGS_ID) return;
+    void window.flintMain.accounts().then(setAccounts);
+    void window.flintMain.spaceOffers().then(setSpaceOffers);
+  }, [listId]);
   const [view, setView] = useState<ListView | null>(null);
   // D-77: nothing is selected when a list opens; the first ↓ selects its first row.
   const [selected, setSelected] = useState<string | null>(null);
@@ -4978,7 +5013,32 @@ export function App(): ReactElement {
           keywords: 'space',
           run: () => void switchSpace(each.id),
         })),
-      { id: 'space:new', label: 'New space…', keywords: 'spaces', run: () => setNewSpace(true) },
+      {
+        id: 'space:new',
+        label: 'New space…',
+        keywords: 'spaces shared',
+        run: () => {
+          loadAccounts();
+          setNewSpace(true);
+        },
+      },
+      // S3a (D-106): Invite people to the space in the sidebar.
+      ...(() => {
+        const here = spaces.find((each) => each.id === space);
+        return here && here.kind !== 'personal'
+          ? [
+              {
+                id: 'space:invite',
+                label: `Invite people to “${here.name}”…`,
+                keywords: 'share space people',
+                run: () => {
+                  loadAccounts();
+                  setInviteTo(here);
+                },
+              },
+            ]
+          : [];
+      })(),
       // SPACE-07 (D-106): the open list or note into another space.
       ...(() => {
         const open = lists.find((list) => list.id === listId);
@@ -5924,6 +5984,11 @@ export function App(): ReactElement {
                 >
                   {tools}
                 </SpaceHead>
+                <PeopleLine
+                  space={current}
+                  open={spaceCard !== null}
+                  onOpen={(at) => setSpaceCard(spaceCard ? null : at)}
+                />
               </>
             ) : (
               <div className="section-label lists-label">
@@ -6197,6 +6262,28 @@ export function App(): ReactElement {
                     }}
                     zoom={zoomFactor}
                     onZoom={(level) => void window.flintMain.zoom(level)}
+                    spaces={spaces}
+                    spaceOffers={spaceOffers}
+                    accounts={accounts}
+                    onNewSpace={() => {
+                      loadAccounts();
+                      setNewSpace(true);
+                    }}
+                    onInviteSpace={(each) => {
+                      loadAccounts();
+                      setInviteTo(each);
+                    }}
+                    onAddOffer={(id) => {
+                      void window.flintMain.spaceAddOffer(id).then(async (added) => {
+                        if (added && !added.ok) showToast(added.problem, false);
+                        await refresh();
+                        loadOffers();
+                      });
+                    }}
+                    onAddAccount={() => void addAccount()}
+                    onRemoveAccount={(email) => {
+                      void window.flintMain.removeAccount(email).then(() => loadAccounts());
+                    }}
                     sync={sync}
                     syncSummary={syncSummary(sync, lists, false)}
                     syncChosen={chosenNames(sync, lists, sidebarView?.items ?? [])}
@@ -6972,6 +7059,7 @@ export function App(): ReactElement {
               }}
               onNew={() => {
                 setSpaceMenu(null);
+                loadAccounts();
                 setNewSpace(true);
               }}
               onClose={() => setSpaceMenu(null)}
@@ -6980,18 +7068,76 @@ export function App(): ReactElement {
           )}
         {newSpace && (
           <NewSpaceDialog
+            accounts={accounts}
+            onAddAccount={addAccount}
             onClose={() => setNewSpace(false)}
-            onCreate={async (name) => {
-              const made = await window.flintMain.newSpace(name);
+            onCreate={async (request) => {
+              const made = await window.flintMain.newSpace(request);
               if (!made) return 'Flint could not make the space';
               if (!made.ok) return made.problem;
               await refresh();
               await switchSpace(made.space.id, true);
-              showToast(`Made ${made.space.name}`, true);
+              if (made.invite?.ok) setShareSheet({ space: made.space, invite: made.invite });
+              else if (made.invite) showToast(made.invite.problem, false);
+              else showToast(`Made ${made.space.name}`, true);
               return null;
             }}
           />
         )}
+        {/* S3a (SPACE-05, SPACE-08): Invite, the share sheet, the space's card. */}
+        {inviteTo && (
+          <InviteDialog
+            space={inviteTo}
+            accounts={accounts}
+            onAddAccount={addAccount}
+            onClose={() => setInviteTo(null)}
+            onInvite={async (people, note, account) => {
+              if (account !== null) {
+                const synced = await window.flintMain.spaceSync(inviteTo.id, account);
+                if (!synced) return 'Flint could not share the space';
+                if (!synced.ok) return synced.problem;
+              }
+              const invite = await window.flintMain.spaceInvite(inviteTo.id, people, note);
+              if (!invite) return 'Flint could not invite them';
+              if (!invite.ok) return invite.problem;
+              await refresh();
+              setShareSheet({ space: inviteTo, invite });
+              return null;
+            }}
+          />
+        )}
+        {shareSheet && (
+          <ShareSheet
+            space={shareSheet.space}
+            invite={shareSheet.invite}
+            onClose={() => setShareSheet(null)}
+            onSend={(how) => {
+              void window.flintMain.spaceShareOut(shareSheet.space.id, how).then((done) => {
+                if (done)
+                  showToast(how === 'gmail' ? 'Opened in Gmail' : 'Invite link copied', false);
+              });
+            }}
+          />
+        )}
+        {spaceCard &&
+          (() => {
+            const current = spaces.find((each) => each.id === space);
+            return current
+              ? createPortal(
+                  <SpaceCard
+                    space={current}
+                    at={spaceCard}
+                    onClose={() => setSpaceCard(null)}
+                    onInvite={() => {
+                      setSpaceCard(null);
+                      loadAccounts();
+                      setInviteTo(current);
+                    }}
+                  />,
+                  document.body,
+                )
+              : null;
+          })()}
         {/* SYNC-01, D-161: sync's dialogs. */}
         {syncDialog?.kind === 'setup' && (
           <SetupDialog status={sync} onClose={() => setSyncDialog(null)} />

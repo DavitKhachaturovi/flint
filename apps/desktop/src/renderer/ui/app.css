@@ -9724,3 +9724,269 @@ body[data-tour-step='5'] .main .row .pin-hover {
   font-size: 12px;
   color: var(--fl-text-highlight);
 }
+
+/* ── S3a (SPACE-05, SPACE-08; mockup 18's New space, Invite, Invite · send, People & sync) ── */
+.space-new {
+  width: 620px;
+}
+/* Taller than a small window: the dialog scrolls, its buttons always reachable. */
+.space-new,
+.space-dialog {
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+.space-sheet {
+  width: 460px;
+}
+.space-kinds .sync-option {
+  padding: 14px;
+}
+.space-kind-icon {
+  display: flex;
+  margin-left: auto;
+  color: var(--fl-text-muted);
+}
+.space-account {
+  font-family: var(--fl-font-mono);
+  font-size: 11.5px;
+  color: var(--fl-text-muted);
+}
+.space-add-account {
+  flex: 0 0 auto;
+  min-width: 170px;
+}
+/* A part that follows the choice above it (where it lives, people) folds in (D-89). */
+.space-fold {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: extra-in var(--fl-dur-state) ease;
+}
+.space-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: var(--fl-ground-well);
+  box-shadow: inset 0 0 0 1px var(--fl-edge-chip);
+}
+.space-chips:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--fl-accent);
+}
+.space-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 4px 0 9px;
+  border-radius: var(--fl-radius-pill);
+  background: var(--fl-ground-hover);
+  font-family: var(--fl-font-mono);
+  font-size: 11.5px;
+  color: var(--fl-text-primary);
+  animation: paste-in var(--fl-dur-fast) var(--fl-ease-press);
+}
+.space-chip-x {
+  display: flex;
+  padding: 3px;
+  border-radius: var(--fl-radius-pill);
+  color: var(--fl-text-muted);
+}
+.space-chip-x:hover {
+  background: var(--fl-ground-float);
+  color: var(--fl-text-primary);
+}
+.space-chips-input {
+  flex: 1;
+  min-width: 160px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--fl-text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  caret-color: var(--fl-accent);
+}
+.space-well {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: var(--fl-ground-well);
+  box-shadow: inset 0 0 0 1px var(--fl-edge-divider);
+}
+.space-fact {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fl-text-primary);
+  animation: extra-in var(--fl-dur-state) ease;
+}
+.space-fact > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--fl-text-secondary);
+}
+.space-label-faint {
+  font-weight: 400;
+  color: var(--fl-text-faint);
+}
+.space-note {
+  min-height: 58px;
+  resize: vertical;
+}
+.space-section-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fl-text-muted);
+}
+.space-members {
+  display: flex;
+  flex-direction: column;
+}
+.space-member {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 13px;
+  color: var(--fl-text-primary);
+}
+.space-member-address {
+  font-family: var(--fl-font-mono);
+  font-size: 11px;
+  color: var(--fl-text-faint);
+}
+.space-member-note {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--fl-text-muted);
+}
+.space-disc {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  border-radius: var(--fl-radius-pill);
+  background: var(--fl-ground-hover);
+  box-shadow: inset 0 0 0 1px var(--fl-edge-chip);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fl-text-primary);
+}
+.space-ways {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.space-way {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  color: var(--fl-text-secondary);
+}
+.space-way:hover,
+.space-way:focus-visible {
+  background: var(--fl-ground-hover);
+  box-shadow: inset 0 0 0 1.5px var(--fl-accent);
+}
+.space-way-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.space-message {
+  max-height: 120px;
+  overflow: hidden;
+  white-space: pre-wrap;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--fl-text-secondary);
+}
+/* The people line under a shared space's name (SPACE-02): it folds in with the space. */
+.space-people {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -2px 0 4px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--fl-text-muted);
+  animation: extra-in var(--fl-dur-state) ease;
+}
+.space-people:hover,
+.space-people.open {
+  background: var(--fl-ground-hover);
+  color: var(--fl-text-primary);
+}
+.space-discs {
+  display: flex;
+}
+.space-discs .space-disc {
+  width: 18px;
+  height: 18px;
+  font-size: 10px;
+}
+.space-discs .space-disc + .space-disc {
+  margin-left: -5px;
+}
+/* The space's card (SPACE-08): a popover, as sync's. */
+.space-card {
+  position: fixed;
+  z-index: 40;
+  width: 304px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-radius: 14px;
+  background: var(--fl-ground-float);
+  box-shadow: var(--fl-shadow-float);
+  outline: none;
+  animation: palette-in var(--fl-dur-base) cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.space-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.space-card-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fl-text-highlight);
+}
+.space-card-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--fl-text-secondary);
+}
+.space-card-sep {
+  height: 1px;
+  background: var(--fl-edge-float);
+}
+.space-card-foot {
+  display: flex;
+}
+@media (prefers-reduced-motion: reduce) {
+  .space-fold,
+  .space-chip,
+  .space-fact,
+  .space-people,
+  .space-card {
+    animation: none;
+  }
+}

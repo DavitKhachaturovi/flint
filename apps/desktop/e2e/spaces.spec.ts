@@ -285,3 +285,90 @@ test('the letter’s and the chip’s tooltips: one short line each (D-190 Q21)'
   await chip.hover({ position: { x: 60, y: 6 } });
   await expect(main.locator('.space-tip')).toHaveText('Open Groceries');
 });
+
+/** The test hooks this spec reads (FLINT_E2E): the fake provider and what was opened or copied. */
+interface SpaceHooks {
+  opened: string[];
+  copied?: string[];
+  spacesNow?: () => Promise<void>;
+  spaceCloud?: { person(address: string, name: string): void };
+}
+const opened = (): Promise<string[]> =>
+  app.evaluate(() => (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.opened);
+const copied = (): Promise<string[]> =>
+  app.evaluate(() => (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.copied ?? []);
+const spacesNow = (): Promise<void> =>
+  app.evaluate(async () => {
+    await (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.spacesNow?.();
+  });
+
+test('S3a: an account added in Settings → Accounts; New space With people shares it and offers the share sheet (SPACE-05, SPACE-10, D-190 Q18, Q19)', async () => {
+  await app.evaluate(() => {
+    const cloud = (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.spaceCloud;
+    cloud?.person('you@gmail.com', 'You');
+    cloud?.person('sam@example.com', 'Sam');
+  });
+  // Settings → Accounts: Add… (the test sign-in answers at once).
+  await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
+  const accounts = main.locator('#settings-accounts');
+  await accounts.scrollIntoViewIfNeeded();
+  await accounts.locator('.settings-row', { hasText: 'Add an account' }).locator('button').click();
+  await expect(accounts.locator('.settings-row', { hasText: 'you@gmail.com' })).toBeVisible();
+
+  // New space… With people: where it lives (the account), people, then Create and invite.
+  await main.keyboard.press('Control+k');
+  await main.keyboard.type('New space');
+  await main.locator('.palette-item', { hasText: 'New space…' }).first().click();
+  await main.locator('#space-name').fill('Trip crew');
+  await main.locator('.space-kinds .sync-option', { hasText: 'With people' }).click();
+  await expect(main.locator('.sync-option.on', { hasText: 'Google Drive' })).toContainText(
+    'you@gmail.com',
+  );
+  const people = main.locator('#space-people');
+  await people.fill('sam@example.com');
+  await people.press('Enter');
+  await expect(main.locator('.space-chip', { hasText: 'sam@example.com' })).toBeVisible();
+  await main.locator('.space-new .primary-button', { hasText: 'Create and invite' }).click();
+
+  // The share sheet: Gmail opens the ready e-mail (recorded in test runs, never opened).
+  const sheet = main.locator('.space-sheet');
+  await expect(sheet.locator('.space-dialog-title')).toHaveText(
+    'Trip crew is shared with sam@example.com',
+  );
+  await expect(sheet.locator('.space-message')).toContainText('https://flintnotes.app/join#');
+  await sheet.locator('.space-way', { hasText: 'Gmail' }).click();
+  await expect(main.locator('.toast', { hasText: 'Opened in Gmail' })).toBeVisible();
+  expect((await opened()).some((url) => url.includes('mail.google.com'))).toBe(true);
+  await expect(switcherName()).toHaveText('Trip crew');
+});
+
+test('S3a: once synced, the people line says who is in it; its card shows the sync and the people; Invite copies the link (SPACE-02, SPACE-08)', async () => {
+  await spacesNow();
+  const line = main.locator('.space-people');
+  await expect(line).toHaveText('SWith Sam');
+  await line.click();
+  const card = main.locator('.space-card');
+  await expect(card.locator('.space-card-state')).toHaveText('Synced');
+  await expect(card.locator('.space-member', { hasText: 'Sam' })).toContainText('sam@example.com');
+  await card.locator('button', { hasText: 'Invite people…' }).click();
+  await expect(card).toHaveCount(0);
+  const field = main.locator('#invite-people');
+  await field.fill('nino@example.com');
+  await field.press('Enter');
+  await main.locator('.space-dialog .primary-button', { hasText: 'Send invite' }).click();
+  const sheet = main.locator('.space-sheet');
+  await sheet.locator('.space-way', { hasText: 'Copy invite link' }).click();
+  await expect(main.locator('.toast', { hasText: 'Invite link copied' })).toBeVisible();
+  expect((await copied()).at(-1)).toContain('Click to join:');
+  // Settings → Spaces says who it's with and where it lives.
+  await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
+  await expect(
+    main
+      .locator('#settings-spaces .settings-row', { hasText: 'Trip crew' })
+      .locator('.settings-note'),
+  ).toContainText('Google Drive, in your Drive');
+  // Settings → Accounts names the spaces the account syncs.
+  await expect(
+    main.locator('#settings-accounts .settings-row', { hasText: 'you@gmail.com' }),
+  ).toContainText('Trip crew');
+});

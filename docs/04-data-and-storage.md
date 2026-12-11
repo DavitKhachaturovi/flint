@@ -347,7 +347,7 @@ My Drive/Flint/                 ← found by its Drive ID, so renaming or moving
 ### On each PC (app data, never in the Flint folder)
 ```
 %APPDATA%\Flint\
-  accounts\<account id>.bin      ← each connected account's refresh token and address, safeStorage (several, Davit's decision 5); sync\account.bin moves here
+  accounts\<account id>.bin      ← each connected account's refresh token and address, safeStorage (several, Davit's decision 5); as built (S3a, Proposed): personal sync's account stays in sync\account.bin (moving it could sign you out) and is listed first, every other account is a file here
   spaces\<space id>\state.json   ← the provider and account, the space file's ID and last revision, whose Drive it is in, the last sync time and status, removed or left
   spaces\<space id>\base\        ← the last synced shared copies: the space's merge base (with the attachments index last synced); as built, `base\space.flintspace`
   spaces\<space id>\files.json   ← the `.flintfiles` as last synced: its revision, its attachments' names, those left out for room or not writable here at that revision, a write whose gap check didn't run (Proposed, S2)

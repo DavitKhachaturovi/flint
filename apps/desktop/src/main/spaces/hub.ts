@@ -426,3 +426,26 @@ export class SpaceHub {
     return { ok: true, space: offer.space };
   }
 }
+
+/** A New space request from the main window, checked field by field (it crosses the IPC). */
+export function isNewSpaceRequest(value: unknown): value is {
+  readonly name: string;
+  readonly kind: SpaceKind;
+  readonly account?: string;
+  readonly people?: readonly string[];
+  readonly note?: string;
+} {
+  if (typeof value !== 'object' || value === null) return false;
+  const { name, kind, account, people, note } = value as Record<string, unknown>;
+  return (
+    typeof name === 'string' &&
+    name.length <= 200 &&
+    (kind === 'local' || kind === 'devices' || kind === 'people') &&
+    (account === undefined || (typeof account === 'string' && account.length <= 320)) &&
+    (people === undefined ||
+      (Array.isArray(people) &&
+        people.length <= 50 &&
+        people.every((each) => typeof each === 'string' && each.length <= 320))) &&
+    (note === undefined || (typeof note === 'string' && note.length <= 2000))
+  );
+}

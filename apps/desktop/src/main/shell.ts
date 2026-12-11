@@ -155,6 +155,10 @@ export interface E2EHooks {
    */
   syncDrive?: import('@flint/core/sync').FakeDrive;
   syncNow?: () => Promise<void>;
+  /** S3a: the spaces' provider in test runs (a fake in this process, no network), all accounts. */
+  spaceCloud?: import('@flint/core/spaces').FakeSpaceStore;
+  /** Runs every space's sync now and resolves when they are done. */
+  spacesNow?: () => Promise<void>;
 }
 
 export function e2eHooks(): E2EHooks | undefined {

@@ -4,18 +4,11 @@
  * menu (Ctrl+Shift+S, 1–9), New space ("On this PC" until S3), and the space's letter that rows
  * from a shared space carry outside the sidebar (a click switches the sidebar to that space).
  */
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactElement,
-  type ReactNode,
-} from 'react';
+import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import type { SpaceView } from '../../shared/ipc.js';
 import { spaceLetter } from '../ui/SpaceLetter.js';
 import { CheckIcon, ChevronDownIcon, PersonIcon, PlusIcon } from './icons.js';
-import { SyncDialog, useDismiss } from './Sync.js';
+import { useDismiss } from './Sync.js';
 
 export const PERSONAL_SPACE = 'personal';
 
@@ -40,7 +33,16 @@ export function SpaceTile(props: {
 
 /** The line under a space's name in the menu (SPACE-03). */
 function spaceSub(space: SpaceView): string {
-  return space.kind === 'personal' ? 'Only you · your devices' : 'Only you · on this PC';
+  if (space.kind === 'personal') return 'Only you · your devices';
+  if (space.kind === 'local') return 'Only you · on this PC';
+  const attention = space.sync?.phase === 'attention' ? ' · needs attention' : '';
+  if (space.kind === 'devices') return `Only you · Google Drive${attention}`;
+  const me = space.account?.toLowerCase();
+  const others = (space.people ?? []).filter((each) => each.address.toLowerCase() !== me);
+  const who = others.map((each) => each.name);
+  const list =
+    who.length < 2 ? who.join('') : `${who.slice(0, -1).join(', ')} and ${who.at(-1) ?? ''}`;
+  return `With ${list} · Google Drive${attention}`;
 }
 
 /**
@@ -180,88 +182,8 @@ export function SpaceMenu(props: {
   );
 }
 
-/**
- * New space… (SPACE-05, D-190 Q14; until S3 a space "On this PC": the kind choice and sharing
- * come with Google, drawn in mockup 18's style first). `onCreate` answers a problem or null.
- */
-export function NewSpaceDialog(props: {
-  readonly onCreate: (name: string) => Promise<string | null>;
-  readonly onClose: () => void;
-}): ReactElement {
-  const [name, setName] = useState('');
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const field = useRef<HTMLInputElement>(null);
-  useEffect(() => field.current?.focus(), []);
-  return (
-    <SyncDialog label="New space" className="space-dialog" onClose={props.onClose}>
-      {(close) => {
-        const create = async (): Promise<void> => {
-          if (busy) return;
-          setBusy(true);
-          const answer = await props.onCreate(name);
-          setBusy(false);
-          if (answer) setProblem(answer);
-          else close();
-        };
-        return (
-          <>
-            <div className="space-dialog-head">
-              <SpaceTile space={{ name: name.trim() || 'N', kind: 'local' }} size="xl" />
-              <div className="space-dialog-titles">
-                <span className="space-dialog-title">New space</span>
-                <span className="space-dialog-sub">
-                  On this PC · its own lists, notes and groups
-                </span>
-              </div>
-            </div>
-            <p className="space-dialog-text">
-              A space has its own sidebar. Today, Inbox, reminders and search still show everything,
-              and captures still go to your Inbox.
-            </p>
-            <label className="space-field-label" htmlFor="space-name">
-              Name
-            </label>
-            <input
-              id="space-name"
-              ref={field}
-              className={problem ? 'space-field problem' : 'space-field'}
-              value={name}
-              maxLength={60}
-              placeholder="Home, Work, Trip…"
-              onChange={(event) => {
-                setName(event.target.value);
-                setProblem(null);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  void create();
-                }
-              }}
-            />
-            {problem && <span className="space-field-problem">{problem}</span>}
-            <div className="sync-dialog-foot">
-              <div className="sync-dialog-buttons">
-                <button type="button" className="quiet-button" onClick={close}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="primary-button"
-                  disabled={name.trim() === '' || busy}
-                  onClick={() => void create()}
-                >
-                  Create
-                </button>
-              </div>
-            </div>
-          </>
-        );
-      }}
-    </SyncDialog>
-  );
-}
+/** New space… with its kinds (S3a) lives in SpaceShare.tsx, with Invite and the share sheet. */
+export { NewSpaceDialog } from './SpaceShare.js';
 
 /** SPACE-03: the letter lives in ui/ (mini mode and the popup use it too). */
 export { SpaceLetter, spaceLetter } from '../ui/SpaceLetter.js';

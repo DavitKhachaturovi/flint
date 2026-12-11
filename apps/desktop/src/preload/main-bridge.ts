@@ -32,6 +32,10 @@ import {
   type SidebarAction,
   type SidebarOutcome,
   type SidebarView,
+  type AccountView,
+  type NewSpaceRequest,
+  type SpaceInviteView,
+  type SpaceOfferView,
   type SpaceView,
   type RestoredItem,
   type Appearance,
@@ -482,13 +486,64 @@ export const main = {
   spaces(): Promise<readonly SpaceView[] | null> {
     return invoke(Channels.mainSpaces) as Promise<readonly SpaceView[] | null>;
   },
-  /** SPACE-05 (D-190 Q14): a new space "On this PC". */
+  /** SPACE-05 (D-190 Q14): a new space of any kind; With people answers its invite too. */
   newSpace(
-    name: string,
-  ): Promise<{ ok: true; space: SpaceView } | { ok: false; problem: string } | null> {
-    return invoke(Channels.mainNewSpace, name) as Promise<
-      { ok: true; space: SpaceView } | { ok: false; problem: string } | null
+    request: NewSpaceRequest,
+  ): Promise<
+    { ok: true; space: SpaceView; invite?: SpaceInviteView } | { ok: false; problem: string } | null
+  > {
+    return invoke(Channels.mainNewSpace, request) as Promise<
+      | { ok: true; space: SpaceView; invite?: SpaceInviteView }
+      | { ok: false; problem: string }
+      | null
     >;
+  },
+  /** SPACE-05 (D-190 Q18): invite people to a space (its files shared silently). */
+  spaceInvite(
+    space: string,
+    people: readonly string[],
+    note: string,
+  ): Promise<SpaceInviteView | null> {
+    return invoke(Channels.mainSpaceInvite, space, people, note) as Promise<SpaceInviteView | null>;
+  },
+  /** D-190 Q19: the share sheet: the last invite to Gmail's compose page, or copied. */
+  spaceShareOut(space: string, how: 'gmail' | 'copy'): Promise<boolean> {
+    return invoke(Channels.mainSpaceShareOut, space, how) as Promise<boolean>;
+  },
+  /** D-190 Q14: an On this PC space synced to your devices through an account. */
+  spaceSync(
+    space: string,
+    account: string,
+  ): Promise<{ ok: true } | { ok: false; problem: string } | null> {
+    return invoke(Channels.mainSpaceSync, space, account) as Promise<
+      { ok: true } | { ok: false; problem: string } | null
+    >;
+  },
+  /** D-190 Q23: spaces your other devices have; Add to this PC. */
+  spaceOffers(): Promise<readonly SpaceOfferView[]> {
+    return invoke(Channels.mainSpaceOffers) as Promise<readonly SpaceOfferView[]>;
+  },
+  spaceAddOffer(
+    space: string,
+  ): Promise<{ ok: true; space: string } | { ok: false; problem: string } | null> {
+    return invoke(Channels.mainSpaceAddOffer, space) as Promise<
+      { ok: true; space: string } | { ok: false; problem: string } | null
+    >;
+  },
+  /** SPACE-10: the accounts spaces can live with. */
+  accounts(): Promise<readonly AccountView[]> {
+    return invoke(Channels.mainAccounts) as Promise<readonly AccountView[]>;
+  },
+  addAccount(): Promise<{ ok: true; email: string } | { ok: false; problem: string } | null> {
+    return invoke(Channels.mainAddAccount) as Promise<
+      { ok: true; email: string } | { ok: false; problem: string } | null
+    >;
+  },
+  removeAccount(email: string): Promise<boolean | null> {
+    return invoke(Channels.mainRemoveAccount, email) as Promise<boolean | null>;
+  },
+  onSpacesChanged(listener: () => void): void {
+    ipcRenderer.on(Channels.mainSpacesChanged, () => listener());
   },
   /** LIST-01: new, rename or delete a list or note. */
   listAction(action: ListAction): Promise<ListActionOutcome | null> {
