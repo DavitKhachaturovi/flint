@@ -182,7 +182,7 @@ import {
 import { titlePlain } from '../../shared/inline-markdown.js';
 import type { ReminderTask } from '../reminders.js';
 import { listView, taskRow } from '../views.js';
-import { agoLabel, dayLabel, localStamp, parseStamp, TaskMetaFile } from '../task-meta.js';
+import { agoLabel, dayLabel, localStamp, parseStamp, SpacedMeta } from '../task-meta.js';
 import { RECENT_CAPTURES, type PanelTask } from '../up-next.js';
 import { discoverLists, INBOX_ID, type ListEntry } from '../storage/flint-folder.js';
 import {
@@ -401,7 +401,7 @@ export class Workspace {
   /** IDs in the trash stay taken (D-29). */
   private readonly trashed: Set<string>;
   /** docs/04 §3, NAV-07: when each task was first seen and last changed (`.flint/meta.json`). */
-  readonly meta: TaskMetaFile;
+  readonly meta: SpacedMeta;
   /** TODAY-01, TODAY-02 (M6): Today's order and the rollover prompt's memory (`.flint/today.json`). */
   readonly today: TodayFile;
   /** FOCUS-02, FOCUS-03 (D-170): Focus's sprint (`.flint/focus.json`). */
@@ -421,9 +421,23 @@ export class Workspace {
     this.uiStatePath = uiStatePath;
     this.uiState = uiState;
     this.trashed = trashed;
-    this.meta = new TaskMetaFile(folder);
+    this.meta = new SpacedMeta(folder, (id) => this.placeOf(id));
     this.today = new TodayFile(folder);
     this.focus = new FocusFile(folder);
+  }
+
+  /** SPACE-02: which space each list, note and task ID is in now (built when asked, after changes). */
+  private places: Map<string, string | undefined> | null = null;
+
+  private placeOf(id: string): string | undefined | null {
+    if (!this.places) {
+      this.places = new Map();
+      for (const { entry, file } of this.lists) {
+        this.places.set(this.listId(entry), entry.space);
+        for (const { task } of allTasks(file.document)) this.places.set(task.key, entry.space);
+      }
+    }
+    return this.places.has(id) ? this.places.get(id) : null;
   }
 
   /** Every task ID of the lists, for the bookkeeping's first sight. */
@@ -454,6 +468,8 @@ export class Workspace {
     // SPACE-01: every space in Spaces/ (D-190 Q20: one workspace, lists know their space).
     for (const space of await discoverSpaces(folder)) await workspace.loadSpace(space);
     await workspace.meta.load();
+    // SPACE-02: entries kept in Personal's file before spaces had their own move to them.
+    workspace.meta.relocateAll();
     await workspace.today.load();
     await workspace.focus.load();
     workspace.meta.seen(workspace.taskIds(), new Date());
@@ -470,6 +486,8 @@ export class Workspace {
     if (this.others.has(space.id)) return;
     const entries = await discoverLists(space.folder, space.id);
     for (const entry of entries) this.lists.push({ entry, file: await ListFile.open(entry.path) });
+    this.places = null;
+    await this.meta.addSpace(space.id, space.folder);
     this.others.set(space.id, {
       id: space.id,
       name: space.name,
@@ -484,6 +502,8 @@ export class Workspace {
   /** A space gone from disk (its folder removed or moved away): its lists leave the workspace. */
   private dropSpace(id: string): void {
     this.others.delete(id);
+    this.places = null;
+    void this.meta.dropSpace(id);
     for (const loaded of [...this.lists])
       if (loaded.entry.space === id) this.lists.splice(this.lists.indexOf(loaded), 1);
   }
@@ -918,6 +938,9 @@ export class Workspace {
   }
 
   private notify(): void {
+    // SPACE-02: each entry of the bookkeeping in its space's file (a list or task moved space).
+    this.places = null;
+    if (this.meta.hasSpaces()) this.meta.relocateAll();
     for (const listener of this.listeners) listener();
   }
 

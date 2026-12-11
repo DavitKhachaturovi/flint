@@ -435,3 +435,53 @@ describe('spaces in the workspace (SPACE-01, D-190 Q20)', () => {
     expect(workspace.listInfos().some((info) => info.id === 'sta1')).toBe(false);
   });
 });
+
+describe('the bookkeeping per space (SPACE-02, docs/04 §9)', () => {
+  const metaOf = async (dir: string): Promise<Record<string, unknown>> => {
+    const parsed = JSON.parse(await readFile(join(dir, '.flint', 'meta.json'), 'utf8')) as {
+      tasks: Record<string, unknown>;
+    };
+    return parsed.tasks;
+  };
+
+  it('a space’s task times are kept in its own .flint/meta.json; entries from before move there', async () => {
+    const home = await seedSpace('Home', 's-home1', {
+      Groceries: `${header('gro1')}- [ ] eggs [id:: t2b2]\n`,
+    });
+    await writeFile(join(folder, 'Errands.md'), `${header('err1')}- [ ] milk [id:: t1a1]\n`);
+    // As S1 kept them: everything in the Flint folder's meta.json.
+    await mkdir(join(folder, '.flint'), { recursive: true });
+    await writeFile(
+      join(folder, '.flint', 'meta.json'),
+      JSON.stringify({
+        flint: 1,
+        tasks: {
+          t2b2: { created: '2026-03-01T09:00', lastTouched: '2026-03-02T09:00' },
+          t1a1: { created: '2026-03-03T09:00', lastTouched: '2026-03-03T09:00' },
+        },
+      }),
+    );
+    const workspace = await open();
+    await workspace.settled();
+    expect(await metaOf(home)).toMatchObject({
+      t2b2: { created: '2026-03-01T09:00', lastTouched: '2026-03-02T09:00' },
+    });
+    const personal = await metaOf(folder);
+    expect(personal['t2b2']).toBeUndefined();
+    expect(personal['t1a1']).toMatchObject({ created: '2026-03-03T09:00' });
+    expect(workspace.meta.get('t2b2')?.created).toBe('2026-03-01T09:00');
+  });
+
+  it('a list moved into a space takes its tasks’ times with it', async () => {
+    const home = await seedSpace('Home', 's-home1', {});
+    await writeFile(join(folder, 'Trip.md'), `${header('trp1')}- [ ] tickets [id:: t3c3]\n`);
+    const workspace = await open();
+    workspace.meta.touch(['t3c3'], now);
+    await workspace.settled();
+    expect((await metaOf(folder))['t3c3']).toBeDefined();
+    await workspace.moveToSpace('trp1', 's-home1', now);
+    await workspace.settled();
+    expect((await metaOf(home))['t3c3']).toBeDefined();
+    expect((await metaOf(folder))['t3c3']).toBeUndefined();
+  });
+});

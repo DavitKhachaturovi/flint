@@ -186,6 +186,26 @@ export class TaskMetaFile {
       .map(([id]) => id);
   }
 
+  /** SPACE-02: the IDs with an entry. */
+  ids(): string[] {
+    return [...this.tasks.keys()];
+  }
+
+  size(): number {
+    return this.tasks.size;
+  }
+
+  /** SPACE-02: an entry as kept, written here (an entry moving in from another space's file). */
+  put(id: string, meta: TaskMeta): void {
+    this.tasks.set(id, meta);
+    this.schedule();
+  }
+
+  /** SPACE-02: an entry leaving (moved to another space's file). */
+  take(id: string): void {
+    if (this.tasks.delete(id)) this.schedule();
+  }
+
   /** Writes soon (several changes in a row are one write). */
   private schedule(): void {
     clearTimeout(this.timer);
@@ -255,4 +275,127 @@ export function agoLabel(stamp: string, now: Date): string {
   if (date >= today) return `${Math.floor(minutes / 60)} h ago`;
   if (date >= new Date(today.getTime() - 86_400_000)) return 'yesterday';
   return dayLabel(stamp, now);
+}
+
+/**
+ * SPACE-02 (docs/04 §9): the bookkeeping kept per space, each space's in its own
+ * `.flint/meta.json` (Personal's in the Flint folder's), behind `TaskMetaFile`'s interface. Task
+ * and list IDs are unique across the Flint folder, so an ID names one entry wherever it is kept;
+ * `placeOf` says which space an ID belongs to now (`undefined`: Personal; `null`: in no list, kept
+ * where it is), and an entry kept in another space's file moves there (`relocate`): written to its
+ * new file before it leaves the old one, so a crash in between leaves a copy, never a loss.
+ */
+export class SpacedMeta {
+  private readonly personal: TaskMetaFile;
+  private readonly spaces = new Map<string, TaskMetaFile>();
+  private readonly placeOf: (id: string) => string | undefined | null;
+
+  constructor(folder: string, placeOf: (id: string) => string | undefined | null) {
+    this.personal = new TaskMetaFile(folder);
+    this.placeOf = placeOf;
+  }
+
+  private all(): TaskMetaFile[] {
+    return [this.personal, ...this.spaces.values()];
+  }
+
+  /** A space's file, loaded (its folder's `.flint/meta.json`). */
+  async addSpace(space: string, folder: string): Promise<void> {
+    if (this.spaces.has(space)) return;
+    const file = new TaskMetaFile(folder);
+    await file.load();
+    this.spaces.set(space, file);
+  }
+
+  /** A space gone from this PC: what waits is written, then its file is let go. */
+  async dropSpace(space: string): Promise<void> {
+    const file = this.spaces.get(space);
+    this.spaces.delete(space);
+    await file?.settled();
+  }
+
+  private holder(id: string): TaskMetaFile | undefined {
+    return this.all().find((file) => file.get(id) !== undefined);
+  }
+
+  /** The file an ID's entry belongs in now. */
+  private home(id: string): TaskMetaFile {
+    const place = this.placeOf(id);
+    if (place === null) return this.holder(id) ?? this.personal;
+    return place === undefined ? this.personal : (this.spaces.get(place) ?? this.personal);
+  }
+
+  /** Moves an ID's entry to the file it belongs in now. */
+  private relocate(id: string): TaskMetaFile {
+    const home = this.home(id);
+    const holder = this.holder(id);
+    if (holder && holder !== home) {
+      const entry = holder.get(id);
+      if (entry) home.put(id, entry);
+      holder.take(id);
+    }
+    return home;
+  }
+
+  /** Every entry moved to its space's file (after the lists changed: a move between spaces). */
+  relocateAll(): void {
+    if (this.spaces.size === 0) return;
+    for (const file of this.all()) for (const id of file.ids()) this.relocate(id);
+  }
+
+  /** Whether any space but Personal is loaded (the relocation pass costs nothing without). */
+  hasSpaces(): boolean {
+    return this.spaces.size > 0;
+  }
+
+  async load(): Promise<void> {
+    await Promise.all(this.all().map((file) => file.load()));
+  }
+
+  get(id: string): TaskMeta | undefined {
+    return this.holder(id)?.get(id);
+  }
+
+  seen(ids: Iterable<string>, now: Date, by?: string): void {
+    for (const id of ids) if (!this.holder(id)) this.home(id).seen([id], now, by);
+  }
+
+  touch(ids: Iterable<string>, now: Date, by?: string): void {
+    for (const id of ids) this.relocate(id).touch([id], now, by);
+  }
+
+  adoptAgents(id: string, createdBy: unknown, touchedBy: unknown): void {
+    this.relocate(id).adoptAgents(id, createdBy, touchedBy);
+  }
+
+  adopt(id: string, created: string | undefined, lastTouched: string | undefined): void {
+    this.relocate(id).adopt(id, created, lastTouched);
+  }
+
+  captured(id: string, now: Date): void {
+    this.relocate(id).captured(id, now);
+  }
+
+  captures(): string[] {
+    const all: { id: string; at: string }[] = [];
+    for (const file of this.all())
+      for (const id of file.captures()) all.push({ id, at: file.get(id)?.captured ?? '' });
+    return all
+      .sort((x, y) => y.at.localeCompare(x.at) || y.id.localeCompare(x.id))
+      .map((each) => each.id);
+  }
+
+  /** A space's entries (its `items.json` is made from them). */
+  spaceEntries(space: string): ReadonlyMap<string, TaskMeta> {
+    const file = this.spaces.get(space);
+    return new Map(file ? file.ids().map((id) => [id, file.get(id) as TaskMeta]) : []);
+  }
+
+  async settled(): Promise<void> {
+    await Promise.allSettled(this.all().map((file) => file.settled()));
+  }
+
+  async flush(): Promise<void> {
+    await Promise.all(this.all().map((file) => file.flush()));
+  }
 }
