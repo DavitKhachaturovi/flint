@@ -516,12 +516,18 @@ test('SPACE-07 (D-190): a synced list moved into a space stops syncing here; Dri
   expect(Object.keys(await drive())).toContain('Packing');
   type Bridge = {
     flintMain: {
-      newSpace(name: string): Promise<{ ok: boolean; space?: { id: string } } | null>;
+      newSpace(request: {
+        name: string;
+        kind: 'local';
+      }): Promise<{ ok: boolean; space?: { id: string } } | null>;
       listAction(action: object): Promise<{ ok: boolean } | null>;
     };
   };
   const space = await main.evaluate(async () => {
-    const made = await (window as unknown as Bridge).flintMain.newSpace('Home');
+    const made = await (window as unknown as Bridge).flintMain.newSpace({
+      name: 'Home',
+      kind: 'local',
+    });
     return made?.space?.id ?? '';
   });
   expect(space).toMatch(/^s-/);

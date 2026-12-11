@@ -3187,9 +3187,9 @@ test('M8 step 1: Settings, one page with its index, every change applied and sav
   await expect(main.locator('.settings-header h1')).toHaveText('Settings');
   // D-109: Mini mode is the tenth section; D-128: Clipboard the eleventh; D-151: Claude the twelfth.
   // D-161: Sync, after Today & lists (D-176: Focus's settings are only on its page); D-185: AI
-  // agents, after Claude.
-  await expect(main.locator('.settings-section')).toHaveCount(14);
-  await expect(main.locator('.settings-index-item')).toHaveCount(14);
+  // agents, after Claude; SPACE-10 (S3a): Spaces and Accounts, after Sync.
+  await expect(main.locator('.settings-section')).toHaveCount(16);
+  await expect(main.locator('.settings-index-item')).toHaveCount(16);
   await main.locator('.settings-index-item', { hasText: 'Keyboard shortcuts' }).click();
   await expect(main.locator('#settings-shortcuts')).toBeInViewport();
   // D-186: one row; the `?` sheet shows them all.
@@ -3313,7 +3313,7 @@ test('M8 step 1: Settings, one page with its index, every change applied and sav
   await expect(main.locator('.settings-section')).toHaveCount(1);
   await expect(main.locator('.settings-section')).toHaveAttribute('aria-label', 'Reminders');
   await main.keyboard.press('Escape');
-  await expect(main.locator('.settings-section')).toHaveCount(14);
+  await expect(main.locator('.settings-section')).toHaveCount(16);
   await app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows().find((w) =>
       w.webContents.getURL().includes('main-window'),
