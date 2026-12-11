@@ -32,7 +32,8 @@ export function conflictButtons(
 ): { readonly how: Resolution; readonly label: string }[] {
   const theirsIsMe = block.theirs.toUpperCase() === device.toUpperCase();
   const mineIsMe = block.mine === null || block.mine.toUpperCase() === device.toUpperCase();
-  const use = theirsIsMe ? 'Use mine' : `Use ${block.theirs}'s`;
+  // SPACE-08: in a shared space the card names the person ("Use Nino's").
+  const use = theirsIsMe ? 'Use mine' : `Use ${block.person ?? block.theirs}'s`;
   const keep = mineIsMe && !theirsIsMe ? 'Keep mine' : `Keep ${block.mine ?? 'this'}'s`;
   return [
     ...(block.mineCount !== null ? [{ how: 'theirs' as const, label: use }] : []),
@@ -64,12 +65,15 @@ class ConflictWidget extends WidgetType {
     const card = document.createElement('div');
     card.className = 'cm-fl-conflict';
     card.setAttribute('role', 'group');
-    card.setAttribute('aria-label', `Also changed on ${this.block.theirs}`);
+    // SPACE-08: "Also changed by Nino" in a shared space (the device stays in the hover title).
+    const who = this.block.person ? `by ${this.block.person}` : `on ${this.block.theirs}`;
+    card.setAttribute('aria-label', `Also changed ${who}`);
+    if (this.block.person) card.title = `${this.block.person} on ${this.block.theirs}`;
     const head = document.createElement('div');
     head.className = 'cm-fl-conflict-head';
     head.innerHTML =
       '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v13M7 17l-3-3M7 17l3-3M17 20V7M17 7l-3 3M17 7l3 3"/></svg>';
-    head.append(`Also changed on ${this.block.theirs} · ${this.block.when}`);
+    head.append(`Also changed ${who} · ${this.block.when}`);
     const text = document.createElement('div');
     text.className = 'cm-fl-conflict-text';
     text.textContent =

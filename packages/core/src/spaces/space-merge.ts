@@ -12,10 +12,12 @@ import { mergeSpaceItems, readSpaceItems, writeSpaceItems } from './space-items.
 import { mergeSpaceGroups, readSpaceGroups, writeSpaceGroups } from './space-groups.js';
 import {
   checkSpaceVersion,
+  lastWriter,
   mergeSpaceCompat,
   readSpaceCompat,
   writeSpaceCompat,
 } from './space-compat.js';
+import { conflictTime } from '../sync/conflict.js';
 import { allTasks, parseDocument } from '../format/document.js';
 import { ID_PATTERN } from '../format/fields.js';
 import {
@@ -198,13 +200,31 @@ export function spaceMerge3(
   /** This member (their account's address): named in `items.json` for what changed here. */
   member?: string,
 ): Merge3 {
-  return (baseBytes, mineBytes, theirsBytes) => {
+  return (baseBytes, mineBytes, theirsBytes, uploaded) => {
     const base = baseBytes === null ? null : readSpaceArchive(baseBytes, codec);
     const mine = readSpaceArchive(mineBytes, codec);
     const theirs = readSpaceArchive(theirsBytes, codec);
     // SYNC-02: a space a newer Flint raised is never merged or written by this one.
     checkSpaceVersion(theirs.meta.get('compat.json'));
-    const lists = mergeSpaceLists(base?.lists ?? null, mine.lists, theirs.lists, context).lists;
+    // Callouts name who wrote the other copy (04 §9): its last writer, by the name people.json
+    // gives them, at its upload time.
+    const writer = lastWriter(theirs.meta.get('compat.json'), context.mineDevice);
+    const people = mergeSpacePeople(
+      readSpacePeople(mine.meta.get('people.json')),
+      readSpacePeople(theirs.meta.get('people.json')),
+    );
+    const person = writer?.person
+      ? (people.get(writer.person.toLowerCase())?.name ?? writer.person)
+      : null;
+    const named: ListsMergeContext = writer
+      ? {
+          ...context,
+          theirsDevice: () => writer.device,
+          when: () => conflictTime(new Date(uploaded)),
+          ...(person !== null && { theirsPerson: () => person }),
+        }
+      : context;
+    const lists = mergeSpaceLists(base?.lists ?? null, mine.lists, theirs.lists, named).lists;
     const meta = mergeMeta(base, mine, theirs);
     // items.json: who created and changed what, for what the merged space still holds.
     const present = { lists: new Set<string>(), tasks: new Map<string, string>() };

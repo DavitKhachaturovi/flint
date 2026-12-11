@@ -264,7 +264,13 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
   if (options.device)
     metaUp.set(
       'compat.json',
-      withSpaceDevice(metaBefore.get('compat.json'), options.device, options.now?.() ?? new Date()),
+      withSpaceDevice(
+        metaBefore.get('compat.json'),
+        options.member !== undefined
+          ? { ...options.device, person: options.member }
+          : options.device,
+        options.now?.() ?? new Date(),
+      ),
     );
   const ours = writeSpaceArchive({ lists: shared, meta: metaUp }, codec);
 

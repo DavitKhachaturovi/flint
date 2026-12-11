@@ -160,6 +160,7 @@ export function mergeLists(
           mine: context.mineDevice,
           theirs: context.theirsDevice(listId),
           when: context.when(listId),
+          ...((person) => (person ? { person } : {}))(context.theirsPerson?.(listId) ?? null),
         },
       );
       merged = result.text;

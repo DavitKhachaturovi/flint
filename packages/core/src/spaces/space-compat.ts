@@ -36,6 +36,8 @@ export interface SpaceDevice {
   readonly device: string;
   readonly app: string;
   readonly version: string;
+  /** The member syncing on it (their account's address): who wrote a copy, for callouts. */
+  readonly person?: string;
 }
 
 export class SpaceVersionError extends Error {
@@ -114,6 +116,25 @@ export function writeSpaceCompat(compat: SpaceCompat): string {
   )}\n`;
 }
 
+/**
+ * Who wrote a copy: the device that entered itself last (each round enters itself, then writes),
+ * other than `mine`, with its member; null when the copy names none.
+ */
+export function lastWriter(
+  source: string | undefined,
+  mine: string,
+): { readonly device: string; readonly person: string | null } | null {
+  let best: { device: string; person: string | null; seen: number } | null = null;
+  for (const [device, entry] of readSpaceCompat(source).devices) {
+    if (device.toUpperCase() === mine.toUpperCase()) continue;
+    const seen = Date.parse(entry.seen);
+    if (best && seen <= best.seen) continue;
+    const person = text(entry['person'], 320);
+    best = { device, person: person === '' ? null : person, seen };
+  }
+  return best && { device: best.device, person: best.person };
+}
+
 /** Throws when the space is at a higher sync version than this Flint handles. */
 export function checkSpaceVersion(source: string | undefined): void {
   const compat = readSpaceCompat(source);
@@ -151,6 +172,7 @@ export function withSpaceDevice(
     version: text(device.version),
     sync: SPACE_SYNC_VERSION,
     seen: now.toISOString(),
+    ...(device.person !== undefined && { person: text(device.person, 320) }),
   });
   return writeSpaceCompat({ ...compat, devices });
 }

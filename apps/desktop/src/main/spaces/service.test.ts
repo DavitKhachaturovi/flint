@@ -319,6 +319,23 @@ describe('spaces’ sync in the app (SPACE-02)', () => {
     expect(people.people['sam@example.com']).toMatchObject({ name: 'Sam', owner: false });
   });
 
+  it('a conflict in a shared note names the person: “Also changed by Sam on SAM-PC”', async () => {
+    const { cloud, pc } = await members();
+    cloud.person('alex@example.com', 'Alex');
+    cloud.person('sam@example.com', 'Sam');
+    const alex = await pc('ALEX-PC', 'alex@example.com');
+    const sam = await pc('SAM-PC', 'sam@example.com');
+    const note = (body: string) => `---\nflint: 1\nid: not1\nmode: note\n---\n${body}`;
+    await alex.edit('Trip', note('Leave at 9.\n'));
+    await alex.sync();
+    await sam.sync();
+    await alex.edit('Trip', note('Leave at 8.\n'));
+    await sam.edit('Trip', note('Leave at 10.\n'));
+    await sam.sync();
+    await alex.sync();
+    expect(await alex.file('Trip')).toContain('Also changed by Sam on SAM-PC');
+  });
+
   it('signed out: Sign in again, and nothing is read or written', async () => {
     const { cloud, pc } = await members();
     const alex = await pc('ALEX-PC', 'alex@example.com');

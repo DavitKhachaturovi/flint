@@ -40,6 +40,8 @@ export interface ListsMergeContext {
   readonly theirsDevice: (listId: string) => string;
   /** When the other side's version was written, as shown in callouts (`10 Nov 14:02`). */
   readonly when: (listId: string) => string;
+  /** SPACE-02: in a shared space, who wrote the other side's version (named in callouts). */
+  readonly theirsPerson?: (listId: string) => string | null;
   /** A task's `lastTouched` on a side (already clamped, D-161 Q4), in ms; null when unknown. */
   readonly touched: (side: 'mine' | 'theirs', key: string) => number | null;
   /** Whether a task ID is taken anywhere in the Flint folder (for re-IDing a collision). */
@@ -468,10 +470,12 @@ export function mergeTaskLists(
     const baseDoc = base.docs.get(list);
     const skeleton = mineDoc ?? theirDoc;
     if (!skeleton) continue;
+    const person = context.theirsPerson?.(list) ?? null;
     const labels: ConflictLabels = {
       mine: context.mineDevice,
       theirs: context.theirsDevice(list),
       when: context.when(list),
+      ...(person !== null && { person }),
     };
     let count = 0;
 

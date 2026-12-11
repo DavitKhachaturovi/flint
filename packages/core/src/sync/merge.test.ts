@@ -313,3 +313,25 @@ describe('mergeLists, task lists by ID (SYNC-01, D-161 Q2, Q4)', () => {
     );
   });
 });
+
+describe('a callout naming the person (SPACE-02, docs/04 §9)', () => {
+  it('reads “by Nino on NINO-PC”; one without a person still reads, its person null', () => {
+    const lines = [
+      'Leave at 9.',
+      "> [!conflict] Also changed by Nino on NINO-PC, 10 Mar 9:52 (the 1 line above is ALEX-PC's)",
+      '> Leave at 10.',
+      'Bring snacks.',
+      "> [!conflict] Also changed on WORK-PC, 10 Mar 9:53 (the 1 line above is ALEX-PC's)",
+      '> Bring water.',
+    ];
+    const [named, plain] = findConflicts(lines);
+    expect(named).toMatchObject({
+      person: 'Nino',
+      theirs: 'NINO-PC',
+      when: '10 Mar 9:52',
+      mineCount: 1,
+    });
+    expect(plain).toMatchObject({ person: null, theirs: 'WORK-PC', mineCount: 1 });
+    expect(resolveConflict(lines.join('\n'), 0, 'theirs')).toContain('Leave at 10.');
+  });
+});

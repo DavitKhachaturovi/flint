@@ -17,6 +17,8 @@ export interface ConflictLabels {
   readonly theirs: string;
   /** When the other version was written, as shown: `10 Nov 14:02`. */
   readonly when: string;
+  /** SPACE-02 (04 §9): in a shared space, who wrote the other version (`by Nino on NINO-PC`). */
+  readonly person?: string;
 }
 
 /** A conflict callout found in a text. */
@@ -27,6 +29,8 @@ export interface ConflictBlock {
   readonly end: number;
   /** The PC whose version is in the callout. */
   readonly theirs: string;
+  /** In a shared space, the person who wrote it, when the callout names them. */
+  readonly person: string | null;
   readonly when: string;
   /** The PC whose version is above, when known. */
   readonly mine: string | null;
@@ -40,7 +44,7 @@ export type Resolution = 'theirs' | 'mine' | 'both';
 
 const DELETED = '(deleted these lines)';
 const HEADER =
-  /^ {0,3}>[ \t]?\[!conflict\][ \t]*Also changed on (.+?), (\d{1,2} [A-Za-z]{3} \d{1,2}:\d{2})[ \t]*(?:\((.*)\))?[ \t]*$/i;
+  /^ {0,3}>[ \t]?\[!conflict\][ \t]*Also changed (?:by (.+?) )?on (.+?), (\d{1,2} [A-Za-z]{3} \d{1,2}:\d{2})[ \t]*(?:\((.*)\))?[ \t]*$/i;
 const COUNTED = /^the (\d+) lines? above (?:is|are) (.+)'s$/i;
 const REMOVED = /^(.+) deleted these lines$/i;
 const IN_CODE = /^(.+)'s version is in the code block above$/i;
@@ -69,7 +73,8 @@ export function conflictCallout(
       : mineCount === 0
         ? `${labels.mine} deleted these lines`
         : `the ${mineCount} ${mineCount === 1 ? 'line above is' : 'lines above are'} ${labels.mine}'s`;
-  const header = `> [!conflict] Also changed on ${labels.theirs}, ${labels.when} (${where})`;
+  const by = labels.person ? `by ${labels.person} ` : '';
+  const header = `> [!conflict] Also changed ${by}on ${labels.theirs}, ${labels.when} (${where})`;
   const body =
     theirs.length === 0
       ? [`> ${DELETED}`]
@@ -91,7 +96,7 @@ export function findConflicts(lines: readonly string[]): ConflictBlock[] {
     while (end < lines.length && QUOTED.test(lines[end] ?? '')) end++;
     const body = lines.slice(index + 1, end).map(unquote);
     const deleted = body.length === 1 && body[0] === DELETED;
-    const where = match[3] ?? '';
+    const where = match[4] ?? '';
     let mine: string | null = null;
     let mineCount: number | null = null;
     const counted = COUNTED.exec(where);
@@ -111,8 +116,9 @@ export function findConflicts(lines: readonly string[]): ConflictBlock[] {
     found.push({
       start: index,
       end,
-      theirs: match[1] ?? '',
-      when: match[2] ?? '',
+      theirs: match[2] ?? '',
+      person: match[1] ?? null,
+      when: match[3] ?? '',
       mine,
       mineCount,
       lines: deleted ? [] : body,

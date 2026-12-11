@@ -773,3 +773,32 @@ describe('the space’s sync version (SYNC-02 for spaces)', () => {
     expect(alex.folder.files).toEqual(before);
   });
 });
+
+describe('conflicts in a space name the person (docs/04 §9)', () => {
+  it('Alex and Sam change one line of a note: Alex’s callout says Sam on SAM-PC', async () => {
+    const { cloud, id, alex, sam } = await members();
+    const note = (body: string) => `---\nflint: 1\nid: not1\nmode: note\n---\n${body}`;
+    const round = (who: typeof alex, address: string, device: string) =>
+      spaceRound({
+        store: cloud.as(address),
+        fileId: id,
+        local: who.folder,
+        base: who.base,
+        codec,
+        context: context(device),
+        device: { device, app: 'Flint', version: '1.8.0' },
+        member: address,
+        now: () => new Date('2026-03-10T09:00:00Z'),
+      });
+    alex.folder.files.set('Trip', note('Leave at 9.\n'));
+    await round(alex, 'alex@example.com', 'ALEX-PC');
+    await round(sam, 'sam@example.com', 'SAM-PC');
+    alex.folder.files.set('Trip', note('Leave at 8.\n'));
+    sam.folder.files.set('Trip', note('Leave at 10.\n'));
+    await round(sam, 'sam@example.com', 'SAM-PC');
+    await round(alex, 'alex@example.com', 'ALEX-PC');
+    const text = alex.folder.files.get('Trip') ?? '';
+    expect(text).toContain('Also changed by sam@example.com on SAM-PC');
+    expect(text).toContain('> Leave at 10.');
+  });
+});
