@@ -92,6 +92,11 @@ export interface SpaceStore {
    * other devices find your spaces (each file names its space's files).
    */
   mines(): Promise<readonly { readonly fileId: string; readonly space: string }[]>;
+  /**
+   * SPACE-08 (D-190 Q13): the creator's Leave ends a space: its files to the provider's trash
+   * (Drive keeps them 30 days), never deleted for good. Only the owner can.
+   */
+  trash(fileIds: readonly string[]): Promise<void>;
 }
 
 /** The space's two files' types (D-190 Q8): Google's picker can show only Flint spaces. */

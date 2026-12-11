@@ -99,6 +99,8 @@ export interface SpaceSyncOptions {
   readonly timers?: SpaceTimers;
   readonly log: (message: string) => void;
   readonly onStatus: (statuses: readonly SpaceStatus[]) => void;
+  /** SPACE-08: the space's files are gone for this account (ended, or this member removed). */
+  readonly onGone?: (space: string) => Promise<void>;
 }
 
 interface Runner {
@@ -410,6 +412,9 @@ export class SpaceSyncService {
       // Lists changed here during the round: their turn comes in a moment.
       if (text.skipped.length > 0 || mine.skipped.length > 0) this.soon(runner);
     } catch (error) {
+      // Recorded before the round ends, so the space reads as ended at once.
+      if (error instanceof SpaceStoreError && error.problem === 'gone')
+        await this.options.onGone?.(space);
       const result = verdict(error, name);
       // A file here that stays unreadable: said after a few rounds, still retried.
       runner.stalled = result.again ? runner.stalled + 1 : 0;

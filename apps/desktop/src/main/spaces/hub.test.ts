@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeSpaceStore } from '@flint/core/spaces';
@@ -200,5 +200,103 @@ describe('joining (SPACE-06, S3b)', () => {
     });
     expect(joined).toEqual({ ok: false, problem: 'The space’s file couldn’t be read safely' });
     expect(sam.workspace.spaces().map((space) => space.name)).toEqual(['Personal']);
+  });
+});
+
+describe('ending (SPACE-08, D-190 Q13, Q14; S3c)', () => {
+  const task = (title: string, id: string) =>
+    `---\nflint: 1\nid: pac1\nmode: tasks\n---\n- [ ] ${title} [id:: ${id}]\n`;
+
+  async function shared() {
+    const cloud = new FakeSpaceStore();
+    cloud.person('alex@example.com', 'Alex');
+    cloud.person('sam@example.com', 'Sam');
+    const alex = await pc('ALEX-PC', 'alex@example.com', cloud);
+    const made = await alex.hub.createSpace({
+      name: 'Trip crew',
+      kind: 'people',
+      account: 'alex@example.com',
+      people: ['sam@example.com'],
+    });
+    if (!made.ok) throw new Error(made.problem);
+    const packing = join(alex.spaceFolder(made.space), 'Packing.md');
+    await writeFile(packing, task('Passport', 'pa01'));
+    await alex.workspace.syncWritten(packing);
+    await alex.sync();
+    const [link] = await linkedSpaces(alex.userData);
+    const request = { spaceFile: link?.fileId ?? '', filesFile: link?.filesId ?? '' };
+    const sam = await pc('SAM-PC', 'sam@example.com', cloud);
+    await sam.hub.join({ ...request, account: 'sam@example.com' });
+    return { cloud, alex, sam, space: made.space, request };
+  }
+
+  it('the creator’s Leave ends it for everyone: files to Drive’s trash; Sam keeps his copy, told so', async () => {
+    const { cloud, alex, sam, space, request } = await shared();
+    expect(await alex.hub.leave(space, 'personal')).toEqual({ ok: true });
+    await expect(cloud.as('sam@example.com').read(request.spaceFile)).rejects.toMatchObject({
+      problem: 'gone',
+    });
+    expect(alex.workspace.spaces().map((each) => each.name)).toEqual(['Personal']);
+    expect(alex.workspace.listInfos().some((info) => info.name === 'Packing')).toBe(true);
+    await sam.sync();
+    const [details] = await sam.hub.details();
+    expect(details).toMatchObject({ name: 'Trip crew', kind: 'local', ended: { by: 'Alex' } });
+    expect(await readFile(join(sam.spaceFolder(space), 'Packing.md'), 'utf8')).toContain(
+      'Passport',
+    );
+  });
+
+  it('a member’s Leave touches nothing at the provider; Remove from this PC keeps the folder in Trash', async () => {
+    const { cloud, alex, sam, space, request } = await shared();
+    const folder = sam.spaceFolder(space);
+    expect(await sam.hub.leave(space, 'remove')).toEqual({ ok: true });
+    expect(cloud.content(request.spaceFile)).toBeDefined();
+    expect(sam.workspace.spaces().map((each) => each.name)).toEqual(['Personal']);
+    const trash = await readdir(join(root, 'SAM-PC', 'Flint', '.flint', 'trash'));
+    expect(trash.some((name) => name.endsWith('-space Trip crew'))).toBe(true);
+    expect(folder).not.toBe('');
+    await alex.sync();
+    expect((await alex.hub.details())[0]?.kind).toBe('people');
+  });
+
+  it('removed, then invited again: joining merges with Sam’s own copy, nothing doubled or lost', async () => {
+    const { alex, sam, space, request } = await shared();
+    expect(await alex.hub.removePerson(space, 'sam@example.com')).toEqual({ ok: true });
+    await sam.sync();
+    expect((await sam.hub.details())[0]?.ended).toBeDefined();
+    // Both change it meanwhile.
+    const alexFile = join(alex.spaceFolder(space), 'Packing.md');
+    await writeFile(
+      alexFile,
+      task('Passport', 'pa01').replace('\n', '\n') + '- [ ] Charger [id:: ch01]\n',
+    );
+    await alex.workspace.syncWritten(alexFile);
+    await alex.sync();
+    const samFile = join(sam.spaceFolder(space), 'Packing.md');
+    await writeFile(samFile, `${task('Passport', 'pa01')}- [ ] Snacks [id:: sn01]\n`);
+    await sam.workspace.syncWritten(samFile);
+    await alex.hub.invite(space, ['sam@example.com'], '');
+    expect(await sam.hub.join({ ...request, account: 'sam@example.com' })).toMatchObject({
+      ok: true,
+    });
+    await sam.sync();
+    const text = await readFile(samFile, 'utf8');
+    for (const title of ['Passport', 'Charger', 'Snacks'])
+      expect(text.split(title).length - 1).toBe(1);
+  });
+
+  it('Share again from my Drive: new files, the sync started over (nothing trashed), the old people answered', async () => {
+    const { alex, sam, space } = await shared();
+    await alex.hub.leave(space, 'personal');
+    await sam.sync();
+    const again = await sam.hub.shareAgain(space, 'sam@example.com');
+    expect(again).toEqual({ ok: true, people: ['alex@example.com'] });
+    await sam.sync();
+    expect(await readFile(join(sam.spaceFolder(space), 'Packing.md'), 'utf8')).toContain(
+      'Passport',
+    );
+    const [details] = await sam.hub.details();
+    expect(details).toMatchObject({ kind: 'devices', owned: true });
+    expect(details?.ended).toBeUndefined();
   });
 });

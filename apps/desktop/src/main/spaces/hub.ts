@@ -47,6 +47,8 @@ export interface SpaceDetails {
   readonly id: string;
   readonly name: string;
   readonly kind: SpaceKind;
+  /** SPACE-08: it ended or you were removed: when, and who held its files (On this PC since). */
+  readonly ended?: { readonly at: string; readonly by: string | null };
   /** The account it syncs with; null for On this PC. */
   readonly account: string | null;
   /** Its files are in your Drive (you made it). */
@@ -124,7 +126,10 @@ export class SpaceHub {
   constructor(options: SpaceHubOptions) {
     this.options = options;
     this.service = new SpaceSyncService({
-      links: () => linkedSpaces(options.userData),
+      // An ended space (its files gone) syncs no more (SPACE-08).
+      links: async () =>
+        (await linkedSpaces(options.userData)).filter((link) => !link.extra?.['ended']),
+      onGone: (space) => this.ended(space),
       storeFor: (link) => options.storeFor(link.account),
       local: (space) => this.folderSpace(space),
       attachments: (space) => new SpaceAttachments(() => this.folderOf(space)),
@@ -209,6 +214,21 @@ export class SpaceHub {
         .sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name));
       const others = people.filter((person) => person.address !== link.account.toLowerCase());
       const owner = people.find((person) => person.owner);
+      const ended = link.extra?.['ended'];
+      if (typeof ended === 'string') {
+        out.push({
+          ...this.base(space),
+          kind: 'local',
+          account: link.account,
+          owned: true,
+          people,
+          ended: {
+            at: ended,
+            by: owner && owner.address !== link.account.toLowerCase() ? owner.name : null,
+          },
+        });
+        continue;
+      }
       out.push({
         ...this.base(space),
         kind: others.length > 0 ? 'people' : 'devices',
@@ -447,7 +467,26 @@ export class SpaceHub {
       .workspace()
       .spaces()
       .find((space) => space.id === id);
-    if (here) return { ok: false, problem: `${here.name} is already on this PC` };
+    if (here) {
+      // An ended copy of it here (re-hosted, D-190 Q14): linked again, its last base kept, so it
+      // merges three ways with its own copy and nothing doubles.
+      const old = await this.data(id).readLink();
+      if (old && !old.extra?.['ended'])
+        return { ok: false, problem: `${here.name} is already on this PC` };
+      await this.data(id).writeLink({
+        space: id,
+        provider: 'google',
+        account: request.account,
+        fileId: request.spaceFile,
+        filesId: request.filesFile,
+      });
+      await this.service.reload();
+      this.service.askPeopleSoon(id);
+      await this.service.request(id);
+      await this.service.idle();
+      this.options.onChange();
+      return { ok: true, space: id, name: here.name };
+    }
     let made = await this.options.workspace().createSpace(name, id);
     for (let n = 2; !made.ok && made.problem === 'A space with that name exists' && n < 100; n++)
       made = await this.options.workspace().createSpace(`${name} ${n}`, id);
@@ -465,6 +504,116 @@ export class SpaceHub {
     await this.service.idle();
     this.options.onChange();
     return { ok: true, space: id, name: made.space.name };
+  }
+
+  /** SPACE-08: the space's files are gone for this account: it ended, or you were removed. */
+  private async ended(space: string): Promise<void> {
+    const data = this.data(space);
+    const link = await data.readLink();
+    if (!link || link.extra?.['ended']) return;
+    await data.writeLink({
+      ...link,
+      extra: { ...link.extra, ended: new Date(this.now()).toISOString() },
+    });
+    await this.service.reload();
+    this.options.onChange();
+  }
+
+  /** Whether this account holds the space's files (made it): its Leave ends the space (Q13). */
+  private async owns(space: string, link: SpaceLink): Promise<boolean> {
+    const people = readSpacePeople((await this.data(space).readMeta('people.json')) ?? undefined);
+    const owner = [...people].find(([, person]) => person.owner)?.[0];
+    return owner !== undefined
+      ? owner === link.account.toLowerCase()
+      : link.extra?.['owned'] === true;
+  }
+
+  /**
+   * Leave "<space>"… (SPACE-08, D-190 Q13): it stops syncing here; the creator's Leave also ends
+   * it for everyone (its files to Drive's trash; the others keep their copies). Then your copy
+   * goes to Personal (its lists moved) or to Trash (the folder whole).
+   */
+  async leave(
+    space: string,
+    keep: 'personal' | 'remove',
+  ): Promise<{ ok: true } | { ok: false; problem: string }> {
+    const data = this.data(space);
+    const link = await data.readLink();
+    if (link && !link.extra?.['ended'] && (await this.owns(space, link))) {
+      const store = this.storeOf(link.account);
+      if (!store) return { ok: false, problem: 'Sign in to Google again' };
+      try {
+        await store.trash([link.fileId, ...(link.filesId !== undefined ? [link.filesId] : [])]);
+      } catch (error) {
+        this.options.log(`spaces: ending ${space} failed: ${String(error)}`);
+        return { ok: false, problem: problemText(error) };
+      }
+    }
+    if (link) await data.removeLink();
+    await this.service.reload();
+    const outcome =
+      keep === 'personal'
+        ? await this.toPersonal(space)
+        : await this.options.workspace().removeSpace(space, new Date(this.now()));
+    this.options.onChange();
+    return outcome;
+  }
+
+  /** Move its lists to Personal (SPACE-08): every list and note moved; the emptied space goes. */
+  private async toPersonal(space: string): Promise<{ ok: true } | { ok: false; problem: string }> {
+    const workspace = this.options.workspace();
+    const now = new Date(this.now());
+    const stuck: string[] = [];
+    for (const { listId } of workspace.spaceItemIds(space)) {
+      const moved = await workspace.moveToSpace(listId, 'personal', now);
+      if (!moved.ok) stuck.push(moved.problem);
+    }
+    if (stuck.length > 0) return { ok: false, problem: stuck[0] ?? 'A list couldn’t move' };
+    return workspace.removeSpace(space, now);
+  }
+
+  /** Remove from space (SPACE-05): that person's access taken away; their copy stays with them. */
+  async removePerson(
+    space: string,
+    address: string,
+  ): Promise<{ ok: true } | { ok: false; problem: string }> {
+    const link = await this.data(space).readLink();
+    const store = link ? this.storeOf(link.account) : null;
+    if (!link || !store) return { ok: false, problem: 'This space doesn’t sync' };
+    try {
+      await store.unshare(
+        [link.fileId, ...(link.filesId !== undefined ? [link.filesId] : [])],
+        address,
+      );
+    } catch (error) {
+      return { ok: false, problem: problemText(error) };
+    }
+    this.service.askPeopleSoon(space);
+    void this.service.request(space);
+    return { ok: true };
+  }
+
+  /**
+   * Share again from my Drive (D-190 Q14): an ended space hosted afresh by you: new files, its sync
+   * state started over; answers its old people, to fill into the invite.
+   */
+  async shareAgain(
+    space: string,
+    account: string,
+  ): Promise<{ ok: true; people: string[] } | { ok: false; problem: string }> {
+    const data = this.data(space);
+    const link = await data.readLink();
+    const name = this.nameOf(space);
+    const store = this.storeOf(account);
+    if (!link?.extra?.['ended'] || name === null || !store)
+      return { ok: false, problem: 'Connect a Google account first' };
+    const people = [
+      ...readSpacePeople((await data.readMeta('people.json')) ?? undefined).keys(),
+    ].filter((address) => address !== account.toLowerCase());
+    await data.removeLink();
+    await data.reset();
+    const shared = await this.share(space, name, account, store);
+    return shared.ok ? { ok: true, people } : shared;
   }
 
   /** Add to this PC (D-190 Q23): the space made here under its own ID, then synced down. */

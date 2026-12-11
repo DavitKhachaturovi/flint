@@ -547,6 +547,22 @@ export class Workspace {
   }
 
   /**
+   * SPACE-08 (S3c): Remove from this PC: the space's whole folder into Personal's Trash as one
+   * folder (`.flint/trash/<stamp>-space <name>`), kept as it was and never expired, so nothing in
+   * it is lost (restorable by hand; Proposed); the space leaves the sidebar.
+   */
+  removeSpace(id: string, now: Date): Promise<{ ok: true } | { ok: false; problem: string }> {
+    return this.serial(async () => {
+      const state = this.others.get(id);
+      if (!state) return { ok: false, problem: 'That space isn’t on this PC' };
+      const trash = await ensureTrashFolder(this.folder);
+      await rename(state.folder, join(trash, `${stamp(now)}-space ${state.name}`));
+      this.dropSpace(id);
+      return { ok: true };
+    });
+  }
+
+  /**
    * New space… "On this PC" (SPACE-05, D-190 Q14): its folder `Spaces/<name>/` with `space.json`,
    * empty. Space names are unique (ignoring case), as group names are (D-79).
    */

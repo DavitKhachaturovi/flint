@@ -127,6 +127,10 @@ export function googleSpaceStore(options: GoogleStoreOptions): SpaceStore {
         );
       }),
     mines: () => call(() => drive.listMines()),
+    trash: (fileIds) =>
+      call(async () => {
+        for (const fileId of fileIds) await drive.trashSpaceFile(fileId);
+      }),
     members: (fileId) =>
       call(async () =>
         (await drive.permissions(fileId))

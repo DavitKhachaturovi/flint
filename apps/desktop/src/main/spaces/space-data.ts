@@ -7,7 +7,7 @@
  * files the space's folder doesn't hold, as last merged; Proposed). Losing any of it turns the
  * next round into a first meeting (docs/04 §7), never lost data. Every write is atomic.
  */
-import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type {
   FilesState,
@@ -176,6 +176,30 @@ export class SpaceData implements SpaceBase, SpaceMetaStore, MineState, FilesSta
     write: (pending) =>
       this.save(join(this.folder, 'mine-pending.json'), `${JSON.stringify(pending)}\n`),
   };
+
+  /** Leave (SPACE-08): the link set aside as `state.left.json`; the space no longer syncs. */
+  async removeLink(): Promise<void> {
+    await rename(join(this.folder, 'state.json'), join(this.folder, 'state.left.json')).catch(
+      () => undefined,
+    );
+  }
+
+  /**
+   * Share again (D-190 Q14): the sync state started afresh for new files (an old merge base
+   * against a new, empty file would read every list as deleted there). Only app data's own files.
+   */
+  async reset(): Promise<void> {
+    // The old people too: the new files have their own owner and members (a stale owner otherwise).
+    for (const name of [
+      'base',
+      'meta',
+      'round.json',
+      'mine.json',
+      'files.json',
+      'mine-pending.json',
+    ])
+      await rm(join(this.folder, name), { recursive: true, force: true });
+  }
 
   async readMine(): Promise<string | null> {
     return (await readOrNull(join(this.folder, 'mine.json')))?.toString('utf8') ?? null;

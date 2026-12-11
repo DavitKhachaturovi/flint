@@ -578,6 +578,15 @@ export class GoogleDrive implements Drive {
     return first ? this.spaceFacts(first.id) : null;
   }
 
+  /** SPACE-08 (D-190 Q13): a space's file to Drive's trash (kept 30 days). */
+  async trashSpaceFile(fileId: string): Promise<void> {
+    await this.json(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trashed: true }),
+    });
+  }
+
   /** D-190 Q23: this account's own `.flintmine` files, with the space each is for. */
   async listMines(): Promise<{ fileId: string; space: string }[]> {
     const out: { fileId: string; space: string }[] = [];
