@@ -499,6 +499,7 @@ var P = {
   panel:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/>',
   mini:'<rect x="3" y="4" width="18" height="16" rx="3"/><rect x="12" y="7" width="6" height="5" rx="1.5"/>',
   folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+  agent:'<path d="M12 4l1.8 5.2L19 11l-5.2 1.8L12 18l-1.8-5.2L5 11l5.2-1.8Z"/>',
   undo:'<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   arrowLeft:'<path d="M19 12H5m6-6-6 6 6 6"/>',
   dots:'<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>'
@@ -535,7 +536,7 @@ function brand(){ return '<div class="brand"><img src="../../../assets/icon/flin
 function nav(icon, name, count, on){ return '<button class="nav' + (on ? ' on' : '') + '"><span class="tile">' + ic(icon) + '</span><span class="nav-name">' + name + '</span>' + (count ? '<span class="nav-count">' + count + '</span>' : '') + '</button>'; }
 function navItem(it, open, o){
   o = o || {};
-  var c = it.conflict && !o.removed && !o.fresh ? '<span class="cl" title="1 sync conflict">' + cl('alert', 13, 2) + '</span>' : '';
+  var c = o.unshared === it.l ? '<span class="cl" title="No longer shared: your copy, not syncing">' + cl('slash', 13, 2) + '</span>' : it.conflict && !o.removed && !o.fresh ? '<span class="cl" title="1 sync conflict">' + cl('alert', 13, 2) + '</span>' : '';
   var cls = 'nav' + (open === it.l ? ' on' : '') + (o.ctx === it.l ? ' ctx' : '') + (it.flash ? ' fl-flash' : '');
   return '<button class="' + cls + '" id="nav-' + it.l + '" data-l="' + it.l + '"><span class="tile">' + ic(it.note ? 'note' : 'list') + '</span><span class="nav-name">' + it.name + '</span>' + c + (it.n ? '<span class="nav-count">' + it.n + '</span>' : '') + '</button>';
 }
@@ -597,8 +598,11 @@ var PAGES = {
     '<h2>Empty states</h2><p>One calm line and at most one hint. No illustrations.</p><h2>Open questions</h2><p>Does the release checklist need its own group, or is one group enough for now?</p></div>'; },
   unicorn: function(){ return head('Unicorn', 8, sharedSub('u')) + composer('Add a task to Unicorn…') +
     '<div class="card rows">' + row('Ship the onboarding checklist', 'h') + row('Fix the flaky import test', 'm') + row('Update the API docs for v2') + row('Draft the release notes', 'l') + row('Check the error budget before the release') + '</div>'; },
+  bugsUnshared: function(){ return head('Bugs', 11, '<span class="cl">' + cl('slash', 14) + '</span>No longer shared · your copy, not syncing') +
+    '<div class="notice"><span class="stile xl">U</span><div class="tx"><span class="t1">Alex took Bugs out of Unicorn</span><span class="t2">On 10 Mar. Your copy stays here and no longer syncs; Nino keeps one too. Nothing in it was deleted.</span><div class="b"><button class="primary-button">Move to Personal</button><button class="secondary-button">Remove</button></div></div></div>' +
+    '<div class="card rows">' + row('Import fails on files over 2 GB', 'h') + row('Sidebar flickers after a rename', 'm', PIN) + row('Wrong week number in late December') + row('Tooltip clipped at the window edge', 'l') + '</div>'; },
   unicornRemoved: function(){ return head('Unicorn', 8, '<span class="cl">' + cl('slash', 14) + '</span>Not syncing · no longer shared with you') +
-    '<div class="notice"><span class="stile xl">U</span><div class="tx"><span class="t1">Alex stopped sharing Unicorn with you</span><span class="t2">On 9 Mar. Your copy stays on this PC as it was and no longer syncs; nothing in it was deleted. Until you choose, it stays here as its own space.</span><div class="b"><button class="primary-button">Move its lists to Personal</button><button class="secondary-button">Remove from this PC</button></div></div></div>' +
+    '<div class="notice"><span class="stile xl">U</span><div class="tx"><span class="t1">Alex stopped sharing Unicorn with you</span><span class="t2">On 9 Mar. Your copy stays on this PC as it was and no longer syncs; nothing in it was deleted. Until you choose, it stays here as its own space, on this PC only. Share it again from your OneDrive and Alex and Nino are filled in: each who joins merges with their own copy, nothing doubles.</span><div class="b"><button class="primary-button">Share again from my OneDrive</button><button class="secondary-button">Move its lists to Personal</button><button class="quiet-button">Remove from this PC</button></div></div></div>' +
     '<div class="card rows">' + row('Ship the onboarding checklist', 'h') + row('Fix the flaky import test', 'm', PIN) + row('Update the API docs for v2') + row('Draft the release notes', 'l') + row('Check the error budget before the release') + '</div>'; },
   today: function(){ return todayMain(); },
   settings: function(){ return settingsPage(); }
@@ -641,10 +645,11 @@ function settingsPage(){
     r(stile(SP.p, 'l'), 'Personal', 'Only you. 6 lists and notes sync to your devices through Google Drive; 3 stay on this PC.', '<button class="secondary-button">Sync settings…</button>', true) +
     r(stile(SP.h, 'l'), 'Home', 'With Sam · Google Drive, in your Drive (you@example.com) · 4 lists and notes', '<button class="secondary-button">Invite…</button><button class="quiet-button">Leave…</button>') +
     r(stile(SP.u, 'l'), 'Unicorn', 'With Alex and Nino · Microsoft OneDrive, in Alex’s OneDrive (you@acme.example.com) · 5 lists and notes', '<button class="secondary-button">Invite…</button><button class="quiet-button">Leave…</button>') +
-    r('<span class="tile b">' + ic('plus', 15) + '</span>', 'Add a space', 'Make a shared space and invite people. To join one, click the link in its invite e-mail; if it can’t be clicked, paste it here.', '<button class="secondary-button">New shared space…</button><button class="secondary-button">Join with a link…</button>') +
+    r('<span class="stile l">T</span>', 'Trip crew <span style="font-weight:400;color:var(--fl-text-muted)">· on your other devices</span>', 'Your devices · Google Drive (you@example.com) · on LAPTOP, not on this PC yet', '<button class="secondary-button">Add to this PC</button>') +
+    r('<span class="tile b">' + ic('plus', 15) + '</span>', 'Add a space', 'Make a space for this PC, your devices or other people. To join one, click the link in its invite; if it can’t be clicked, paste it here.', '<button class="secondary-button">New space…</button><button class="secondary-button">Join with a link…</button>') +
   '</div>' +
   '<div class="card settings-section"><span class="panel-label" style="padding-bottom:6px">Accounts</span>' +
-    r('<span class="disc you l">Y</span>', 'Google · you@example.com', 'Personal sync, Home', '<button class="quiet-button">Disconnect…</button>', true) +
+    r('<span class="disc you l">Y</span>', 'Google · you@example.com', 'Personal sync, Home, Trip crew', '<button class="quiet-button">Disconnect…</button>', true) +
     r('<span class="disc you l">Y</span>', 'Microsoft · you@acme.example.com', 'Unicorn', '<button class="quiet-button">Disconnect…</button>') +
     r('<span class="tile b">' + ic('plus', 15) + '</span>', 'Add an account', 'A space lives with one provider; everyone in it needs an account there.', '<button class="secondary-button">Add…</button>') +
   '</div>' +
@@ -683,27 +688,54 @@ function shareDialog(){
     '</div>' +
     '<div class="actions"><span class="left">Undo works until its toast goes: nothing is shared before that.</span><button class="quiet-button">Cancel</button><button class="primary-button" id="do-share">Move and share</button></div></div>';
 }
+function moveOutDialog(){
+  return '<div class="dim"></div><div class="dialog" style="width:500px"><div class="hd">' + stile(SP.p, 'xl') + '<div><div class="dt">Take “Groceries” out of Home?</div><div class="dsub">Moves it to Personal</div></div></div>' +
+    '<div class="well">' +
+      '<div class="fact"><span class="i">' + ic('people', 15, 1.9) + '</span><span>Sam keeps a copy in Home, which stops syncing. Nothing of it is deleted for anyone.</span></div>' +
+      '<div class="fact"><span class="i">' + cl('', 15) + '</span><span>Yours goes on syncing as Personal’s lists do.</span></div>' +
+    '</div>' +
+    '<div class="actions"><span class="left">Undo works until its toast goes: Sam’s copy changes only after that.</span><button class="quiet-button">Cancel</button><button class="primary-button">Move out</button></div></div>';
+}
 function movedToast(){ return '<div class="toast" id="toast"><span class="tile strong">' + ic('check', 14, 2.6) + '</span><span>Trip ideas is shared with Sam <span class="faint">· in Home</span></span><button class="quiet-button" style="color:var(--fl-text-highlight)">Undo</button></div>'; }
 function newDialog(){
-  return '<div class="dim"></div><div class="dialog" style="width:540px"><div class="dt">New shared space</div>' +
+  var kind = function(on, icon, name, note){ return '<div class="opt' + (on ? ' on' : '') + '"><div class="o1"><span class="radio' + (on ? ' on' : '') + '"></span>' + name + '<span style="margin-left:auto;display:flex;color:var(--fl-text-muted)">' + icon + '</span></div><div class="o2">' + note + '</div></div>'; };
+  return '<div class="dim"></div><div class="dialog" style="width:620px;top:96px"><div class="dt">New space</div>' +
     '<div class="dlabel">Name</div><div class="field focus">Trip crew<span class="caret"></span></div>' +
+    '<div class="dlabel">Who it’s for</div><div class="opts">' +
+      kind(false, ic('pc', 15, 1.9), 'On this PC', 'Only here. Nothing syncs.') +
+      kind(false, cl('', 15), 'Your devices', 'Only you, on every device signed in to the account.') +
+      kind(true, ic('people', 15, 1.9), 'With people', 'Shared: everyone in it can add, change and delete.') +
+    '</div>' +
     '<div class="dlabel">Where it lives</div><div class="opts">' +
       '<div class="opt on"><div class="o1"><span class="radio on"></span>Google Drive</div><div class="o2 mono" style="font-size:11.5px">you@example.com</div></div>' +
       '<div class="opt"><div class="o1"><span class="radio"></span>Microsoft OneDrive</div><div class="o2 mono" style="font-size:11.5px">you@acme.example.com</div></div></div>' +
     '<div class="dlabel">People</div><div class="field"><span class="echip">nino@example.com<span class="x">' + ic('x', 11, 2.4) + '</span></span><span class="echip">sam@example.com<span class="x">' + ic('x', 11, 2.4) + '</span></span><span class="ph">Add an e-mail address</span></div>' +
-    '<p class="dp">Flint makes one file for <b>Trip crew</b> in your Google Drive and shares it with them. They need a Google account; Google e-mails them, and one click on the link in that e-mail opens Flint and joins. Everyone in a space can add, change and delete.</p>' +
-    '<div class="actions"><button class="quiet-button">Cancel</button><button class="primary-button">Create and invite</button></div></div>';
+    '<div class="well">' +
+      '<div class="fact"><span class="i">' + ic('folder', 15, 1.9) + '</span><span>Flint makes Trip crew’s two files in your Google Drive and shares them with Nino and Sam, without Google’s e-mail. Then you send them the invite link: in Gmail, or copied for anywhere.</span></div>' +
+      '<div class="fact"><span class="i">' + ic('agent', 15, 1.9) + '</span><span>AI agents can only read Trip crew once someone else is in it: other people’s writing could carry instructions. Allow changes in Space settings.</span></div>' +
+    '</div>' +
+    '<div class="actions"><span class="left">They need a Google account for those addresses.</span><button class="quiet-button">Cancel</button><button class="primary-button">Create and invite</button></div></div>';
 }
 function inviteDialog(){
-  return '<div class="dim"></div><div class="dialog"><div class="hd">' + stile(SP.h, 'xl') + '<div><div class="dt">Invite people to Home</div><div class="dsub">Google Drive · Home’s file is in your Drive</div></div></div>' +
+  return '<div class="dim"></div><div class="dialog"><div class="hd">' + stile(SP.h, 'xl') + '<div><div class="dt">Invite people to Home</div><div class="dsub">Google Drive · Home’s files are in your Drive</div></div></div>' +
     '<div class="dlabel">People</div><div class="field"><span class="echip">alex@example.com<span class="x">' + ic('x', 11, 2.4) + '</span></span><span class="ph">Add an e-mail address</span></div>' +
-    '<div class="dlabel">Note <span style="font-weight:400;color:var(--fl-text-faint)">(optional, in the e-mail)</span></div><div class="field focus" style="min-height:58px;align-items:flex-start">Here’s our shared Home space for groceries and chores.<span class="caret" style="margin-left:2px;margin-top:2px"></span></div>' +
+    '<div class="dlabel">Note <span style="font-weight:400;color:var(--fl-text-faint)">(optional, in the invite)</span></div><div class="field focus" style="min-height:58px;align-items:flex-start">Here’s our shared Home space for groceries and chores.<span class="caret" style="margin-left:2px;margin-top:2px"></span></div>' +
     '<div class="panel-label" style="padding-top:4px">In Home now</div>' +
-    '<div><div class="mrow"><span class="disc you l">Y</span>You<span class="e">you@example.com</span><span class="r">its file is in your Drive</span></div>' +
+    '<div><div class="mrow"><span class="disc you l">Y</span>You<span class="e">you@example.com</span><span class="r">its files are in your Drive</span></div>' +
     '<div class="mrow"><span class="disc l">S</span>Sam<span class="e">sam@example.com</span><span class="r">joined 2 Mar</span></div></div>' +
-    '<div class="well"><div class="fact"><span class="i">' + ic('mail', 15, 1.9) + '</span><span>Google Drive sends its own “shared with you” e-mail, with your note and one line from Flint: <span style="color:var(--fl-text-secondary)">“Join Home in Flint: <span class="mono" style="font-size:11.5px">https://flintnotes.app/join#g=…</span>”</span>. One click on it opens Flint and joins. Flint sends no e-mail of its own.</span></div>' +
+    '<div class="well"><div class="fact"><span class="i">' + ic('link', 15, 1.9) + '</span><span>Flint shares Home’s files with Alex, without Google’s own e-mail. Then you send Alex the invite link yourself: a ready e-mail in Gmail, or copied for WhatsApp, Discord or anywhere. Flint sends no e-mail.</span></div>' +
     '<div class="fact"><span class="i">' + ic('people', 15, 1.9) + '</span><span>Alex needs a Google account for that address. Pins and reminders stay each person’s own.</span></div></div>' +
     '<div class="actions"><button class="quiet-button">Cancel</button><button class="primary-button">Send invite</button></div></div>';
+}
+function shareSheet(){
+  var way = function(on, icon, name, note){ return '<div class="opt' + (on ? ' on' : '') + '" style="flex-direction:row;align-items:center;gap:12px;padding:12px 14px"><span style="display:flex;color:var(--fl-text-secondary)">' + icon + '</span><div style="display:flex;flex-direction:column;gap:2px"><span style="font-size:14px;font-weight:500;color:var(--fl-text-primary)">' + name + '</span><span style="font-size:12.5px;color:var(--fl-text-muted)">' + note + '</span></div></div>'; };
+  return '<div class="dim"></div><div class="dialog" style="width:440px;top:170px"><div class="hd">' + stile(SP.h, 'xl') + '<div><div class="dt">Home is shared with Alex</div><div class="dsub">Now send Alex the invite link</div></div></div>' +
+    '<div style="display:flex;flex-direction:column;gap:8px">' +
+      way(true, ic('mail', 18, 1.9), 'Gmail', 'A ready e-mail in Gmail; you press Send there') +
+      way(false, ic('link', 18, 1.9), 'Copy invite link', 'The same short message, for anywhere') +
+    '</div>' +
+    '<div class="well" style="gap:6px"><span style="font-size:12.5px;line-height:1.55;color:var(--fl-text-secondary)">Here’s our shared Home space for groceries and chores.</span><span style="font-size:12.5px;line-height:1.55;color:var(--fl-text-secondary)">Join Home in Flint: <span class="mono" style="font-size:11.5px;color:var(--fl-text-primary)">https://flintnotes.app/join#g=…</span></span></div>' +
+    '<div class="actions"><span class="left">Flint sends no e-mail.</span><button class="quiet-button">Done</button></div></div>';
 }
 function joinDialog(){
   return '<div class="dim"></div><div class="dialog" style="width:540px"><div class="dt">Join with an invite link</div>' +
@@ -722,11 +754,11 @@ function joinedToast(){ return '<div class="toast" id="toast"><span class="tile 
 function emailAndPage(){
   var g = function(w){ return '<span class="gbar" style="width:' + w + '"></span>'; };
   return '<div class="desk">' +
-    '<div class="pane"><span class="steplab"><span class="kc">1</span>The invite e-mail: the provider’s own, drawn schematically</span><div class="mailwin">' +
-      '<div class="mfrom"><span class="disc l">A</span><div style="flex:1;display:flex;flex-direction:column"><span style="color:var(--fl-text-primary);font-weight:500">Alex</span><span class="mono" style="font-size:11px;color:var(--fl-text-faint)">via OneDrive · to you@acme.example.com</span></div><span class="mono" style="font-size:11.5px;color:var(--fl-text-faint)">10:12</span></div>' +
-      '<div class="msubj">Alex shared “Unicorn” with you</div>' + g('82%') + g('64%') +
-      '<div class="mnote"><span class="mtag">Your note, then Flint’s line</span><p style="margin:0 0 10px">Our team space for the 2.0 release: the bugs, the checklist and the review notes.</p><p style="margin:0">Join Unicorn in Flint: <a id="join-link">https://flintnotes.app/join#m=aHR0cHM6Ly8xZHJ2Lm1zL2YvYy9hY21l…</a></p></div>' +
-      g('48%') + '<span class="mbtn">Open</span><span style="font-size:11.5px;color:var(--fl-text-faint);margin-top:-6px">The provider’s button opens the file in OneDrive in the browser, which can’t show a Flint space.</span>' +
+    '<div class="pane"><span class="steplab"><span class="kc">1</span>The invite: Alex’s own e-mail from Flint’s share sheet (Gmail), drawn schematically</span><div class="mailwin">' +
+      '<div class="mfrom"><span class="disc l">A</span><div style="flex:1;display:flex;flex-direction:column"><span style="color:var(--fl-text-primary);font-weight:500">Alex</span><span class="mono" style="font-size:11px;color:var(--fl-text-faint)">alex@acme.example.com · to you@acme.example.com</span></div><span class="mono" style="font-size:11.5px;color:var(--fl-text-faint)">10:12</span></div>' +
+      '<div class="msubj">Join Unicorn in Flint</div>' + g('82%') + g('64%') +
+      '<div class="mnote"><span class="mtag">Alex’s note, then Flint’s lines</span><p style="margin:0 0 10px">Our team space for the 2.0 release: the bugs, the checklist and the review notes.</p><p style="margin:0">Join Unicorn in Flint: <a id="join-link">https://flintnotes.app/join#m=aHR0cHM6Ly8xZHJ2Lm1zL2YvYy9hY21l…</a></p></div>' +
+      '<span style="font-size:12.5px;line-height:1.6;color:var(--fl-text-secondary)">If the link can’t be clicked, paste it in Flint: Ctrl+K, Join with an invite link.<br>Don’t have Flint yet? https://flintnotes.app</span>' +
     '</div></div>' +
     '<div class="pane"><span class="steplab"><span class="kc">2</span>One click later: flintnotes.app/join in your browser</span><div class="browser"><div class="bbar"><span style="display:flex;color:var(--fl-text-faint)">' + ic('arrowLeft', 15) + '</span><span class="addr">flintnotes.app/join#m=aHR0cHM6Ly8xZHJ2…</span></div>' +
       '<div class="bpage"><div class="bprompt"><span style="font-weight:600;color:var(--fl-text-highlight)">Open Flint?</span><span style="color:var(--fl-text-secondary);font-size:12.5px">flintnotes.app wants to open this app.</span><span style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--fl-text-secondary)"><span class="cbx"></span>Always allow flintnotes.app to open links of this type</span><span style="display:flex;justify-content:flex-end;gap:8px"><button class="primary-button" style="height:30px;font-size:12.5px">Open Flint</button><button class="quiet-button">Cancel</button></span><span class="bnote">Your browser’s own question, the first time (schematic)</span></div>' +
@@ -865,12 +897,18 @@ var STATES = {
      cap:'The one question Flint asks, because sharing can’t really be taken back once others have it. Its title names the people, not the space. What travels (5 tasks, 2 pictures), what stays yours (pins, reminders) and your other devices are said once.'},
     {id:'moved', label:'Moved', side:{space:'h', open:'trip', moved:true, flash:true, syncing:true}, page:'tripH', over:'movedToast', sim:'Replay the move',
      cap:'Trip ideas was open, so the line followed it into Home, where the row lights up once. The upload waits until the toast goes, so <b>Undo</b> really unshares. Press “Replay the move” to see the row travel to the space’s tile.'},
-    {id:'new', label:'New shared space', side:{space:'p', open:'backend'}, page:'backend', over:'newDialog',
-     cap:'From the space menu, the + menu, Settings or Ctrl+K. A name, where it lives (one provider per space: the accounts you have connected) and people. It appears in the menu and the sidebar switches to it, empty: “Move a list here from its menu, or make one with +”.'},
+    {id:'moveout', label:'Move out', side:{space:'h', open:'groceries', ctx:'groceries'}, page:'groceries', over:'moveOutDialog',
+     cap:'Moving a list out of a shared space unshares it (D-190 Q15): anyone in the space may, and nothing is deleted for anyone. The others keep their copies, which stop syncing. The same upload wait as moving in, so Undo reaches no one. Out of a Your devices or On this PC space nothing is asked.'},
+    {id:'unshared', label:'No longer shared', side:{space:'u', open:'bugs', unshared:'bugs'}, page:'bugsUnshared',
+     cap:'Alex took Bugs out of Unicorn: your copy stays where it was, editable and not syncing. Its row carries the crossed-out cloud, the one exception to “rows carry no marks” (it looks shared but isn’t). Move it to Personal, or Remove it (to Trash).'},
+    {id:'new', label:'New space', side:{space:'p', open:'backend'}, page:'backend', over:'newDialog',
+     cap:'From the space menu, the + menu, Settings or Ctrl+K (D-190 Q14). Who it’s for: On this PC (nothing syncs), Your devices (only your account) or With people; the fields below follow the choice (On this PC asks only a name). A space can change kind later: inviting someone makes it With people. Agents can only read a space once someone else is in it (Q26). It appears in the menu and the sidebar switches to it, empty: “Move a list here from its menu, or make one with +”.'},
     {id:'invite', label:'Invite', side:{space:'h', open:'groceries'}, page:'groceries', over:'inviteDialog',
-     cap:'Inviting is the provider’s own sharing, asked for by Flint: Google Drive (permissions.create) or OneDrive (invite) adds the person to the space’s file and sends the e-mail itself. The e-mail and its button are the provider’s; Flint only writes the note, whose last line is the join link. No roles: everyone in a space can add, change and delete. Whose Drive holds the file is said, because it matters when someone leaves.'},
+     cap:'Send invite shares the space’s files silently (D-190 Q18: Google’s own e-mail can’t carry a clickable link in Gmail), then the share sheet sends the link your way. No roles: everyone in a space can add, change and delete. Whose Drive holds the files is said, because it matters when someone leaves. An address with no Google account is caught before anything is shared.'},
+    {id:'sharesheet', label:'Invite · send', side:{space:'h', open:'groceries'}, page:'groceries', over:'shareSheet',
+     cap:'After Send invite (D-190 Q19): Gmail opens a ready e-mail in Gmail’s compose page (your note, the link, how to pick the files), you press Send there; Copy invite link copies the same short message for any other channel. A toast confirms either (“Opened in Gmail”, “Invite link copied”). No mail-app option.'},
     {id:'email', label:'Invite e-mail → join link', email:true,
-     cap:'One click in the e-mail. Mail apps drop flint:// links (Gmail removes them), so Flint’s line is an ordinary https link to a page on flintnotes.app, the existing static site. The page hands it to Flint as flint://join; the space’s ID sits after the #, which browsers never send to a server, so the site never learns which space. The first time, the browser asks “Open Flint?” (tick Always). No Flint yet? The page offers the download. On Android the same link can open Flint for Android directly (an App Link).'},
+     cap:'One click in the e-mail: since D-190 Q18 it is the inviter’s own (Gmail, from Flint’s share sheet; or the copied message anywhere), because the provider’s own e-mail can’t carry a clickable link. Mail apps drop flint:// links (Gmail removes them), so Flint’s line is an ordinary https link to a page on flintnotes.app, the existing static site. The page hands it to Flint as flint://join; the space’s ID sits after the #, which browsers never send to a server, so the site never learns which space. The first time, the browser asks “Open Flint?” (tick Always). No Flint yet? The page offers the download. On Android the same link can open Flint for Android directly (an App Link).'},
     {id:'joinok', label:'Join · OneDrive', side:{space:'p', open:'backend', joined:['p','h']}, page:'backend', over:'joinConfirm',
      cap:'Flint comes to the front with one question, built from what it can check (a OneDrive link can be read before joining): the space, who shared it, its size, where it goes. A link from an e-mail never joins by itself: it is outside content, so one confirmation stays. Join, and the sidebar switches to the new space.'},
     {id:'joingoogle', label:'Join · Google', side:{space:'p', open:'backend', joined:['p','h']}, page:'backend', over:'googleWaiting',
@@ -884,9 +922,9 @@ var STATES = {
     {id:'conflict', label:'Conflict', side:{space:'u', open:'design'}, page:'design',
      cap:'In a shared space a conflict names the person, not the PC: “Also changed by Nino”, with Use Nino’s / Keep mine / Keep both (D-161 Q5’s card). The row and the space’s cloud show “!”; from any other space the dot by the switcher’s chevron says “look here”.'},
     {id:'removed', label:'Removed', side:{space:'u', open:'unicorn', removed:true}, page:'unicornRemoved',
-     cap:'When the owner stops sharing (or removes you), nothing is deleted: the space stays on this PC as it was, stops syncing, and asks once what to do with it.'},
+     cap:'When the owner stops sharing (or removes you), nothing is deleted: the space stays on this PC as it was, stops syncing, and asks once what to do with it. Share again (D-190 Q14) makes you its host: its old people are filled into the invite, and each who joins merges with their own copy (Flint kept their last merge base), so nothing doubles.'},
     {id:'settings', label:'Settings', side:{space:'p', open:'settings'}, page:'settings',
-     cap:'Settings → Spaces and Accounts: one place that answers “where are my things”: shared with people, your devices, only this PC. Several accounts can be connected; a space lives with one of them.'},
+     cap:'Settings → Spaces and Accounts: one place that answers “where are my things”: shared with people, your devices, only this PC. Several accounts can be connected; a space lives with one of them. A space you have on another device (found through your own .flintmine files, D-190 Q23) is offered here, never added by itself: Add to this PC.'},
     {id:'mini', label:'Mini mode', side:{space:'p', open:'today'}, page:'today', col:true, over:'mini',
      cap:'Mini’s Today covers every space, with the same letters in the chips. Its list picker keeps MINI-03’s order (Inbox, Focus, then by recent use) with a shared list’s letter on the right, as everywhere; hover a letter for the space’s name. Its Inbox is your Inbox.'},
     {id:'phone', label:'Phone', phone:true,
@@ -939,7 +977,7 @@ function render(){
 }
 function overlay(kind){
   if (!kind) return '';
-  return {googleWaiting:googleWaiting, joinedToast:joinedToast, spaceMenu:spaceMenu, moveMenu:moveMenu, shareDialog:shareDialog, movedToast:movedToast, newDialog:newDialog, inviteDialog:inviteDialog, joinDialog:joinDialog, joinConfirm:joinConfirm, infoPop:infoPop, capture:capturePopup, mini:miniCards}[kind]();
+  return {googleWaiting:googleWaiting, joinedToast:joinedToast, spaceMenu:spaceMenu, moveMenu:moveMenu, shareDialog:shareDialog, movedToast:movedToast, newDialog:newDialog, inviteDialog:inviteDialog, joinDialog:joinDialog, shareSheet:shareSheet, moveOutDialog:moveOutDialog, joinConfirm:joinConfirm, infoPop:infoPop, capture:capturePopup, mini:miniCards}[kind]();
 }
 function dragGhost(){ return '<div class="ghost" id="ghost"><span class="tile">' + ic('list') + '</span>Trip ideas</div><div class="droptip" id="droptip">Dropped here, <b>Trip ideas</b> is shared with Sam. In this concept that is the only warning.</div>'; }
 function rel(el){ var r = el.getBoundingClientRect(), w = $('win').getBoundingClientRect(); return {x:r.left - w.left, y:r.top - w.top, w:r.width, h:r.height}; }
