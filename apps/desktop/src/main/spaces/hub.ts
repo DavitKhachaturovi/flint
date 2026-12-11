@@ -1,0 +1,428 @@
+/**
+ * SPACE-05, SPACE-06, SPACE-08, SPACE-10 (D-189, D-190; S3a): the spaces of this PC as the app
+ * sees them. Makes a space of each kind (On this PC: only its folder; Your devices and With
+ * people: also its two files in the account's Drive, D-190 Q8, then its sync), invites people
+ * (silent shares, D-190 Q18, and the invite to send yourself, Q19), offers the spaces your other
+ * devices have (found through your own `.flintmine` files, Q23; never added by itself) and runs
+ * their sync (`SpaceSyncService`). Nothing here deletes anything.
+ */
+import {
+  FILES_MIME_TYPE,
+  SPACE_MIME_TYPE,
+  SpaceStoreError,
+  gmailComposeUrl,
+  inviteEmail,
+  joinPageLink,
+  readMineFile,
+  readSpacePeople,
+  writeFilesArchive,
+  writeSpaceArchive,
+  writeSpaceFile,
+  type GoogleJoin,
+  type InviteEmail,
+  type SpaceDevice,
+  type SpaceStore,
+  type ZipCodec,
+} from '@flint/core/spaces';
+import { conflictTime, decodeUtf8 } from '@flint/core/sync';
+import type { Workspace } from '../capture/workspace.js';
+import { FolderSpace, SpaceAttachments } from './local-space.js';
+import { SpaceData, linkedSpaces, spaceDataFolder, type SpaceLink } from './space-data.js';
+import { SpaceSyncService, type SpaceStatus, type SpaceTimers } from './service.js';
+
+export type SpaceKind = 'local' | 'devices' | 'people';
+
+export interface SpacePerson {
+  readonly name: string;
+  readonly address: string;
+  /** Whose account holds the space's files. */
+  readonly owner: boolean;
+}
+
+/** A space as the windows see it in S3 (Personal isn't one of these). */
+export interface SpaceDetails {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: SpaceKind;
+  /** The account it syncs with; null for On this PC. */
+  readonly account: string | null;
+  /** Its files are in your Drive (you made it). */
+  readonly owned: boolean;
+  readonly people: readonly SpacePerson[];
+  readonly status: SpaceStatus | null;
+}
+
+/** A space your other devices have and this PC doesn't (D-190 Q23). */
+export interface SpaceOffer {
+  readonly space: string;
+  readonly name: string;
+  readonly account: string;
+  readonly fileId: string;
+  readonly filesId?: string;
+  /** Your `.flintmine` for it. */
+  readonly mineId: string;
+}
+
+export type InviteOutcome =
+  | {
+      readonly ok: true;
+      readonly shared: readonly string[];
+      /** Addresses with no account at the provider: nothing was shared with them. */
+      readonly noAccount: readonly string[];
+      readonly email: InviteEmail;
+      readonly link: string;
+      /** Gmail's compose page with the invite filled in (the share sheet's Gmail). */
+      readonly gmail: string;
+    }
+  | { readonly ok: false; readonly problem: string };
+
+export type CreateOutcome =
+  | { readonly ok: true; readonly space: string; readonly invite?: InviteOutcome }
+  | { readonly ok: false; readonly problem: string };
+
+export interface SpaceHubOptions {
+  readonly userData: string;
+  readonly workspace: () => Workspace;
+  /** The connected accounts' addresses. */
+  readonly accounts: () => Promise<readonly string[]>;
+  /** The provider for an account; null when it isn't connected. */
+  readonly storeFor: (account: string) => SpaceStore | null;
+  readonly codec: ZipCodec;
+  readonly hash: (data: Uint8Array) => string;
+  readonly device: SpaceDevice;
+  /** A development build's invite links open `flint-dev://`. */
+  readonly development: boolean;
+  /** A note being typed in with nothing saved yet (an open editor). */
+  readonly busy: (listId: string) => boolean;
+  readonly log: (message: string) => void;
+  /** Something the windows show changed (a space made, a status, people). */
+  readonly onChange: () => void;
+  readonly timers?: SpaceTimers;
+  readonly now?: () => number;
+}
+
+const problemText = (error: unknown): string =>
+  error instanceof SpaceStoreError
+    ? {
+        offline: 'You seem to be offline',
+        auth: 'Sign in to Google again',
+        quota: 'Google Drive is full',
+        gone: 'The space’s files are gone from Google Drive',
+        changed: 'Google Drive was busy; try again',
+        'no-account': 'That address has no Google account',
+        other: 'Google Drive didn’t answer as expected',
+      }[error.problem]
+    : 'Something went wrong';
+
+export class SpaceHub {
+  private readonly options: SpaceHubOptions;
+  readonly service: SpaceSyncService;
+
+  constructor(options: SpaceHubOptions) {
+    this.options = options;
+    this.service = new SpaceSyncService({
+      links: () => linkedSpaces(options.userData),
+      storeFor: (link) => options.storeFor(link.account),
+      local: (space) => this.folderSpace(space),
+      attachments: (space) => new SpaceAttachments(() => this.folderOf(space)),
+      hash: options.hash,
+      data: (space) => this.data(space),
+      name: (space) => this.nameOf(space),
+      codec: options.codec,
+      device: options.device,
+      context: () => ({
+        mineDevice: options.device.device,
+        theirsDevice: () => 'another PC',
+        when: () => conflictTime(new Date(this.now())),
+        touched: () => null,
+        isTaken: (id) => options.workspace().isTaken(id),
+      }),
+      ...(options.timers && { timers: options.timers }),
+      ...(options.now && { now: options.now }),
+      log: options.log,
+      onStatus: () => options.onChange(),
+    });
+  }
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
+  }
+
+  private data(space: string): SpaceData {
+    return new SpaceData(spaceDataFolder(this.options.userData, space));
+  }
+
+  private nameOf(space: string): string | null {
+    return (
+      this.options
+        .workspace()
+        .spaces()
+        .find((each) => each.id === space)?.name ?? null
+    );
+  }
+
+  private folderOf(space: string): string {
+    const found = this.options
+      .workspace()
+      .spaces()
+      .find((each) => each.id === space);
+    if (!found) throw new Error(`space ${space} isn't on this PC`);
+    return found.folder;
+  }
+
+  private folderSpace(space: string): FolderSpace {
+    return new FolderSpace({
+      workspace: this.options.workspace,
+      space,
+      busy: this.options.busy,
+      meta: this.data(space),
+    });
+  }
+
+  start(): Promise<void> {
+    return this.service.start();
+  }
+
+  stop(): Promise<void> {
+    return this.service.stop();
+  }
+
+  /** Every space but Personal, with its kind, people and sync state. */
+  async details(): Promise<SpaceDetails[]> {
+    const links = new Map((await linkedSpaces(this.options.userData)).map((l) => [l.space, l]));
+    const statuses = new Map(this.service.statuses().map((status) => [status.space, status]));
+    const out: SpaceDetails[] = [];
+    for (const space of this.options.workspace().spaces()) {
+      if (space.id === 'personal') continue;
+      const link = links.get(space.id);
+      if (!link) {
+        out.push({ ...this.base(space), kind: 'local', account: null, owned: true, people: [] });
+        continue;
+      }
+      const people = [
+        ...readSpacePeople((await this.data(space.id).readMeta('people.json')) ?? undefined),
+      ]
+        .map(([address, person]) => ({ name: person.name, address, owner: person.owner }))
+        .sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name));
+      const others = people.filter((person) => person.address !== link.account.toLowerCase());
+      const owner = people.find((person) => person.owner);
+      out.push({
+        ...this.base(space),
+        kind: others.length > 0 ? 'people' : 'devices',
+        account: link.account,
+        owned: owner
+          ? owner.address === link.account.toLowerCase()
+          : link.extra?.['owned'] === true,
+        people,
+        status: statuses.get(space.id) ?? null,
+      });
+    }
+    return out;
+  }
+
+  private base(space: { id: string; name: string }): { id: string; name: string; status: null } {
+    return { id: space.id, name: space.name, status: null };
+  }
+
+  /**
+   * New space… (SPACE-05, D-190 Q14): its folder, and for Your devices and With people its two
+   * files in the account's Drive and its sync; With people then invites (Q18). A failure at the
+   * provider leaves the space on this PC (said plainly), never half made at the provider.
+   */
+  async createSpace(input: {
+    readonly name: string;
+    readonly kind: SpaceKind;
+    readonly account?: string;
+    readonly people?: readonly string[];
+    readonly note?: string;
+  }): Promise<CreateOutcome> {
+    const store = input.kind === 'local' ? null : this.storeOf(input.account);
+    if (input.kind !== 'local' && !store)
+      return { ok: false, problem: 'Connect a Google account first' };
+    const made = await this.options.workspace().createSpace(input.name);
+    if (!made.ok) return made;
+    this.options.onChange();
+    if (input.kind === 'local' || !store || input.account === undefined)
+      return { ok: true, space: made.space.id };
+    const shared = await this.share(made.space.id, made.space.name, input.account, store);
+    if (!shared.ok) return { ok: false, problem: shared.problem };
+    const people = (input.people ?? []).filter((address) => address.trim() !== '');
+    if (input.kind === 'people' && people.length > 0)
+      return {
+        ok: true,
+        space: made.space.id,
+        invite: await this.invite(made.space.id, people, input.note ?? ''),
+      };
+    return { ok: true, space: made.space.id };
+  }
+
+  private storeOf(account: string | undefined): SpaceStore | null {
+    return account === undefined ? null : this.options.storeFor(account);
+  }
+
+  /**
+   * An On this PC space to Your devices (D-190 Q14): its two files made in the account's Drive,
+   * empty but for `space.json`; its first round then uploads what the folder holds.
+   */
+  async syncSpace(
+    space: string,
+    account: string,
+  ): Promise<{ ok: true } | { ok: false; problem: string }> {
+    const store = this.storeOf(account);
+    const name = this.nameOf(space);
+    if (!store || name === null) return { ok: false, problem: 'Connect a Google account first' };
+    if ((await this.data(space).readLink()) !== null) return { ok: true };
+    return this.share(space, name, account, store);
+  }
+
+  private async share(
+    space: string,
+    name: string,
+    account: string,
+    store: SpaceStore,
+  ): Promise<{ ok: true } | { ok: false; problem: string }> {
+    try {
+      const files = await store.create(
+        `${name}.flintfiles`,
+        FILES_MIME_TYPE,
+        writeFilesArchive({ index: new Map(), data: new Map() }, this.options.codec),
+      );
+      const text = await store.create(
+        `${name}.flintspace`,
+        SPACE_MIME_TYPE,
+        writeSpaceArchive(
+          {
+            lists: new Map(),
+            meta: new Map([['space.json', writeSpaceFile({ id: space, name, extra: {} })]]),
+          },
+          this.options.codec,
+        ),
+      );
+      const link: SpaceLink = {
+        space,
+        provider: 'google',
+        account,
+        fileId: text.id,
+        filesId: files.id,
+        extra: { owned: true },
+      };
+      await this.data(space).writeLink(link);
+    } catch (error) {
+      this.options.log(`spaces: making ${space}'s files failed: ${String(error)}`);
+      return { ok: false, problem: `Couldn’t make ${name}’s files: ${problemText(error)}` };
+    }
+    await this.service.reload();
+    void this.service.request(space);
+    this.options.onChange();
+    return { ok: true };
+  }
+
+  /**
+   * Invite people… (SPACE-05, D-190 Q18, Q19): the space's files shared silently with each
+   * address (one without an account at the provider is refused before anything is shared), then
+   * the invite to send yourself: the e-mail, its link, and Gmail's compose page.
+   */
+  async invite(space: string, addresses: readonly string[], note: string): Promise<InviteOutcome> {
+    const link = await this.data(space).readLink();
+    const name = this.nameOf(space);
+    if (!link || name === null) return { ok: false, problem: 'This space doesn’t sync yet' };
+    const store = this.storeOf(link.account);
+    if (!store) return { ok: false, problem: 'Sign in to Google again' };
+    const shared: string[] = [];
+    const noAccount: string[] = [];
+    try {
+      for (const address of addresses) {
+        try {
+          await store.share([link.fileId], address);
+        } catch (error) {
+          if (error instanceof SpaceStoreError && error.problem === 'no-account') {
+            noAccount.push(address);
+            continue;
+          }
+          throw error;
+        }
+        if (link.filesId !== undefined) await store.share([link.filesId], address);
+        shared.push(address);
+      }
+    } catch (error) {
+      this.options.log(`spaces: inviting to ${space} failed: ${String(error)}`);
+      return { ok: false, problem: problemText(error) };
+    }
+    const request: GoogleJoin = {
+      provider: 'google',
+      spaceFile: link.fileId,
+      filesFile: link.filesId ?? link.fileId,
+      name,
+      development: this.options.development,
+    };
+    const email = inviteEmail(note, request);
+    // The people line and the card show them once the provider says so.
+    this.service.askPeopleSoon(space);
+    void this.service.request(space);
+    this.options.onChange();
+    return {
+      ok: true,
+      shared,
+      noAccount,
+      email,
+      link: joinPageLink(request),
+      gmail: gmailComposeUrl(shared, email),
+    };
+  }
+
+  /**
+   * D-190 Q23: the spaces your other devices have and this PC doesn't, from your own `.flintmine`
+   * files in each connected account (each names its space and the space's files).
+   */
+  async offers(): Promise<SpaceOffer[]> {
+    const here = new Set(
+      this.options
+        .workspace()
+        .spaces()
+        .map((space) => space.id),
+    );
+    const out: SpaceOffer[] = [];
+    for (const account of await this.options.accounts()) {
+      const store = this.storeOf(account);
+      if (!store) continue;
+      try {
+        for (const mine of await store.mines()) {
+          if (here.has(mine.space)) continue;
+          const read = await store.read(mine.fileId);
+          const file = readMineFile(decodeUtf8(read.content), mine.space, new Date(this.now()));
+          if (file.kind !== 'ok' || !file.file.about) continue;
+          const { name, fileId, filesId } = file.file.about;
+          out.push({
+            space: mine.space,
+            name,
+            account,
+            fileId,
+            ...(filesId !== undefined && { filesId }),
+            mineId: mine.fileId,
+          });
+        }
+      } catch (error) {
+        this.options.log(`spaces: looking for your other devices' spaces failed: ${String(error)}`);
+      }
+    }
+    return out;
+  }
+
+  /** Add to this PC (D-190 Q23): the space made here under its own ID, then synced down. */
+  async addOffer(offer: SpaceOffer): Promise<CreateOutcome> {
+    const made = await this.options.workspace().createSpace(offer.name, offer.space);
+    if (!made.ok) return made;
+    await this.data(offer.space).writeLink({
+      space: offer.space,
+      provider: 'google',
+      account: offer.account,
+      fileId: offer.fileId,
+      ...(offer.filesId !== undefined && { filesId: offer.filesId }),
+      mineId: offer.mineId,
+    });
+    await this.service.reload();
+    void this.service.request(offer.space);
+    this.options.onChange();
+    return { ok: true, space: offer.space };
+  }
+}

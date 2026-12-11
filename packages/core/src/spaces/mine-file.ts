@@ -25,6 +25,7 @@
  * (`pruneMine`), and apply the result to the local files (`mineFields`, `applyPersonal`). That file
  * is the one uploaded, and the next `previous`.
  */
+import { isSafeLabel } from './untrusted-names.js';
 import { ID_PATTERN } from '../format/fields.js';
 import {
   formatLocalDateTime,
@@ -53,9 +54,34 @@ export interface MineEntry {
   readonly seen?: string;
 }
 
+/**
+ * D-190 Q23: the space this file is for, so your other devices find your spaces by listing your
+ * own `.flintmine` files: its name and its files at the provider.
+ */
+export interface MineAbout {
+  readonly name: string;
+  /** The space's `.flintspace`. */
+  readonly fileId: string;
+  /** Its `.flintfiles`, when it has one. */
+  readonly filesId?: string;
+}
+
 export interface MineFile {
   readonly space: string;
   readonly tasks: ReadonlyMap<string, MineEntry>;
+  readonly about?: MineAbout;
+}
+
+const PROVIDER_ID = /^[A-Za-z0-9_-]{1,200}$/;
+
+function readAbout(value: unknown): MineAbout | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { name, fileId, filesId } = value as Record<string, unknown>;
+  if (typeof name !== 'string' || name.trim() === '' || name.length > 60 || !isSafeLabel(name))
+    return undefined;
+  if (typeof fileId !== 'string' || !PROVIDER_ID.test(fileId)) return undefined;
+  const files = typeof filesId === 'string' && PROVIDER_ID.test(filesId) ? filesId : undefined;
+  return { name, fileId, ...(files !== undefined && { filesId: files }) };
 }
 
 export type MineRead =
@@ -151,7 +177,8 @@ export function readMineFile(text: string, space: string, notAfter: Date): MineR
     const entry = readEntry((raw as Record<string, unknown>)[id], notAfter);
     if (entry) tasks.set(id, entry);
   }
-  return { kind: 'ok', file: { space, tasks } };
+  const about = readAbout(file['about']);
+  return { kind: 'ok', file: { space, tasks, ...(about && { about }) } };
 }
 
 /** The canonical text: tasks by ID, each entry's keys in one order. */
@@ -170,7 +197,12 @@ export function writeMineFile(file: MineFile): string {
     if (entry.seen !== undefined) out['seen'] = entry.seen;
     tasks[id] = out;
   }
-  return `${JSON.stringify({ flint: 1, space: file.space, tasks }, null, 2)}\n`;
+  const about = file.about && {
+    name: file.about.name,
+    fileId: file.about.fileId,
+    ...(file.about.filesId !== undefined && { filesId: file.about.filesId }),
+  };
+  return `${JSON.stringify({ flint: 1, space: file.space, ...(about && { about }), tasks }, null, 2)}\n`;
 }
 
 /** The later of two values of a field; at the same time, the one whose value sorts later. */
@@ -218,7 +250,8 @@ export function mergeMine(a: MineFile, b: MineFile): MineFile {
     const own = tasks.get(id);
     tasks.set(id, own ? mergeEntry(own, entry) : entry);
   }
-  return { space: a.space, tasks };
+  const about = a.about ?? b.about;
+  return { space: a.space, tasks, ...(about && { about }) };
 }
 
 function valuesOf(fields: PersonalFields | undefined): {
@@ -283,7 +316,7 @@ export function recordMine(
     if (own?.gone !== undefined && gone === undefined) entry['gone'] = own.gone;
     if (FIELDS.some((key) => entry[key] !== undefined)) tasks.set(id, entry);
   }
-  return { space: previous.space, tasks };
+  return { space: previous.space, tasks, ...(previous.about && { about: previous.about }) };
 }
 
 /**
@@ -298,7 +331,7 @@ export function pruneMine(file: MineFile, now: Date): MineFile {
     if (since === undefined || now.getTime() - since <= MINE_KEEP_DAYS * DAY_MS)
       tasks.set(id, entry);
   }
-  return { space: file.space, tasks };
+  return { space: file.space, tasks, ...(file.about && { about: file.about }) };
 }
 
 /** Your fields from the file, for `applyPersonal` (fields set to none give none). */

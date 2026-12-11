@@ -26,6 +26,7 @@ import {
   recordMine,
   sameMine,
   writeMineFile,
+  type MineAbout,
   type MineFile,
 } from './mine-file.js';
 import { applyPersonal, splitPersonal, type PersonalFields } from './personal.js';
@@ -51,6 +52,8 @@ export interface MineRoundOptions {
   readonly now: () => Date;
   /** Q9's journal: a write whose gap check didn't run, finished by the next run. */
   readonly journal?: WriteJournal;
+  /** D-190 Q23: the space this file is for (its name and files), so your other devices find it. */
+  readonly about?: MineAbout;
 }
 
 export interface MineRoundReport {
@@ -105,7 +108,10 @@ export async function mineRound(options: MineRoundOptions): Promise<MineRoundRep
   const before = await state.readMine();
   const read = before === null ? null : readMineFile(before, space, now);
   const previous: MineFile = read?.kind === 'ok' ? read.file : { space, tasks: new Map() };
-  const recorded = recordMine(previous, mine, present, now);
+  const recordedTasks = recordMine(previous, mine, present, now);
+  const recorded: MineFile = options.about
+    ? { ...recordedTasks, about: options.about }
+    : recordedTasks;
 
   // 2. Up, merged with the provider's copy (its times bounded by its upload).
   const written = await writeSafely(

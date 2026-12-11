@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { SPACE_ID } from '@flint/core/spaces';
 import { statSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -551,6 +552,8 @@ export class Workspace {
    */
   createSpace(
     rawName: string,
+    /** D-190 Q23: a space added from your other devices keeps its ID (it is the same space). */
+    knownId?: string,
   ): Promise<{ ok: true; space: SpaceInfo } | { ok: false; problem: string }> {
     return this.serial(async () => {
       const name = rawName.replace(/\s+/g, ' ').trim();
@@ -561,9 +564,12 @@ export class Workspace {
         [...this.others.values()].some((space) => space.name.toLowerCase() === name.toLowerCase())
       )
         return { ok: false, problem: 'A space with that name exists' };
-      let id: string;
-      do id = `s-${generateId(() => false)}${generateId(() => false)}`;
-      while (this.others.has(id));
+      if (knownId !== undefined && (!SPACE_ID.test(knownId) || this.others.has(knownId)))
+        return { ok: false, problem: 'That space is already on this PC' };
+      let id = knownId ?? '';
+      if (knownId === undefined)
+        do id = `s-${generateId(() => false)}${generateId(() => false)}`;
+        while (this.others.has(id));
       const made = await createSpaceFolder(this.folder, name, id);
       if (!made) return { ok: false, problem: 'That name can’t be used for a space' };
       await this.loadSpace(made);

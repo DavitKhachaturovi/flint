@@ -5,7 +5,7 @@
  * the PC that wrote it), so nothing is matched by name alone. Requests go through sync's own
  * session (`fetch`), with the access token from `token()`.
  */
-import { MINE_MIME_TYPE } from '@flint/core/spaces';
+import { FILES_MIME_TYPE, MINE_MIME_TYPE, SPACE_MIME_TYPE } from '@flint/core/spaces';
 import { DriveError, type Drive, type RemoteFile, type RemoteFolder } from '@flint/core/sync';
 import { DRIVE_API, DRIVE_UPLOAD } from './google.js';
 import type { Fetch } from './oauth.js';
@@ -578,6 +578,30 @@ export class GoogleDrive implements Drive {
     return first ? this.spaceFacts(first.id) : null;
   }
 
+  /** D-190 Q23: this account's own `.flintmine` files, with the space each is for. */
+  async listMines(): Promise<{ fileId: string; space: string }[]> {
+    const out: { fileId: string; space: string }[] = [];
+    let page: string | undefined;
+    do {
+      const params = new URLSearchParams({
+        q: `trashed = false and 'me' in owners and mimeType = '${MINE_MIME_TYPE}'`,
+        fields: 'nextPageToken,files(id,appProperties)',
+        pageSize: '100',
+        spaces: 'drive',
+        ...(page !== undefined && { pageToken: page }),
+      });
+      const found = await this.json<{ nextPageToken?: string; files?: ApiFile[] }>(
+        `${DRIVE_API}/files?${params.toString()}`,
+      );
+      for (const file of found.files ?? []) {
+        const space = file.appProperties?.['flintMine'];
+        if (space && /^[A-Za-z0-9_-]{1,64}$/.test(space)) out.push({ fileId: file.id, space });
+      }
+      page = found.nextPageToken;
+    } while (page);
+    return out;
+  }
+
   /** A file's stored revisions, oldest first (Drive keeps a binary file's for 30 days). */
   async revisions(
     fileId: string,
@@ -670,8 +694,8 @@ export class NoGoogleAccount extends Error {
   }
 }
 
-export const SPACE_MIME = 'application/vnd.flintnotes.space';
-export const SPACE_FILES_MIME = 'application/vnd.flintnotes.space-files';
+export const SPACE_MIME = SPACE_MIME_TYPE;
+export const SPACE_FILES_MIME = FILES_MIME_TYPE;
 
 export interface SpaceFileInfo {
   readonly id: string;

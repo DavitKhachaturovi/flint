@@ -126,6 +126,7 @@ export function googleSpaceStore(options: GoogleStoreOptions): SpaceStore {
           ),
         );
       }),
+    mines: () => call(() => drive.listMines()),
     members: (fileId) =>
       call(async () =>
         (await drive.permissions(fileId))

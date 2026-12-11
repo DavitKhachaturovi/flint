@@ -186,6 +186,17 @@ export class FakeSpaceStore {
           this.mines.set(key, made.id);
           return this.append(made, encodeUtf8(writeMineFile({ space, tasks: new Map() })));
         }),
+      mines: () =>
+        this.later(() => {
+          check('mines');
+          const out: { fileId: string; space: string }[] = [];
+          for (const [key, fileId] of this.mines) {
+            const [owner, space] = key.split(' ');
+            const file = this.files.get(fileId);
+            if (owner === address && space && file && !file.deleted) out.push({ fileId, space });
+          }
+          return out;
+        }),
       members: (fileId) =>
         this.later(() => {
           check(`members ${fileId}`);

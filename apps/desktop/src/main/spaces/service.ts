@@ -349,6 +349,12 @@ export class SpaceSyncService {
         state: data,
         now: () => new Date(this.now()),
         journal: data.mineJournal,
+        // D-190 Q23: your other devices find the space through this file.
+        about: {
+          name,
+          fileId: runner.link.fileId,
+          ...(runner.link.filesId !== undefined && { filesId: runner.link.filesId }),
+        },
       });
       const files = runner.link.filesId
         ? await filesRound({
@@ -393,15 +399,22 @@ export class SpaceSyncService {
     }
   }
 
+  /** The members changed (an invite): their names are asked again at the next round. */
+  askPeopleSoon(space: string): void {
+    const runner = this.runners.get(space);
+    if (runner) runner.peopleAt = 0;
+  }
+
   /** The members' names as the provider reports them, into `people.json` (at most hourly). */
   private async askPeople(runner: Runner, store: SpaceStore, data: SpaceSyncData): Promise<void> {
     const now = this.now();
     if (now - runner.peopleAt < PEOPLE_EVERY_MS) return;
+    // Marked before asking: an invite meanwhile (`askPeopleSoon`) resets it, and that stands.
+    runner.peopleAt = now;
     try {
       const members = await store.members(runner.link.fileId);
       const before = (await data.readMeta('people.json')) ?? undefined;
       await data.writeMeta('people.json', withMembers(before, members, new Date(now)));
-      runner.peopleAt = now;
     } catch (error) {
       // Names are a nicety: a provider that won't say leaves the last ones (the round goes on).
       if (!(error instanceof SpaceStoreError)) throw error;

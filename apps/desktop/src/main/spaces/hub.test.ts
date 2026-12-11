@@ -1,0 +1,153 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { FakeSpaceStore } from '@flint/core/spaces';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { Workspace } from '../capture/workspace.js';
+import { prepareFlintFolder } from '../storage/flint-folder.js';
+import { SpaceHub } from './hub.js';
+import { spaceCodec, spaceHash } from './platform.js';
+import { linkedSpaces } from './space-data.js';
+import type { SpaceTimers } from './service.js';
+
+/**
+ * S3a (SPACE-05, SPACE-10, D-190 Q14, Q18, Q23): making spaces of each kind, inviting, and your
+ * other devices' spaces offered, on real Flint folders with the fake provider.
+ */
+let root: string;
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'flint-space-hub-'));
+});
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const each of cleanup.splice(0)) await each();
+  await rm(root, { recursive: true, force: true });
+});
+
+const quiet: SpaceTimers = {
+  setTimeout: () => 0,
+  clearTimeout: () => undefined,
+  setInterval: () => 0,
+  clearInterval: () => undefined,
+};
+
+async function pc(name: string, account: string | null, cloud: FakeSpaceStore) {
+  const folder = join(root, name, 'Flint');
+  await prepareFlintFolder(folder, {});
+  const workspace = await Workspace.open(folder, join(root, name, 'ui-state.json'));
+  const userData = join(root, name, 'app');
+  const hub = new SpaceHub({
+    userData,
+    workspace: () => workspace,
+    accounts: () => Promise.resolve(account ? [account] : []),
+    storeFor: (address) => (address === account ? cloud.as(address) : null),
+    codec: spaceCodec,
+    hash: spaceHash,
+    device: { device: name, app: 'Flint', version: '1.8.0' },
+    development: false,
+    busy: () => false,
+    log: () => undefined,
+    onChange: () => undefined,
+    timers: quiet,
+  });
+  await hub.start();
+  cleanup.push(async () => {
+    await hub.stop();
+    await workspace.settled();
+  });
+  const sync = async () => {
+    await hub.service.requestAll();
+    await hub.service.idle();
+  };
+  const spaceFolder = (id: string) =>
+    workspace.spaces().find((space) => space.id === id)?.folder ?? '';
+  return { workspace, hub, sync, userData, spaceFolder };
+}
+
+describe('making spaces (S3a, D-190 Q14)', () => {
+  it('On this PC: only its folder, no files anywhere, no sync', async () => {
+    const cloud = new FakeSpaceStore();
+    const alex = await pc('ALEX-PC', 'alex@example.com', cloud);
+    const made = await alex.hub.createSpace({ name: 'Notes', kind: 'local' });
+    expect(made.ok).toBe(true);
+    expect(await linkedSpaces(alex.userData)).toEqual([]);
+    expect(cloud.calls).toEqual([]);
+    expect((await alex.hub.details()).map((space) => [space.name, space.kind])).toEqual([
+      ['Notes', 'local'],
+    ]);
+  });
+
+  it('With people: two files in your Drive, shared silently, and the invite to send yourself', async () => {
+    const cloud = new FakeSpaceStore();
+    cloud.person('alex@example.com', 'Alex');
+    cloud.person('sam@example.com', 'Sam');
+    cloud.noAccount.add('nobody@example.com');
+    const alex = await pc('ALEX-PC', 'alex@example.com', cloud);
+    const made = await alex.hub.createSpace({
+      name: 'Trip crew',
+      kind: 'people',
+      account: 'alex@example.com',
+      people: ['sam@example.com', 'nobody@example.com'],
+      note: 'Our trip.',
+    });
+    if (!made.ok || !made.invite?.ok) throw new Error('not made');
+    expect(made.invite.shared).toEqual(['sam@example.com']);
+    expect(made.invite.noAccount).toEqual(['nobody@example.com']);
+    expect(made.invite.email.subject).toBe('Join Trip crew in Flint');
+    expect(made.invite.email.body).toContain('Our trip.');
+    expect(made.invite.link).toMatch(/^https:\/\/flintnotes\.app\/join#/);
+    expect(made.invite.gmail).toContain('mail.google.com');
+    const [link] = await linkedSpaces(alex.userData);
+    expect(link).toMatchObject({ space: made.space, account: 'alex@example.com' });
+    // Sam can read both files; the round puts the people in, so the space is With people.
+    const sam = cloud.as('sam@example.com');
+    await expect(sam.read(link?.fileId ?? '')).resolves.toBeDefined();
+    await expect(sam.read(link?.filesId ?? '')).resolves.toBeDefined();
+    await alex.sync();
+    const [details] = await alex.hub.details();
+    expect(details).toMatchObject({ name: 'Trip crew', kind: 'people', owned: true });
+    expect(details?.people.map((person) => person.name)).toEqual(['Alex', 'Sam']);
+  });
+
+  it('a synced kind with no account connected is refused before anything is made', async () => {
+    const cloud = new FakeSpaceStore();
+    const alex = await pc('ALEX-PC', null, cloud);
+    expect(
+      await alex.hub.createSpace({ name: 'Home', kind: 'devices', account: 'alex@example.com' }),
+    ).toEqual({ ok: false, problem: 'Connect a Google account first' });
+    expect(alex.workspace.spaces().map((space) => space.name)).toEqual(['Personal']);
+  });
+});
+
+describe('your other devices’ spaces, offered (D-190 Q23)', () => {
+  it('a Your devices space made on the PC is offered on the laptop and comes down with its lists', async () => {
+    const cloud = new FakeSpaceStore();
+    const desk = await pc('ALEX-PC', 'alex@example.com', cloud);
+    const made = await desk.hub.createSpace({
+      name: 'Home',
+      kind: 'devices',
+      account: 'alex@example.com',
+    });
+    if (!made.ok) throw new Error(made.problem);
+    await writeFile(
+      join(desk.spaceFolder(made.space), 'Groceries.md'),
+      '---\nflint: 1\nid: gro1\nmode: tasks\n---\n- [ ] Eggs [id:: eg01]\n',
+    );
+    await desk.workspace.syncWritten(join(desk.spaceFolder(made.space), 'Groceries.md'));
+    await desk.sync();
+    const laptop = await pc('ALEX-LAPTOP', 'alex@example.com', cloud);
+    const offers = await laptop.hub.offers();
+    expect(offers.map((offer) => [offer.space, offer.name])).toEqual([[made.space, 'Home']]);
+    // Offered, never added by itself.
+    expect(laptop.workspace.spaces().map((space) => space.name)).toEqual(['Personal']);
+    const [offer] = offers;
+    if (!offer) throw new Error('no offer');
+    const added = await laptop.hub.addOffer(offer);
+    expect(added.ok).toBe(true);
+    await laptop.sync();
+    expect(await readFile(join(laptop.spaceFolder(made.space), 'Groceries.md'), 'utf8')).toBe(
+      '---\nflint: 1\nid: gro1\nmode: tasks\n---\n- [ ] Eggs [id:: eg01]\n',
+    );
+    expect(await laptop.hub.offers()).toEqual([]);
+  });
+});

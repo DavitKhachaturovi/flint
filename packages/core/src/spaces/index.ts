@@ -45,13 +45,16 @@ export {
   recordMine,
   sameMine,
   writeMineFile,
+  type MineAbout,
   type MineEntry,
   type MineField,
   type MineFile,
   type MineRead,
 } from './mine-file.js';
 export {
+  FILES_MIME_TYPE,
   MINE_MIME_TYPE,
+  SPACE_MIME_TYPE,
   SpaceStoreError,
   type SpaceFileRef,
   type SpaceMember,

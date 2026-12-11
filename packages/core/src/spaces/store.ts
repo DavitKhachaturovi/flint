@@ -87,7 +87,16 @@ export interface SpaceStore {
    * (the provider is searched only otherwise: a search can lag behind a file just made).
    */
   mine(space: string, name: string, known?: string): Promise<SpaceFileRef>;
+  /**
+   * D-190 Q23: this account's own `.flintmine` files, each with the space it is for: how your
+   * other devices find your spaces (each file names its space's files).
+   */
+  mines(): Promise<readonly { readonly fileId: string; readonly space: string }[]>;
 }
+
+/** The space's two files' types (D-190 Q8): Google's picker can show only Flint spaces. */
+export const SPACE_MIME_TYPE = 'application/vnd.flintnotes.space';
+export const FILES_MIME_TYPE = 'application/vnd.flintnotes.space-files';
 
 /** The `.flintmine` file's type (Proposed). */
 export const MINE_MIME_TYPE = 'application/vnd.flintnotes.space-mine';
