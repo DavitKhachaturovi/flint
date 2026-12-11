@@ -321,6 +321,7 @@ export class SpaceSyncService {
         context: this.options.context(space),
         device: this.options.device,
         now: () => new Date(this.now()),
+        member: runner.link.account,
       });
       const mineFile = await store.mine(space, `${name}.flintmine`, runner.link.mineId);
       if (mineFile.id !== runner.link.mineId) {

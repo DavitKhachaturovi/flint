@@ -16,9 +16,13 @@ import {
   isSafeAttachmentName,
   readSpaceFile,
   readSpaceGroups,
+  readSpaceItems,
   windowsKeys,
   writeSpaceFile,
   writeSpaceGroups,
+  writeSpaceItems,
+  type ItemTimes,
+  type SpaceItem,
   type LocalFiles,
   type LocalSpace,
   type SpaceMetaName,
@@ -28,6 +32,7 @@ import { readListFile, writeFileAtomic } from '../storage/atomic.js';
 import { tempDirectoryFor } from '../storage/list-file.js';
 import { spaceFilePath } from '../storage/spaces.js';
 import { stamp, trashFolder, trashedTaskText } from '../storage/trash.js';
+import { localStamp, parseStamp } from '../task-meta.js';
 import { markFromWeb } from './platform.js';
 
 /** The space's bookkeeping files the folder doesn't hold itself (kept in app data, Proposed). */
@@ -161,9 +166,40 @@ export class FolderSpace implements LocalSpace {
     if (read.kind === 'text') out.set('space.json', read.text);
     // The space's groups, from its sidebar (every group in a space is shared).
     out.set('groups.json', writeSpaceGroups(this.workspace.syncGroups(this.options.space)));
-    for (const name of ['items.json', 'removed.json', 'compat.json', 'people.json'] as const) {
+    // Who created and changed what, from the space's own meta.json (D-190 Q12).
+    out.set('items.json', writeSpaceItems(this.items()));
+    for (const name of ['removed.json', 'compat.json', 'people.json'] as const) {
       const text = await this.options.meta.readMeta(name);
       if (text !== null) out.set(name, text);
+    }
+    return out;
+  }
+
+  /** The space's lists and tasks as its `.flint/meta.json` has them. */
+  private items(): Map<string, SpaceItem> {
+    const times = (id: string): ItemTimes | null => {
+      const meta = this.workspace.meta.get(id);
+      if (!meta) return null;
+      const c = parseStamp(meta.created)?.getTime();
+      const t = parseStamp(meta.lastTouched)?.getTime();
+      return {
+        ...(c !== undefined && { c }),
+        ...(t !== undefined && { t }),
+        ...(meta.createdPerson !== undefined && { cp: meta.createdPerson }),
+        ...(meta.touchedPerson !== undefined && { tp: meta.touchedPerson }),
+        ...(meta.createdBy !== undefined && { cb: meta.createdBy }),
+        ...(meta.touchedBy !== undefined && { tb: meta.touchedBy }),
+      };
+    };
+    const out = new Map<string, SpaceItem>();
+    for (const { listId, tasks } of this.workspace.spaceItemIds(this.options.space)) {
+      const entries = new Map<string, ItemTimes>();
+      for (const id of tasks) {
+        const entry = times(id);
+        if (entry) entries.set(id, entry);
+      }
+      const own = times(listId);
+      if (own || entries.size > 0) out.set(listId, { ...own, tasks: entries });
     }
     return out;
   }
@@ -262,6 +298,21 @@ export class FolderSpace implements LocalSpace {
   }
 
   async writeMeta(name: SpaceMetaName, text: string): Promise<void> {
+    if (name === 'items.json') {
+      // Into the space's meta.json: the earlier created, the later changed, who did each.
+      const stamp = (ms: number | undefined): string | undefined =>
+        ms === undefined ? undefined : localStamp(new Date(ms));
+      const adopt = (id: string, entry: ItemTimes): void => {
+        this.workspace.meta.adopt(id, stamp(entry.c), stamp(entry.t));
+        this.workspace.meta.adoptAgents(id, entry.cb, entry.tb);
+        this.workspace.meta.adoptPeople(id, entry.cp, entry.tp);
+      };
+      for (const [listId, item] of readSpaceItems(text)) {
+        adopt(listId, item);
+        for (const [id, entry] of item.tasks) adopt(id, entry);
+      }
+      return;
+    }
     if (name === 'groups.json') {
       // Into the space's sidebar: groups made, renamed, their lists set; groups gone removed.
       const groups = readSpaceGroups(text);

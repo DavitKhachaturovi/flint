@@ -19,6 +19,9 @@ export interface TaskMeta {
   /** AGENT-01 (D-185 Q4): the AI agent that created it, and the one that changed it last. */
   readonly createdBy?: string;
   readonly touchedBy?: string;
+  /** SPACE-02, D-190 Q12: in a shared space, the member who created it and who changed it last. */
+  readonly createdPerson?: string;
+  readonly touchedPerson?: string;
 }
 
 /** An agent's name as stored: a short label (the client says what it is). */
@@ -30,6 +33,16 @@ const AGENT_NAME = (value: unknown): string | undefined => {
     .join('')
     .trim();
   return text === '' ? undefined : text.slice(0, 32);
+};
+
+/** A member as stored (their address): plain text, no control characters. */
+const PERSON = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const text = [...value]
+    .filter((char) => char >= ' ' && char !== '\u007f')
+    .join('')
+    .trim();
+  return text === '' ? undefined : text.slice(0, 320);
 };
 
 const two = (value: number): string => String(value).padStart(2, '0');
@@ -56,12 +69,19 @@ export class TaskMetaFile {
       this.extra = extra;
       if (typeof tasks === 'object' && tasks !== null)
         for (const [id, value] of Object.entries(tasks as Record<string, unknown>)) {
-          const { created, lastTouched, captured, createdBy, touchedBy } = (value ?? {}) as Record<
-            string,
-            unknown
-          >;
+          const {
+            created,
+            lastTouched,
+            captured,
+            createdBy,
+            touchedBy,
+            createdPerson,
+            touchedPerson,
+          } = (value ?? {}) as Record<string, unknown>;
           const madeBy = AGENT_NAME(createdBy);
           const changedBy = AGENT_NAME(touchedBy);
+          const madeByPerson = PERSON(createdPerson);
+          const changedByPerson = PERSON(touchedPerson);
           if (typeof created === 'string' && STAMP.test(created))
             this.tasks.set(id, {
               created,
@@ -70,6 +90,8 @@ export class TaskMetaFile {
               ...(typeof captured === 'string' && STAMP.test(captured) && { captured }),
               ...(madeBy !== undefined && { createdBy: madeBy }),
               ...(changedBy !== undefined && { touchedBy: changedBy }),
+              ...(madeByPerson !== undefined && { createdPerson: madeByPerson }),
+              ...(changedByPerson !== undefined && { touchedPerson: changedByPerson }),
             });
         }
     } catch {
@@ -107,8 +129,14 @@ export class TaskMetaFile {
     for (const id of ids) {
       if (id.startsWith('~')) continue;
       const known = this.tasks.get(id);
-      const { touchedBy: _previous, ...rest } = known ?? { created: stamp, lastTouched: stamp };
+      // Changed here: by you (a space's sync names you), so the last person and agent are cleared.
+      const {
+        touchedBy: _previous,
+        touchedPerson: _person,
+        ...rest
+      } = known ?? { created: stamp, lastTouched: stamp };
       void _previous;
+      void _person;
       this.tasks.set(id, {
         ...rest,
         created: known?.created ?? stamp,
@@ -139,6 +167,27 @@ export class TaskMetaFile {
       ...rest,
       ...(madeBy !== undefined && { createdBy: madeBy }),
       ...(changedBy !== undefined && { touchedBy: changedBy }),
+    });
+    this.schedule();
+  }
+
+  /**
+   * SPACE-02, D-190 Q12: who created a shared item and who changed it last, as the space's merged
+   * `items.json` has them.
+   */
+  adoptPeople(id: string, createdPerson: unknown, touchedPerson: unknown): void {
+    const known = this.tasks.get(id);
+    if (!known) return;
+    const made = PERSON(createdPerson);
+    const changed = PERSON(touchedPerson);
+    if (known.createdPerson === made && known.touchedPerson === changed) return;
+    const { createdPerson: _made, touchedPerson: _changed, ...rest } = known;
+    void _made;
+    void _changed;
+    this.tasks.set(id, {
+      ...rest,
+      ...(made !== undefined && { createdPerson: made }),
+      ...(changed !== undefined && { touchedPerson: changed }),
     });
     this.schedule();
   }
@@ -370,6 +419,10 @@ export class SpacedMeta {
 
   adopt(id: string, created: string | undefined, lastTouched: string | undefined): void {
     this.relocate(id).adopt(id, created, lastTouched);
+  }
+
+  adoptPeople(id: string, createdPerson: unknown, touchedPerson: unknown): void {
+    this.relocate(id).adoptPeople(id, createdPerson, touchedPerson);
   }
 
   captured(id: string, now: Date): void {

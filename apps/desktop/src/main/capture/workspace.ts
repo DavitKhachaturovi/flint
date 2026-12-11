@@ -3889,6 +3889,16 @@ export class Workspace {
     return list ? this.listId(list.entry) : null;
   }
 
+  /** SPACE-02: a space's lists and notes with their tasks' IDs (its `items.json` is made from them). */
+  spaceItemIds(space: string): { readonly listId: string; readonly tasks: string[] }[] {
+    return this.lists
+      .filter(({ entry }) => entry.space === space)
+      .map(({ entry, file }) => ({
+        listId: this.listId(entry),
+        tasks: [...allTasks(file.document)].map(({ task }) => task.key),
+      }));
+  }
+
   /** SPACE-02: the spaces read again (a round wrote a space's `space.json`: its name). */
   spacesChanged(): Promise<void> {
     return this.serial(() => this.refreshSpaces());

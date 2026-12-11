@@ -132,6 +132,8 @@ export interface SpaceRoundOptions {
   /** SYNC-02: this device, entered in the space's `compat.json` each round. */
   readonly device?: SpaceDevice;
   readonly now?: () => Date;
+  /** This member (their account's address): named in `items.json` for what changed here. */
+  readonly member?: string;
 }
 
 /** One key per file name as Windows sees it. */
@@ -267,15 +269,22 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
   const ours = writeSpaceArchive({ lists: shared, meta: metaUp }, codec);
 
   // 2. Up, merged with the provider's.
-  const written = await writeSafely(store, fileId, before, ours, spaceMerge3(codec, context), {
-    journal: {
-      read: () => Promise.resolve(state.pending),
-      write: (pending) => {
-        state.pending = pending;
-        return saveState();
+  const written = await writeSafely(
+    store,
+    fileId,
+    before,
+    ours,
+    spaceMerge3(codec, context, options.member),
+    {
+      journal: {
+        read: () => Promise.resolve(state.pending),
+        write: (pending) => {
+          state.pending = pending;
+          return saveState();
+        },
       },
     },
-  });
+  );
   const merged = readSpaceArchive(written.content, codec);
   const mergedById = new Map<string, { name: string; text: string }>();
   for (const [name, text] of merged.lists) mergedById.set(listIdOf(name, text), { name, text });
@@ -379,6 +388,11 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
     // A chain ending at a list left alone: it waits for the next round.
     for (const p of pending.splice(0)) skip(p.id, where.get(p.id) ?? p.to);
   }
+  // Who created and changed what (`items.json`), before the lists: a task arriving then already has
+  // its times, so its arrival isn't taken for a change here. Merged per entry by time, so it is
+  // put in place even when the bookkeeping changed here meanwhile (nothing of it is lost).
+  const mergedItems = merged.meta.get('items.json');
+  if (mergedItems !== undefined) await local.writeMeta('items.json', mergedItems);
   // Changed lists written, new ones created (never over a file), tasks others deleted to Trash.
   const mergedTasks = new Set<string>();
   for (const target of mergedById.values())
@@ -435,6 +449,7 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
   const metaNow = await local.meta();
   const metaKept = new Set<SpaceMetaName>();
   for (const [name, text] of merged.meta) {
+    if (name === 'items.json') continue;
     if (metaNow.get(name) !== metaBefore.get(name)) {
       metaKept.add(name);
       continue;

@@ -154,3 +154,11 @@ export {
   writeSpaceGroups,
   type SpaceGroup,
 } from './space-groups.js';
+export {
+  mergeSpaceItems,
+  readSpaceItems,
+  writeSpaceItems,
+  type ItemTimes,
+  type SpaceItem,
+  type SpaceItems,
+} from './space-items.js';

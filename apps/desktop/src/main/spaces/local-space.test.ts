@@ -62,7 +62,15 @@ async function pc(name: string, address: string, cloud: FakeSpaceStore, fileId: 
   });
   const store: SpaceStore = cloud.as(address);
   const round = () =>
-    spaceRound({ store, fileId, local, base: data, codec: spaceCodec, context: context(name) });
+    spaceRound({
+      store,
+      fileId,
+      local,
+      base: data,
+      codec: spaceCodec,
+      context: context(name),
+      member: address,
+    });
   const file = (list: string) => readFile(join(space, `${list}.md`), 'utf8');
   /** A change by another program (or Flint's editor): the file written, the workspace told. */
   const edit = async (list: string, text: string) => {
@@ -278,5 +286,33 @@ describe('a space round on real folders (SPACE-02)', () => {
     ]);
     // Personal's sidebar is untouched.
     expect(sam.workspace.syncGroups()).toEqual([]);
+  });
+
+  it('who created and who changed a task travel with it; arriving isn’t changing (D-190 Q12)', async () => {
+    const { alex, sam } = await members();
+    await alex.edit('Groceries', list('gro1', '- [ ] Eggs [id:: eg01]\n'));
+    // Two lists arrive in one round: writing the second makes the workspace see the first's tasks.
+    await alex.edit('Flat', list('fla1', '- [ ] Fix tap [id:: ta01]\n'));
+    // As Flint does for a task made in it (one written by another program is seen a change later).
+    alex.workspace.meta.seen(['eg01', 'ta01'], new Date(Date.now() - 10 * 60_000));
+    await alex.round();
+    await sam.round();
+    expect(sam.workspace.meta.get('eg01')).toMatchObject({
+      createdPerson: 'alex@example.com',
+      touchedPerson: 'alex@example.com',
+    });
+    // Sam's arrival is no change of his: Alex's next rounds keep Alex as the last to change it.
+    await sam.round();
+    await alex.round();
+    expect(alex.workspace.meta.get('eg01')?.touchedPerson).toBe('alex@example.com');
+    // Sam changes it later: Alex's PC says so.
+    await sam.edit('Groceries', list('gro1', '- [x] Eggs [id:: eg01]\n'));
+    sam.workspace.meta.touch(['eg01'], new Date(Date.now() + 5 * 60_000));
+    await sam.round();
+    await alex.round();
+    expect(alex.workspace.meta.get('eg01')).toMatchObject({
+      createdPerson: 'alex@example.com',
+      touchedPerson: 'sam@example.com',
+    });
   });
 });

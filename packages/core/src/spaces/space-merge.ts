@@ -7,6 +7,7 @@
  * wins, as in personal sync). A rename on one side is taken (on both, this side's); two lists that
  * end up with one name are told apart ("Groceries 2"), the same on every device.
  */
+import { mergeSpaceItems, readSpaceItems, writeSpaceItems } from './space-items.js';
 import { mergeSpaceGroups, readSpaceGroups, writeSpaceGroups } from './space-groups.js';
 import {
   checkSpaceVersion,
@@ -14,7 +15,7 @@ import {
   readSpaceCompat,
   writeSpaceCompat,
 } from './space-compat.js';
-import { parseDocument } from '../format/document.js';
+import { allTasks, parseDocument } from '../format/document.js';
 import { ID_PATTERN } from '../format/fields.js';
 import {
   mergeLists,
@@ -182,7 +183,12 @@ function mergeMeta(
  * D-190 Q11), their lists merged, and written again. `context` names this device and the other
  * side for conflict callouts.
  */
-export function spaceMerge3(codec: ZipCodec, context: ListsMergeContext): Merge3 {
+export function spaceMerge3(
+  codec: ZipCodec,
+  context: ListsMergeContext,
+  /** This member (their account's address): named in `items.json` for what changed here. */
+  member?: string,
+): Merge3 {
   return (baseBytes, mineBytes, theirsBytes) => {
     const base = baseBytes === null ? null : readSpaceArchive(baseBytes, codec);
     const mine = readSpaceArchive(mineBytes, codec);
@@ -190,6 +196,22 @@ export function spaceMerge3(codec: ZipCodec, context: ListsMergeContext): Merge3
     // SYNC-02: a space a newer Flint raised is never merged or written by this one.
     checkSpaceVersion(theirs.meta.get('compat.json'));
     const lists = mergeSpaceLists(base?.lists ?? null, mine.lists, theirs.lists, context).lists;
-    return writeSpaceArchive({ lists, meta: mergeMeta(base, mine, theirs) }, codec);
+    const meta = mergeMeta(base, mine, theirs);
+    // items.json: who created and changed what, for what the merged space still holds.
+    const present = { lists: new Set<string>(), tasks: new Map<string, string>() };
+    for (const [name, text] of lists) {
+      const listId = listIdOf(name, text);
+      present.lists.add(listId);
+      for (const { task } of allTasks(parseDocument(text))) present.tasks.set(task.key, listId);
+    }
+    const items = mergeSpaceItems(
+      base ? readSpaceItems(base.meta.get('items.json')) : null,
+      readSpaceItems(mine.meta.get('items.json')),
+      readSpaceItems(theirs.meta.get('items.json')),
+      member,
+      present,
+    );
+    if (items.size > 0 || meta.has('items.json')) meta.set('items.json', writeSpaceItems(items));
+    return writeSpaceArchive({ lists, meta }, codec);
   };
 }
