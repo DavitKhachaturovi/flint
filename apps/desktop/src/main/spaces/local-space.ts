@@ -7,14 +7,16 @@
  * list or a rename onto a taken name throws, and a list changed since the round read it is never
  * written over.
  */
-import { link, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
+import { link, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { parseDocument, type TaskNode } from '@flint/core';
 import {
+  isSafeAttachmentName,
   readSpaceFile,
   windowsKeys,
   writeSpaceFile,
+  type LocalFiles,
   type LocalSpace,
   type SpaceMetaName,
 } from '@flint/core/spaces';
@@ -23,6 +25,7 @@ import { readListFile, writeFileAtomic } from '../storage/atomic.js';
 import { tempDirectoryFor } from '../storage/list-file.js';
 import { spaceFilePath } from '../storage/spaces.js';
 import { stamp, trashFolder, trashedTaskText } from '../storage/trash.js';
+import { markFromWeb } from './platform.js';
 
 /** The space's bookkeeping files the folder doesn't hold itself (kept in app data, Proposed). */
 export interface SpaceMetaStore {
@@ -79,7 +82,7 @@ export class FolderSpace implements LocalSpace {
   }
 
   /** The space's folder now; a space gone from this PC (removed, folder moved) stops the round. */
-  private folder(): string {
+  folder(): string {
     const space = this.workspace.spaces().find((each) => each.id === this.options.space);
     if (!space || space.id === 'personal')
       throw new SpaceFolderError('gone', `space ${this.options.space} isn't on this PC`);
@@ -247,5 +250,51 @@ export class FolderSpace implements LocalSpace {
       await writeFileAtomic(path, written, { tempDirectory: join(this.folder(), '.flint', 'tmp') });
     });
     await this.workspace.spacesChanged();
+  }
+}
+
+/**
+ * D-190 Q8, Q11: a space's `attachments/` folder as its attachments round sees it. Only plain
+ * attachment names are read or written; one from the space never replaces a file (linked in under
+ * its name, which fails when the name is taken, in any case) and is marked as from the internet.
+ */
+export class SpaceAttachments implements LocalFiles {
+  private readonly folder: () => string;
+  private readonly mark: (path: string) => Promise<void>;
+
+  constructor(folder: () => string, mark: (path: string) => Promise<void> = markFromWeb) {
+    this.folder = folder;
+    this.mark = mark;
+  }
+
+  private path(name: string): string | null {
+    return isSafeAttachmentName(name) ? join(this.folder(), 'attachments', name) : null;
+  }
+
+  async read(name: string): Promise<Uint8Array | null> {
+    const path = this.path(name);
+    if (path === null) return null;
+    const data = await readFile(path).catch(() => null);
+    return data ? new Uint8Array(data) : null;
+  }
+
+  async write(name: string, data: Uint8Array): Promise<void> {
+    const path = this.path(name);
+    if (path === null) throw new SpaceFolderError('taken', `${name} isn't an attachment name`);
+    if (await exists(path)) throw new SpaceFolderError('taken', `${name} exists`);
+    const folder = join(this.folder(), 'attachments');
+    await mkdir(folder, { recursive: true });
+    const temp = join(this.folder(), '.flint', 'tmp', `${randomBytes(6).toString('hex')}.new`);
+    await writeFileAtomic(temp, data, { tempDirectory: join(this.folder(), '.flint', 'tmp') });
+    try {
+      await link(temp, path).catch((error: unknown) => {
+        throw (error as { code?: string }).code === 'EEXIST'
+          ? new SpaceFolderError('taken', `${name} exists`)
+          : error;
+      });
+    } finally {
+      await rm(temp, { force: true });
+    }
+    await this.mark(path);
   }
 }

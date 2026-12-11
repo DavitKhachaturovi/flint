@@ -12,7 +12,7 @@ import type { ListsMergeContext } from '@flint/core/sync';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Workspace } from '../capture/workspace.js';
 import { prepareFlintFolder } from '../storage/flint-folder.js';
-import { FolderSpace, SpaceFolderError } from './local-space.js';
+import { FolderSpace, SpaceAttachments, SpaceFolderError } from './local-space.js';
 import { spaceCodec } from './platform.js';
 import { SpaceData, spaceDataFolder } from './space-data.js';
 
@@ -215,5 +215,30 @@ describe('a space round on real folders (SPACE-02)', () => {
     expect(sam.workspace.spaces().find((space) => space.id === SPACE)?.name).toBe('Home');
     await sam.local.writeMeta('space.json', JSON.stringify({ flint: 1, id: SPACE, name: 'Flat' }));
     expect(sam.workspace.spaces().find((space) => space.id === SPACE)?.name).toBe('Flat');
+  });
+
+  it('attachments from a space: plain names only, never over a file, marked as from the internet', async () => {
+    const { sam } = await members();
+    const marked: string[] = [];
+    const files = new SpaceAttachments(
+      () => sam.space,
+      (path) => {
+        marked.push(path);
+        return Promise.resolve();
+      },
+    );
+    await files.write('20260310-ab12.png', new TextEncoder().encode('png'));
+    expect(await readFile(join(sam.space, 'attachments', '20260310-ab12.png'), 'utf8')).toBe('png');
+    expect(marked).toEqual([join(sam.space, 'attachments', '20260310-ab12.png')]);
+    await expect(
+      files.write('20260310-AB12.PNG', new TextEncoder().encode('other')),
+    ).rejects.toMatchObject({ problem: 'taken' });
+    expect(await readFile(join(sam.space, 'attachments', '20260310-ab12.png'), 'utf8')).toBe('png');
+    for (const name of ['../Groceries.md', 'desktop.ini', 'evil.library-ms', '.hidden.png']) {
+      await expect(files.write(name, new Uint8Array(1))).rejects.toMatchObject({
+        problem: 'taken',
+      });
+      expect(await files.read(name)).toBeNull();
+    }
   });
 });

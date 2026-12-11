@@ -1,14 +1,19 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FakeSpaceStore, writeSpaceArchive, type SpaceStore } from '@flint/core/spaces';
+import {
+  FakeSpaceStore,
+  writeFilesArchive,
+  writeSpaceArchive,
+  type SpaceStore,
+} from '@flint/core/spaces';
 import type { ListsMergeContext } from '@flint/core/sync';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Workspace } from '../capture/workspace.js';
 import { prepareFlintFolder } from '../storage/flint-folder.js';
 import { AFTER_CHANGE_MS, EVERY_MS } from '../sync/service.js';
-import { FolderSpace } from './local-space.js';
-import { spaceCodec } from './platform.js';
+import { FolderSpace, SpaceAttachments } from './local-space.js';
+import { spaceCodec, spaceHash } from './platform.js';
 import { SpaceData, linkedSpaces, spaceDataFolder } from './space-data.js';
 import { SpaceSyncService, type SpaceStatus, type SpaceTimers } from './service.js';
 
@@ -67,7 +72,13 @@ function handTimers() {
   };
 }
 
-async function pc(name: string, address: string, cloud: FakeSpaceStore, fileId: string) {
+async function pc(
+  name: string,
+  address: string,
+  cloud: FakeSpaceStore,
+  fileId: string,
+  filesId: string,
+) {
   const folder = join(root, name, 'Flint');
   await prepareFlintFolder(folder, {});
   const space = join(folder, 'Spaces', 'Home');
@@ -80,6 +91,7 @@ async function pc(name: string, address: string, cloud: FakeSpaceStore, fileId: 
     provider: 'fake',
     account: address,
     fileId,
+    filesId,
   });
   const clock = handTimers();
   const statuses: SpaceStatus[][] = [];
@@ -95,6 +107,8 @@ async function pc(name: string, address: string, cloud: FakeSpaceStore, fileId: 
         busy: () => false,
         meta: new SpaceData(spaceDataFolder(userData, id)),
       }),
+    attachments: () => new SpaceAttachments(() => space),
+    hash: spaceHash,
     data: (id) => new SpaceData(spaceDataFolder(userData, id)),
     name: (id) => workspace.spaces().find((each) => each.id === id)?.name ?? null,
     codec: spaceCodec,
@@ -120,7 +134,19 @@ async function pc(name: string, address: string, cloud: FakeSpaceStore, fileId: 
     await writeFile(join(space, `${each}.md`), text);
     await workspace.syncWritten(join(space, `${each}.md`));
   };
-  return { workspace, service, sync, clock, status, statuses, file, edit, signedIn, userData };
+  return {
+    workspace,
+    service,
+    sync,
+    clock,
+    status,
+    statuses,
+    file,
+    edit,
+    signedIn,
+    userData,
+    space,
+  };
 }
 
 async function members() {
@@ -131,8 +157,17 @@ async function members() {
     'application/vnd.flintnotes.space',
     writeSpaceArchive({ lists: new Map(), meta: new Map([['space.json', spaceJson]]) }, spaceCodec),
   );
-  await owner.share([id], 'sam@example.com');
-  return { cloud, id, pc: (name: string, address: string) => pc(name, address, cloud, id) };
+  const files = await owner.create(
+    'Home.flintfiles',
+    'application/vnd.flintnotes.space-files',
+    writeFilesArchive({ index: new Map(), data: new Map() }, spaceCodec),
+  );
+  await owner.share([id, files.id], 'sam@example.com');
+  return {
+    cloud,
+    id,
+    pc: (name: string, address: string) => pc(name, address, cloud, id, files.id),
+  };
 }
 
 describe('spaces’ sync in the app (SPACE-02)', () => {
@@ -152,6 +187,24 @@ describe('spaces’ sync in the app (SPACE-02)', () => {
     expect(sam.status()?.lastSync).not.toBeNull();
     // The 3-minute timer is set (an interval, not a waiting timeout).
     expect(EVERY_MS).toBe(180_000);
+  });
+
+  it('a picture in a note reaches Sam’s PC, marked as from the internet', async () => {
+    const { pc } = await members();
+    const alex = await pc('ALEX-PC', 'alex@example.com');
+    const sam = await pc('SAM-PC', 'sam@example.com');
+    await mkdir(join(alex.space, 'attachments'), { recursive: true });
+    await writeFile(join(alex.space, 'attachments', '20260310-ab12.png'), 'png bytes');
+    await alex.edit(
+      'Flat',
+      `---\nflint: 1\nid: fla1\nmode: note\n---\n![](attachments/20260310-ab12.png)\n`,
+    );
+    await alex.sync();
+    await sam.sync();
+    const path = join(sam.space, 'attachments', '20260310-ab12.png');
+    expect(await readFile(path, 'utf8')).toBe('png bytes');
+    if (process.platform === 'win32')
+      expect(await readFile(`${path}:Zone.Identifier`, 'utf8')).toContain('ZoneId=3');
   });
 
   it('your pins reach your other PC through your own .flintmine, found once and kept', async () => {

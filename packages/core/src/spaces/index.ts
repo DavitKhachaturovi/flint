@@ -122,3 +122,10 @@ export {
   type MineRoundReport,
   type MineState,
 } from './mine-round.js';
+export {
+  filesRound,
+  type FilesRoundOptions,
+  type FilesRoundReport,
+  type FilesState,
+  type LocalFiles,
+} from './files-round.js';

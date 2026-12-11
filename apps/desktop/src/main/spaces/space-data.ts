@@ -9,7 +9,7 @@
  */
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { MineState, SpaceBase, SpaceMetaName } from '@flint/core/spaces';
+import type { FilesState, MineState, SpaceBase, SpaceMetaName } from '@flint/core/spaces';
 import { SPACE_META } from '@flint/core/spaces';
 import { writeFileAtomic } from '../storage/atomic.js';
 import type { SpaceMetaStore } from './local-space.js';
@@ -37,6 +37,8 @@ export interface SpaceLink {
   readonly fileId: string;
   /** Your `.flintmine` for it, in that account (SPACE-09). */
   readonly mineId?: string;
+  /** The space's `.flintfiles` (its attachments), as `space.json` names it. */
+  readonly filesId?: string;
   readonly extra?: Readonly<Record<string, unknown>>;
 }
 
@@ -55,6 +57,7 @@ function readLink(space: string, text: string | null): SpaceLink | null {
     account,
     fileId,
     mineId,
+    filesId,
     ...extra
   } = data as Record<string, unknown>;
   void _flint;
@@ -66,6 +69,7 @@ function readLink(space: string, text: string | null): SpaceLink | null {
     account,
     fileId,
     ...(typeof mineId === 'string' && { mineId }),
+    ...(typeof filesId === 'string' && { filesId }),
     ...(Object.keys(extra).length > 0 && { extra }),
   };
 }
@@ -90,7 +94,7 @@ async function readOrNull(path: string): Promise<Buffer | null> {
   });
 }
 
-export class SpaceData implements SpaceBase, SpaceMetaStore, MineState {
+export class SpaceData implements SpaceBase, SpaceMetaStore, MineState, FilesState {
   readonly folder: string;
 
   constructor(folder: string) {
@@ -132,12 +136,21 @@ export class SpaceData implements SpaceBase, SpaceMetaStore, MineState {
   }
 
   writeLink(link: SpaceLink): Promise<void> {
-    const { space: _space, extra, mineId, ...fields } = link;
+    const { space: _space, extra, mineId, filesId, ...fields } = link;
     void _space;
     return this.save(
       join(this.folder, 'state.json'),
-      `${JSON.stringify({ flint: 1, ...fields, ...(mineId !== undefined && { mineId }), ...extra }, null, 2)}\n`,
+      `${JSON.stringify({ flint: 1, ...fields, ...(mineId !== undefined && { mineId }), ...(filesId !== undefined && { filesId }), ...extra }, null, 2)}\n`,
     );
+  }
+
+  /** The `.flintfiles` as last synced: its revision and what it held (by hash). */
+  async readFiles(): Promise<string | null> {
+    return (await readOrNull(join(this.folder, 'files.json')))?.toString('utf8') ?? null;
+  }
+
+  writeFiles(text: string): Promise<void> {
+    return this.save(join(this.folder, 'files.json'), text);
   }
 
   async readMine(): Promise<string | null> {

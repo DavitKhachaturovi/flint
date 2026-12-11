@@ -3,7 +3,8 @@
  * with a link (`state.json`) syncs on its own: 5 s after a change, every 3 minutes, on waking and
  * when the network is back (personal sync's times, D-161; Proposed for spaces), one round at a time
  * per space and one more queued behind it. A round is the space's text (`spaceRound`), then your own
- * fields across your devices (`mineRound`). A problem never changes local data: it becomes the
+ * fields across your devices (`mineRound`), then its attachments (`filesRound`, when the space
+ * has its `.flintfiles`). A problem never changes local data: it becomes the
  * space's status in plain words, retried when it may pass (offline, a file busy), or waiting for
  * you (signed out, the provider full, a file that couldn't be read safely).
  */
@@ -15,8 +16,11 @@ import {
   SpaceStoreError,
   ZipError,
   emptyMine,
+  filesRound,
   mineRound,
   spaceRound,
+  type FilesState,
+  type LocalFiles,
   type LocalSpace,
   type MineState,
   type SpaceBase,
@@ -39,7 +43,7 @@ export interface SpaceStatus {
 }
 
 /** What a space's sync keeps on this PC (app data, `SpaceData`). */
-export interface SpaceSyncData extends SpaceBase, MineState {
+export interface SpaceSyncData extends SpaceBase, MineState, FilesState {
   writeLink(link: SpaceLink): Promise<void>;
 }
 
@@ -72,6 +76,10 @@ export interface SpaceSyncOptions {
   /** The provider for a link's account; null when that account isn't signed in. */
   readonly storeFor: (link: SpaceLink) => SpaceStore | null;
   readonly local: (space: string) => LocalSpace;
+  /** The space's `attachments/` folder. */
+  readonly attachments: (space: string) => LocalFiles;
+  /** SHA-256 as hex (the platform's). */
+  readonly hash: (data: Uint8Array) => string;
   readonly data: (space: string) => SpaceSyncData;
   /** The space's name now (for your `.flintmine`'s name), null when it's gone from this PC. */
   readonly name: (space: string) => string | null;
@@ -313,14 +321,31 @@ export class SpaceSyncService {
         state: data,
         now: () => new Date(this.now()),
       });
+      const files = runner.link.filesId
+        ? await filesRound({
+            store,
+            fileId: runner.link.filesId,
+            local,
+            files: this.options.attachments(space),
+            state: data,
+            codec: this.options.codec,
+            hash: this.options.hash,
+            member: runner.link.account,
+          })
+        : null;
+      if (files && files.leftOut.length > 0)
+        this.options.log(
+          `space ${space}: ${files.leftOut.length} attachments wait for room (100 MB)`,
+        );
       runner.retryDelay = FIRST_RETRY_MS;
       runner.status = { space, phase: 'synced', problem: null, lastSync: this.now() };
       this.emit();
       const changed =
         text.written.length + text.created.length + text.renamed.length + text.trashed.length;
-      if (text.uploaded || changed > 0 || mine.written.length > 0)
+      const moved = (files?.uploaded.length ?? 0) + (files?.downloaded.length ?? 0);
+      if (text.uploaded || changed > 0 || mine.written.length > 0 || moved > 0)
         this.options.log(
-          `space ${space}: ${changed} lists changed here, ${mine.written.length} with your fields${text.uploaded ? ', uploaded' : ''}`,
+          `space ${space}: ${changed} lists changed here, ${mine.written.length} with your fields, ${moved} attachments moved${text.uploaded ? ', uploaded' : ''}`,
         );
       // Lists changed here during the round: their turn comes in a moment.
       if (text.skipped.length > 0 || mine.skipped.length > 0) this.soon(runner);
