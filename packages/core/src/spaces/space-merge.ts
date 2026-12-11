@@ -7,6 +7,7 @@
  * wins, as in personal sync). A rename on one side is taken (on both, this side's); two lists that
  * end up with one name are told apart ("Groceries 2"), the same on every device.
  */
+import { mergeSpacePeople, readSpacePeople, writeSpacePeople } from './space-people.js';
 import { mergeSpaceItems, readSpaceItems, writeSpaceItems } from './space-items.js';
 import { mergeSpaceGroups, readSpaceGroups, writeSpaceGroups } from './space-groups.js';
 import {
@@ -162,6 +163,14 @@ function mergeMeta(
             readSpaceGroups(their),
           ),
         ),
+      );
+      continue;
+    }
+    // people.json per address (the later report).
+    if (name === 'people.json' && ours !== undefined && their !== undefined) {
+      out.set(
+        name,
+        writeSpacePeople(mergeSpacePeople(readSpacePeople(ours), readSpacePeople(their))),
       );
       continue;
     }

@@ -17,6 +17,7 @@ import {
   SpaceVersionError,
   ZipError,
   emptyMine,
+  withMembers,
   filesRound,
   mineRound,
   spaceRound,
@@ -26,6 +27,7 @@ import {
   type MineState,
   type SpaceBase,
   type SpaceDevice,
+  type SpaceMetaName,
   type SpaceStore,
   type WriteJournal,
   type ZipCodec,
@@ -47,6 +49,8 @@ export interface SpaceStatus {
 
 /** What a space's sync keeps on this PC (app data, `SpaceData`). */
 export interface SpaceSyncData extends SpaceBase, MineState, FilesState {
+  readMeta(name: SpaceMetaName): Promise<string | null>;
+  writeMeta(name: SpaceMetaName, text: string): Promise<void>;
   writeLink(link: SpaceLink): Promise<void>;
   readonly mineJournal: WriteJournal;
 }
@@ -106,9 +110,13 @@ interface Runner {
   retryDelay: number;
   /** Rounds in a row stopped by a file here that couldn't be read (shown after a few). */
   stalled: number;
+  /** When the provider's member list was last asked (`people.json`, at most hourly). */
+  peopleAt: number;
 }
 
 const FIRST_RETRY_MS = 2_000;
+/** How often each space's members are asked of the provider (their names for `people.json`). */
+const PEOPLE_EVERY_MS = 60 * 60_000;
 /** Rounds in a row a file here may stop before the space says so. */
 const STALLED_ROUNDS = 3;
 
@@ -225,6 +233,7 @@ export class SpaceSyncService {
           retry: null,
           retryDelay: FIRST_RETRY_MS,
           stalled: 0,
+          peopleAt: 0,
         });
     }
     this.emit();
@@ -312,6 +321,7 @@ export class SpaceSyncService {
     const local = this.options.local(space);
     const data = this.options.data(space);
     try {
+      await this.askPeople(runner, store, data);
       const text = await spaceRound({
         store,
         fileId: runner.link.fileId,
@@ -380,6 +390,21 @@ export class SpaceSyncService {
         this.options.log(`space ${space}: ${String(error)}`);
       if (result.retry) this.retry(runner);
       else if (result.again) this.soon(runner);
+    }
+  }
+
+  /** The members' names as the provider reports them, into `people.json` (at most hourly). */
+  private async askPeople(runner: Runner, store: SpaceStore, data: SpaceSyncData): Promise<void> {
+    const now = this.now();
+    if (now - runner.peopleAt < PEOPLE_EVERY_MS) return;
+    try {
+      const members = await store.members(runner.link.fileId);
+      const before = (await data.readMeta('people.json')) ?? undefined;
+      await data.writeMeta('people.json', withMembers(before, members, new Date(now)));
+      runner.peopleAt = now;
+    } catch (error) {
+      // Names are a nicety: a provider that won't say leaves the last ones (the round goes on).
+      if (!(error instanceof SpaceStoreError)) throw error;
     }
   }
 

@@ -305,6 +305,20 @@ describe('spaces’ sync in the app (SPACE-02)', () => {
     expect(await alex.file('Groceries')).toBe(list('gro1', '- [ ] Eggs [id:: eg01]\n'));
   });
 
+  it('the members’ names, as the provider reports them, reach everyone (people.json)', async () => {
+    const { cloud, id, pc } = await members();
+    cloud.person('alex@example.com', 'Alex');
+    cloud.person('sam@example.com', 'Sam');
+    const alex = await pc('ALEX-PC', 'alex@example.com');
+    await alex.sync();
+    const shared = readSpaceArchive(cloud.content(id) ?? new Uint8Array(), spaceCodec);
+    const people = JSON.parse(shared.meta.get('people.json') ?? '{}') as {
+      people: Record<string, { name: string; owner: boolean }>;
+    };
+    expect(people.people['alex@example.com']).toMatchObject({ name: 'Alex', owner: true });
+    expect(people.people['sam@example.com']).toMatchObject({ name: 'Sam', owner: false });
+  });
+
   it('signed out: Sign in again, and nothing is read or written', async () => {
     const { cloud, pc } = await members();
     const alex = await pc('ALEX-PC', 'alex@example.com');

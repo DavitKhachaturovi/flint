@@ -162,3 +162,10 @@ export {
   type SpaceItem,
   type SpaceItems,
 } from './space-items.js';
+export {
+  mergeSpacePeople,
+  readSpacePeople,
+  withMembers,
+  writeSpacePeople,
+  type SpacePerson,
+} from './space-people.js';
