@@ -5144,6 +5144,30 @@ export function App(): ReactElement {
                 keywords: `space people remove ${here.name}`,
                 run: () => setSpaceSettings(here.id),
               },
+              // D-190 Q12 (D-106): Space settings' agents switch.
+              ...(here.agents
+                ? [
+                    {
+                      id: 'space:agents',
+                      label: here.agents.canChange
+                        ? `Let agents only read “${here.name}”`
+                        : `Let agents change “${here.name}”`,
+                      keywords: 'ai agents claude read-only space permission',
+                      run: () => {
+                        const canChange = !(here.agents?.canChange ?? false);
+                        void window.flintMain.spaceAgents(here.id, canChange).then(async () => {
+                          await refreshRef.current();
+                          showToast(
+                            canChange
+                              ? `Agents can change ${here.name}`
+                              : `Agents can only read ${here.name}`,
+                            false,
+                          );
+                        });
+                      },
+                    },
+                  ]
+                : []),
               {
                 id: 'space:leave',
                 label: leaveLabel(here),
@@ -7338,6 +7362,11 @@ export function App(): ReactElement {
             <SpaceSettingsDialog
               space={shown}
               onClose={() => setSpaceSettings(null)}
+              onAgents={(canChange) => {
+                void window.flintMain
+                  .spaceAgents(shown.id, canChange)
+                  .then(() => refreshRef.current());
+              }}
               onLeave={() => {
                 setSpaceSettings(null);
                 setLeaveSpace(shown.id);

@@ -558,6 +558,10 @@ export const main = {
       { ok: true; people: string[] } | { ok: false; problem: string } | null
     >;
   },
+  /** D-190 Q12: whether agents may change a space (Space settings). */
+  spaceAgents(space: string, canChange: boolean): Promise<boolean> {
+    return invoke(Channels.mainSpaceAgents, space, canChange) as Promise<boolean>;
+  },
   /** SPACE-10: the accounts spaces can live with. */
   accounts(): Promise<readonly AccountView[]> {
     return invoke(Channels.mainAccounts) as Promise<readonly AccountView[]>;

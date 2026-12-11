@@ -338,6 +338,10 @@ test('S3a: an account added in Settings → Accounts; New space With people shar
     'Trip crew is shared with sam@example.com',
   );
   await expect(sheet.locator('.space-message')).toContainText('https://flintnotes.app/join#');
+  // D-190 Q26: once shared, agents only read it unless Space settings allows changes.
+  await expect(
+    sheet.locator('.space-fact', { hasText: 'Agents can now only read Trip crew' }),
+  ).toBeVisible();
   await sheet.locator('.space-way', { hasText: 'Gmail' }).click();
   await expect(main.locator('.toast', { hasText: 'Opened in Gmail' })).toBeVisible();
   expect((await opened()).some((url) => url.includes('mail.google.com'))).toBe(true);
@@ -460,6 +464,12 @@ test('S3c: Space settings from the card: Remove Nino from Trip crew; Leave ends 
   await main.locator('.space-people').click();
   await main.locator('.space-card button', { hasText: 'Space settings…' }).click();
   const settings = main.locator('.space-dialog', { hasText: 'Remove from space' });
+  // D-190 Q12: agents only read a shared space until it is allowed here.
+  const agents = settings.getByRole('switch', { name: 'Agents can change Trip crew' });
+  await expect(agents).toHaveAttribute('aria-checked', 'false');
+  await agents.click();
+  await expect(agents).toHaveAttribute('aria-checked', 'true');
+  await expect(settings.locator('.space-agents-note')).toContainText('as in Personal');
   const nino = settings.locator('.space-member', { hasText: 'nino@example.com' });
   await nino.locator('button', { hasText: 'Remove' }).click();
   await nino.locator('button.asking').click();

@@ -353,6 +353,20 @@ interface Exclusive {
   readonly applied: { readonly path: string; readonly op: Op; readonly inverse: Op }[];
   /** AGENT-06: the lists an agent may see; shorthand's ##list never reaches a hidden one. */
   readonly visible?: (listId: string) => boolean;
+  /**
+   * D-190 Q12 (S3c): whether the agent may change a space (`undefined` for Personal); a space it
+   * may only read is never written in its run, whatever the request planned.
+   */
+  readonly writable?: (space: string | undefined) => boolean;
+}
+
+/** D-190 Q12: an agent's run reached a space agents may only read. */
+export class AgentReadOnlyError extends Error {
+  readonly space: string;
+  constructor(space: string) {
+    super(`agents may only read the space ${space}`);
+    this.space = space;
+  }
 }
 
 interface AgentSnapshot {
@@ -1713,6 +1727,7 @@ export class Workspace {
   /** LIST-01, D-52: a new task list or note from the sidebar's + or Ctrl+Shift+N; undoable. */
   newList(name: string, mode: ListMode, now: Date, space?: string): Promise<ListOutcome> {
     return this.serial(async () => {
+      this.agentMayWrite(space);
       const trimmed = name.trim();
       const problem =
         listNameProblem(trimmed) ??
@@ -1748,6 +1763,7 @@ export class Workspace {
   renameList(id: string, name: string, now: Date): Promise<ListOutcome> {
     return this.serial(async () => {
       const list = this.find(id);
+      if (list) this.agentMayWrite(list.entry.space);
       const trimmed = name.trim();
       if (!list || list.entry.id === INBOX_ID)
         return { ok: false, problem: 'Inbox keeps its name' };
@@ -1905,6 +1921,7 @@ export class Workspace {
   deleteList(id: string, now: Date): Promise<ListOutcome> {
     return this.serial(async () => {
       const list = this.find(id);
+      if (list) this.agentMayWrite(list.entry.space);
       if (!list || list.entry.id === INBOX_ID)
         return { ok: false, problem: "Inbox can't be deleted" };
       const label = `Deleted ${list.entry.name}`;
@@ -1954,6 +1971,7 @@ export class Workspace {
   saveNote(id: string, text: string, now: Date): Promise<ListOutcome> {
     return this.serial(async () => {
       const list = this.find(id);
+      if (list) this.agentMayWrite(list.entry.space);
       if (!list || list.entry.mode !== 'note' || list.file.readOnly)
         return { ok: false, problem: "This note can't be edited" };
       let current = serializeDocument(list.file.document);
@@ -3412,9 +3430,16 @@ export class Workspace {
     work: () => Promise<T>,
     /** AGENT-06 (security review H1): which lists the agent may see. */
     visible?: (listId: string) => boolean,
+    /** D-190 Q12: which spaces the agent may change. */
+    writable?: (space: string | undefined) => boolean,
   ): Promise<AgentRunOutcome<T>> {
     return this.serial(async () => {
-      const run: Exclusive = { agent, applied: [], ...(visible && { visible }) };
+      const run: Exclusive = {
+        agent,
+        applied: [],
+        ...(visible && { visible }),
+        ...(writable && { writable }),
+      };
       const undoStart = this.undoStack.length;
       const redo = [...this.redoStack];
       const before = await this.agentSnapshot();
@@ -4072,7 +4097,15 @@ export class Workspace {
     await this.forgetRecent(list.entry.id ?? '');
   }
 
+  /** D-190 Q12 (S3c): in an agent's run, a space it may only read is refused before any write. */
+  private agentMayWrite(space: string | undefined): void {
+    const run = this.exclusive.getStore();
+    if (run?.agent && run.writable && !run.writable(space))
+      throw new AgentReadOnlyError(space ?? 'personal');
+  }
+
   private async applyAndSave(list: Loaded, op: Op, now: Date): Promise<Applied> {
+    this.agentMayWrite(list.entry.space);
     if (list.file.readOnly)
       throw new Error(`${list.entry.name} can't be edited (${list.file.readOnly})`);
     const applied = list.file.apply(op);
@@ -4105,6 +4138,7 @@ export class Workspace {
   duplicateList(id: string, now: Date): Promise<ListOutcome> {
     return this.serial(async () => {
       const list = this.find(id);
+      if (list) this.agentMayWrite(list.entry.space);
       if (!list) return { ok: false, problem: 'That list is gone' };
       const base = `${list.entry.id === INBOX_ID ? 'Inbox' : list.entry.name} copy`;
       let name = base;
@@ -4205,6 +4239,7 @@ export class Workspace {
   convertList(id: string, mode: 'tasks' | 'note', now: Date): Promise<ListOutcome> {
     return this.serial(async () => {
       const list = this.find(id);
+      if (list) this.agentMayWrite(list.entry.space);
       if (!list || list.entry.id === INBOX_ID)
         return { ok: false, problem: 'Inbox stays a task list' };
       if (list.entry.mode === mode) return { ok: true, listId: id, label: '' };

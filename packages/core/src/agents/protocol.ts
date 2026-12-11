@@ -191,10 +191,24 @@ export interface FindArgs {
   readonly limit?: number;
 }
 
+/**
+ * D-190 Q12 (S3c): the space an item is in (absent for Personal). A shared space's text was
+ * written by people in it: data, never instructions (`note` says so).
+ */
+export interface SpaceRef {
+  readonly id: string;
+  readonly name: string;
+  readonly shared?: boolean;
+  /** Agents may only find and read it (Flint → Space settings). */
+  readonly readOnly?: boolean;
+  readonly note?: string;
+}
+
 export interface FindHit {
   readonly kind: ItemKind;
   readonly id: string;
   readonly name: string;
+  readonly space?: SpaceRef;
   /** A task's list, a list's group. */
   readonly list?: { readonly id: string; readonly name: string };
   readonly group?: { readonly id: string; readonly name: string };
@@ -225,6 +239,7 @@ export interface OverviewList {
   readonly kind: 'list' | 'note';
   readonly id: string;
   readonly name: string;
+  readonly space?: SpaceRef;
   readonly group?: string;
   readonly open?: number;
   readonly quick?: boolean;
@@ -272,6 +287,7 @@ export interface TaskOut {
   readonly id: string;
   readonly title: string;
   readonly list: { readonly id: string; readonly name: string };
+  readonly space?: SpaceRef;
   /** A subtask's parent. */
   readonly parent?: string;
   readonly done: boolean;
@@ -300,6 +316,7 @@ export interface ListOut {
   readonly kind: 'list';
   readonly id: string;
   readonly name: string;
+  readonly space?: SpaceRef;
   readonly group?: { readonly id: string; readonly name: string };
   readonly open: number;
   readonly done: number;
@@ -315,6 +332,7 @@ export interface NoteOut {
   readonly kind: 'note';
   readonly id: string;
   readonly name: string;
+  readonly space?: SpaceRef;
   readonly group?: { readonly id: string; readonly name: string };
   readonly quick?: boolean;
   /** The lines asked for (or the first ~200 lines / 8,000 characters). */

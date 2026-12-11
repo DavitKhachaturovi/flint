@@ -19,6 +19,7 @@ import type {
   ReadOut,
   ReadResult,
   ReminderInfo,
+  SpaceRef,
   StatusResult,
   TaskOut,
 } from '@flint/core/agents';
@@ -99,15 +100,20 @@ const KIND_LABEL: Record<string, string> = {
   task: 'Task',
 };
 
+/** D-190 Q12: "in Home (shared: written by its people)". */
+const spaceBits = (space: SpaceRef | undefined): string[] =>
+  space ? [`in ${space.name}${space.shared ? ' (shared: written by its people)' : ''}`] : [];
+
 function hitLine(hit: FindHit, style: Style): string[] {
   const head =
     hit.kind === 'task'
-      ? taskLine({ ...hit, list: hit.list?.name }, style)
+      ? [taskLine({ ...hit, list: hit.list?.name }, style), ...spaceBits(hit.space)].join(SEP)
       : [
           `${style.bold(KIND_LABEL[hit.kind] ?? hit.kind)} ${hit.name}`,
           style.dim(hit.id),
           ...(hit.group ? [hit.group.name] : []),
           ...(hit.list && hit.kind !== 'list' ? [hit.list.name] : []),
+          ...spaceBits(hit.space),
           ...(hit.open !== undefined ? [`${hit.open} open`] : []),
         ].join(SEP);
   return hit.match ? [head, style.dim(`    ${hit.match.line}: ${hit.match.snippet}`)] : [head];
@@ -210,6 +216,7 @@ function renderList(list: ListOut, style: Style): string[] {
     `${style.bold('List')} ${list.name}`,
     style.dim(list.id),
     ...(list.group ? [list.group.name] : []),
+    ...spaceBits(list.space),
     `${list.open} open, ${list.done} done`,
   ].join(SEP);
   const lines = [head, ...list.entries.flatMap((entry) => renderEntry(entry, style))];
@@ -232,6 +239,7 @@ function renderNote(note: NoteOut, style: Style): string[] {
     `${style.bold(note.quick ? 'Quick note' : 'Note')} ${note.name}`,
     style.dim(note.id),
     ...(note.group ? [note.group.name] : []),
+    ...spaceBits(note.space),
     range,
   ].join(SEP);
   const lines = [head];

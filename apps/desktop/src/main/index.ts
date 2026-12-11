@@ -86,6 +86,7 @@ import { isAbsoluteFolder, SettingsFile } from './settings.js';
 import { claudeState, giveToClaude, readGiveRequest, withFolder } from './claude.js';
 import { isPreset, LIMIT_PRESETS } from '@flint/core/agents';
 import type { AgentsAction, AgentsActionOutcome, AgentsSettingsView } from '../shared/agents.js';
+import type { AgentSpace } from './agents/api.js';
 import { AgentService } from './agents/service.js';
 import {
   claudeCodeCommand,
@@ -196,7 +197,13 @@ import {
 } from '@flint/core/spaces';
 import { AccountStore } from './spaces/accounts.js';
 import { googleSpaceStore } from './spaces/google-store.js';
-import { SpaceHub, isNewSpaceRequest, type InviteOutcome, type SpaceOffer } from './spaces/hub.js';
+import {
+  SpaceHub,
+  isNewSpaceRequest,
+  type InviteOutcome,
+  type SpaceDetails,
+  type SpaceOffer,
+} from './spaces/hub.js';
 import { spaceCodec, spaceHash } from './spaces/platform.js';
 import {
   accessCheck,
@@ -1296,6 +1303,32 @@ async function start(): Promise<void> {
   );
   // S3a: the spaces hub and the accounts it uses are made with sync, below.
   let spaceHub: SpaceHub | null = null;
+  /**
+   * D-190 Q12, Q26 (S3c): the spaces others are in (or were, for an ended one), refreshed when the
+   * spaces change; agents may only read those unless Space settings allows changes. A space not
+   * known yet is one only you are in.
+   */
+  let sharedSpaces = new Set<string>();
+  const refreshSharedSpaces = async (): Promise<void> => {
+    const shared = new Set<string>();
+    for (const space of (await spaceHub?.details()) ?? []) {
+      const me = space.account?.toLowerCase();
+      if (space.people.some((person) => person.address.toLowerCase() !== me)) shared.add(space.id);
+    }
+    sharedSpaces = shared;
+  };
+  const agentSpaces = (): ReadonlyMap<string, AgentSpace> => {
+    const choices = settingsFile.current.agentsSpaces;
+    return new Map(
+      workspace
+        .spaces()
+        .filter((space) => space.id !== 'personal')
+        .map((space) => {
+          const shared = sharedSpaces.has(space.id);
+          return [space.id, { name: space.name, shared, writable: choices[space.id] ?? !shared }];
+        }),
+    );
+  };
   let spaceAccounts: AccountStore | null = null;
   /** The last invite made per space: what the share sheet sends (main keeps the URLs). */
   const lastInvite = new Map<string, Extract<InviteOutcome, { ok: true }>>();
@@ -1312,6 +1345,7 @@ async function start(): Promise<void> {
     });
     if (!made || !made.ok) return made ?? null;
     if (made.invite?.ok) lastInvite.set(made.space, made.invite);
+    if (made.invite?.ok && made.invite.shared.length > 0) sharedSpaces.add(made.space);
     const space = (await spaceViews()).find((each) => each.id === made.space);
     return space
       ? { ok: true, space, ...(made.invite && { invite: inviteView(made.invite) }) }
@@ -1326,6 +1360,8 @@ async function start(): Promise<void> {
       const outcome = await spaceWork(() => spaceHub?.invite(space, people, note));
       if (!outcome) return null;
       if (outcome.ok) lastInvite.set(space, outcome);
+      // D-190 Q12, Q26: agents only read it from the invite on, unless Space settings says else.
+      if (outcome.ok && outcome.shared.length > 0) sharedSpaces.add(space);
       return inviteView(outcome);
     },
   );
@@ -1387,6 +1423,17 @@ async function start(): Promise<void> {
     if (!owns(event.sender) || !spaceHub || typeof space !== 'string') return null;
     if (typeof account !== 'string') return null;
     return spaceWork(() => spaceHub?.shareAgain(space, account));
+  });
+  ipcMain.handle(Channels.mainSpaceAgents, async (event, space: unknown, canChange: unknown) => {
+    if (!owns(event.sender) || typeof space !== 'string' || typeof canChange !== 'boolean')
+      return false;
+    if (!workspace.spaces().some((each) => each.id === space && each.id !== 'personal'))
+      return false;
+    await settingsFile.update({
+      agentsSpaces: { ...settingsFile.current.agentsSpaces, [space]: canChange },
+    });
+    mainWindowSend(Channels.mainSpacesChanged);
+    return true;
   });
   ipcMain.handle(Channels.mainAccounts, async (event) =>
     owns(event.sender) ? accountViews() : [],
@@ -1993,6 +2040,7 @@ async function start(): Promise<void> {
     version: app.getVersion(),
   };
   const agents = new AgentService({
+    spaces: agentSpaces,
     userData: app.getPath('userData'),
     version: app.getVersion(),
     workspace: () => workspace,
@@ -2703,9 +2751,12 @@ async function start(): Promise<void> {
       development: BUILD !== 'installed',
       busy: (listId) => noteEditors.busy(listId),
       log,
-      onChange: () => mainWindowSend(Channels.mainSpacesChanged),
+      onChange: () => {
+        void refreshSharedSpaces().finally(() => mainWindowSend(Channels.mainSpacesChanged));
+      },
     });
     const hub = spaceHub;
+    void refreshSharedSpaces();
     workspace.onChange(() => hub.service.changed());
     powerMonitor.on('resume', () => hub.service.wake());
     app.on('before-quit', () => void hub.stop());
@@ -2767,36 +2818,46 @@ async function start(): Promise<void> {
   };
   const spaceViews = async (): Promise<SpaceView[]> => {
     const details = new Map((await spaceHub?.details())?.map((space) => [space.id, space]) ?? []);
+    const agentsOf = agentSpaces();
+    const choices = settingsFile.current.agentsSpaces;
     return workspace.spaces().map((space): SpaceView => {
       if (space.id === 'personal') return { id: space.id, name: space.name, kind: 'personal' };
-      const found = details.get(space.id);
-      if (found?.ended)
-        return {
-          id: space.id,
-          name: space.name,
-          kind: 'local',
-          ...(found.account !== null && { account: found.account }),
-          people: found.people,
-          ended: found.ended,
-        };
-      if (!found || found.kind === 'local')
-        return { id: space.id, name: space.name, kind: 'local' };
+      const agents = {
+        canChange: agentsOf.get(space.id)?.writable ?? false,
+        chosen: choices[space.id] !== undefined,
+      };
+      return { ...viewOf(space, details.get(space.id)), agents };
+    });
+  };
+  const viewOf = (
+    space: { readonly id: string; readonly name: string },
+    found: SpaceDetails | undefined,
+  ): SpaceView => {
+    if (found?.ended)
       return {
         id: space.id,
         name: space.name,
-        kind: found.kind,
+        kind: 'local',
         ...(found.account !== null && { account: found.account }),
-        owned: found.owned,
         people: found.people,
-        ...(found.status && {
-          sync: {
-            phase: found.status.phase,
-            problem: found.status.problem,
-            lastSync: found.status.lastSync,
-          },
-        }),
+        ended: found.ended,
       };
-    });
+    if (!found || found.kind === 'local') return { id: space.id, name: space.name, kind: 'local' };
+    return {
+      id: space.id,
+      name: space.name,
+      kind: found.kind,
+      ...(found.account !== null && { account: found.account }),
+      owned: found.owned,
+      people: found.people,
+      ...(found.status && {
+        sync: {
+          phase: found.status.phase,
+          problem: found.status.problem,
+          lastSync: found.status.lastSync,
+        },
+      }),
+    };
   };
   const inviteView = (outcome: InviteOutcome): SpaceInviteView =>
     outcome.ok

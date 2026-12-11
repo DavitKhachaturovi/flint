@@ -74,6 +74,8 @@ export const Channels = {
   mainSpaceLeave: 'main:space-leave',
   mainSpaceRemovePerson: 'main:space-remove-person',
   mainSpaceShareAgain: 'main:space-share-again',
+  /** D-190 Q12 (S3c): Space settings' "Agents can change <space>". */
+  mainSpaceAgents: 'main:space-agents',
   /** Main → main window: a space, its people or its sync state changed (S3a). */
   mainSpacesChanged: 'main:spaces-changed',
 
@@ -451,6 +453,11 @@ export interface SpaceView {
    * of whoever held its files (null when that was you). Its `people` are its last ones.
    */
   readonly ended?: { readonly at: string; readonly by: string | null };
+  /**
+   * D-190 Q12, Q26 (S3c): whether agents may change it, and whether that was chosen in Space
+   * settings (else it follows the kind: read-only once others are in it).
+   */
+  readonly agents?: { readonly canChange: boolean; readonly chosen: boolean };
 }
 
 export interface SpacePersonView {

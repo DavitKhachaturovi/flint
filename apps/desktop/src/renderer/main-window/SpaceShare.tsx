@@ -531,6 +531,14 @@ export function ShareSheet(props: {
                 </button>
               </div>
               <div className="space-well space-message">{invite.message}</div>
+              {space.kind !== 'people' && space.agents && !space.agents.chosen && (
+                <div className="space-fact">
+                  <AgentIcon />
+                  <span>
+                    Agents can now only read {space.name}; allow changes in Space settings.
+                  </span>
+                </div>
+              )}
             </>
           )}
           <div className="sync-dialog-foot">
@@ -999,6 +1007,8 @@ export function LeaveDialog(props: {
 export function SpaceSettingsDialog(props: {
   readonly space: SpaceView;
   readonly onRemovePerson: (address: string) => Promise<string | null>;
+  /** D-190 Q12, Q26: Agents can change "<space>". */
+  readonly onAgents: (canChange: boolean) => void;
   readonly onLeave: () => void;
   readonly onClose: () => void;
 }): ReactElement {
@@ -1065,6 +1075,31 @@ export function SpaceSettingsDialog(props: {
                 Remove from space takes away their access; their copy stays with them.
               </span>
             </>
+          )}
+          {space.agents && (
+            <div className="space-agents">
+              <AgentIcon />
+              <span className="space-agents-text">
+                <span className="space-agents-name">Agents can change {space.name}</span>
+                <span key={String(space.agents.canChange)} className="space-agents-note">
+                  {space.agents.canChange
+                    ? 'AI agents may add, change and delete here, as in Personal.'
+                    : othersIn(space).length > 0
+                      ? `Agents only find and read it: what’s in ${space.name} was written by its people too.`
+                      : 'Agents only find and read it.'}
+                </span>
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={space.agents.canChange}
+                aria-label={`Agents can change ${space.name}`}
+                className={space.agents.canChange ? 'switch on' : 'switch'}
+                onClick={() => props.onAgents(!(space.agents?.canChange ?? false))}
+              >
+                <span className="switch-knob" />
+              </button>
+            </div>
           )}
           {problem && <span className="space-field-problem">{problem}</span>}
           <div className="sync-dialog-foot split">

@@ -17,7 +17,7 @@ import {
 } from '@flint/core/agents';
 import type { LinkPattern } from '../../shared/link-patterns.js';
 import type { Workspace } from '../capture/workspace.js';
-import { AgentApi, AgentFailure, type WriteOutcome } from './api.js';
+import { AgentApi, AgentFailure, type AgentSpace, type WriteOutcome } from './api.js';
 import { AgentChangeLog, type AgentChange } from './changes.js';
 import { HiddenFile } from './hidden.js';
 import { AgentPipe, pipeName } from './pipe.js';
@@ -37,6 +37,8 @@ export interface AgentSettings {
 
 export interface AgentServiceDeps {
   readonly userData: string;
+  /** D-190 Q12: the spaces besides Personal, as agents see them. */
+  readonly spaces?: () => ReadonlyMap<string, AgentSpace>;
   readonly version: string;
   readonly workspace: () => Workspace;
   readonly settings: () => AgentSettings;
@@ -92,6 +94,7 @@ export class AgentService {
     this.changes = new AgentChangeLog(deps.userData);
     this.changes.onChange(() => this.deps.stateChanged?.());
     this.api = new AgentApi({
+      ...(deps.spaces && { spaces: deps.spaces }),
       workspace: deps.workspace,
       hidden: () => this.hidden(),
       now: deps.now,

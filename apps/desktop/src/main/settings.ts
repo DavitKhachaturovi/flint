@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { isPreset, type LimitsPreset } from '@flint/core/agents';
+import { SPACE_ID } from '@flint/core/spaces';
 import { writeFileAtomic } from './storage/atomic.js';
 import { readLinkPatterns, type LinkPattern } from '../shared/link-patterns.js';
 import { DEFAULT_FOCUS_SETTINGS, readFocusSettings, type FocusSettings } from '../shared/focus.js';
@@ -79,6 +80,11 @@ export interface Settings {
   readonly agentsOn: boolean;
   readonly agentsReadOnly: boolean;
   readonly agentsLimits: LimitsPreset;
+  /**
+   * D-190 Q12, Q26 (S3c): Space settings' "Agents can change <space>", chosen explicitly, by space
+   * ID; a space without a choice follows its kind (shared: read-only; otherwise as Personal).
+   */
+  readonly agentsSpaces: Readonly<Record<string, boolean>>;
   /** NAV-08, D-128: Windows' clipboard history in the side panel and the picker (on by default). */
   readonly clipboardHistory: boolean;
   /** D-128: its contents shown at rest, not only on a resting pointer (off by default). */
@@ -136,6 +142,7 @@ export function defaultSettings(development = false): Settings {
     agentsOn: false,
     agentsReadOnly: false,
     agentsLimits: 'medium',
+    agentsSpaces: {},
     clipboardHistory: true,
     clipboardShowContents: false,
     checkForUpdates: true,
@@ -159,6 +166,13 @@ function pick<T>(
 
 const isString = (value: unknown): value is string => typeof value === 'string' && value !== '';
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
+/** Space IDs (core's form) to booleans, at most 1,000. */
+const isSpaceChoices = (value: unknown): value is Readonly<Record<string, boolean>> =>
+  typeof value === 'object' &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.keys(value).length <= 1000 &&
+  Object.entries(value).every(([key, choice]) => SPACE_ID.test(key) && typeof choice === 'boolean');
 const oneOf =
   (values: readonly number[]) =>
   (value: unknown): value is number =>
@@ -273,6 +287,7 @@ export function readSettings(stored: Stored, development = false): Settings {
     agentsOn: pick(stored, 'agentsOn', isBoolean, defaults.agentsOn),
     agentsReadOnly: pick(stored, 'agentsReadOnly', isBoolean, defaults.agentsReadOnly),
     agentsLimits: pick(stored, 'agentsLimits', isPreset, defaults.agentsLimits),
+    agentsSpaces: pick(stored, 'agentsSpaces', isSpaceChoices, defaults.agentsSpaces),
     clipboardHistory: pick(stored, 'clipboardHistory', isBoolean, defaults.clipboardHistory),
     checkForUpdates: pick(stored, 'checkForUpdates', isBoolean, defaults.checkForUpdates),
     clipboardShowContents: pick(
