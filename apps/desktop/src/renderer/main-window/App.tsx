@@ -88,7 +88,7 @@ import {
 import { CloudIcon, FocusIcon, MoreIcon, SettingsIcon as GearIcon } from './icons.js';
 import { FOCUS_ID, type FocusAction } from '../../shared/focus.js';
 import { NewSpaceDialog, PERSONAL_SPACE, SpaceHead, SpaceMenu } from './Spaces.js';
-import { InviteDialog, PeopleLine, ShareSheet, SpaceCard } from './SpaceShare.js';
+import { InviteDialog, PeopleLine, ShareSheet, SpaceCard, SyncSpaceDialog } from './SpaceShare.js';
 import { flyToSwitcher, land } from './space-flight.js';
 import { attachTarget, setAttachTarget } from '../attach-target.js';
 import { createPortal } from 'react-dom';
@@ -485,6 +485,7 @@ export function App(): ReactElement {
   // S3a: accounts for New space and Invite; the Invite dialog, the share sheet, the space's card.
   const [accounts, setAccounts] = useState<readonly AccountView[]>([]);
   const [inviteTo, setInviteTo] = useState<SpaceView | null>(null);
+  const [syncTo, setSyncTo] = useState<SpaceView | null>(null);
   const [shareSheet, setShareSheet] = useState<{
     readonly space: SpaceView;
     readonly invite: Extract<SpaceInviteView, { ok: true }>;
@@ -5027,6 +5028,19 @@ export function App(): ReactElement {
         const here = spaces.find((each) => each.id === space);
         return here && here.kind !== 'personal'
           ? [
+              ...(here.kind === 'local'
+                ? [
+                    {
+                      id: 'space:sync',
+                      label: `Sync “${here.name}” to your devices…`,
+                      keywords: 'space google drive devices',
+                      run: () => {
+                        loadAccounts();
+                        setSyncTo(here);
+                      },
+                    },
+                  ]
+                : []),
               {
                 id: 'space:invite',
                 label: `Invite people to “${here.name}”…`,
@@ -5930,7 +5944,7 @@ export function App(): ReactElement {
             // SPACE-02: one set of tools for "Lists" (only Personal) and for the space switcher.
             const tools = (
               <>
-                {/* SYNC-01's cloud is the personal space's sync (spaces get theirs in S3). */}
+                {/* SYNC-01's cloud is the personal space's sync; a synced space shows its own (S3a). */}
                 {sync.phase !== 'unavailable' && space === PERSONAL_SPACE && (
                   <SyncButton
                     status={sync}
@@ -5939,6 +5953,41 @@ export function App(): ReactElement {
                     onOpen={(id) => openList(id)}
                   />
                 )}
+                {(() => {
+                  const here = spaces.find((each) => each.id === space);
+                  if (!here || (here.kind !== 'devices' && here.kind !== 'people')) return null;
+                  const phase = here.sync?.phase ?? 'syncing';
+                  const mark =
+                    phase === 'synced'
+                      ? 'check'
+                      : phase === 'offline'
+                        ? 'slash'
+                        : phase === 'attention'
+                          ? 'alert'
+                          : 'arrow';
+                  const title =
+                    phase === 'synced'
+                      ? 'Synced'
+                      : phase === 'offline'
+                        ? 'Offline · changes sync when you’re back'
+                        : phase === 'attention'
+                          ? `Needs attention · ${here.sync?.problem ?? ''}`
+                          : 'Syncing…';
+                  return (
+                    <button
+                      type="button"
+                      className="sync-button space-cloud"
+                      aria-label={`${here.name}: ${title}`}
+                      title={title}
+                      onClick={(event) => {
+                        const box = event.currentTarget.getBoundingClientRect();
+                        setSpaceCard(spaceCard ? null : box);
+                      }}
+                    >
+                      <CloudIcon size={16} mark={mark} />
+                    </button>
+                  );
+                })()}
                 <button
                   type="button"
                   className="sort-lists"
@@ -6272,6 +6321,10 @@ export function App(): ReactElement {
                     onInviteSpace={(each) => {
                       loadAccounts();
                       setInviteTo(each);
+                    }}
+                    onSyncSpace={(each) => {
+                      loadAccounts();
+                      setSyncTo(each);
                     }}
                     onAddOffer={(id) => {
                       void window.flintMain.spaceAddOffer(id).then(async (added) => {
@@ -7102,6 +7155,22 @@ export function App(): ReactElement {
               if (!invite.ok) return invite.problem;
               await refresh();
               setShareSheet({ space: inviteTo, invite });
+              return null;
+            }}
+          />
+        )}
+        {syncTo && (
+          <SyncSpaceDialog
+            space={syncTo}
+            accounts={accounts}
+            onAddAccount={addAccount}
+            onClose={() => setSyncTo(null)}
+            onSync={async (account) => {
+              const synced = await window.flintMain.spaceSync(syncTo.id, account);
+              if (!synced) return 'Flint could not sync the space';
+              if (!synced.ok) return synced.problem;
+              await refresh();
+              showToast(`${syncTo.name} syncs to your devices`, false);
               return null;
             }}
           />

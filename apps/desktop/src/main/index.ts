@@ -1011,6 +1011,8 @@ async function start(): Promise<void> {
    * synced list that simply disappeared from Personal would read as deleted, and go to Drive's
    * trash and every other device's Trash. Back in Personal it stays unsynced until turned on again.
    */
+  /** SPACE-07: how long a moved list's toast offers Undo (the main window's 5 s), and a margin. */
+  const MOVE_UNDO_MS = 6_000;
   const moveToSpaceKeepingSync = async (
     id: string,
     target: string,
@@ -1025,6 +1027,8 @@ async function start(): Promise<void> {
       target !== 'personal' &&
       workspace.spaceOfList(id) === 'personal' &&
       workspace.moveToSpaceProblem(id, target) === null;
+    // SPACE-07: a synced space's upload waits until the move's toast (and its Undo) is gone.
+    if (target !== 'personal') spaceHub?.service.hold(target, MOVE_UNDO_MS);
     if (!leaving) return workspace.moveToSpace(id, target, now);
     const wasSynced = await sync.stopHereBeforeMove(id);
     try {

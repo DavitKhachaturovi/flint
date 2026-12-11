@@ -112,6 +112,9 @@ interface Runner {
   stalled: number;
   /** When the provider's member list was last asked (`people.json`, at most hourly). */
   peopleAt: number;
+  /** SPACE-07: no round before this time (a list just moved in, while its Undo lasts). */
+  heldUntil: number;
+  holdTimer: unknown;
 }
 
 const FIRST_RETRY_MS = 2_000;
@@ -234,6 +237,8 @@ export class SpaceSyncService {
           retryDelay: FIRST_RETRY_MS,
           stalled: 0,
           peopleAt: 0,
+          heldUntil: 0,
+          holdTimer: null,
         });
     }
     this.emit();
@@ -265,10 +270,26 @@ export class SpaceSyncService {
     );
   }
 
+  /**
+   * SPACE-07 (D-189 Q7): a list just moved into this space: nothing goes up until its toast (and
+   * so its Undo) is gone; a round asked for meanwhile runs then.
+   */
+  hold(space: string, ms: number): void {
+    const runner = this.runners.get(space);
+    if (!runner) return;
+    runner.heldUntil = Math.max(runner.heldUntil, this.now() + ms);
+  }
+
   /** A round for one space; one runs at a time, and one more queues behind it. */
   request(space: string): Promise<void> {
     const runner = this.runners.get(space);
     if (!runner || this.stopped) return Promise.resolve();
+    const wait = runner.heldUntil - this.now();
+    if (wait > 0) {
+      this.timers.clearTimeout(runner.holdTimer);
+      runner.holdTimer = this.timers.setTimeout(() => void this.request(space), wait);
+      return Promise.resolve();
+    }
     if (runner.running) {
       runner.queued = true;
       return runner.running;
@@ -299,7 +320,10 @@ export class SpaceSyncService {
     this.stopped = true;
     this.timers.clearTimeout(this.changeTimer);
     this.timers.clearInterval(this.everyTimer);
-    for (const runner of this.runners.values()) this.timers.clearTimeout(runner.retry);
+    for (const runner of this.runners.values()) {
+      this.timers.clearTimeout(runner.retry);
+      this.timers.clearTimeout(runner.holdTimer);
+    }
     await this.idle();
   }
 

@@ -270,6 +270,7 @@ export function SettingsScreen(props: {
   readonly accounts: readonly AccountView[];
   readonly onNewSpace: () => void;
   readonly onInviteSpace: (space: SpaceView) => void;
+  readonly onSyncSpace: (space: SpaceView) => void;
   readonly onAddOffer: (space: string) => void;
   readonly onAddAccount: () => void;
   readonly onRemoveAccount: (email: string) => void;
@@ -937,6 +938,15 @@ export function SettingsScreen(props: {
             lead={<SpaceTile space={space} size="menu" />}
             note={spaceNote(space)}
           >
+            {space.kind === 'local' && (
+              <button
+                type="button"
+                className="quiet-button"
+                onClick={() => props.onSyncSpace(space)}
+              >
+                Sync to your devices…
+              </button>
+            )}
             {space.kind !== 'personal' && (
               <button
                 type="button"

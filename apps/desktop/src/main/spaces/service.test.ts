@@ -336,6 +336,27 @@ describe('spaces’ sync in the app (SPACE-02)', () => {
     expect(await alex.file('Trip')).toContain('Also changed by Sam on SAM-PC');
   });
 
+  it('SPACE-07: a list just moved in waits for its Undo; nothing goes up until the hold ends', async () => {
+    const { cloud, pc } = await members();
+    const alex = await pc('ALEX-PC', 'alex@example.com');
+    alex.service.hold(SPACE, 6_000);
+    await alex.edit('Trip', list('trp1', '- [ ] Tickets [id:: ti01]\n'));
+    const calls = cloud.calls.length;
+    await alex.sync();
+    expect(cloud.calls.length).toBe(calls);
+    expect(alex.clock.waiting().some((ms) => ms > 5_000 && ms <= 6_000)).toBe(true);
+    // Undo would have taken it back by now; the hold ends and the round runs.
+    const now = Date.now;
+    Date.now = () => now() + 6_001;
+    try {
+      alex.clock.fire();
+      await alex.service.idle();
+    } finally {
+      Date.now = now;
+    }
+    expect(cloud.calls.length).toBeGreaterThan(calls);
+  });
+
   it('signed out: Sign in again, and nothing is read or written', async () => {
     const { cloud, pc } = await members();
     const alex = await pc('ALEX-PC', 'alex@example.com');

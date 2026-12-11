@@ -372,3 +372,24 @@ test('S3a: once synced, the people line says who is in it; its card shows the sy
     main.locator('#settings-accounts .settings-row', { hasText: 'you@gmail.com' }),
   ).toContainText('Trip crew');
 });
+
+test('S3a: an On this PC space synced to your devices from Ctrl+K; its own cloud in the switcher (D-190 Q14, SPACE-02)', async () => {
+  await main.keyboard.press('Control+k');
+  await main.keyboard.type('Switch to “Home”');
+  await main.locator('.palette-item', { hasText: 'Switch to “Home”' }).first().click();
+  await expect(switcherName()).toHaveText('Home');
+  await expect(main.locator('.space-cloud')).toHaveCount(0);
+  await main.keyboard.press('Control+k');
+  await main.keyboard.type('to your devices');
+  await main.locator('.palette-item', { hasText: 'Sync “Home” to your devices…' }).click();
+  const dialog = main.locator('.space-dialog', { hasText: 'Sync Home to your devices' });
+  await expect(dialog.locator('.sync-option.on')).toContainText('you@gmail.com');
+  await dialog.locator('.primary-button', { hasText: 'Sync' }).click();
+  await expect(main.locator('.toast', { hasText: 'Home syncs to your devices' })).toBeVisible();
+  await spacesNow();
+  await expect(main.locator('.space-cloud')).toHaveAttribute('aria-label', 'Home: Synced');
+  await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
+  await expect(
+    main.locator('#settings-spaces .settings-row', { hasText: 'Home' }).locator('.settings-note'),
+  ).toContainText('Your devices · Google Drive');
+});

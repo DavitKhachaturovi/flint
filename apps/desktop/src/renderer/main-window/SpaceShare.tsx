@@ -645,3 +645,85 @@ export function SpaceCard(props: {
     </div>
   );
 }
+
+/**
+ * Sync "<space>" to your devices… (D-190 Q14): an On this PC space becomes Your devices, its two
+ * files made in the chosen account's Drive. Your other devices then offer it (Q23).
+ */
+export function SyncSpaceDialog(props: {
+  readonly space: SpaceView;
+  readonly accounts: readonly AccountView[];
+  readonly onAddAccount: () => Promise<void>;
+  readonly onSync: (account: string) => Promise<string | null>;
+  readonly onClose: () => void;
+}): ReactElement {
+  const { space } = props;
+  const [account, setAccount] = useState<string | null>(props.accounts[0]?.email ?? null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (account === null && props.accounts[0]) setAccount(props.accounts[0].email);
+  }, [props.accounts, account]);
+  return (
+    <SyncDialog
+      label={`Sync ${space.name} to your devices`}
+      className="space-dialog"
+      onClose={props.onClose}
+    >
+      {(close) => {
+        const sync = async (): Promise<void> => {
+          if (account === null || busy) return;
+          setBusy(true);
+          const answer = await props.onSync(account);
+          setBusy(false);
+          if (answer) setProblem(answer);
+          else close();
+        };
+        return (
+          <>
+            <div className="space-dialog-head">
+              <SpaceTile space={space} size="xl" />
+              <div className="space-dialog-titles">
+                <span className="space-dialog-title">Sync {space.name} to your devices</span>
+                <span className="space-dialog-sub">Only you · Google Drive</span>
+              </div>
+            </div>
+            <span className="space-field-label">Where it lives</span>
+            <AccountChoice
+              accounts={props.accounts}
+              account={account}
+              onPick={setAccount}
+              onAdd={() => void props.onAddAccount()}
+            />
+            <div className="space-well">
+              <div className="space-fact">
+                <FolderIcon />
+                <span>
+                  Flint makes {space.name}’s two files in that Google Drive and syncs its lists and
+                  notes there. Your other devices signed in to it offer {space.name} in Settings →
+                  Spaces.
+                </span>
+              </div>
+            </div>
+            {problem && <span className="space-field-problem">{problem}</span>}
+            <div className="sync-dialog-foot">
+              <div className="sync-dialog-buttons">
+                <button type="button" className="quiet-button" onClick={close}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={account === null || busy}
+                  onClick={() => void sync()}
+                >
+                  Sync
+                </button>
+              </div>
+            </div>
+          </>
+        );
+      }}
+    </SyncDialog>
+  );
+}
