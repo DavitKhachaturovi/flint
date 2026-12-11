@@ -4,9 +4,11 @@
  * `writeSafely` lists the revisions afterwards (Q9). Under `drive.file` this account sees only the
  * files Flint made or that were picked in Google's picker (R-S2). Drive's errors become the store's.
  */
-import { DriveError } from '@flint/core/sync';
+import { DriveError, encodeUtf8 } from '@flint/core/sync';
 import {
+  MINE_MIME_TYPE,
   SpaceStoreError,
+  emptyMine,
   type SpaceFileRef,
   type SpaceMember,
   type SpaceStore,
@@ -108,6 +110,21 @@ export function googleSpaceStore(options: GoogleStoreOptions): SpaceStore {
           for (const permission of await drive.permissions(fileId))
             if (permission.email.toLowerCase() === wanted && permission.role !== 'owner')
               await drive.removePermission(fileId, permission.id);
+      }),
+    mine: (space, name) =>
+      call(async () => {
+        const found = await drive.findMine(space);
+        if (found) return ref(found);
+        const folder = await drive.spacesFolder(folderName);
+        return ref(
+          await drive.createSpaceFile(
+            folder,
+            name,
+            MINE_MIME_TYPE,
+            { flintKind: 'mine', flintMine: space, device },
+            encodeUtf8(emptyMine(space)),
+          ),
+        );
       }),
     members: (fileId) =>
       call(async () =>

@@ -2,13 +2,14 @@
  * SPACE-02 (docs/04 §9 "On each PC"): what a space's sync keeps on this PC, in app data, never in
  * the Flint folder: `%APPDATA%\Flint\spaces\<space id>\` with `base\space.flintspace` (the last
  * synced shared copy: the merge base), `round.json` (the round's state: your fields still to place,
- * renames half done, a write whose gap check didn't run) and `meta\` (the space's bookkeeping
+ * renames half done, a write whose gap check didn't run), `mine.json` (your `.flintmine` as last
+ * applied to the space's files, SPACE-09) and `meta\` (the space's bookkeeping
  * files the space's folder doesn't hold, as last merged; Proposed). Losing any of it turns the
  * next round into a first meeting (docs/04 §7), never lost data. Every write is atomic.
  */
-import { mkdir, readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import type { SpaceBase, SpaceMetaName } from '@flint/core/spaces';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import type { MineState, SpaceBase, SpaceMetaName } from '@flint/core/spaces';
 import { SPACE_META } from '@flint/core/spaces';
 import { writeFileAtomic } from '../storage/atomic.js';
 import type { SpaceMetaStore } from './local-space.js';
@@ -22,6 +23,66 @@ export function spaceDataFolder(userData: string, space: string): string {
   return join(userData, 'spaces', space);
 }
 
+/**
+ * A space syncing with a provider on this PC (`state.json`, docs/04 §9; Proposed fields): which
+ * provider and account, the space's file there, and your `.flintmine` once found. A space without
+ * one is On this PC only. Keys this version doesn't know are kept.
+ */
+export interface SpaceLink {
+  readonly space: string;
+  readonly provider: string;
+  /** The account's address. */
+  readonly account: string;
+  /** The `.flintspace` at the provider. */
+  readonly fileId: string;
+  /** Your `.flintmine` for it, in that account (SPACE-09). */
+  readonly mineId?: string;
+  readonly extra?: Readonly<Record<string, unknown>>;
+}
+
+function readLink(space: string, text: string | null): SpaceLink | null {
+  if (text === null) return null;
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
+  const {
+    flint: _flint,
+    provider,
+    account,
+    fileId,
+    mineId,
+    ...extra
+  } = data as Record<string, unknown>;
+  void _flint;
+  if (typeof provider !== 'string' || typeof account !== 'string' || typeof fileId !== 'string')
+    return null;
+  return {
+    space,
+    provider,
+    account,
+    fileId,
+    ...(typeof mineId === 'string' && { mineId }),
+    ...(Object.keys(extra).length > 0 && { extra }),
+  };
+}
+
+/** Every space with a link on this PC (app data's `spaces\<id>\state.json`). */
+export async function linkedSpaces(userData: string): Promise<SpaceLink[]> {
+  const names = await readdir(join(userData, 'spaces')).catch(() => [] as string[]);
+  const out: SpaceLink[] = [];
+  for (const name of names.sort()) {
+    if (!SAFE_ID.test(name)) continue;
+    const data = new SpaceData(spaceDataFolder(userData, name));
+    const link = await data.readLink();
+    if (link) out.push(link);
+  }
+  return out;
+}
+
 async function readOrNull(path: string): Promise<Buffer | null> {
   return readFile(path).catch((error: unknown) => {
     if ((error as { code?: string }).code === 'ENOENT') return null;
@@ -29,7 +90,7 @@ async function readOrNull(path: string): Promise<Buffer | null> {
   });
 }
 
-export class SpaceData implements SpaceBase, SpaceMetaStore {
+export class SpaceData implements SpaceBase, SpaceMetaStore, MineState {
   readonly folder: string;
 
   constructor(folder: string) {
@@ -60,6 +121,31 @@ export class SpaceData implements SpaceBase, SpaceMetaStore {
 
   writeState(text: string): Promise<void> {
     return this.save(join(this.folder, 'round.json'), text);
+  }
+
+  async readLink(): Promise<SpaceLink | null> {
+    const space = basename(this.folder);
+    return readLink(
+      space,
+      (await readOrNull(join(this.folder, 'state.json')))?.toString('utf8') ?? null,
+    );
+  }
+
+  writeLink(link: SpaceLink): Promise<void> {
+    const { space: _space, extra, mineId, ...fields } = link;
+    void _space;
+    return this.save(
+      join(this.folder, 'state.json'),
+      `${JSON.stringify({ flint: 1, ...fields, ...(mineId !== undefined && { mineId }), ...extra }, null, 2)}\n`,
+    );
+  }
+
+  async readMine(): Promise<string | null> {
+    return (await readOrNull(join(this.folder, 'mine.json')))?.toString('utf8') ?? null;
+  }
+
+  writeMine(text: string): Promise<void> {
+    return this.save(join(this.folder, 'mine.json'), text);
   }
 
   async readMeta(name: SpaceMetaName): Promise<string | null> {

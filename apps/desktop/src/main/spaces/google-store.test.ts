@@ -151,6 +151,36 @@ describe('Google Drive as a space store (D-190)', () => {
     ).toBe(true);
   });
 
+  it('your .flintmine is found by the space’s ID on any of your PCs, never by name, nothing made', async () => {
+    const drive = scriptedDrive();
+    const fetch = drive.fetch;
+    const store = googleSpaceStore({
+      drive: new GoogleDrive({
+        fetch: async (url, init) => {
+          if (url.includes('flintMine')) {
+            drive.calls.push({ method: init?.method ?? 'GET', url });
+            return new Response(JSON.stringify({ files: [{ id: 'f1' }, { id: 'f9' }] }), {
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          return fetch(url, init);
+        },
+        token: () => Promise.resolve('token'),
+      }),
+      folderName: 'Flint spaces (test)',
+      device: 'ALEX-LAPTOP',
+    });
+    const found = await store.mine('s-home1', 'Renamed.flintmine');
+    expect(found.id).toBe('f1');
+    const url = new URL(drive.calls.find((call) => call.url.includes('flintMine'))?.url ?? '');
+    const query = `${url.searchParams.get('q') ?? ''} orderBy=${url.searchParams.get('orderBy') ?? ''}`;
+    expect(query).toContain("appProperties has { key='flintMine' and value='s-home1' }");
+    expect(query).toContain('orderBy=createdTime');
+    expect(query).not.toContain('Renamed');
+    expect(drive.calls.some((call) => call.method === 'POST')).toBe(false);
+    await expect(store.mine("s' or name != '", 'x.flintmine')).rejects.toThrow('not a space ID');
+  });
+
   it('a file that is gone (not picked, deleted) is `gone`', async () => {
     const store = storeOn(scriptedDrive());
     await expect(store.info('missing')).rejects.toMatchObject({ problem: 'gone' });

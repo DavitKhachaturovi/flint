@@ -1,0 +1,353 @@
+/**
+ * SPACE-02, SPACE-09 (D-190, docs/04 §9, docs/05 §5): spaces' sync in the running app. Each space
+ * with a link (`state.json`) syncs on its own: 5 s after a change, every 3 minutes, on waking and
+ * when the network is back (personal sync's times, D-161; Proposed for spaces), one round at a time
+ * per space and one more queued behind it. A round is the space's text (`spaceRound`), then your own
+ * fields across your devices (`mineRound`). A problem never changes local data: it becomes the
+ * space's status in plain words, retried when it may pass (offline, a file busy), or waiting for
+ * you (signed out, the provider full, a file that couldn't be read safely).
+ */
+import {
+  FilesArchiveError,
+  MineRoundError,
+  SpaceArchiveError,
+  SpaceRoundError,
+  SpaceStoreError,
+  ZipError,
+  emptyMine,
+  mineRound,
+  spaceRound,
+  type LocalSpace,
+  type MineState,
+  type SpaceBase,
+  type SpaceStore,
+  type ZipCodec,
+} from '@flint/core/spaces';
+import type { ListsMergeContext } from '@flint/core/sync';
+import { AFTER_CHANGE_MS, EVERY_MS } from '../sync/service.js';
+import { SpaceFolderError } from './local-space.js';
+import type { SpaceLink } from './space-data.js';
+
+export type SpacePhase = 'syncing' | 'synced' | 'offline' | 'attention';
+
+export interface SpaceStatus {
+  readonly space: string;
+  readonly phase: SpacePhase;
+  /** What needs doing or what went wrong, in plain words (S3's card shows it). */
+  readonly problem: string | null;
+  readonly lastSync: number | null;
+}
+
+/** What a space's sync keeps on this PC (app data, `SpaceData`). */
+export interface SpaceSyncData extends SpaceBase, MineState {
+  writeLink(link: SpaceLink): Promise<void>;
+}
+
+/** Timers, replaceable in tests (they fire what was scheduled when the test says). */
+export interface SpaceTimers {
+  setTimeout(run: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+  setInterval(run: () => void, ms: number): unknown;
+  clearInterval(handle: unknown): void;
+}
+
+const realTimers: SpaceTimers = {
+  setTimeout: (run, ms) => {
+    const handle = setTimeout(run, ms);
+    handle.unref?.();
+    return handle;
+  },
+  clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
+  setInterval: (run, ms) => {
+    const handle = setInterval(run, ms);
+    handle.unref?.();
+    return handle;
+  },
+  clearInterval: (handle) => clearInterval(handle as NodeJS.Timeout),
+};
+
+export interface SpaceSyncOptions {
+  /** The spaces with a link on this PC. */
+  readonly links: () => Promise<readonly SpaceLink[]>;
+  /** The provider for a link's account; null when that account isn't signed in. */
+  readonly storeFor: (link: SpaceLink) => SpaceStore | null;
+  readonly local: (space: string) => LocalSpace;
+  readonly data: (space: string) => SpaceSyncData;
+  /** The space's name now (for your `.flintmine`'s name), null when it's gone from this PC. */
+  readonly name: (space: string) => string | null;
+  readonly codec: ZipCodec;
+  readonly context: (space: string) => ListsMergeContext;
+  readonly now?: () => number;
+  readonly timers?: SpaceTimers;
+  readonly log: (message: string) => void;
+  readonly onStatus: (statuses: readonly SpaceStatus[]) => void;
+}
+
+interface Runner {
+  link: SpaceLink;
+  status: SpaceStatus;
+  running: Promise<void> | null;
+  queued: boolean;
+  retry: unknown;
+  retryDelay: number;
+}
+
+const FIRST_RETRY_MS = 2_000;
+
+/** What a problem means for the space: its status, and whether to try again by itself. */
+function verdict(
+  error: unknown,
+  name: string,
+): { phase: SpacePhase; problem: string | null; retry: boolean; again?: boolean } {
+  if (error instanceof SpaceStoreError) {
+    switch (error.problem) {
+      case 'offline':
+        return { phase: 'offline', problem: null, retry: true };
+      case 'auth':
+        return { phase: 'attention', problem: 'Sign in again', retry: false };
+      case 'quota':
+        return { phase: 'attention', problem: 'Google Drive is full', retry: false };
+      case 'gone':
+        return {
+          phase: 'attention',
+          problem: `${name}'s file is gone from Google Drive, or no longer shared with you`,
+          retry: false,
+        };
+      case 'changed':
+        // Someone writing all the time: soon again.
+        return { phase: 'syncing', problem: null, retry: true };
+      default:
+        return { phase: 'attention', problem: 'Sync failed', retry: true };
+    }
+  }
+  if (
+    error instanceof SpaceArchiveError ||
+    error instanceof ZipError ||
+    error instanceof FilesArchiveError
+  )
+    return {
+      phase: 'attention',
+      problem: `${name}'s file couldn't be read safely`,
+      retry: false,
+    };
+  if (error instanceof SpaceRoundError)
+    return error.problem === 'duplicate-id'
+      ? {
+          phase: 'attention',
+          problem: `Two files in ${name} are the same list (a copy made outside Flint)`,
+          retry: false,
+        }
+      : {
+          phase: 'attention',
+          problem: `A list in ${name} has tasks Flint hasn't saved yet`,
+          retry: true,
+        };
+  if (error instanceof MineRoundError)
+    return error.problem === 'newer'
+      ? { phase: 'attention', problem: 'Update Flint to keep syncing', retry: false }
+      : {
+          phase: 'attention',
+          problem: `Your pins and reminders for ${name} couldn't be read`,
+          retry: false,
+        };
+  if (error instanceof SpaceFolderError)
+    return error.problem === 'gone'
+      ? { phase: 'attention', problem: `${name} isn't on this PC`, retry: false }
+      : // A file busy or changed here meanwhile: the next round, as soon as it settles.
+        { phase: 'syncing', problem: null, retry: false, again: true };
+  return { phase: 'attention', problem: 'Sync failed', retry: true };
+}
+
+export class SpaceSyncService {
+  private readonly options: SpaceSyncOptions;
+  private readonly timers: SpaceTimers;
+  private readonly runners = new Map<string, Runner>();
+  private changeTimer: unknown = null;
+  private everyTimer: unknown = null;
+  private stopped = false;
+
+  constructor(options: SpaceSyncOptions) {
+    this.options = options;
+    this.timers = options.timers ?? realTimers;
+  }
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
+  }
+
+  /** Reads the links and syncs every linked space now, then on the timer. */
+  async start(): Promise<void> {
+    await this.reload();
+    this.timers.clearInterval(this.everyTimer);
+    this.everyTimer = this.timers.setInterval(() => void this.requestAll(), EVERY_MS);
+    void this.requestAll();
+  }
+
+  /** The links read again (a space linked, unlinked, or its `.flintmine` found). */
+  async reload(): Promise<void> {
+    const links = await this.options.links();
+    for (const space of [...this.runners.keys()])
+      if (!links.some((link) => link.space === space)) {
+        this.timers.clearTimeout(this.runners.get(space)?.retry);
+        this.runners.delete(space);
+      }
+    for (const link of links) {
+      const known = this.runners.get(link.space);
+      if (known) known.link = link;
+      else
+        this.runners.set(link.space, {
+          link,
+          status: { space: link.space, phase: 'synced', problem: null, lastSync: null },
+          running: null,
+          queued: false,
+          retry: null,
+          retryDelay: FIRST_RETRY_MS,
+        });
+    }
+    this.emit();
+  }
+
+  statuses(): SpaceStatus[] {
+    return [...this.runners.values()].map((runner) => runner.status);
+  }
+
+  private emit(): void {
+    this.options.onStatus(this.statuses());
+  }
+
+  /** The Flint folder changed: every linked space syncs 5 s after the last change. */
+  changed(): void {
+    if (this.stopped || this.runners.size === 0) return;
+    this.timers.clearTimeout(this.changeTimer);
+    this.changeTimer = this.timers.setTimeout(() => void this.requestAll(), AFTER_CHANGE_MS);
+  }
+
+  /** Woken from sleep, or back online: now. */
+  wake(): void {
+    void this.requestAll();
+  }
+
+  requestAll(): Promise<void> {
+    return Promise.all([...this.runners.keys()].map((space) => this.request(space))).then(
+      () => undefined,
+    );
+  }
+
+  /** A round for one space; one runs at a time, and one more queues behind it. */
+  request(space: string): Promise<void> {
+    const runner = this.runners.get(space);
+    if (!runner || this.stopped) return Promise.resolve();
+    if (runner.running) {
+      runner.queued = true;
+      return runner.running;
+    }
+    runner.running = this.runOnce(runner).finally(() => {
+      runner.running = null;
+      if (runner.queued) {
+        runner.queued = false;
+        void this.request(space);
+      }
+    });
+    return runner.running;
+  }
+
+  /** Resolves once no round runs or waits behind one, for any space. */
+  async idle(): Promise<void> {
+    for (;;) {
+      const running = [...this.runners.values()].flatMap((runner) =>
+        runner.running ? [runner.running] : [],
+      );
+      if (running.length === 0) return;
+      await Promise.allSettled(running);
+    }
+  }
+
+  /** Stops the timers and waits for running rounds (a quit). */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    this.timers.clearTimeout(this.changeTimer);
+    this.timers.clearInterval(this.everyTimer);
+    for (const runner of this.runners.values()) this.timers.clearTimeout(runner.retry);
+    await this.idle();
+  }
+
+  private set(runner: Runner, phase: SpacePhase, problem: string | null): void {
+    runner.status = { ...runner.status, phase, problem };
+    this.emit();
+  }
+
+  private async runOnce(runner: Runner): Promise<void> {
+    const { space } = runner.link;
+    const name = this.options.name(space) ?? space;
+    this.timers.clearTimeout(runner.retry);
+    const store = this.options.storeFor(runner.link);
+    if (!store) {
+      this.set(runner, 'attention', 'Sign in again');
+      return;
+    }
+    this.set(runner, 'syncing', runner.status.problem);
+    const local = this.options.local(space);
+    const data = this.options.data(space);
+    try {
+      const text = await spaceRound({
+        store,
+        fileId: runner.link.fileId,
+        local,
+        base: data,
+        codec: this.options.codec,
+        context: this.options.context(space),
+      });
+      const mineFile = await store.mine(space, `${name}.flintmine`);
+      if (mineFile.id !== runner.link.mineId) {
+        // Another file than the last one applied (the first round, or two made at once): your
+        // fields here are recorded afresh, so none is lost to the other file's history.
+        await data.writeMine(emptyMine(space));
+        runner.link = { ...runner.link, mineId: mineFile.id };
+        await data.writeLink(runner.link);
+      }
+      const mine = await mineRound({
+        store,
+        fileId: mineFile.id,
+        space,
+        local,
+        state: data,
+        now: () => new Date(this.now()),
+      });
+      runner.retryDelay = FIRST_RETRY_MS;
+      runner.status = { space, phase: 'synced', problem: null, lastSync: this.now() };
+      this.emit();
+      const changed =
+        text.written.length + text.created.length + text.renamed.length + text.trashed.length;
+      if (text.uploaded || changed > 0 || mine.written.length > 0)
+        this.options.log(
+          `space ${space}: ${changed} lists changed here, ${mine.written.length} with your fields${text.uploaded ? ', uploaded' : ''}`,
+        );
+      // Lists changed here during the round: their turn comes in a moment.
+      if (text.skipped.length > 0 || mine.skipped.length > 0) this.soon(runner);
+    } catch (error) {
+      const result = verdict(error, name);
+      this.set(runner, result.phase, result.problem);
+      if (result.phase === 'attention' || !(error instanceof SpaceStoreError))
+        this.options.log(`space ${space}: ${String(error)}`);
+      if (result.retry) this.retry(runner);
+      else if (result.again) this.soon(runner);
+    }
+  }
+
+  private soon(runner: Runner): void {
+    this.timers.clearTimeout(runner.retry);
+    runner.retry = this.timers.setTimeout(
+      () => void this.request(runner.link.space),
+      AFTER_CHANGE_MS,
+    );
+  }
+
+  private retry(runner: Runner): void {
+    this.timers.clearTimeout(runner.retry);
+    runner.retry = this.timers.setTimeout(
+      () => void this.request(runner.link.space),
+      runner.retryDelay,
+    );
+    runner.retryDelay = Math.min(runner.retryDelay * 2, EVERY_MS);
+  }
+}

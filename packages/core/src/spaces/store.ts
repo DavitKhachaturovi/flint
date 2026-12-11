@@ -79,4 +79,13 @@ export interface SpaceStore {
   /** Takes access away (Remove from space); the file stays with its owner. */
   unshare(fileIds: readonly string[], address: string): Promise<void>;
   members(fileId: string): Promise<readonly SpaceMember[]>;
+  /**
+   * SPACE-09 (D-190 Q10): this account's own `.flintmine` for a space (`name`, made on first use
+   * in this account's spaces folder, never shared). Found again from any of the account's devices
+   * by the space's ID, never by its name; were two made at once, every device takes the oldest.
+   */
+  mine(space: string, name: string): Promise<SpaceFileRef>;
 }
+
+/** The `.flintmine` file's type (Proposed). */
+export const MINE_MIME_TYPE = 'application/vnd.flintnotes.space-mine';

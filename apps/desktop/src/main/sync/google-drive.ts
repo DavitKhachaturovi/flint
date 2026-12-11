@@ -544,6 +544,25 @@ export class GoogleDrive implements Drive {
     );
   }
 
+  /**
+   * SPACE-09: this account's `.flintmine` for a space, found by its mark (`flintMine`: the space's
+   * ID), the oldest when there are two; null when none was made yet.
+   */
+  async findMine(spaceId: string): Promise<SpaceFacts | null> {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(spaceId)) throw new Error(`not a space ID: ${spaceId}`);
+    const params = new URLSearchParams({
+      q: `trashed = false and appProperties has { key='flintMine' and value='${spaceId}' }`,
+      fields: 'files(id)',
+      orderBy: 'createdTime',
+      spaces: 'drive',
+    });
+    const found =
+      (await this.json<{ files?: ApiFile[] }>(`${DRIVE_API}/files?${params.toString()}`)).files ??
+      [];
+    const first = found[0];
+    return first ? this.spaceFacts(first.id) : null;
+  }
+
   /** A file's stored revisions, oldest first (Drive keeps a binary file's for 30 days). */
   async revisions(
     fileId: string,

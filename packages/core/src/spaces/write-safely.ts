@@ -10,8 +10,16 @@
 import { sha256 } from './sha256.js';
 import { SpaceStoreError, type SpaceFileRef, type SpaceStore } from './store.js';
 
-/** A three-way merge of a file's content: `base` → `mine` and `base` → `theirs`. */
-export type Merge3 = (base: Uint8Array | null, mine: Uint8Array, theirs: Uint8Array) => Uint8Array;
+/**
+ * A three-way merge of a file's content: `base` → `mine` and `base` → `theirs`. `uploaded`: when
+ * `theirs` was written, by the provider's clock (ms; `.flintmine`'s clock rule bounds its times).
+ */
+export type Merge3 = (
+  base: Uint8Array | null,
+  mine: Uint8Array,
+  theirs: Uint8Array,
+  uploaded: number,
+) => Uint8Array;
 
 export interface Written {
   readonly ref: SpaceFileRef;
@@ -60,17 +68,20 @@ async function replacedBy(
   fileId: string,
   pending: PendingWrite,
   hash: (data: Uint8Array) => string,
-): Promise<{ readonly from: Uint8Array; readonly lost: readonly Uint8Array[] } | null> {
+): Promise<{
+  readonly from: Uint8Array;
+  readonly lost: readonly { readonly data: Uint8Array; readonly uploaded: number }[];
+} | null> {
   const revisions = await store.revisions(fileId);
   const from = revisions.findIndex((each) => each.revision === pending.revision);
   if (from < 0) return null;
-  const lost: Uint8Array[] = [];
+  const lost: { data: Uint8Array; uploaded: number }[] = [];
   for (const each of revisions.slice(from + 1)) {
     const data = await store.readRevision(fileId, each.revision);
     if (hash(data) === pending.hash) {
       return { from: await store.readRevision(fileId, pending.revision), lost };
     }
-    lost.push(data);
+    lost.push({ data, uploaded: each.modifiedTime });
   }
   return null;
 }
@@ -91,7 +102,7 @@ export async function writeSafely(
   const hash = options.hash ?? sha256;
   /** The file as last known: what `content` was merged against. */
   let current = await store.read(fileId);
-  let content = merge(base, mine, current.content);
+  let content = merge(base, mine, current.content, current.ref.modifiedTime);
   // A write the last run didn't get to check: what it replaced is merged in first.
   const pending = await journal?.read();
   if (pending && !store.conditionalWrites) {
@@ -99,8 +110,8 @@ export async function writeSafely(
     if (replaced) {
       let previous = replaced.from;
       for (const theirs of replaced.lost) {
-        content = merge(previous, content, theirs);
-        previous = theirs;
+        content = merge(previous, content, theirs.data, theirs.uploaded);
+        previous = theirs.data;
       }
     }
   }
@@ -120,7 +131,7 @@ export async function writeSafely(
       // Someone wrote since it was read: their version merged with ours, against what we had.
       const before = current.content;
       current = await store.read(fileId);
-      content = merge(before, content, current.content);
+      content = merge(before, content, current.content, current.ref.modifiedTime);
       continue;
     }
     wrote = true;
@@ -138,7 +149,7 @@ export async function writeSafely(
       let previous = current.content;
       for (const each of lost) {
         const theirs = await store.readRevision(fileId, each.revision);
-        content = merge(previous, content, theirs);
+        content = merge(previous, content, theirs, each.modifiedTime);
         previous = theirs;
       }
       current = { ref: written, content: writtenContent };
@@ -149,7 +160,7 @@ export async function writeSafely(
     const before = current.content;
     const writtenContent = content;
     current = await store.read(fileId);
-    content = merge(before, writtenContent, current.content);
+    content = merge(before, writtenContent, current.content, current.ref.modifiedTime);
   }
   throw new SpaceStoreError('changed', 'the file kept changing while it was written');
 }

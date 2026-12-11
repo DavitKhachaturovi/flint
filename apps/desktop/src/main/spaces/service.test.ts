@@ -1,0 +1,235 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { FakeSpaceStore, writeSpaceArchive, type SpaceStore } from '@flint/core/spaces';
+import type { ListsMergeContext } from '@flint/core/sync';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { Workspace } from '../capture/workspace.js';
+import { prepareFlintFolder } from '../storage/flint-folder.js';
+import { AFTER_CHANGE_MS, EVERY_MS } from '../sync/service.js';
+import { FolderSpace } from './local-space.js';
+import { spaceCodec } from './platform.js';
+import { SpaceData, linkedSpaces, spaceDataFolder } from './space-data.js';
+import { SpaceSyncService, type SpaceStatus, type SpaceTimers } from './service.js';
+
+/**
+ * SPACE-02, SPACE-09: spaces' sync in the app. Each PC is a real Flint folder with the space
+ * `Home` and its app data; the provider is the fake one; timers fire when the test says.
+ */
+let root: string;
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'flint-space-service-'));
+});
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const each of cleanup.splice(0)) await each();
+  await rm(root, { recursive: true, force: true });
+});
+
+const SPACE = 's-home1';
+const spaceJson = `${JSON.stringify({ flint: 1, id: SPACE, name: 'Home' }, null, 2)}\n`;
+const list = (id: string, body: string): string =>
+  `---\nflint: 1\nid: ${id}\nmode: tasks\n---\n${body}`;
+const context = (device: string): ListsMergeContext => ({
+  mineDevice: device,
+  theirsDevice: () => 'OTHER-PC',
+  when: () => '10 Mar 09:00',
+  touched: () => null,
+  isTaken: () => false,
+});
+
+/** Timers the test fires by hand. */
+function handTimers() {
+  const pending = new Map<number, { run: () => void; ms: number; every: boolean }>();
+  let next = 0;
+  const timers: SpaceTimers = {
+    setTimeout: (run, ms) => {
+      pending.set(++next, { run, ms, every: false });
+      return next;
+    },
+    clearTimeout: (handle) => void pending.delete(handle as number),
+    setInterval: (run, ms) => {
+      pending.set(++next, { run, ms, every: true });
+      return next;
+    },
+    clearInterval: (handle) => void pending.delete(handle as number),
+  };
+  return {
+    timers,
+    /** The delays waiting now (timeouts only). */
+    waiting: () => [...pending.values()].filter((each) => !each.every).map((each) => each.ms),
+    /** Fires the timeouts waiting now. */
+    fire: () => {
+      const due = [...pending].filter(([, each]) => !each.every);
+      for (const [handle] of due) pending.delete(handle);
+      for (const [, each] of due) each.run();
+    },
+  };
+}
+
+async function pc(name: string, address: string, cloud: FakeSpaceStore, fileId: string) {
+  const folder = join(root, name, 'Flint');
+  await prepareFlintFolder(folder, {});
+  const space = join(folder, 'Spaces', 'Home');
+  await mkdir(join(space, '.flint'), { recursive: true });
+  await writeFile(join(space, '.flint', 'space.json'), spaceJson);
+  const workspace = await Workspace.open(folder, join(root, name, 'ui-state.json'));
+  const userData = join(root, name, 'app');
+  await new SpaceData(spaceDataFolder(userData, SPACE)).writeLink({
+    space: SPACE,
+    provider: 'fake',
+    account: address,
+    fileId,
+  });
+  const clock = handTimers();
+  const statuses: SpaceStatus[][] = [];
+  const signedIn = { value: true };
+  const store: SpaceStore = cloud.as(address);
+  const service = new SpaceSyncService({
+    links: () => linkedSpaces(userData),
+    storeFor: () => (signedIn.value ? store : null),
+    local: (id) =>
+      new FolderSpace({
+        workspace: () => workspace,
+        space: id,
+        busy: () => false,
+        meta: new SpaceData(spaceDataFolder(userData, id)),
+      }),
+    data: (id) => new SpaceData(spaceDataFolder(userData, id)),
+    name: (id) => workspace.spaces().find((each) => each.id === id)?.name ?? null,
+    codec: spaceCodec,
+    context: () => context(name),
+    timers: clock.timers,
+    log: () => undefined,
+    onStatus: (now) => statuses.push([...now]),
+  });
+  cleanup.push(async () => {
+    await service.stop();
+    await workspace.settled();
+  });
+  await service.start();
+  await service.idle();
+  /** A round now, and whatever it queued, done. */
+  const sync = async () => {
+    await service.requestAll();
+    await service.idle();
+  };
+  const status = () => service.statuses()[0];
+  const file = (each: string) => readFile(join(space, `${each}.md`), 'utf8');
+  const edit = async (each: string, text: string) => {
+    await writeFile(join(space, `${each}.md`), text);
+    await workspace.syncWritten(join(space, `${each}.md`));
+  };
+  return { workspace, service, sync, clock, status, statuses, file, edit, signedIn, userData };
+}
+
+async function members() {
+  const cloud = new FakeSpaceStore();
+  const owner = cloud.as('alex@example.com');
+  const { id } = await owner.create(
+    'Home.flintspace',
+    'application/vnd.flintnotes.space',
+    writeSpaceArchive({ lists: new Map(), meta: new Map([['space.json', spaceJson]]) }, spaceCodec),
+  );
+  await owner.share([id], 'sam@example.com');
+  return { cloud, id, pc: (name: string, address: string) => pc(name, address, cloud, id) };
+}
+
+describe('spaces’ sync in the app (SPACE-02)', () => {
+  it('syncs 5 s after a change and every 3 minutes; Sam gets Alex’s list', async () => {
+    const { pc } = await members();
+    const alex = await pc('ALEX-PC', 'alex@example.com');
+    const sam = await pc('SAM-PC', 'sam@example.com');
+    await alex.sync();
+    await alex.edit('Groceries', list('gro1', '- [ ] Eggs [id:: eg01]\n'));
+    alex.service.changed();
+    expect(alex.clock.waiting()).toEqual([AFTER_CHANGE_MS]);
+    alex.clock.fire();
+    await alex.service.idle();
+    await sam.sync();
+    expect(await sam.file('Groceries')).toBe(list('gro1', '- [ ] Eggs [id:: eg01]\n'));
+    expect(sam.status()).toMatchObject({ space: SPACE, phase: 'synced', problem: null });
+    expect(sam.status()?.lastSync).not.toBeNull();
+    // The 3-minute timer is set (an interval, not a waiting timeout).
+    expect(EVERY_MS).toBe(180_000);
+  });
+
+  it('your pins reach your other PC through your own .flintmine, found once and kept', async () => {
+    const { pc } = await members();
+    const desk = await pc('ALEX-PC', 'alex@example.com');
+    const laptop = await pc('ALEX-LAPTOP', 'alex@example.com');
+    await desk.edit('Groceries', list('gro1', '- [ ] Eggs [id:: eg01]\n'));
+    await desk.sync();
+    await laptop.sync();
+    await desk.edit('Groceries', list('gro1', '- [ ] Eggs [pinned:: true] [id:: eg01]\n'));
+    await desk.sync();
+    await laptop.sync();
+    expect(await laptop.file('Groceries')).toBe(
+      list('gro1', '- [ ] Eggs [pinned:: true] [id:: eg01]\n'),
+    );
+    const [deskLink] = await linkedSpaces(desk.userData);
+    const [laptopLink] = await linkedSpaces(laptop.userData);
+    expect(deskLink?.mineId).toBeDefined();
+    expect(laptopLink?.mineId).toBe(deskLink?.mineId);
+  });
+
+  it('offline: retried after 2 s, then 4 s; back online it syncs and the wait starts over', async () => {
+    const { cloud, pc } = await members();
+    const alex = await pc('ALEX-PC', 'alex@example.com');
+    await alex.sync();
+    cloud.offline = true;
+    await alex.sync();
+    expect(alex.status()?.phase).toBe('offline');
+    expect(alex.clock.waiting()).toEqual([2_000]);
+    alex.clock.fire();
+    await alex.service.idle();
+    expect(alex.clock.waiting()).toEqual([4_000]);
+    cloud.offline = false;
+    alex.clock.fire();
+    await alex.service.idle();
+    expect(alex.status()?.phase).toBe('synced');
+    cloud.offline = true;
+    await alex.sync();
+    expect(alex.clock.waiting()).toEqual([2_000]);
+  });
+
+  it('a space file that fails the checks needs attention: nothing here changes, no retry', async () => {
+    const { cloud, id, pc } = await members();
+    const alex = await pc('ALEX-PC', 'alex@example.com');
+    await alex.edit('Groceries', list('gro1', '- [ ] Eggs [id:: eg01]\n'));
+    await alex.sync();
+    cloud.writeNow(id, new TextEncoder().encode('not a zip'));
+    await alex.sync();
+    expect(alex.status()).toMatchObject({
+      phase: 'attention',
+      problem: "Home's file couldn't be read safely",
+    });
+    expect(alex.clock.waiting()).toEqual([]);
+    expect(await alex.file('Groceries')).toBe(list('gro1', '- [ ] Eggs [id:: eg01]\n'));
+  });
+
+  it('signed out: Sign in again, and nothing is read or written', async () => {
+    const { cloud, pc } = await members();
+    const alex = await pc('ALEX-PC', 'alex@example.com');
+    alex.signedIn.value = false;
+    const calls = cloud.calls.length;
+    await alex.sync();
+    expect(alex.status()).toMatchObject({ phase: 'attention', problem: 'Sign in again' });
+    expect(cloud.calls.length).toBe(calls);
+  });
+
+  it('one round at a time per space: asks during a round make one more, not many', async () => {
+    const { cloud, pc } = await members();
+    const alex = await pc('ALEX-PC', 'alex@example.com');
+    await alex.sync();
+    const reads = () => cloud.calls.filter((call) => call.includes('read f')).length;
+    const before = reads();
+    const first = alex.service.requestAll();
+    void alex.service.requestAll();
+    void alex.service.requestAll();
+    await first;
+    await alex.service.idle();
+    // Two rounds (the one running and one queued), each reading the space and the .flintmine.
+    expect(reads() - before).toBe(4);
+  });
+});

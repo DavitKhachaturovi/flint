@@ -43,6 +43,7 @@ export {
   pruneMine,
   readMineFile,
   recordMine,
+  sameMine,
   writeMineFile,
   type MineEntry,
   type MineField,
@@ -50,6 +51,7 @@ export {
   type MineRead,
 } from './mine-file.js';
 export {
+  MINE_MIME_TYPE,
   SpaceStoreError,
   type SpaceFileRef,
   type SpaceMember,
@@ -112,3 +114,11 @@ export {
   type SpaceRoundOptions,
   type SpaceRoundReport,
 } from './space-sync.js';
+export {
+  MineRoundError,
+  emptyMine,
+  mineRound,
+  type MineRoundOptions,
+  type MineRoundReport,
+  type MineState,
+} from './mine-round.js';

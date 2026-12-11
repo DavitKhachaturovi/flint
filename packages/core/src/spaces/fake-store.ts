@@ -6,7 +6,10 @@
  * test can slip another member's write into that gap (`beforeWrite`). Problems can be injected.
  * End-to-end tests use it through `FLINT_E2E`, so they reach no network.
  */
+import { encodeUtf8 } from '../sync/utf8.js';
+import { writeMineFile } from './mine-file.js';
 import {
+  MINE_MIME_TYPE,
   SpaceStoreError,
   type SpaceFileRef,
   type SpaceMember,
@@ -39,6 +42,8 @@ export class FakeSpaceStore {
   /** Called right after a write's revision check, before it lands: another member can write here. */
   beforeWrite: ((fileId: string) => void) | null = null;
   readonly calls: string[] = [];
+  /** Each account's `.flintmine` per space (`<address> <space>` → file ID). */
+  private readonly mines = new Map<string, string>();
 
   private next(prefix: string): string {
     this.counter++;
@@ -159,6 +164,26 @@ export class FakeSpaceStore {
         this.later(() => {
           check(`unshare ${to}`);
           for (const fileId of fileIds) this.stored(fileId, address).shared.delete(to);
+        }),
+      mine: (space, name) =>
+        this.later(() => {
+          check(`mine ${space}`);
+          const key = `${address} ${space}`;
+          const known = this.mines.get(key);
+          const file = known === undefined ? undefined : this.files.get(known);
+          if (file && !file.deleted) return this.ref(file);
+          const made: Stored = {
+            id: this.next('f'),
+            name,
+            mimeType: MINE_MIME_TYPE,
+            owner: address,
+            shared: new Set(),
+            revisions: [],
+            deleted: false,
+          };
+          this.files.set(made.id, made);
+          this.mines.set(key, made.id);
+          return this.append(made, encodeUtf8(writeMineFile({ space, tasks: new Map() })));
         }),
       members: (fileId) =>
         this.later(() => {

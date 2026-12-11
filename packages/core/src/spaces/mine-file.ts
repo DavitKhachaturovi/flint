@@ -233,6 +233,13 @@ function valuesOf(fields: PersonalFields | undefined): {
   };
 }
 
+/** Whether two tasks' fields mean the same (pinned, the same reminder, muted), however written. */
+export function sameMine(a: PersonalFields | undefined, b: PersonalFields | undefined): boolean {
+  const x = valuesOf(a);
+  const y = valuesOf(b);
+  return x.pinned === y.pinned && x.reminder === y.reminder && x.muted === y.muted;
+}
+
 const isNone = (value: unknown): boolean => value === false || value === null;
 
 /**
