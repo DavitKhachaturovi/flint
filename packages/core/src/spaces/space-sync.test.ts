@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { ListsMergeContext } from '../sync/merge.js';
 import { FakeSpaceStore } from './fake-store.js';
 import { readSpaceArchive, writeSpaceArchive, type SpaceMetaName } from './space-archive.js';
+import { SpaceVersionError } from './space-compat.js';
 import { spaceRound, type LocalSpace, type SpaceBase } from './space-sync.js';
 import type { SpaceStore } from './store.js';
 import type { ZipCodec } from './zip.js';
@@ -719,4 +720,56 @@ describe('a space’s sync rounds, fuzzed (SPACE-02, D-190)', () => {
       { numRuns: Math.max(100, Math.ceil(Number(process.env.FLINT_FUZZ_RUNS ?? 2000) / 10)) },
     );
   }, 300_000);
+});
+
+describe('the space’s sync version (SYNC-02 for spaces)', () => {
+  it('each member’s device is entered; a space a newer Flint raised is never merged or written', async () => {
+    const { cloud, id, alex, sam } = await members();
+    const round = (who: typeof alex, address: string, device: string) =>
+      spaceRound({
+        store: cloud.as(address),
+        fileId: id,
+        local: who.folder,
+        base: who.base,
+        codec,
+        context: context(device),
+        device: { device, app: 'Flint', version: '1.8.0' },
+        now: () => new Date('2026-03-10T09:00:00Z'),
+      });
+    await round(alex, 'alex@example.com', 'ALEX-PC');
+    await round(sam, 'sam@example.com', 'SAM-PC');
+    const shared = readSpaceArchive(cloud.content(id) ?? new Uint8Array(), codec);
+    const devices = JSON.parse(shared.meta.get('compat.json') ?? '{}') as { devices: object };
+    expect(Object.keys(devices.devices).sort()).toEqual(['ALEX-PC', 'SAM-PC']);
+    // Nino's newer Flint raises the space's sync version.
+    const raised = writeSpaceArchive(
+      {
+        lists: shared.lists,
+        meta: new Map([
+          ...shared.meta,
+          [
+            'compat.json',
+            JSON.stringify({
+              flint: 1,
+              sync: 2,
+              raisedBy: { device: 'NINO-PC', app: 'Flint', version: '2.0.0' },
+              devices: {},
+            }),
+          ],
+        ]),
+      },
+      codec,
+    );
+    cloud.writeNow(id, raised);
+    alex.folder.files.set(
+      'Groceries',
+      list('gro1', '- [ ] Eggs [id:: eg01]\n- [ ] Jam [id:: ja01]\n'),
+    );
+    const before = new Map(alex.folder.files);
+    await expect(round(alex, 'alex@example.com', 'ALEX-PC')).rejects.toBeInstanceOf(
+      SpaceVersionError,
+    );
+    expect(cloud.content(id)).toEqual(raised);
+    expect(alex.folder.files).toEqual(before);
+  });
 });

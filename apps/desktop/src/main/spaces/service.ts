@@ -14,6 +14,7 @@ import {
   SpaceArchiveError,
   SpaceRoundError,
   SpaceStoreError,
+  SpaceVersionError,
   ZipError,
   emptyMine,
   filesRound,
@@ -24,6 +25,7 @@ import {
   type LocalSpace,
   type MineState,
   type SpaceBase,
+  type SpaceDevice,
   type SpaceStore,
   type WriteJournal,
   type ZipCodec,
@@ -87,6 +89,8 @@ export interface SpaceSyncOptions {
   readonly name: (space: string) => string | null;
   readonly codec: ZipCodec;
   readonly context: (space: string) => ListsMergeContext;
+  /** This PC and this Flint, entered in each space's `compat.json` (SYNC-02). */
+  readonly device: SpaceDevice;
   readonly now?: () => number;
   readonly timers?: SpaceTimers;
   readonly log: (message: string) => void;
@@ -113,6 +117,10 @@ function verdict(
   error: unknown,
   name: string,
 ): { phase: SpacePhase; problem: string | null; retry: boolean; again?: boolean } {
+  if (error instanceof SpaceVersionError)
+    // Nothing read into or written from this space until Flint is updated; the regular rounds
+    // keep checking.
+    return { phase: 'attention', problem: 'Update Flint to keep syncing', retry: false };
   if (error instanceof SpaceStoreError) {
     switch (error.problem) {
       case 'offline':
@@ -311,6 +319,8 @@ export class SpaceSyncService {
         base: data,
         codec: this.options.codec,
         context: this.options.context(space),
+        device: this.options.device,
+        now: () => new Date(this.now()),
       });
       const mineFile = await store.mine(space, `${name}.flintmine`, runner.link.mineId);
       if (mineFile.id !== runner.link.mineId) {

@@ -7,6 +7,12 @@
  * wins, as in personal sync). A rename on one side is taken (on both, this side's); two lists that
  * end up with one name are told apart ("Groceries 2"), the same on every device.
  */
+import {
+  checkSpaceVersion,
+  mergeSpaceCompat,
+  readSpaceCompat,
+  writeSpaceCompat,
+} from './space-compat.js';
 import { parseDocument } from '../format/document.js';
 import { ID_PATTERN } from '../format/fields.js';
 import {
@@ -142,6 +148,14 @@ function mergeMeta(
     const ours = mine.meta.get(name);
     const their = theirs.meta.get(name);
     const was = base?.meta.get(name);
+    // compat.json per device (the later `seen`) and the higher sync version: never a whole side's.
+    if (name === 'compat.json' && ours !== undefined && their !== undefined) {
+      out.set(
+        name,
+        writeSpaceCompat(mergeSpaceCompat(readSpaceCompat(ours), readSpaceCompat(their))),
+      );
+      continue;
+    }
     const value = ours !== undefined && ours !== was ? ours : (their ?? ours);
     if (value !== undefined) out.set(name, value);
   }
@@ -158,6 +172,8 @@ export function spaceMerge3(codec: ZipCodec, context: ListsMergeContext): Merge3
     const base = baseBytes === null ? null : readSpaceArchive(baseBytes, codec);
     const mine = readSpaceArchive(mineBytes, codec);
     const theirs = readSpaceArchive(theirsBytes, codec);
+    // SYNC-02: a space a newer Flint raised is never merged or written by this one.
+    checkSpaceVersion(theirs.meta.get('compat.json'));
     const lists = mergeSpaceLists(base?.lists ?? null, mine.lists, theirs.lists, context).lists;
     return writeSpaceArchive({ lists, meta: mergeMeta(base, mine, theirs) }, codec);
   };

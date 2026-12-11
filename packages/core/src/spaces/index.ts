@@ -137,3 +137,14 @@ export {
   type FilesState,
   type LocalFiles,
 } from './files-round.js';
+export {
+  SPACE_SYNC_VERSION,
+  SpaceVersionError,
+  checkSpaceVersion,
+  mergeSpaceCompat,
+  readSpaceCompat,
+  withSpaceDevice,
+  writeSpaceCompat,
+  type SpaceCompat,
+  type SpaceDevice,
+} from './space-compat.js';

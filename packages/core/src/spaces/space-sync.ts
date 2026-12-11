@@ -40,6 +40,7 @@ import {
   type SpaceArchive,
   type SpaceMetaName,
 } from './space-archive.js';
+import { withSpaceDevice, type SpaceDevice } from './space-compat.js';
 import { listIdOf, spaceMerge3 } from './space-merge.js';
 import type { SpaceStore } from './store.js';
 import { windowsKeys } from './untrusted-names.js';
@@ -128,6 +129,9 @@ export interface SpaceRoundOptions {
   readonly base: SpaceBase;
   readonly codec: ZipCodec;
   readonly context: ListsMergeContext;
+  /** SYNC-02: this device, entered in the space's `compat.json` each round. */
+  readonly device?: SpaceDevice;
+  readonly now?: () => Date;
 }
 
 /** One key per file name as Windows sees it. */
@@ -254,7 +258,13 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
       );
   const shared = new Map<string, string>();
   for (const [id, text] of sharedById) shared.set(upNames.get(id) ?? '', text);
-  const ours = writeSpaceArchive({ lists: shared, meta: metaBefore }, codec);
+  const metaUp = new Map(metaBefore);
+  if (options.device)
+    metaUp.set(
+      'compat.json',
+      withSpaceDevice(metaBefore.get('compat.json'), options.device, options.now?.() ?? new Date()),
+    );
+  const ours = writeSpaceArchive({ lists: shared, meta: metaUp }, codec);
 
   // 2. Up, merged with the provider's.
   const written = await writeSafely(store, fileId, before, ours, spaceMerge3(codec, context), {

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   FakeSpaceStore,
+  readSpaceArchive,
   writeFilesArchive,
   writeSpaceArchive,
   type SpaceStore,
@@ -112,6 +113,7 @@ async function pc(
     data: (id) => new SpaceData(spaceDataFolder(userData, id)),
     name: (id) => workspace.spaces().find((each) => each.id === id)?.name ?? null,
     codec: spaceCodec,
+    device: { device: name, app: 'Flint', version: '1.8.0' },
     context: () => context(name),
     timers: clock.timers,
     log: () => undefined,
@@ -273,6 +275,34 @@ describe('spaces’ sync in the app (SPACE-02)', () => {
       expect(alex.clock.waiting()).toEqual([AFTER_CHANGE_MS]);
     }
     expect(alex.status()?.problem).toContain('Groceries');
+  });
+
+  it('a space a newer Flint raised: Update Flint, nothing here changes, no retry', async () => {
+    const { cloud, id, pc } = await members();
+    const alex = await pc('ALEX-PC', 'alex@example.com');
+    await alex.edit('Groceries', list('gro1', '- [ ] Eggs [id:: eg01]\n'));
+    await alex.sync();
+    const shared = readSpaceArchive(cloud.content(id) ?? new Uint8Array(), spaceCodec);
+    cloud.writeNow(
+      id,
+      writeSpaceArchive(
+        {
+          lists: new Map([['Groceries', list('gro1', '- [ ] Changed by 2.0 [id:: eg01]\n')]]),
+          meta: new Map([
+            ...shared.meta,
+            ['compat.json', JSON.stringify({ flint: 1, sync: 2, devices: {} })],
+          ]),
+        },
+        spaceCodec,
+      ),
+    );
+    await alex.sync();
+    expect(alex.status()).toMatchObject({
+      phase: 'attention',
+      problem: 'Update Flint to keep syncing',
+    });
+    expect(alex.clock.waiting()).toEqual([]);
+    expect(await alex.file('Groceries')).toBe(list('gro1', '- [ ] Eggs [id:: eg01]\n'));
   });
 
   it('signed out: Sign in again, and nothing is read or written', async () => {
