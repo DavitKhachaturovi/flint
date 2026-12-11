@@ -364,11 +364,15 @@ export class SpacedMeta {
   }
 
   private holder(id: string): TaskMetaFile | undefined {
+    if (this.spaces.size === 0) return this.personal.get(id) !== undefined ? this.personal : undefined;
     return this.all().find((file) => file.get(id) !== undefined);
   }
 
   /** The file an ID's entry belongs in now. */
   private home(id: string): TaskMetaFile {
+    // No spaces: everything is Personal's (and nothing asks which space an ID is in: that walks
+    // every list, too slow for a capture's Enter, 05 §4).
+    if (this.spaces.size === 0) return this.personal;
     const place = this.placeOf(id);
     if (place === null) return this.holder(id) ?? this.personal;
     return place === undefined ? this.personal : (this.spaces.get(place) ?? this.personal);
