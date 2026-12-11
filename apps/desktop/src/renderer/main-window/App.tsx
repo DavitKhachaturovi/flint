@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -89,12 +90,16 @@ import { CloudIcon, FocusIcon, MoreIcon, SettingsIcon as GearIcon } from './icon
 import { FOCUS_ID, type FocusAction } from '../../shared/focus.js';
 import { NewSpaceDialog, PERSONAL_SPACE, SpaceHead, SpaceMenu } from './Spaces.js';
 import {
+  DetachedContext,
+  detachedLists,
+  detachedText,
   EndedNotice,
   InviteDialog,
   JoinLinkDialog,
   JoiningDialog,
   LeaveDialog,
   leaveLabel,
+  MoveOutDialog,
   PeopleLine,
   ShareSheet,
   SpaceCard,
@@ -502,6 +507,11 @@ export function App(): ReactElement {
   const [syncTo, setSyncTo] = useState<SpaceView | null>(null);
   // S3c (SPACE-08): Space settings and Leave, by the space's ID (the views change under them).
   const [spaceSettings, setSpaceSettings] = useState<string | null>(null);
+  /** D-190 Q15: a list about to leave a shared space (asked first). */
+  const [moveOut, setMoveOut] = useState<{
+    readonly list: ListSummary;
+    readonly target: string;
+  } | null>(null);
   const [leaveSpace, setLeaveSpace] = useState<string | null>(null);
   // S3b (SPACE-06): the join under way (its link's name), and Join with an invite link.
   const [joiningName, setJoiningName] = useState<string | null>(null);
@@ -981,6 +991,18 @@ export function App(): ReactElement {
     },
     [showToast],
   );
+  /** D-190 Q15: lists another member took out of a space, kept here, by list ID. */
+  const detached = useMemo(() => detachedLists(spaces), [spaces]);
+  /**
+   * SPACE-07 with D-190 Q15: out of a space shared with others, asked first (their copies stop
+   * syncing); a detached list or any other move goes at once.
+   */
+  const askMoveToSpace = (list: ListSummary, target: string): void => {
+    const from = spaces.find((each) => each.id === (list.space ?? PERSONAL_SPACE));
+    if (from?.kind === 'people' && !detached.has(list.id) && target !== from.id)
+      setMoveOut({ list, target });
+    else void moveListToSpace(list, target);
+  };
   // Only when the open list, or the space it is in, changes: a manual switch must not snap back at
   // the next refresh, but an Undo or Redo that moves the open list to another space takes the line
   // along (D-190 Q21). A list that only now appears in `lists` (just made) is followed once it does.
@@ -3353,7 +3375,7 @@ export function App(): ReactElement {
                   .filter((each) => each.id !== (list.space ?? PERSONAL_SPACE))
                   .map((each) => ({
                     label: each.name,
-                    action: () => void moveListToSpace(list, each.id),
+                    action: () => askMoveToSpace(list, each.id),
                   })),
               },
             ]
@@ -5187,7 +5209,7 @@ export function App(): ReactElement {
             id: `space:move:${each.id}`,
             label: `Move “${open.name}” to ${each.name}`,
             keywords: 'space move',
-            run: () => void moveListToSpace(open, each.id),
+            run: () => askMoveToSpace(open, each.id),
           }));
       })(),
       // TASK-18, D-151: the list's folder for Give to Claude.
@@ -5876,6 +5898,46 @@ export function App(): ReactElement {
    * "Synced · 2 min ago" with its conflicts), or the quiet "No longer synced" note.
    */
   function syncLine(id: string, kind: 'list' | 'note'): ReactElement | null {
+    // D-190 Q15 (mockup 18's "No longer shared"): another member took it out of the space.
+    const out = detached.get(id);
+    if (out) {
+      const list = lists.find((each) => each.id === id);
+      return (
+        <span className="sync-line space-detached">
+          <CloudIcon size={13} mark="slash" />
+          <span>
+            No longer shared · {detachedText(out)}. Your copy stays here and no longer syncs.
+          </span>
+          {list && (
+            <>
+              <button
+                type="button"
+                className="subtitle-link"
+                onClick={() => void moveListToSpace(list, PERSONAL_SPACE)}
+              >
+                Move to Personal
+              </button>
+              <button
+                type="button"
+                className="subtitle-link"
+                onClick={() =>
+                  void window.flintMain
+                    .listAction({ kind: 'delete', id: list.id })
+                    .then((outcome) => {
+                      if (!outcome) return;
+                      if (!outcome.ok) return showToast(outcome.problem, false);
+                      if (listId === list.id) openList('inbox');
+                      showToast(outcome.label, true);
+                    })
+                }
+              >
+                Remove
+              </button>
+            </>
+          )}
+        </span>
+      );
+    }
     // SPACE-08: a list in a space that ended (mockup 18's "Removed").
     const home = lists.find((list) => list.id === id)?.space;
     const ended = spaces.find((each) => each.id === home)?.ended;
@@ -5965,1525 +6027,1553 @@ export function App(): ReactElement {
 
   return (
     <SyncContext.Provider value={sync}>
-      <div className="app">
-        <div className="sidebar-drag" aria-hidden="true" />
-        <aside
-          ref={sidebar}
-          className="sidebar"
-          onMouseDown={startSidebarDrag}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            newListMenu({ x: event.clientX, y: event.clientY });
-          }}
-        >
-          <Glide
-            card={sidebar}
-            target={listId === TRASH_ID || listId === SETTINGS_ID ? null : listId}
-            version={[lists, naming, sidebarView]}
-            className="nav-glide"
-          />
-          <div className="brand">
-            <img src={flintIcon} alt="" />
-            <span>Flint</span>
-            {/* NAV-01, D-107: the palette from the mouse (Ctrl+K from the keyboard). */}
-            <PaletteButton onOpen={() => setPalette(true)} />
-          </div>
-          {/* TODAY-01 (M6, D-89): Today first, with its open pinned tasks. */}
-          <NavItem
-            list={{
-              id: TODAY_ID,
-              name: 'Today',
-              mode: 'tasks',
-              open: sidebarView?.today ?? 0,
-              inbox: false,
+      <DetachedContext.Provider value={detached}>
+        <div className="app">
+          <div className="sidebar-drag" aria-hidden="true" />
+          <aside
+            ref={sidebar}
+            className="sidebar"
+            onMouseDown={startSidebarDrag}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              newListMenu({ x: event.clientX, y: event.clientY });
             }}
-            active={listId === TODAY_ID}
-            icon={<SunIcon />}
-            onSelect={() => openList(TODAY_ID)}
-            onMenu={(at) =>
-              listMenu({ id: TODAY_ID, name: 'Today', mode: 'tasks', open: 0, inbox: false }, at)
-            }
-          />
-          {inbox && (
-            <NavItem
-              list={inbox}
-              active={listId === inbox.id}
-              icon={<InboxIcon />}
-              onSelect={() => openList(inbox.id)}
-              onMenu={(at) => listMenu(inbox, at)}
-            />
-          )}
-          {/* FOCUS-01 (D-170): Focus under Inbox, with its open tasks. */}
-          <NavItem
-            list={{
-              id: FOCUS_ID,
-              name: 'Focus',
-              mode: 'tasks',
-              open: sprint?.open ?? 0,
-              inbox: false,
-            }}
-            active={listId === FOCUS_ID}
-            icon={<FocusIcon />}
-            onSelect={() => openList(FOCUS_ID)}
-            onMenu={(at) => openMenu(focusMenu(), at)}
-          />
-          {/* NOTE-08, D-99: a quick note in one click; the untitled ones listed below it. */}
-          <button
-            type="button"
-            className="nav quick-new"
-            title="Quick note (Ctrl+Shift+J)"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => newQuickNoteRef.current()}
           >
-            <span className="tile">
-              <PlusIcon />
-            </span>
-            <span className="nav-name">Quick note</span>
-            <span className="nav-hint">Ctrl+Shift+J</span>
-          </button>
-          {quickNotes.length > 0 && (
-            <div className="quick-notes" aria-label="Quick notes">
-              <div className="section-label quick-label">
-                <span>Quick notes</span>
-              </div>
-              {quickNotes.map((list) =>
-                naming?.kind === 'rename' && naming.id === list.id ? (
-                  <NameField
-                    key={list.id}
-                    flip={`list:${list.id}`}
-                    initial=""
-                    placeholder="Title"
-                    icon={<NoteIcon />}
-                    problem={namingProblem}
-                    onSubmit={(name) => void submitName(name)}
-                    onLeave={(name) => void submitName(name, true)}
-                    onCancel={() => setNaming(null)}
-                  />
-                ) : (
-                  <NavItem
-                    key={list.id}
-                    list={{ ...list, name: list.quick?.label ?? list.name }}
-                    active={listId === list.id}
-                    icon={<NoteIcon />}
-                    onSelect={() => openList(list.id)}
-                    onMenu={(at) => quickMenu(list, at)}
-                    onRename={() => {
-                      setNamingProblem(null);
-                      setNaming({ kind: 'rename', id: list.id, name: list.name });
-                    }}
-                  />
-                ),
-              )}
+            <Glide
+              card={sidebar}
+              target={listId === TRASH_ID || listId === SETTINGS_ID ? null : listId}
+              version={[lists, naming, sidebarView]}
+              className="nav-glide"
+            />
+            <div className="brand">
+              <img src={flintIcon} alt="" />
+              <span>Flint</span>
+              {/* NAV-01, D-107: the palette from the mouse (Ctrl+K from the keyboard). */}
+              <PaletteButton onOpen={() => setPalette(true)} />
             </div>
-          )}
-          {(() => {
-            // SPACE-02: one set of tools for "Lists" (only Personal) and for the space switcher.
-            const tools = (
-              <>
-                {/* SYNC-01's cloud is the personal space's sync; a synced space shows its own (S3a). */}
-                {sync.phase !== 'unavailable' && space === PERSONAL_SPACE && (
-                  <SyncButton
-                    status={sync}
-                    lists={lists}
-                    onSettings={() => openSettings('sync')}
-                    onOpen={(id) => openList(id)}
-                  />
+            {/* TODAY-01 (M6, D-89): Today first, with its open pinned tasks. */}
+            <NavItem
+              list={{
+                id: TODAY_ID,
+                name: 'Today',
+                mode: 'tasks',
+                open: sidebarView?.today ?? 0,
+                inbox: false,
+              }}
+              active={listId === TODAY_ID}
+              icon={<SunIcon />}
+              onSelect={() => openList(TODAY_ID)}
+              onMenu={(at) =>
+                listMenu({ id: TODAY_ID, name: 'Today', mode: 'tasks', open: 0, inbox: false }, at)
+              }
+            />
+            {inbox && (
+              <NavItem
+                list={inbox}
+                active={listId === inbox.id}
+                icon={<InboxIcon />}
+                onSelect={() => openList(inbox.id)}
+                onMenu={(at) => listMenu(inbox, at)}
+              />
+            )}
+            {/* FOCUS-01 (D-170): Focus under Inbox, with its open tasks. */}
+            <NavItem
+              list={{
+                id: FOCUS_ID,
+                name: 'Focus',
+                mode: 'tasks',
+                open: sprint?.open ?? 0,
+                inbox: false,
+              }}
+              active={listId === FOCUS_ID}
+              icon={<FocusIcon />}
+              onSelect={() => openList(FOCUS_ID)}
+              onMenu={(at) => openMenu(focusMenu(), at)}
+            />
+            {/* NOTE-08, D-99: a quick note in one click; the untitled ones listed below it. */}
+            <button
+              type="button"
+              className="nav quick-new"
+              title="Quick note (Ctrl+Shift+J)"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => newQuickNoteRef.current()}
+            >
+              <span className="tile">
+                <PlusIcon />
+              </span>
+              <span className="nav-name">Quick note</span>
+              <span className="nav-hint">Ctrl+Shift+J</span>
+            </button>
+            {quickNotes.length > 0 && (
+              <div className="quick-notes" aria-label="Quick notes">
+                <div className="section-label quick-label">
+                  <span>Quick notes</span>
+                </div>
+                {quickNotes.map((list) =>
+                  naming?.kind === 'rename' && naming.id === list.id ? (
+                    <NameField
+                      key={list.id}
+                      flip={`list:${list.id}`}
+                      initial=""
+                      placeholder="Title"
+                      icon={<NoteIcon />}
+                      problem={namingProblem}
+                      onSubmit={(name) => void submitName(name)}
+                      onLeave={(name) => void submitName(name, true)}
+                      onCancel={() => setNaming(null)}
+                    />
+                  ) : (
+                    <NavItem
+                      key={list.id}
+                      list={{ ...list, name: list.quick?.label ?? list.name }}
+                      active={listId === list.id}
+                      icon={<NoteIcon />}
+                      onSelect={() => openList(list.id)}
+                      onMenu={(at) => quickMenu(list, at)}
+                      onRename={() => {
+                        setNamingProblem(null);
+                        setNaming({ kind: 'rename', id: list.id, name: list.name });
+                      }}
+                    />
+                  ),
                 )}
-                {(() => {
-                  const here = spaces.find((each) => each.id === space);
-                  if (!here) return null;
-                  if (here.ended)
+              </div>
+            )}
+            {(() => {
+              // SPACE-02: one set of tools for "Lists" (only Personal) and for the space switcher.
+              const tools = (
+                <>
+                  {/* SYNC-01's cloud is the personal space's sync; a synced space shows its own (S3a). */}
+                  {sync.phase !== 'unavailable' && space === PERSONAL_SPACE && (
+                    <SyncButton
+                      status={sync}
+                      lists={lists}
+                      onSettings={() => openSettings('sync')}
+                      onOpen={(id) => openList(id)}
+                    />
+                  )}
+                  {(() => {
+                    const here = spaces.find((each) => each.id === space);
+                    if (!here) return null;
+                    if (here.ended)
+                      return (
+                        <button
+                          type="button"
+                          className="sync-button space-cloud"
+                          aria-label={`${here.name}: not syncing`}
+                          title="Not syncing"
+                          onClick={(event) => {
+                            const box = event.currentTarget.getBoundingClientRect();
+                            setSpaceCard(spaceCard ? null : box);
+                          }}
+                        >
+                          <CloudIcon size={16} mark="slash" />
+                        </button>
+                      );
+                    if (here.kind !== 'devices' && here.kind !== 'people') return null;
+                    const phase = here.sync?.phase ?? 'syncing';
+                    const mark =
+                      phase === 'synced'
+                        ? 'check'
+                        : phase === 'offline'
+                          ? 'slash'
+                          : phase === 'attention'
+                            ? 'alert'
+                            : 'arrow';
+                    const title =
+                      phase === 'synced'
+                        ? 'Synced'
+                        : phase === 'offline'
+                          ? 'Offline · changes sync when you’re back'
+                          : phase === 'attention'
+                            ? `Needs attention · ${here.sync?.problem ?? ''}`
+                            : 'Syncing…';
                     return (
                       <button
                         type="button"
                         className="sync-button space-cloud"
-                        aria-label={`${here.name}: not syncing`}
-                        title="Not syncing"
+                        aria-label={`${here.name}: ${title}`}
+                        title={title}
                         onClick={(event) => {
                           const box = event.currentTarget.getBoundingClientRect();
                           setSpaceCard(spaceCard ? null : box);
                         }}
                       >
-                        <CloudIcon size={16} mark="slash" />
+                        <CloudIcon size={16} mark={mark} />
                       </button>
                     );
-                  if (here.kind !== 'devices' && here.kind !== 'people') return null;
-                  const phase = here.sync?.phase ?? 'syncing';
-                  const mark =
-                    phase === 'synced'
-                      ? 'check'
-                      : phase === 'offline'
-                        ? 'slash'
-                        : phase === 'attention'
-                          ? 'alert'
-                          : 'arrow';
-                  const title =
-                    phase === 'synced'
-                      ? 'Synced'
-                      : phase === 'offline'
-                        ? 'Offline · changes sync when you’re back'
-                        : phase === 'attention'
-                          ? `Needs attention · ${here.sync?.problem ?? ''}`
-                          : 'Syncing…';
+                  })()}
+                  <button
+                    type="button"
+                    className="sort-lists"
+                    aria-label="Sort lists"
+                    title={`Sort: ${SORT_LABELS[sidebarView?.sort ?? 'manual']}`}
+                    onClick={(event) => {
+                      const box = event.currentTarget.getBoundingClientRect();
+                      sortMenu({ x: box.left, y: box.bottom + 4 });
+                    }}
+                  >
+                    <SortIcon />
+                  </button>
+                  <button
+                    ref={addButton}
+                    type="button"
+                    className="add-list"
+                    aria-label="New list or note"
+                    title="New list or note (Ctrl+Shift+N)"
+                    onClick={(event) => {
+                      const box = event.currentTarget.getBoundingClientRect();
+                      newListMenu({ x: box.left, y: box.bottom + 4 });
+                    }}
+                  >
+                    <PlusIcon />
+                  </button>
+                </>
+              );
+              const current = spaces.find((each) => each.id === space);
+              // SPACE-01 (D-190 Q21): the line and the switcher always (mockup 18 concept 1), so
+              // spaces are found; "Lists" only for the moment before the spaces have loaded.
+              return current ? (
+                <>
+                  <div
+                    className="space-line"
+                    title="Above the line: yours, in every space. Below it: the space you chose."
+                  />
+                  <SpaceHead
+                    key={`head-${tilePop}`}
+                    space={current}
+                    menuOpen={spaceMenu !== null}
+                    pop={tilePop > 0}
+                    onMenu={(at) => setSpaceMenu(spaceMenu ? null : at)}
+                  >
+                    {tools}
+                  </SpaceHead>
+                  <PeopleLine
+                    space={current}
+                    open={spaceCard !== null}
+                    onOpen={(at) => setSpaceCard(spaceCard ? null : at)}
+                  />
+                </>
+              ) : (
+                <div className="section-label lists-label">
+                  <span>Lists</span>
+                  {tools}
+                </div>
+              );
+            })()}
+            <div className="space-stage">
+              <div
+                className={spaceSlide ? 'space-body in' : 'space-body'}
+                key={spaceSlide?.key ?? 0}
+                style={
+                  spaceSlide ? ({ '--dx': `${spaceSlide.dx}px` } as React.CSSProperties) : undefined
+                }
+              >
+                {/* D-80: a new group starts at the top of Lists, its name field ready (mockup 10). */}
+                {naming?.kind === 'newGroup' && (
+                  <div className="naming-group" data-flip="naming:group">
+                    {groupNameField('', 'new-group')}
+                  </div>
+                )}
+                {sidebarItems.map((item) => {
+                  if (item.kind === 'list') {
+                    const list = listById.get(item.id);
+                    if (list && !shownByFilter(list.id)) return null;
+                    return list ? navList(list) : null;
+                  }
+                  if (syncFilter !== 'all' && isConnected(sync) && !item.lists.some(shownByFilter))
+                    return null;
+                  const collapsed = sidebarView?.collapsed.includes(item.id) ?? false;
                   return (
-                    <button
-                      type="button"
-                      className="sync-button space-cloud"
-                      aria-label={`${here.name}: ${title}`}
-                      title={title}
-                      onClick={(event) => {
-                        const box = event.currentTarget.getBoundingClientRect();
-                        setSpaceCard(spaceCard ? null : box);
+                    <NavGroup
+                      key={item.id}
+                      group={item}
+                      collapsed={collapsed}
+                      focused={sidebarFocus === item.id}
+                      header={
+                        naming?.kind === 'renameGroup' && naming.id === item.id
+                          ? groupNameField(item.name, `rename-${item.id}`)
+                          : null
+                      }
+                      onToggle={() => toggleGroup(item.id)}
+                      onMenu={(at) => groupMenu(item, at)}
+                      onRename={() => {
+                        setNamingProblem(null);
+                        setNaming({ kind: 'renameGroup', id: item.id, name: item.name });
                       }}
                     >
-                      <CloudIcon size={16} mark={mark} />
-                    </button>
+                      {item.lists.map((id) => {
+                        const list = listById.get(id);
+                        return list ? navList(list) : null;
+                      })}
+                      {/* D-98: a new list or note named right where it will be, at the end of the group. */}
+                      {naming?.kind === 'new' && naming.group === item.id && (
+                        <NameField
+                          flip="naming:list"
+                          key={`new-${naming.mode}-${item.id}`}
+                          initial=""
+                          placeholder={naming.mode === 'note' ? 'Note name' : 'List name'}
+                          icon={naming.mode === 'note' ? <NoteIcon /> : <ListIcon />}
+                          problem={namingProblem}
+                          onSubmit={(name) => void submitName(name)}
+                          onLeave={(name) => void submitName(name, true)}
+                          onCancel={() => setNaming(null)}
+                        />
+                      )}
+                    </NavGroup>
                   );
-                })()}
-                <button
-                  type="button"
-                  className="sort-lists"
-                  aria-label="Sort lists"
-                  title={`Sort: ${SORT_LABELS[sidebarView?.sort ?? 'manual']}`}
-                  onClick={(event) => {
-                    const box = event.currentTarget.getBoundingClientRect();
-                    sortMenu({ x: box.left, y: box.bottom + 4 });
-                  }}
-                >
-                  <SortIcon />
-                </button>
-                <button
-                  ref={addButton}
-                  type="button"
-                  className="add-list"
-                  aria-label="New list or note"
-                  title="New list or note (Ctrl+Shift+N)"
-                  onClick={(event) => {
-                    const box = event.currentTarget.getBoundingClientRect();
-                    newListMenu({ x: box.left, y: box.bottom + 4 });
-                  }}
-                >
-                  <PlusIcon />
-                </button>
-              </>
-            );
-            const current = spaces.find((each) => each.id === space);
-            // SPACE-01 (D-190 Q21): the line and the switcher always (mockup 18 concept 1), so
-            // spaces are found; "Lists" only for the moment before the spaces have loaded.
-            return current ? (
-              <>
-                <div
-                  className="space-line"
-                  title="Above the line: yours, in every space. Below it: the space you chose."
-                />
-                <SpaceHead
-                  key={`head-${tilePop}`}
-                  space={current}
-                  menuOpen={spaceMenu !== null}
-                  pop={tilePop > 0}
-                  onMenu={(at) => setSpaceMenu(spaceMenu ? null : at)}
-                >
-                  {tools}
-                </SpaceHead>
-                <PeopleLine
-                  space={current}
-                  open={spaceCard !== null}
-                  onOpen={(at) => setSpaceCard(spaceCard ? null : at)}
-                />
-              </>
-            ) : (
-              <div className="section-label lists-label">
-                <span>Lists</span>
-                {tools}
+                })}
+                {naming?.kind === 'new' && !naming.group && (
+                  <NameField
+                    flip="naming:list"
+                    key={`new-${naming.mode}`}
+                    initial=""
+                    placeholder={naming.mode === 'note' ? 'Note name' : 'List name'}
+                    icon={naming.mode === 'note' ? <NoteIcon /> : <ListIcon />}
+                    problem={namingProblem}
+                    onSubmit={(name) => void submitName(name)}
+                    onLeave={(name) => void submitName(name, true)}
+                    onCancel={() => setNaming(null)}
+                  />
+                )}
+                {/* SPACE-05: a new space, empty until a list is made or moved into it. */}
+                {space !== PERSONAL_SPACE && sidebarItems.length === 0 && !naming && (
+                  <p className="empty-space">
+                    Nothing here yet. Move a list here from its menu, or make one with +.
+                  </p>
+                )}
               </div>
-            );
-          })()}
-          <div className="space-stage">
-            <div
-              className={spaceSlide ? 'space-body in' : 'space-body'}
-              key={spaceSlide?.key ?? 0}
-              style={
-                spaceSlide ? ({ '--dx': `${spaceSlide.dx}px` } as React.CSSProperties) : undefined
-              }
-            >
-              {/* D-80: a new group starts at the top of Lists, its name field ready (mockup 10). */}
-              {naming?.kind === 'newGroup' && (
-                <div className="naming-group" data-flip="naming:group">
-                  {groupNameField('', 'new-group')}
-                </div>
-              )}
-              {sidebarItems.map((item) => {
-                if (item.kind === 'list') {
-                  const list = listById.get(item.id);
-                  if (list && !shownByFilter(list.id)) return null;
-                  return list ? navList(list) : null;
-                }
-                if (syncFilter !== 'all' && isConnected(sync) && !item.lists.some(shownByFilter))
-                  return null;
-                const collapsed = sidebarView?.collapsed.includes(item.id) ?? false;
-                return (
-                  <NavGroup
-                    key={item.id}
-                    group={item}
-                    collapsed={collapsed}
-                    focused={sidebarFocus === item.id}
-                    header={
-                      naming?.kind === 'renameGroup' && naming.id === item.id
-                        ? groupNameField(item.name, `rename-${item.id}`)
-                        : null
-                    }
-                    onToggle={() => toggleGroup(item.id)}
-                    onMenu={(at) => groupMenu(item, at)}
-                    onRename={() => {
-                      setNamingProblem(null);
-                      setNaming({ kind: 'renameGroup', id: item.id, name: item.name });
-                    }}
-                  >
-                    {item.lists.map((id) => {
-                      const list = listById.get(id);
-                      return list ? navList(list) : null;
-                    })}
-                    {/* D-98: a new list or note named right where it will be, at the end of the group. */}
-                    {naming?.kind === 'new' && naming.group === item.id && (
-                      <NameField
-                        flip="naming:list"
-                        key={`new-${naming.mode}-${item.id}`}
-                        initial=""
-                        placeholder={naming.mode === 'note' ? 'Note name' : 'List name'}
-                        icon={naming.mode === 'note' ? <NoteIcon /> : <ListIcon />}
-                        problem={namingProblem}
-                        onSubmit={(name) => void submitName(name)}
-                        onLeave={(name) => void submitName(name, true)}
-                        onCancel={() => setNaming(null)}
-                      />
-                    )}
-                  </NavGroup>
-                );
-              })}
-              {naming?.kind === 'new' && !naming.group && (
-                <NameField
-                  flip="naming:list"
-                  key={`new-${naming.mode}`}
-                  initial=""
-                  placeholder={naming.mode === 'note' ? 'Note name' : 'List name'}
-                  icon={naming.mode === 'note' ? <NoteIcon /> : <ListIcon />}
-                  problem={namingProblem}
-                  onSubmit={(name) => void submitName(name)}
-                  onLeave={(name) => void submitName(name, true)}
-                  onCancel={() => setNaming(null)}
-                />
-              )}
-              {/* SPACE-05: a new space, empty until a list is made or moved into it. */}
-              {space !== PERSONAL_SPACE && sidebarItems.length === 0 && !naming && (
-                <p className="empty-space">
-                  Nothing here yet. Move a list here from its menu, or make one with +.
-                </p>
-              )}
             </div>
-          </div>
-          {/* DATA-02, D-97: Trash, quiet, at the bottom, with what is in it. */}
-          {/* D-103: room for the fade above the foot, so the last list isn't dimmed at the end. */}
-          <div className="sidebar-foot-space" aria-hidden="true" />
-          <div className="sidebar-foot">
-            {/* APP-11, D-100, D-103: Settings and Trash, side by side. */}
-            <FootButton
-              id={SETTINGS_ID}
-              name="Settings"
-              active={listId === SETTINGS_ID}
-              icon={<SettingsIcon />}
-              onSelect={() => openList(SETTINGS_ID)}
-            />
-            <FootButton
-              id={TRASH_ID}
-              name="Trash"
-              active={listId === TRASH_ID}
-              icon={<TrashIcon />}
-              onSelect={() => openList(TRASH_ID)}
-            />
-          </div>
-          {/* Settings returns with the Settings screen (APP-11, M8, D-52). */}
-        </aside>
+            {/* DATA-02, D-97: Trash, quiet, at the bottom, with what is in it. */}
+            {/* D-103: room for the fade above the foot, so the last list isn't dimmed at the end. */}
+            <div className="sidebar-foot-space" aria-hidden="true" />
+            <div className="sidebar-foot">
+              {/* APP-11, D-100, D-103: Settings and Trash, side by side. */}
+              <FootButton
+                id={SETTINGS_ID}
+                name="Settings"
+                active={listId === SETTINGS_ID}
+                icon={<SettingsIcon />}
+                onSelect={() => openList(SETTINGS_ID)}
+              />
+              <FootButton
+                id={TRASH_ID}
+                name="Trash"
+                active={listId === TRASH_ID}
+                icon={<TrashIcon />}
+                onSelect={() => openList(TRASH_ID)}
+              />
+            </div>
+            {/* Settings returns with the Settings screen (APP-11, M8, D-52). */}
+          </aside>
 
-        <main className="main">
-          <div className="titlebar">
-            {/* NAV-07, D-85: shows or hides the panel whenever the window can fit it. */}
-            {/* MINI-01, D-109: mini mode, beside the main window (left of the panel toggle). */}
-            <button
-              type="button"
-              className="mini-toggle"
-              aria-label="Mini mode"
-              title="Mini mode (Ctrl+Alt+Space)"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => window.flintMain.toggleMini()}
-            >
-              <MiniIcon />
-            </button>
-            {wide && view && (
+          <main className="main">
+            <div className="titlebar">
+              {/* NAV-07, D-85: shows or hides the panel whenever the window can fit it. */}
+              {/* MINI-01, D-109: mini mode, beside the main window (left of the panel toggle). */}
               <button
                 type="button"
-                className={panelOff ? 'panel-toggle' : 'panel-toggle on'}
-                aria-label={panelOff ? 'Show the panel' : 'Hide the panel'}
-                aria-pressed={!panelOff}
-                title={panelOff ? 'Show the panel (Ctrl+\\)' : 'Hide the panel (Ctrl+\\)'}
-                onClick={togglePanel}
+                className="mini-toggle"
+                aria-label="Mini mode"
+                title="Mini mode (Ctrl+Alt+Space)"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => window.flintMain.toggleMini()}
               >
-                <PanelIcon />
+                <MiniIcon />
               </button>
-            )}
-          </div>
-          <div
-            className="scroller"
-            ref={scroller}
-            onMouseDown={(event) => {
-              // NAV-07, D-85: a click on blank space (not on a row) clears the selection.
-              if (event.button !== 0 || view?.mode !== 'tasks' || pageTask) return;
-              if ((event.target as Element).closest(BLANK_EXCEPT)) return;
-              setSelected(null);
-              setMarked(NOTHING);
-            }}
-            onContextMenu={(event) => {
-              if (event.defaultPrevented || (event.target as Element).closest(BLANK_EXCEPT)) return;
-              const sorts = sortItems();
-              const panel = panelItem();
-              const items: MenuEntry[] = [
-                ...sorts,
-                ...(sorts.length > 0 && panel.length > 0 ? ['divider' as const] : []),
-                ...panel,
-              ];
-              if (items.length === 0) return;
-              event.preventDefault();
-              openMenu(items, { x: event.clientX, y: event.clientY });
-            }}
-          >
-            {/* NAV-07, D-83, D-85: the column and the context panel, centred together. */}
+              {wide && view && (
+                <button
+                  type="button"
+                  className={panelOff ? 'panel-toggle' : 'panel-toggle on'}
+                  aria-label={panelOff ? 'Show the panel' : 'Hide the panel'}
+                  aria-pressed={!panelOff}
+                  title={panelOff ? 'Show the panel (Ctrl+\\)' : 'Hide the panel (Ctrl+\\)'}
+                  onClick={togglePanel}
+                >
+                  <PanelIcon />
+                </button>
+              )}
+            </div>
             <div
-              className={
-                panelState || todayColumn || trashPanel || snapshotPanel || settingsPanel
-                  ? `pair ${pairSize ?? ''}`
-                  : 'pair single'
-              }
-              style={{ '--panel-top': `${panelTop}px` } as CSSProperties}
+              className="scroller"
+              ref={scroller}
+              onMouseDown={(event) => {
+                // NAV-07, D-85: a click on blank space (not on a row) clears the selection.
+                if (event.button !== 0 || view?.mode !== 'tasks' || pageTask) return;
+                if ((event.target as Element).closest(BLANK_EXCEPT)) return;
+                setSelected(null);
+                setMarked(NOTHING);
+              }}
+              onContextMenu={(event) => {
+                if (event.defaultPrevented || (event.target as Element).closest(BLANK_EXCEPT))
+                  return;
+                const sorts = sortItems();
+                const panel = panelItem();
+                const items: MenuEntry[] = [
+                  ...sorts,
+                  ...(sorts.length > 0 && panel.length > 0 ? ['divider' as const] : []),
+                  ...panel,
+                ];
+                if (items.length === 0) return;
+                event.preventDefault();
+                openMenu(items, { x: event.clientX, y: event.clientY });
+              }}
             >
-              {/* D-65: a list or page fades in, rising a few pixels, when it opens. */}
+              {/* NAV-07, D-83, D-85: the column and the context panel, centred together. */}
               <div
-                ref={content}
-                className={[
-                  'content',
-                  view?.mode === 'note' ? 'note-page' : '',
-                  pageTask ? 'task-page' : '',
-                  heading ?? '',
-                ].join(' ')}
-                // D-114: triage is a page of Inbox's: in and out of it slide as pages do.
-                key={`${view?.id ?? 'none'}/${pageTask?.key ?? ''}/${view && triage === view.id ? 'triage' : ''}`}
+                className={
+                  panelState || todayColumn || trashPanel || snapshotPanel || settingsPanel
+                    ? `pair ${pairSize ?? ''}`
+                    : 'pair single'
+                }
+                style={{ '--panel-top': `${panelTop}px` } as CSSProperties}
               >
-                {view && pageTask && (
-                  <TaskPage
-                    key={pageTask.key}
-                    task={pageTask}
-                    readOnly={view.readOnly !== null}
-                    onBack={leavePage}
-                    onTitle={(text) => void change({ kind: 'edit', key: pageTask.key, text })}
-                    onBody={(body) => void change({ kind: 'body', key: pageTask.key, body })}
-                    onAddSubtask={() => addSubtask(pageTask)}
-                    onImage={showImage}
-                    onRemovePart={(body, kind) => removePart(pageTask.key, body, kind)}
-                  >
-                    {pageRows.length > 0 && (
-                      <section
-                        className="card tasks page-subtasks"
-                        aria-label="Subtasks"
-                        ref={pageCard}
-                        onMouseDown={(event) => startRowDrag(event, pageCard.current)}
-                      >
-                        <Glide
-                          card={pageCard}
-                          target={glideTarget}
-                          version={[pageTask, editing]}
-                          editing={editing !== null}
-                        />
-                        {pageRows}
-                      </section>
-                    )}
-                  </TaskPage>
-                )}
+                {/* D-65: a list or page fades in, rising a few pixels, when it opens. */}
+                <div
+                  ref={content}
+                  className={[
+                    'content',
+                    view?.mode === 'note' ? 'note-page' : '',
+                    pageTask ? 'task-page' : '',
+                    heading ?? '',
+                  ].join(' ')}
+                  // D-114: triage is a page of Inbox's: in and out of it slide as pages do.
+                  key={`${view?.id ?? 'none'}/${pageTask?.key ?? ''}/${view && triage === view.id ? 'triage' : ''}`}
+                >
+                  {view && pageTask && (
+                    <TaskPage
+                      key={pageTask.key}
+                      task={pageTask}
+                      readOnly={view.readOnly !== null}
+                      onBack={leavePage}
+                      onTitle={(text) => void change({ kind: 'edit', key: pageTask.key, text })}
+                      onBody={(body) => void change({ kind: 'body', key: pageTask.key, body })}
+                      onAddSubtask={() => addSubtask(pageTask)}
+                      onImage={showImage}
+                      onRemovePart={(body, kind) => removePart(pageTask.key, body, kind)}
+                    >
+                      {pageRows.length > 0 && (
+                        <section
+                          className="card tasks page-subtasks"
+                          aria-label="Subtasks"
+                          ref={pageCard}
+                          onMouseDown={(event) => startRowDrag(event, pageCard.current)}
+                        >
+                          <Glide
+                            card={pageCard}
+                            target={glideTarget}
+                            version={[pageTask, editing]}
+                            editing={editing !== null}
+                          />
+                          {pageRows}
+                        </section>
+                      )}
+                    </TaskPage>
+                  )}
 
-                {/* NAV-06, D-88, D-89: the find bar, level with the title row, then 16 px below the
+                  {/* NAV-06, D-88, D-89: the find bar, level with the title row, then 16 px below the
               window's top as the list scrolls (where the context panel sticks). */}
-                {view?.mode === 'tasks' && !pageTask && finding > 0 && (
-                  <ListFind
-                    key={finding}
-                    rows={visibleRows(shownView, true)}
-                    root={scroller.current}
-                    version={[view, expanded, completedOpen, tempSort]}
-                    onJump={(match) => {
-                      // A match in a folded place opens it (Completed, a body under its row).
-                      if (
-                        view.completed.some(
-                          (task) =>
-                            task.key === match.row.key ||
-                            task.subtasks.some((sub) => sub.key === match.row.key),
+                  {view?.mode === 'tasks' && !pageTask && finding > 0 && (
+                    <ListFind
+                      key={finding}
+                      rows={visibleRows(shownView, true)}
+                      root={scroller.current}
+                      version={[view, expanded, completedOpen, tempSort]}
+                      onJump={(match) => {
+                        // A match in a folded place opens it (Completed, a body under its row).
+                        if (
+                          view.completed.some(
+                            (task) =>
+                              task.key === match.row.key ||
+                              task.subtasks.some((sub) => sub.key === match.row.key),
+                          )
                         )
-                      )
-                        setCompletedOpen(true);
-                      if (match.where === 'body' && !panelShownRef.current)
-                        setExpanded((current) => new Set([...current, match.row.key]));
-                      followSelection.current = 'smooth';
-                      setMarked(NOTHING);
-                      setSelected(match.row.key);
-                      // D-89: the match's row lights up a moment as the jump lands.
-                      window.requestAnimationFrame(() => {
-                        const row = scroller.current?.querySelector(
-                          `.row[data-key="${CSS.escape(match.row.key)}"]`,
-                        );
-                        if (row) flash(row);
-                      });
-                    }}
-                    onClose={() => setFinding(0)}
-                  />
-                )}
-
-                {/* APP-11, D-100: Settings. */}
-                {listId === SETTINGS_ID && !pageTask && (
-                  <SettingsScreen
-                    find={settingsFind}
-                    onToast={(text) => showToast(text, false)}
-                    onSnapshots={() => openList(SNAPSHOTS_ID)}
-                    claudeLists={lists.filter((list) => list.mode === 'tasks')}
-                    onClaudeFolders={setClaudeFolders}
-                    onReplayTour={() => startTour(0)}
-                    onWhatsNew={() => setWhatsNew({ since: undefined })}
-                    updates={updates}
-                    onLinkPatterns={(patterns) => {
-                      setLinkPatterns(patterns);
-                      setPatternsLoaded((count) => count + 1);
-                    }}
-                    onBuiltInLinksOff={(off) => {
-                      setBuiltInLinksOff(off);
-                      setPatternsLoaded((count) => count + 1);
-                    }}
-                    zoom={zoomFactor}
-                    onZoom={(level) => void window.flintMain.zoom(level)}
-                    spaces={spaces}
-                    spaceOffers={spaceOffers}
-                    accounts={accounts}
-                    onNewSpace={() => {
-                      loadAccounts();
-                      setNewSpace(true);
-                    }}
-                    onInviteSpace={(each) => {
-                      loadAccounts();
-                      setInviteTo(each);
-                    }}
-                    onJoinLink={() => setJoinLink(true)}
-                    onSyncSpace={(each) => {
-                      loadAccounts();
-                      setSyncTo(each);
-                    }}
-                    onLeaveSpace={(each) => setLeaveSpace(each.id)}
-                    onAddOffer={(id) => {
-                      void window.flintMain.spaceAddOffer(id).then(async (added) => {
-                        if (added && !added.ok) showToast(added.problem, false);
-                        await refresh();
-                        loadOffers();
-                      });
-                    }}
-                    onAddAccount={() => void addAccount()}
-                    onRemoveAccount={(email) => {
-                      void window.flintMain.removeAccount(email).then(() => loadAccounts());
-                    }}
-                    sync={sync}
-                    syncSummary={syncSummary(sync, lists, false)}
-                    syncChosen={chosenNames(sync, lists, sidebarView?.items ?? [])}
-                    syncProblem={sync.problem ? <ProblemRow problem={sync.problem} /> : null}
-                    onSyncChoose={() => setSyncDialog({ kind: 'choose' })}
-                    onSyncDisconnect={() => setSyncDialog({ kind: 'disconnect' })}
-                    agents={agents.view}
-                    onAgentUndo={undoAgentChange}
-                    onShortcuts={(filter) => {
-                      setCheatFilter(filter);
-                      setCheatSheet(true);
-                    }}
-                    onSyncMode={(mode) => {
-                      if (mode === 'everything' && sync.mode === 'chosen') {
-                        void window.flintMain
-                          .syncPreviewEverything()
-                          .then((preview) => setSyncDialog({ kind: 'everything', preview }));
-                      } else void syncAct({ kind: 'mode', mode });
-                    }}
-                  />
-                )}
-                {/* DATA-04, D-97: the Snapshots view. */}
-                {listId === SNAPSHOTS_ID && !pageTask && (
-                  <SnapshotsScreen
-                    version={lists}
-                    onRestored={(label) => showToast(label, true)}
-                    openFile={snapshotOpen}
-                    page={snapshotOpen && !snapshotWide ? snapshotDiffView(true) : null}
-                    onOpenFile={(id, path, when) =>
-                      void window.flintMain.snapshotDiff(id, path).then((diff) => {
-                        if (diff) setSnapshotOpen({ id, path, when, diff });
-                      })
-                    }
-                  />
-                )}
-                {/* DATA-02, TASK-06, D-97: the Trash view. */}
-                {listId === TRASH_ID && !pageTask && (
-                  <TrashScreen
-                    view={trash}
-                    open={trashOpen}
-                    asPage={!trashWide}
-                    onOpen={(id) =>
-                      void window.flintMain
-                        .trashPreview(id)
-                        .then((preview) => setTrashOpen(preview))
-                    }
-                    onClose={() => setTrashOpen(null)}
-                    onRestoreToEdit={restoreToEdit}
-                    onSnapshots={() => openList(SNAPSHOTS_ID)}
-                    onExport={() => void window.flintMain.exportFolder()}
-                    tabRequest={trashTab}
-                    onRestore={(id) =>
-                      void window.flintMain.restoreFromTrash(id).then((restored) => {
-                        // D-98: it stays in Trash; the toast offers the way to it.
-                        if (restored)
-                          showToast(restored.label, true, {
-                            label: `Go to ${restored.listName}`,
-                            run: () => goToRestored(restored),
-                          });
-                      })
-                    }
-                    onDelete={(id) =>
-                      void window.flintMain.deleteFromTrash(id).then((done) => {
-                        if (done) showToast('Deleted for good', false);
-                      })
-                    }
-                    onEmpty={() =>
-                      void window.flintMain.emptyTrash().then((count) => {
-                        if (count > 0) showToast('Trash emptied', false);
-                      })
-                    }
-                    onRestoreArchived={(id, key) =>
-                      void window.flintMain.restoreArchived(id, key).then((label) => {
-                        if (label) showToast(label, true);
-                      })
-                    }
-                  />
-                )}
-                {/* TODAY-01, TODAY-02, TODAY-03 (M6, D-89, mockup 03): the greeting, the rollover
-                  prompt and today's reminders, above the composer and Focus. */}
-                {view && !pageTask && view.id === TODAY_ID && (
-                  <>
-                    <TodayGreeting
-                      open={view.open}
-                      reminders={view.today?.reminders ?? []}
-                      progress={view.today?.progress}
+                          setCompletedOpen(true);
+                        if (match.where === 'body' && !panelShownRef.current)
+                          setExpanded((current) => new Set([...current, match.row.key]));
+                        followSelection.current = 'smooth';
+                        setMarked(NOTHING);
+                        setSelected(match.row.key);
+                        // D-89: the match's row lights up a moment as the jump lands.
+                        window.requestAnimationFrame(() => {
+                          const row = scroller.current?.querySelector(
+                            `.row[data-key="${CSS.escape(match.row.key)}"]`,
+                          );
+                          if (row) flash(row);
+                        });
+                      }}
+                      onClose={() => setFinding(0)}
                     />
-                    <RolloverCard
-                      tasks={view.today?.rollover ?? []}
-                      onAnswer={(clear) =>
-                        void window.flintMain.todayAnswer(clear).then((label) => {
+                  )}
+
+                  {/* APP-11, D-100: Settings. */}
+                  {listId === SETTINGS_ID && !pageTask && (
+                    <SettingsScreen
+                      find={settingsFind}
+                      onToast={(text) => showToast(text, false)}
+                      onSnapshots={() => openList(SNAPSHOTS_ID)}
+                      claudeLists={lists.filter((list) => list.mode === 'tasks')}
+                      onClaudeFolders={setClaudeFolders}
+                      onReplayTour={() => startTour(0)}
+                      onWhatsNew={() => setWhatsNew({ since: undefined })}
+                      updates={updates}
+                      onLinkPatterns={(patterns) => {
+                        setLinkPatterns(patterns);
+                        setPatternsLoaded((count) => count + 1);
+                      }}
+                      onBuiltInLinksOff={(off) => {
+                        setBuiltInLinksOff(off);
+                        setPatternsLoaded((count) => count + 1);
+                      }}
+                      zoom={zoomFactor}
+                      onZoom={(level) => void window.flintMain.zoom(level)}
+                      spaces={spaces}
+                      spaceOffers={spaceOffers}
+                      accounts={accounts}
+                      onNewSpace={() => {
+                        loadAccounts();
+                        setNewSpace(true);
+                      }}
+                      onInviteSpace={(each) => {
+                        loadAccounts();
+                        setInviteTo(each);
+                      }}
+                      onJoinLink={() => setJoinLink(true)}
+                      onSyncSpace={(each) => {
+                        loadAccounts();
+                        setSyncTo(each);
+                      }}
+                      onLeaveSpace={(each) => setLeaveSpace(each.id)}
+                      onAddOffer={(id) => {
+                        void window.flintMain.spaceAddOffer(id).then(async (added) => {
+                          if (added && !added.ok) showToast(added.problem, false);
+                          await refresh();
+                          loadOffers();
+                        });
+                      }}
+                      onAddAccount={() => void addAccount()}
+                      onRemoveAccount={(email) => {
+                        void window.flintMain.removeAccount(email).then(() => loadAccounts());
+                      }}
+                      sync={sync}
+                      syncSummary={syncSummary(sync, lists, false)}
+                      syncChosen={chosenNames(sync, lists, sidebarView?.items ?? [])}
+                      syncProblem={sync.problem ? <ProblemRow problem={sync.problem} /> : null}
+                      onSyncChoose={() => setSyncDialog({ kind: 'choose' })}
+                      onSyncDisconnect={() => setSyncDialog({ kind: 'disconnect' })}
+                      agents={agents.view}
+                      onAgentUndo={undoAgentChange}
+                      onShortcuts={(filter) => {
+                        setCheatFilter(filter);
+                        setCheatSheet(true);
+                      }}
+                      onSyncMode={(mode) => {
+                        if (mode === 'everything' && sync.mode === 'chosen') {
+                          void window.flintMain
+                            .syncPreviewEverything()
+                            .then((preview) => setSyncDialog({ kind: 'everything', preview }));
+                        } else void syncAct({ kind: 'mode', mode });
+                      }}
+                    />
+                  )}
+                  {/* DATA-04, D-97: the Snapshots view. */}
+                  {listId === SNAPSHOTS_ID && !pageTask && (
+                    <SnapshotsScreen
+                      version={lists}
+                      onRestored={(label) => showToast(label, true)}
+                      openFile={snapshotOpen}
+                      page={snapshotOpen && !snapshotWide ? snapshotDiffView(true) : null}
+                      onOpenFile={(id, path, when) =>
+                        void window.flintMain.snapshotDiff(id, path).then((diff) => {
+                          if (diff) setSnapshotOpen({ id, path, when, diff });
+                        })
+                      }
+                    />
+                  )}
+                  {/* DATA-02, TASK-06, D-97: the Trash view. */}
+                  {listId === TRASH_ID && !pageTask && (
+                    <TrashScreen
+                      view={trash}
+                      open={trashOpen}
+                      asPage={!trashWide}
+                      onOpen={(id) =>
+                        void window.flintMain
+                          .trashPreview(id)
+                          .then((preview) => setTrashOpen(preview))
+                      }
+                      onClose={() => setTrashOpen(null)}
+                      onRestoreToEdit={restoreToEdit}
+                      onSnapshots={() => openList(SNAPSHOTS_ID)}
+                      onExport={() => void window.flintMain.exportFolder()}
+                      tabRequest={trashTab}
+                      onRestore={(id) =>
+                        void window.flintMain.restoreFromTrash(id).then((restored) => {
+                          // D-98: it stays in Trash; the toast offers the way to it.
+                          if (restored)
+                            showToast(restored.label, true, {
+                              label: `Go to ${restored.listName}`,
+                              run: () => goToRestored(restored),
+                            });
+                        })
+                      }
+                      onDelete={(id) =>
+                        void window.flintMain.deleteFromTrash(id).then((done) => {
+                          if (done) showToast('Deleted for good', false);
+                        })
+                      }
+                      onEmpty={() =>
+                        void window.flintMain.emptyTrash().then((count) => {
+                          if (count > 0) showToast('Trash emptied', false);
+                        })
+                      }
+                      onRestoreArchived={(id, key) =>
+                        void window.flintMain.restoreArchived(id, key).then((label) => {
                           if (label) showToast(label, true);
                         })
                       }
                     />
-                    <OverdueCard
-                      overdue={view.today?.overdue ?? []}
-                      reminders={view.today?.reminders ?? []}
-                      called={overdueCalled}
-                      onCalled={() => setOverdueCalled(false)}
-                      onOpen={(reminder) => openFromToday(reminder.key, reminder.listId)}
-                      onDone={completeOverdue}
-                      onSnooze={snoozeOverdue}
-                      spaceFor={spaceFor}
-                      onSpace={switchFromLetter}
-                    />
-                    <ReminderCards
-                      reminders={view.today?.reminders ?? []}
-                      onOpen={(reminder) => openFromToday(reminder.key, reminder.listId)}
-                      spaceFor={spaceFor}
-                      onSpace={switchFromLetter}
-                    />
-                  </>
-                )}
-                {/* FOCUS-01, FOCUS-02 (D-170, mockup 15): the title, the timer card, "#3 · the
+                  )}
+                  {/* TODAY-01, TODAY-02, TODAY-03 (M6, D-89, mockup 03): the greeting, the rollover
+                  prompt and today's reminders, above the composer and Focus. */}
+                  {view && !pageTask && view.id === TODAY_ID && (
+                    <>
+                      <TodayGreeting
+                        open={view.open}
+                        reminders={view.today?.reminders ?? []}
+                        progress={view.today?.progress}
+                      />
+                      <RolloverCard
+                        tasks={view.today?.rollover ?? []}
+                        onAnswer={(clear) =>
+                          void window.flintMain.todayAnswer(clear).then((label) => {
+                            if (label) showToast(label, true);
+                          })
+                        }
+                      />
+                      <OverdueCard
+                        overdue={view.today?.overdue ?? []}
+                        reminders={view.today?.reminders ?? []}
+                        called={overdueCalled}
+                        onCalled={() => setOverdueCalled(false)}
+                        onOpen={(reminder) => openFromToday(reminder.key, reminder.listId)}
+                        onDone={completeOverdue}
+                        onSnooze={snoozeOverdue}
+                        spaceFor={spaceFor}
+                        onSpace={switchFromLetter}
+                      />
+                      <ReminderCards
+                        reminders={view.today?.reminders ?? []}
+                        onOpen={(reminder) => openFromToday(reminder.key, reminder.listId)}
+                        spaceFor={spaceFor}
+                        onSpace={switchFromLetter}
+                      />
+                    </>
+                  )}
+                  {/* FOCUS-01, FOCUS-02 (D-170, mockup 15): the title, the timer card, "#3 · the
                   active task", then the sprint's head with the settings and the ⋯ menu. */}
-                {view && !pageTask && view.id === FOCUS_ID && (
-                  <>
-                    <header className="list-header focus-header">
-                      <h1>
-                        Focus
-                        {view.open > 0 && (
-                          <span className="count">
-                            {' · '}
-                            <MorphText text={`${view.open} open`} />
+                  {view && !pageTask && view.id === FOCUS_ID && (
+                    <>
+                      <header className="list-header focus-header">
+                        <h1>
+                          Focus
+                          {view.open > 0 && (
+                            <span className="count">
+                              {' · '}
+                              <MorphText text={`${view.open} open`} />
+                            </span>
+                          )}
+                        </h1>
+                        {focusTimer && (
+                          <span className="focus-session">
+                            <MorphText
+                              text={`Session ${sessionNumber(focusTimer.state, Date.now())} today`}
+                            />
                           </span>
                         )}
-                      </h1>
+                      </header>
+                      {focusTimer && <FocusTimerCard view={focusTimer} />}
                       {focusTimer && (
-                        <span className="focus-session">
-                          <MorphText
-                            text={`Session ${sessionNumber(focusTimer.state, Date.now())} today`}
-                          />
-                        </span>
+                        <FocusActiveLine
+                          view={focusTimer}
+                          title={(() => {
+                            const active = view.focus?.active;
+                            const row = active ? findRow(view, active) : null;
+                            return row ? titlePlain(row.title.trim()) || row.label : null;
+                          })()}
+                        />
                       )}
-                    </header>
-                    {focusTimer && <FocusTimerCard view={focusTimer} />}
-                    {focusTimer && (
-                      <FocusActiveLine
-                        view={focusTimer}
-                        title={(() => {
-                          const active = view.focus?.active;
-                          const row = active ? findRow(view, active) : null;
-                          return row ? titlePlain(row.title.trim()) || row.label : null;
-                        })()}
-                      />
-                    )}
-                    <div className="focus-tasks-head">
-                      <span className="panel-label">Tasks</span>
-                      <span className="focus-tools">
-                        <button
-                          type="button"
-                          className="focus-tool"
-                          title="Focus settings"
-                          aria-label="Focus settings"
-                          onClick={() => setFocusSettings('open')}
-                        >
-                          <GearIcon size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          className="focus-tool"
-                          title="More"
-                          aria-label="More"
-                          onClick={(event) => {
-                            const box = event.currentTarget.getBoundingClientRect();
-                            openMenu(focusMenu(), { x: box.right - 200, y: box.bottom + 4 });
-                          }}
-                        >
-                          <MoreIcon />
-                        </button>
-                      </span>
-                    </div>
-                  </>
-                )}
-                {view && triage === view.id && !pageTask && (
-                  <Triage
-                    key={view.id}
-                    view={view}
-                    lists={lists}
-                    change={change}
-                    undo={undo}
-                    onImage={showImage}
-                    onExit={() => setTriage(null)}
-                    memory={triageMemory}
-                    details={panelShown ? 'panel' : 'card'}
-                    onDetails={triageDetails}
-                  />
-                )}
-                {view &&
-                  triage !== view.id &&
-                  !pageTask &&
-                  view.mode === 'tasks' &&
-                  view.id !== TODAY_ID &&
-                  view.id !== FOCUS_ID && (
-                    <header className="list-header">
-                      <h1>
-                        {view.name}
-                        {view.mode === 'tasks' && (
-                          <span className="count"> · {view.open} open</span>
-                        )}
-                      </h1>
-                      {lists.find((list) => list.id === view.id)?.inbox && (
-                        <span className="subtitle">
-                          {INBOX_SUBTITLE}
-                          {view.open > 0 && (
-                            <>
-                              {' · '}
-                              {/* TASK-14, D-113 (D-115: back from D-114's pill): one task at a
-                                time, by keyboard. */}
-                              <button
-                                type="button"
-                                className="subtitle-link"
-                                title="Sort Inbox one task at a time (T)"
-                                onClick={() => setTriage(view.id)}
-                              >
-                                Triage · {view.open}
-                              </button>
-                            </>
+                      <div className="focus-tasks-head">
+                        <span className="panel-label">Tasks</span>
+                        <span className="focus-tools">
+                          <button
+                            type="button"
+                            className="focus-tool"
+                            title="Focus settings"
+                            aria-label="Focus settings"
+                            onClick={() => setFocusSettings('open')}
+                          >
+                            <GearIcon size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="focus-tool"
+                            title="More"
+                            aria-label="More"
+                            onClick={(event) => {
+                              const box = event.currentTarget.getBoundingClientRect();
+                              openMenu(focusMenu(), { x: box.right - 200, y: box.bottom + 4 });
+                            }}
+                          >
+                            <MoreIcon />
+                          </button>
+                        </span>
+                      </div>
+                    </>
+                  )}
+                  {view && triage === view.id && !pageTask && (
+                    <Triage
+                      key={view.id}
+                      view={view}
+                      lists={lists}
+                      change={change}
+                      undo={undo}
+                      onImage={showImage}
+                      onExit={() => setTriage(null)}
+                      memory={triageMemory}
+                      details={panelShown ? 'panel' : 'card'}
+                      onDetails={triageDetails}
+                    />
+                  )}
+                  {view &&
+                    triage !== view.id &&
+                    !pageTask &&
+                    view.mode === 'tasks' &&
+                    view.id !== TODAY_ID &&
+                    view.id !== FOCUS_ID && (
+                      <header className="list-header">
+                        <h1>
+                          {view.name}
+                          {view.mode === 'tasks' && (
+                            <span className="count"> · {view.open} open</span>
                           )}
-                        </span>
-                      )}
-                      {view.readOnly && (
-                        <span className="subtitle">
-                          Read-only: Flint can&apos;t change this file ({view.readOnly}).
-                        </span>
-                      )}
-                      {headerStatus(view, 'list')}
-                    </header>
+                        </h1>
+                        {lists.find((list) => list.id === view.id)?.inbox && (
+                          <span className="subtitle">
+                            {INBOX_SUBTITLE}
+                            {view.open > 0 && (
+                              <>
+                                {' · '}
+                                {/* TASK-14, D-113 (D-115: back from D-114's pill): one task at a
+                                time, by keyboard. */}
+                                <button
+                                  type="button"
+                                  className="subtitle-link"
+                                  title="Sort Inbox one task at a time (T)"
+                                  onClick={() => setTriage(view.id)}
+                                >
+                                  Triage · {view.open}
+                                </button>
+                              </>
+                            )}
+                          </span>
+                        )}
+                        {view.readOnly && (
+                          <span className="subtitle">
+                            Read-only: Flint can&apos;t change this file ({view.readOnly}).
+                          </span>
+                        )}
+                        {headerStatus(view, 'list')}
+                      </header>
+                    )}
+
+                  {/* SPACE-08 (D-190 Q14; mockup 18's "Removed"): an ended space's notice. */}
+                  {view &&
+                    !pageTask &&
+                    (() => {
+                      const home = lists.find((list) => list.id === view.id)?.space;
+                      const ended = spaces.find((each) => each.id === home && each.ended);
+                      return ended ? (
+                        <EndedNotice
+                          space={ended}
+                          onShareAgain={() => void shareAgain(ended)}
+                          onPersonal={() =>
+                            void leaveTo(ended, 'personal').then(
+                              (problem) => problem && showToast(problem, false),
+                            )
+                          }
+                          onRemove={() => setLeaveSpace(ended.id)}
+                        />
+                      ) : null;
+                    })()}
+                  {view?.mode === 'note' && (
+                    // NOTE-01, D-85: the note's title and text on a card, so it is clear where to type.
+                    <div className="card note-card">
+                      <header className="list-header">
+                        {quickHere ? (
+                          <QuickTitle
+                            key={view.id}
+                            at={quickHere.at}
+                            title={quickHere.label === view.name ? view.name : ''}
+                            onTitle={(title) =>
+                              void window.flintMain
+                                .listAction({ kind: 'rename', id: view.id, name: title })
+                                .then((outcome) => {
+                                  if (outcome?.ok && outcome.label) showToast(outcome.label, true);
+                                  else if (outcome && !outcome.ok)
+                                    showToast(outcome.problem, false);
+                                })
+                            }
+                          />
+                        ) : (
+                          <NoteTitle
+                            key={view.id}
+                            name={view.name}
+                            readOnly={view.readOnly !== null}
+                            onRename={async (name) => {
+                              const outcome = await window.flintMain.listAction({
+                                kind: 'rename',
+                                id: view.id,
+                                name,
+                              });
+                              if (outcome?.ok) {
+                                await refresh();
+                                if (outcome.label) showToast(outcome.label, true);
+                              }
+                              return outcome;
+                            }}
+                            onProblem={(problem) => showToast(problem, false)}
+                          />
+                        )}
+                        {view.readOnly && (
+                          <span className="subtitle">
+                            Read-only: Flint can&apos;t change this file ({view.readOnly}).
+                          </span>
+                        )}
+                        {headerStatus(view, 'note')}
+                      </header>
+                      <NoteEditor
+                        key={noteEditorKey(view.id)}
+                        id={view.id}
+                        text={view.noteText ?? ''}
+                        readOnly={view.readOnly !== null}
+                        onId={(id, from) => {
+                          noteIdHandover.current = { from, to: id };
+                          setListId(id);
+                        }}
+                        onImage={showImage}
+                        mono={view.mono === true}
+                        source={view.source === true}
+                        focus={focusNote === view.id}
+                        onFocused={() => setFocusNote(null)}
+                      />
+                    </div>
                   )}
 
-                {/* SPACE-08 (D-190 Q14; mockup 18's "Removed"): an ended space's notice. */}
-                {view &&
-                  !pageTask &&
-                  (() => {
-                    const home = lists.find((list) => list.id === view.id)?.space;
-                    const ended = spaces.find((each) => each.id === home && each.ended);
-                    return ended ? (
-                      <EndedNotice
-                        space={ended}
-                        onShareAgain={() => void shareAgain(ended)}
-                        onPersonal={() =>
-                          void leaveTo(ended, 'personal').then(
-                            (problem) => problem && showToast(problem, false),
-                          )
-                        }
-                        onRemove={() => setLeaveSpace(ended.id)}
-                      />
-                    ) : null;
-                  })()}
-                {view?.mode === 'note' && (
-                  // NOTE-01, D-85: the note's title and text on a card, so it is clear where to type.
-                  <div className="card note-card">
-                    <header className="list-header">
-                      {quickHere ? (
-                        <QuickTitle
-                          key={view.id}
-                          at={quickHere.at}
-                          title={quickHere.label === view.name ? view.name : ''}
-                          onTitle={(title) =>
-                            void window.flintMain
-                              .listAction({ kind: 'rename', id: view.id, name: title })
-                              .then((outcome) => {
-                                if (outcome?.ok && outcome.label) showToast(outcome.label, true);
-                                else if (outcome && !outcome.ok) showToast(outcome.problem, false);
-                              })
-                          }
-                        />
-                      ) : (
-                        <NoteTitle
-                          key={view.id}
-                          name={view.name}
-                          readOnly={view.readOnly !== null}
-                          onRename={async (name) => {
-                            const outcome = await window.flintMain.listAction({
-                              kind: 'rename',
-                              id: view.id,
-                              name,
-                            });
-                            if (outcome?.ok) {
-                              await refresh();
-                              if (outcome.label) showToast(outcome.label, true);
-                            }
-                            return outcome;
-                          }}
-                          onProblem={(problem) => showToast(problem, false)}
-                        />
-                      )}
-                      {view.readOnly && (
-                        <span className="subtitle">
-                          Read-only: Flint can&apos;t change this file ({view.readOnly}).
-                        </span>
-                      )}
-                      {headerStatus(view, 'note')}
-                    </header>
-                    <NoteEditor
-                      key={noteEditorKey(view.id)}
-                      id={view.id}
-                      text={view.noteText ?? ''}
-                      readOnly={view.readOnly !== null}
-                      onId={(id, from) => {
-                        noteIdHandover.current = { from, to: id };
-                        setListId(id);
-                      }}
-                      onImage={showImage}
-                      mono={view.mono === true}
-                      source={view.source === true}
-                      focus={focusNote === view.id}
-                      onFocused={() => setFocusNote(null)}
-                    />
-                  </div>
-                )}
-
-                {view?.mode === 'tasks' && !pageTask && triage !== view.id && (
-                  <>
-                    {!view.readOnly && view.id !== FOCUS_ID && (
-                      <Composer
-                        key={view.id}
-                        listId={view.id}
-                        lists={lists}
-                        inputRef={composer}
-                        onAdd={addFromComposer}
-                        {...(view.id === TODAY_ID && { placeholder: 'Add a task to today…' })}
-                      />
-                    )}
-
-                    {/* TASK-08, D-88: while sorted, what the order is and the way back. */}
-                    {sortLine && sortLine.list === view.id && (
-                      <div
-                        className={sortLine.leaving ? 'sort-indicator leaving' : 'sort-indicator'}
-                        role="status"
-                        onAnimationEnd={(event) => {
-                          if (sortLine.leaving && event.target === event.currentTarget)
-                            setSortLine(null);
-                        }}
-                      >
-                        <span>Sorted by {SORT_NAMES[sortLine.sort]}</span>
-                        <span aria-hidden="true">·</span>
-                        <button type="button" onClick={() => sortTo(null)}>
-                          Back to manual order
-                        </button>
-                      </div>
-                    )}
-                    <section
-                      className="card tasks"
-                      aria-label="Tasks"
-                      ref={tasksCard}
-                      onMouseDown={(event) => startRowDrag(event, tasksCard.current)}
-                    >
-                      <Glide
-                        card={tasksCard}
-                        target={glideTarget}
-                        version={glideVersion}
-                        editing={editing !== null}
-                      />
-                      {view.id === TODAY_ID && (
-                        <div className="focus-head">
-                          <span className="panel-label">Pinned</span>
-                          {view.open > 1 && <span className="focus-hint">drag to reorder</span>}
-                        </div>
-                      )}
-                      {view.id === TODAY_ID &&
-                        view.items.length > 0 &&
-                        view.items.length === (view.today?.high.length ?? 0) && (
-                          <p className="empty focus-empty">
-                            Nothing pinned yet. Press P on a task to bring it here.
-                          </p>
-                        )}
-                      {view.items.length === 0 && (
-                        <p className="empty">
-                          {view.id === TODAY_ID
-                            ? 'Nothing pinned yet. Press P on a task in any list to bring it here, or add one above.'
-                            : view.id === FOCUS_ID
-                              ? 'Send tasks here with F from any list, or add one below.'
-                              : 'Nothing here. Press Ctrl+N to add a task, or capture from anywhere with your hotkey.'}
-                        </p>
-                      )}
-                      {cardRows}
-                    </section>
-                    {/* FOCUS-02, FOCUS-03: the composer under the sprint (to Inbox and the
-                      sprint), then "2 of 7 sessions · finish at 15:40". */}
-                    {view.id === FOCUS_ID && (
-                      <>
+                  {view?.mode === 'tasks' && !pageTask && triage !== view.id && (
+                    <>
+                      {!view.readOnly && view.id !== FOCUS_ID && (
                         <Composer
                           key={view.id}
                           listId={view.id}
                           lists={lists}
                           inputRef={composer}
                           onAdd={addFromComposer}
-                          placeholder="Add a task to Focus…"
-                          badge="Inbox"
+                          {...(view.id === TODAY_ID && { placeholder: 'Add a task to today…' })}
                         />
-                        {focusTimer && <FocusPlanLine view={focusTimer} list={view} />}
-                      </>
-                    )}
-                    {view.id === TODAY_ID && !panelShown && view.today && (
-                      <TodayColumn
-                        extras={view.today}
-                        stacked
-                        onOpen={openFromToday}
-                        onMoveReminder={moveReminder}
-                        onSortInbox={() => startTriage(view.today?.inbox.id ?? 'inbox')}
-                        spaceFor={spaceFor}
-                        onSpace={switchFromLetter}
-                      />
-                    )}
+                      )}
 
-                    {(view.completed.length > 0 ||
-                      ghosts.some((ghost) => ghost.section === 'done')) && (
+                      {/* TASK-08, D-88: while sorted, what the order is and the way back. */}
+                      {sortLine && sortLine.list === view.id && (
+                        <div
+                          className={sortLine.leaving ? 'sort-indicator leaving' : 'sort-indicator'}
+                          role="status"
+                          onAnimationEnd={(event) => {
+                            if (sortLine.leaving && event.target === event.currentTarget)
+                              setSortLine(null);
+                          }}
+                        >
+                          <span>Sorted by {SORT_NAMES[sortLine.sort]}</span>
+                          <span aria-hidden="true">·</span>
+                          <button type="button" onClick={() => sortTo(null)}>
+                            Back to manual order
+                          </button>
+                        </div>
+                      )}
                       <section
-                        className="card completed"
-                        aria-label="Completed"
-                        ref={completedCard}
+                        className="card tasks"
+                        aria-label="Tasks"
+                        ref={tasksCard}
+                        onMouseDown={(event) => startRowDrag(event, tasksCard.current)}
                       >
                         <Glide
-                          card={completedCard}
+                          card={tasksCard}
                           target={glideTarget}
                           version={glideVersion}
                           editing={editing !== null}
                         />
-                        <button
-                          type="button"
-                          className="completed-head"
-                          aria-expanded={completedOpen}
-                          onClick={() => setCompletedOpen(!completedOpen)}
-                        >
-                          <span className={completedOpen ? 'chev open' : 'chev'}>
-                            <ChevronIcon />
-                          </span>
-                          <span>Completed</span>
-                          <span className="chip">{view.completed.length}</span>
-                        </button>
-                        {/* TASK-06, Q-13, D-88: a large Completed section offers auto-archive. */}
-                        {archiveOffer && (
-                          <div className="archive-offer" role="note">
-                            <span>
-                              Archive tasks completed more than {ARCHIVE_DAYS} days ago,
-                              automatically?
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void window.flintMain.setAutoArchive(ARCHIVE_DAYS).then((count) => {
-                                  setArchiveDays(ARCHIVE_DAYS);
-                                  showToast(
-                                    count > 0
-                                      ? `Auto-archive on · archived ${tasksCount(count)}`
-                                      : 'Auto-archive on',
-                                    false,
-                                  );
-                                })
-                              }
-                            >
-                              Turn on
-                            </button>
-                            <button type="button" onClick={() => dismissArchive(view.id)}>
-                              Not now
-                            </button>
+                        {view.id === TODAY_ID && (
+                          <div className="focus-head">
+                            <span className="panel-label">Pinned</span>
+                            {view.open > 1 && <span className="focus-hint">drag to reorder</span>}
                           </div>
                         )}
-                        {/* D-77: Completed folds away (and opens) smoothly; its rows stay rendered. */}
-                        <div
-                          className={completedOpen ? 'completed-rows open' : 'completed-rows'}
-                          inert={!completedOpen}
-                        >
-                          <div className="completed-inner">
-                            {ghostRows(ghosts, 'done', null, rowProps)}
-                            {view.completed.flatMap((task) => [
-                              withBody(
-                                <Row
-                                  key={task.key}
-                                  task={task}
-                                  fresh={freshKeys.get(task.key)}
-                                  {...rowProps}
-                                />,
-                                task,
-                                false,
-                              ),
-                              ...ghostRows(ghosts, 'done', task.key, rowProps),
-                            ])}
-                          </div>
-                        </div>
+                        {view.id === TODAY_ID &&
+                          view.items.length > 0 &&
+                          view.items.length === (view.today?.high.length ?? 0) && (
+                            <p className="empty focus-empty">
+                              Nothing pinned yet. Press P on a task to bring it here.
+                            </p>
+                          )}
+                        {view.items.length === 0 && (
+                          <p className="empty">
+                            {view.id === TODAY_ID
+                              ? 'Nothing pinned yet. Press P on a task in any list to bring it here, or add one above.'
+                              : view.id === FOCUS_ID
+                                ? 'Send tasks here with F from any list, or add one below.'
+                                : 'Nothing here. Press Ctrl+N to add a task, or capture from anywhere with your hotkey.'}
+                          </p>
+                        )}
+                        {cardRows}
                       </section>
-                    )}
-                  </>
+                      {/* FOCUS-02, FOCUS-03: the composer under the sprint (to Inbox and the
+                      sprint), then "2 of 7 sessions · finish at 15:40". */}
+                      {view.id === FOCUS_ID && (
+                        <>
+                          <Composer
+                            key={view.id}
+                            listId={view.id}
+                            lists={lists}
+                            inputRef={composer}
+                            onAdd={addFromComposer}
+                            placeholder="Add a task to Focus…"
+                            badge="Inbox"
+                          />
+                          {focusTimer && <FocusPlanLine view={focusTimer} list={view} />}
+                        </>
+                      )}
+                      {view.id === TODAY_ID && !panelShown && view.today && (
+                        <TodayColumn
+                          extras={view.today}
+                          stacked
+                          onOpen={openFromToday}
+                          onMoveReminder={moveReminder}
+                          onSortInbox={() => startTriage(view.today?.inbox.id ?? 'inbox')}
+                          spaceFor={spaceFor}
+                          onSpace={switchFromLetter}
+                        />
+                      )}
+
+                      {(view.completed.length > 0 ||
+                        ghosts.some((ghost) => ghost.section === 'done')) && (
+                        <section
+                          className="card completed"
+                          aria-label="Completed"
+                          ref={completedCard}
+                        >
+                          <Glide
+                            card={completedCard}
+                            target={glideTarget}
+                            version={glideVersion}
+                            editing={editing !== null}
+                          />
+                          <button
+                            type="button"
+                            className="completed-head"
+                            aria-expanded={completedOpen}
+                            onClick={() => setCompletedOpen(!completedOpen)}
+                          >
+                            <span className={completedOpen ? 'chev open' : 'chev'}>
+                              <ChevronIcon />
+                            </span>
+                            <span>Completed</span>
+                            <span className="chip">{view.completed.length}</span>
+                          </button>
+                          {/* TASK-06, Q-13, D-88: a large Completed section offers auto-archive. */}
+                          {archiveOffer && (
+                            <div className="archive-offer" role="note">
+                              <span>
+                                Archive tasks completed more than {ARCHIVE_DAYS} days ago,
+                                automatically?
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void window.flintMain
+                                    .setAutoArchive(ARCHIVE_DAYS)
+                                    .then((count) => {
+                                      setArchiveDays(ARCHIVE_DAYS);
+                                      showToast(
+                                        count > 0
+                                          ? `Auto-archive on · archived ${tasksCount(count)}`
+                                          : 'Auto-archive on',
+                                        false,
+                                      );
+                                    })
+                                }
+                              >
+                                Turn on
+                              </button>
+                              <button type="button" onClick={() => dismissArchive(view.id)}>
+                                Not now
+                              </button>
+                            </div>
+                          )}
+                          {/* D-77: Completed folds away (and opens) smoothly; its rows stay rendered. */}
+                          <div
+                            className={completedOpen ? 'completed-rows open' : 'completed-rows'}
+                            inert={!completedOpen}
+                          >
+                            <div className="completed-inner">
+                              {ghostRows(ghosts, 'done', null, rowProps)}
+                              {view.completed.flatMap((task) => [
+                                withBody(
+                                  <Row
+                                    key={task.key}
+                                    task={task}
+                                    fresh={freshKeys.get(task.key)}
+                                    {...rowProps}
+                                  />,
+                                  task,
+                                  false,
+                                ),
+                                ...ghostRows(ghosts, 'done', task.key, rowProps),
+                              ])}
+                            </div>
+                          </div>
+                        </section>
+                      )}
+                    </>
+                  )}
+                  {/* D-98: back to the top, at the bottom right of the column (never over the panel). */}
+                  <div className="to-top-dock">
+                    <button
+                      type="button"
+                      className={toTop ? 'to-top shown' : 'to-top'}
+                      tabIndex={toTop ? 0 : -1}
+                      aria-hidden={!toTop}
+                      aria-label="Back to top"
+                      title="Back to top"
+                      onClick={() =>
+                        scroller.current?.scrollTo({
+                          top: 0,
+                          behavior: reducedMotion() ? 'instant' : 'smooth',
+                        })
+                      }
+                    >
+                      <ChevronIcon size={14} />
+                    </button>
+                  </div>
+                </div>
+                {/* D-100: Settings' index, in the panel's place. */}
+                {settingsPanel && (
+                  <PanelAside label="Settings sections">
+                    <SettingsIndex scroller={scroller} />
+                  </PanelAside>
                 )}
-                {/* D-98: back to the top, at the bottom right of the column (never over the panel). */}
-                <div className="to-top-dock">
+                {/* D-99: a snapshot's list or note against now, in the panel's place. */}
+                {snapshotPanel && (
+                  <PanelAside label="Changes">{snapshotDiffView(false)}</PanelAside>
+                )}
+                {/* D-98: on wide screens a trash item opens read-only in the panel's place. */}
+                {trashPanel && trashOpen && (
+                  <PanelAside label="Deleted item">
+                    <TrashPreviewView
+                      key={trashOpen.id}
+                      preview={trashOpen}
+                      onRestore={() => restoreToEdit(trashOpen.id)}
+                      onClose={() => setTrashOpen(null)}
+                    />
+                  </PanelAside>
+                )}
+                {panelState && (
+                  <ContextPanel
+                    state={panelState}
+                    upNext={upNextItems}
+                    current={outlineCurrent}
+                    back={panelBack}
+                    handlers={panelHandlers}
+                    foot={
+                      <ClipboardSection
+                        onInsert={(item) => insertClipboard(item, currentField())}
+                        onMenu={clipboardMenu}
+                        onSettings={() => void window.flintMain.clipboardSettings()}
+                        onShowContents={showClipboardContents}
+                        onClear={clearClipboard}
+                      />
+                    }
+                  />
+                )}
+                {todayColumn && view?.today && (
+                  <TodayColumn
+                    extras={view.today}
+                    stacked={false}
+                    onOpen={openFromToday}
+                    onMoveReminder={moveReminder}
+                    onSortInbox={() => startTriage(view.today?.inbox.id ?? 'inbox')}
+                    spaceFor={spaceFor}
+                    onSpace={switchFromLetter}
+                  />
+                )}
+              </div>
+            </div>
+          </main>
+
+          {focusSettings && focusTimer && (
+            <FocusSettingsCard
+              view={focusTimer}
+              leaving={focusSettings === 'leaving'}
+              onClose={closeFocusSettings}
+              onGone={() => setFocusSettings(null)}
+            />
+          )}
+
+          {marked.size > 1 && (
+            <div className="action-bar" role="toolbar" aria-label="Marked tasks">
+              <span className="action-count">{marked.size} selected</span>
+              <button type="button" onClick={selectAll}>
+                Select all
+              </button>
+              <button
+                type="button"
+                data-picker-trigger
+                onClick={(event) => bulkMove(event.currentTarget.getBoundingClientRect())}
+              >
+                Move
+              </button>
+              <button
+                type="button"
+                data-picker-trigger
+                onClick={(event) =>
+                  openPriorityPicker(
+                    {
+                      anchor: event.currentTarget.getBoundingClientRect(),
+                      returnFocus: null,
+                      trigger: event.currentTarget,
+                    },
+                    null,
+                    bulkPriority,
+                  )
+                }
+              >
+                Priority
+              </button>
+              {/* TODAY-01, D-85: pins them all, or unpins them when all are pinned. */}
+              <button
+                type="button"
+                onClick={() => void pin(markedRows, !markedRows.every((row) => row.pinned))}
+              >
+                {markedRows.every((row) => row.pinned) ? 'Unpin' : 'Pin'}
+              </button>
+              {/* FOCUS-02 (D-170): sends them all to Focus, or takes them out when all are in. */}
+              <button
+                type="button"
+                onClick={() =>
+                  void sendToFocus(markedRows, !markedRows.every((row) => focusKeys.has(row.key)))
+                }
+              >
+                {markedRows.every((row) => focusKeys.has(row.key)) ? 'Remove from Focus' : 'Focus'}
+              </button>
+              <button type="button" onClick={bulkDelete}>
+                Delete
+              </button>
+              <button
+                type="button"
+                className="action-clear"
+                aria-label="Clear the selection"
+                title="Clear the selection (Esc)"
+                onClick={() => setMarked(NOTHING)}
+              >
+                <CloseIcon />
+              </button>
+            </div>
+          )}
+
+          {linkedNotices.length > 0 && (
+            <div className="linked-notices" role="status">
+              {linkedNotices.map((notice) => (
+                <div key={notice.id} className="linked-notice">
+                  <div className="linked-notice-text">
+                    <span className="linked-notice-title">
+                      Large file, linked to its original location
+                    </span>
+                    <span className="linked-notice-name">{notice.name}</span>
+                  </div>
+                  <span className="linked-notice-why-holder">
+                    <button
+                      type="button"
+                      className="linked-notice-copy"
+                      onClick={() => void copyLinkedIn(notice)}
+                    >
+                      Copy into Flint instead
+                    </button>
+                    <span className="linked-notice-info" aria-hidden="true">
+                      i
+                    </span>
+                    <span className="linked-notice-why" role="tooltip">
+                      Large files are linked by default: copying them makes the Flint folder,
+                      snapshots, exports and future sync slow and big. Copying keeps the file safe
+                      if the original is moved or deleted.
+                    </span>
+                  </span>
                   <button
                     type="button"
-                    className={toTop ? 'to-top shown' : 'to-top'}
-                    tabIndex={toTop ? 0 : -1}
-                    aria-hidden={!toTop}
-                    aria-label="Back to top"
-                    title="Back to top"
+                    className="linked-notice-close"
+                    aria-label="Dismiss"
                     onClick={() =>
-                      scroller.current?.scrollTo({
-                        top: 0,
-                        behavior: reducedMotion() ? 'instant' : 'smooth',
-                      })
+                      setLinkedNotices((current) =>
+                        current.filter((other) => other.id !== notice.id),
+                      )
                     }
                   >
-                    <ChevronIcon size={14} />
+                    <CloseIcon size={12} />
                   </button>
                 </div>
-              </div>
-              {/* D-100: Settings' index, in the panel's place. */}
-              {settingsPanel && (
-                <PanelAside label="Settings sections">
-                  <SettingsIndex scroller={scroller} />
-                </PanelAside>
-              )}
-              {/* D-99: a snapshot's list or note against now, in the panel's place. */}
-              {snapshotPanel && <PanelAside label="Changes">{snapshotDiffView(false)}</PanelAside>}
-              {/* D-98: on wide screens a trash item opens read-only in the panel's place. */}
-              {trashPanel && trashOpen && (
-                <PanelAside label="Deleted item">
-                  <TrashPreviewView
-                    key={trashOpen.id}
-                    preview={trashOpen}
-                    onRestore={() => restoreToEdit(trashOpen.id)}
-                    onClose={() => setTrashOpen(null)}
-                  />
-                </PanelAside>
-              )}
-              {panelState && (
-                <ContextPanel
-                  state={panelState}
-                  upNext={upNextItems}
-                  current={outlineCurrent}
-                  back={panelBack}
-                  handlers={panelHandlers}
-                  foot={
-                    <ClipboardSection
-                      onInsert={(item) => insertClipboard(item, currentField())}
-                      onMenu={clipboardMenu}
-                      onSettings={() => void window.flintMain.clipboardSettings()}
-                      onShowContents={showClipboardContents}
-                      onClear={clearClipboard}
-                    />
-                  }
-                />
-              )}
-              {todayColumn && view?.today && (
-                <TodayColumn
-                  extras={view.today}
-                  stacked={false}
-                  onOpen={openFromToday}
-                  onMoveReminder={moveReminder}
-                  onSortInbox={() => startTriage(view.today?.inbox.id ?? 'inbox')}
-                  spaceFor={spaceFor}
-                  onSpace={switchFromLetter}
-                />
-              )}
+              ))}
             </div>
-          </div>
-        </main>
-
-        {focusSettings && focusTimer && (
-          <FocusSettingsCard
-            view={focusTimer}
-            leaving={focusSettings === 'leaving'}
-            onClose={closeFocusSettings}
-            onGone={() => setFocusSettings(null)}
-          />
-        )}
-
-        {marked.size > 1 && (
-          <div className="action-bar" role="toolbar" aria-label="Marked tasks">
-            <span className="action-count">{marked.size} selected</span>
-            <button type="button" onClick={selectAll}>
-              Select all
-            </button>
-            <button
-              type="button"
-              data-picker-trigger
-              onClick={(event) => bulkMove(event.currentTarget.getBoundingClientRect())}
-            >
-              Move
-            </button>
-            <button
-              type="button"
-              data-picker-trigger
-              onClick={(event) =>
-                openPriorityPicker(
-                  {
-                    anchor: event.currentTarget.getBoundingClientRect(),
-                    returnFocus: null,
-                    trigger: event.currentTarget,
-                  },
-                  null,
-                  bulkPriority,
-                )
-              }
-            >
-              Priority
-            </button>
-            {/* TODAY-01, D-85: pins them all, or unpins them when all are pinned. */}
-            <button
-              type="button"
-              onClick={() => void pin(markedRows, !markedRows.every((row) => row.pinned))}
-            >
-              {markedRows.every((row) => row.pinned) ? 'Unpin' : 'Pin'}
-            </button>
-            {/* FOCUS-02 (D-170): sends them all to Focus, or takes them out when all are in. */}
-            <button
-              type="button"
-              onClick={() =>
-                void sendToFocus(markedRows, !markedRows.every((row) => focusKeys.has(row.key)))
-              }
-            >
-              {markedRows.every((row) => focusKeys.has(row.key)) ? 'Remove from Focus' : 'Focus'}
-            </button>
-            <button type="button" onClick={bulkDelete}>
-              Delete
-            </button>
-            <button
-              type="button"
-              className="action-clear"
-              aria-label="Clear the selection"
-              title="Clear the selection (Esc)"
-              onClick={() => setMarked(NOTHING)}
-            >
-              <CloseIcon />
-            </button>
-          </div>
-        )}
-
-        {linkedNotices.length > 0 && (
-          <div className="linked-notices" role="status">
-            {linkedNotices.map((notice) => (
-              <div key={notice.id} className="linked-notice">
-                <div className="linked-notice-text">
-                  <span className="linked-notice-title">
-                    Large file, linked to its original location
-                  </span>
-                  <span className="linked-notice-name">{notice.name}</span>
-                </div>
-                <span className="linked-notice-why-holder">
-                  <button
-                    type="button"
-                    className="linked-notice-copy"
-                    onClick={() => void copyLinkedIn(notice)}
-                  >
-                    Copy into Flint instead
-                  </button>
-                  <span className="linked-notice-info" aria-hidden="true">
-                    i
-                  </span>
-                  <span className="linked-notice-why" role="tooltip">
-                    Large files are linked by default: copying them makes the Flint folder,
-                    snapshots, exports and future sync slow and big. Copying keeps the file safe if
-                    the original is moved or deleted.
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  className="linked-notice-close"
-                  aria-label="Dismiss"
-                  onClick={() =>
-                    setLinkedNotices((current) => current.filter((other) => other.id !== notice.id))
-                  }
-                >
-                  <CloseIcon size={12} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* NAV-04, D-79, D-88: the swipe's arrow at the window's edge, growing with the swipe. */}
-        {swipe && (
-          <div
-            className={swipe.back ? 'swipe-arrow back' : 'swipe-arrow forward'}
-            style={{ '--swipe': swipe.progress } as CSSProperties}
-            aria-hidden="true"
-          >
-            <ChevronIcon size={18} />
-          </div>
-        )}
-
-        {zoomShown && (
-          <div className="zoom-pill" role="status" key={zoomShown.id}>
-            {zoomShown.text}
-          </div>
-        )}
-
-        {/* APP-10, APP-13, D-115 to D-120: the walkthrough's spotlight. */}
-        {tourRun && (
-          <Walkthrough
-            key={tourRun.run}
-            from={tourRun.from}
-            folder={tourFolder}
-            paletteOpen={palette}
-            onInbox={tourInbox}
-            onEnd={endTour}
-          />
-        )}
-        {/* APP-15, D-117: What's new. */}
-        {whatsNew && !tourRun && appVersion !== '' && (
-          <WhatsNew version={appVersion} since={whatsNew.since} onClose={() => setWhatsNew(null)} />
-        )}
-        {/* APP-14, D-118: a tip, bottom right, never during the walkthrough, triage or What's new. */}
-        <TipLayer
-          blocked={tourRun !== null || whatsNew !== null || triage !== null}
-          onOff={() => void window.flintMain.setSetting({ key: 'tipsOff', value: true })}
-        />
-        {/* NAV-01, D-106: the Ctrl+K palette. */}
-        {palette && (
-          <Palette
-            sources={paletteSources()}
-            search={paletteSearch}
-            hitItem={hitItem}
-            onClose={() => setPalette(false)}
-          />
-        )}
-        {/* TASK-18, D-151: Give to Claude's card. */}
-        {claudeTask &&
-          view &&
-          (() => {
-            const task = findRow(view, claudeTask);
-            if (!task) return null;
-            const parent = findParent(view, claudeTask);
-            const home = task.home ?? parent?.home;
-            const list = home
-              ? { id: home.listId, name: home.listName }
-              : view.id !== TODAY_ID && view.id !== FOCUS_ID
-                ? { id: view.id, name: view.name }
-                : null;
-            return (
-              <GiveToClaude
-                task={task}
-                parent={parent}
-                list={list}
-                onClose={() => {
-                  setClaudeTask(null);
-                  // Shift+Enter may have given the list its folder (the list's menu shows it).
-                  refreshClaudeFolders();
-                }}
-                onGiven={(outcome, folder) => {
-                  const name = folderName(folder);
-                  if (outcome === 'opened') showToast(`Given to Claude · ${name}`, false);
-                  else if (outcome === 'copied')
-                    showToast('Copied: paste it into Claude with Ctrl+V', false);
-                  else if (outcome === 'no-folder') showToast(`${name} no longer exists`, false);
-                  else
-                    showToast("Claude isn't installed, or Windows couldn't open it", false, {
-                      label: 'Download',
-                      run: () => window.flintMain.openLink(CLAUDE_DOWNLOAD_URL),
-                    });
-                }}
-              />
-            );
-          })()}
-        {/* NAV-02, D-106: the `?` cheat sheet. */}
-        {cheatSheet && (
-          <CheatSheet
-            filter={cheatFilter}
-            onClose={() => {
-              setCheatSheet(false);
-              setCheatFilter('');
-            }}
-          />
-        )}
-        {lightbox && (
-          <Lightbox
-            images={lightbox.images}
-            start={lightbox.start}
-            onClose={() => setLightbox(null)}
-          />
-        )}
-
-        {toast && (
-          <ToastView
-            key={toast.id}
-            toast={toast}
-            className={marked.size > 1 ? 'above-bar' : ''}
-            onHide={hideToast}
-            onUndo={() => void undo().then(hideToast)}
-          />
-        )}
-        {/* SPACE-03, SPACE-05: the space menu under the switcher, and New space. */}
-        {spaceMenu &&
-          createPortal(
-            <SpaceMenu
-              at={spaceMenu}
-              spaces={spaces}
-              current={space}
-              onPick={(id) => {
-                setSpaceMenu(null);
-                void switchSpace(id);
-              }}
-              onNew={() => {
-                setSpaceMenu(null);
-                loadAccounts();
-                setNewSpace(true);
-              }}
-              onClose={() => setSpaceMenu(null)}
-            />,
-            document.body,
           )}
-        {newSpace && (
-          <NewSpaceDialog
-            accounts={accounts}
-            onAddAccount={addAccount}
-            onClose={() => setNewSpace(false)}
-            onCreate={async (request) => {
-              const made = await window.flintMain.newSpace(request);
-              if (!made) return 'Flint could not make the space';
-              if (!made.ok) return made.problem;
-              await refresh();
-              await switchSpace(made.space.id, true);
-              if (made.invite?.ok) setShareSheet({ space: made.space, invite: made.invite });
-              else if (made.invite) showToast(made.invite.problem, false);
-              else showToast(`Made ${made.space.name}`, true);
-              return null;
-            }}
+
+          {/* NAV-04, D-79, D-88: the swipe's arrow at the window's edge, growing with the swipe. */}
+          {swipe && (
+            <div
+              className={swipe.back ? 'swipe-arrow back' : 'swipe-arrow forward'}
+              style={{ '--swipe': swipe.progress } as CSSProperties}
+              aria-hidden="true"
+            >
+              <ChevronIcon size={18} />
+            </div>
+          )}
+
+          {zoomShown && (
+            <div className="zoom-pill" role="status" key={zoomShown.id}>
+              {zoomShown.text}
+            </div>
+          )}
+
+          {/* APP-10, APP-13, D-115 to D-120: the walkthrough's spotlight. */}
+          {tourRun && (
+            <Walkthrough
+              key={tourRun.run}
+              from={tourRun.from}
+              folder={tourFolder}
+              paletteOpen={palette}
+              onInbox={tourInbox}
+              onEnd={endTour}
+            />
+          )}
+          {/* APP-15, D-117: What's new. */}
+          {whatsNew && !tourRun && appVersion !== '' && (
+            <WhatsNew
+              version={appVersion}
+              since={whatsNew.since}
+              onClose={() => setWhatsNew(null)}
+            />
+          )}
+          {/* APP-14, D-118: a tip, bottom right, never during the walkthrough, triage or What's new. */}
+          <TipLayer
+            blocked={tourRun !== null || whatsNew !== null || triage !== null}
+            onOff={() => void window.flintMain.setSetting({ key: 'tipsOff', value: true })}
           />
-        )}
-        {/* S3a (SPACE-05, SPACE-08): Invite, the share sheet, the space's card. */}
-        {inviteTo && (
-          <InviteDialog
-            space={inviteTo}
-            {...(invitePeople && { people: invitePeople })}
-            accounts={accounts}
-            onAddAccount={addAccount}
-            onClose={() => {
-              setInviteTo(null);
-              setInvitePeople(undefined);
-            }}
-            onInvite={async (people, note, account) => {
-              if (account !== null) {
-                const synced = await window.flintMain.spaceSync(inviteTo.id, account);
-                if (!synced) return 'Flint could not share the space';
-                if (!synced.ok) return synced.problem;
-              }
-              const invite = await window.flintMain.spaceInvite(inviteTo.id, people, note);
-              if (!invite) return 'Flint could not invite them';
-              if (!invite.ok) return invite.problem;
-              await refresh();
-              setShareSheet({ space: inviteTo, invite });
-              return null;
-            }}
-          />
-        )}
-        {joiningName !== null && (
-          <JoiningDialog
-            name={joiningName}
-            onShow={() => void window.flintMain.spaceJoinShow()}
-            onCancel={() => {
-              setJoiningName(null);
-              void window.flintMain.spaceJoinCancel();
-            }}
-          />
-        )}
-        {joinLink && (
-          <JoinLinkDialog
-            onClose={() => setJoinLink(false)}
-            onJoin={async (link) => {
-              const started = await window.flintMain.spaceJoinLink(link);
-              if (!started) return 'Flint could not read the link';
-              return started.ok ? null : started.problem;
-            }}
-          />
-        )}
-        {(() => {
-          const shown = spaces.find((each) => each.id === spaceSettings);
-          return shown ? (
-            <SpaceSettingsDialog
-              space={shown}
-              onClose={() => setSpaceSettings(null)}
-              onAgents={(canChange) => {
-                void window.flintMain
-                  .spaceAgents(shown.id, canChange)
-                  .then(() => refreshRef.current());
+          {/* NAV-01, D-106: the Ctrl+K palette. */}
+          {palette && (
+            <Palette
+              sources={paletteSources()}
+              search={paletteSearch}
+              hitItem={hitItem}
+              onClose={() => setPalette(false)}
+            />
+          )}
+          {/* TASK-18, D-151: Give to Claude's card. */}
+          {claudeTask &&
+            view &&
+            (() => {
+              const task = findRow(view, claudeTask);
+              if (!task) return null;
+              const parent = findParent(view, claudeTask);
+              const home = task.home ?? parent?.home;
+              const list = home
+                ? { id: home.listId, name: home.listName }
+                : view.id !== TODAY_ID && view.id !== FOCUS_ID
+                  ? { id: view.id, name: view.name }
+                  : null;
+              return (
+                <GiveToClaude
+                  task={task}
+                  parent={parent}
+                  list={list}
+                  onClose={() => {
+                    setClaudeTask(null);
+                    // Shift+Enter may have given the list its folder (the list's menu shows it).
+                    refreshClaudeFolders();
+                  }}
+                  onGiven={(outcome, folder) => {
+                    const name = folderName(folder);
+                    if (outcome === 'opened') showToast(`Given to Claude · ${name}`, false);
+                    else if (outcome === 'copied')
+                      showToast('Copied: paste it into Claude with Ctrl+V', false);
+                    else if (outcome === 'no-folder') showToast(`${name} no longer exists`, false);
+                    else
+                      showToast("Claude isn't installed, or Windows couldn't open it", false, {
+                        label: 'Download',
+                        run: () => window.flintMain.openLink(CLAUDE_DOWNLOAD_URL),
+                      });
+                  }}
+                />
+              );
+            })()}
+          {/* NAV-02, D-106: the `?` cheat sheet. */}
+          {cheatSheet && (
+            <CheatSheet
+              filter={cheatFilter}
+              onClose={() => {
+                setCheatSheet(false);
+                setCheatFilter('');
               }}
-              onLeave={() => {
-                setSpaceSettings(null);
-                setLeaveSpace(shown.id);
-              }}
-              onRemovePerson={async (address) => {
-                const removed = await window.flintMain.spaceRemovePerson(shown.id, address);
-                if (!removed) return 'Flint could not remove them';
-                if (!removed.ok) return removed.problem;
-                const person = shown.people?.find((each) => each.address === address);
-                showToast(`Removed ${person?.name ?? address} from ${shown.name}`, false);
+            />
+          )}
+          {lightbox && (
+            <Lightbox
+              images={lightbox.images}
+              start={lightbox.start}
+              onClose={() => setLightbox(null)}
+            />
+          )}
+
+          {toast && (
+            <ToastView
+              key={toast.id}
+              toast={toast}
+              className={marked.size > 1 ? 'above-bar' : ''}
+              onHide={hideToast}
+              onUndo={() => void undo().then(hideToast)}
+            />
+          )}
+          {/* SPACE-03, SPACE-05: the space menu under the switcher, and New space. */}
+          {spaceMenu &&
+            createPortal(
+              <SpaceMenu
+                at={spaceMenu}
+                spaces={spaces}
+                current={space}
+                onPick={(id) => {
+                  setSpaceMenu(null);
+                  void switchSpace(id);
+                }}
+                onNew={() => {
+                  setSpaceMenu(null);
+                  loadAccounts();
+                  setNewSpace(true);
+                }}
+                onClose={() => setSpaceMenu(null)}
+              />,
+              document.body,
+            )}
+          {newSpace && (
+            <NewSpaceDialog
+              accounts={accounts}
+              onAddAccount={addAccount}
+              onClose={() => setNewSpace(false)}
+              onCreate={async (request) => {
+                const made = await window.flintMain.newSpace(request);
+                if (!made) return 'Flint could not make the space';
+                if (!made.ok) return made.problem;
+                await refresh();
+                await switchSpace(made.space.id, true);
+                if (made.invite?.ok) setShareSheet({ space: made.space, invite: made.invite });
+                else if (made.invite) showToast(made.invite.problem, false);
+                else showToast(`Made ${made.space.name}`, true);
                 return null;
               }}
             />
-          ) : null;
-        })()}
-        {(() => {
-          const shown = spaces.find((each) => each.id === leaveSpace);
-          return shown ? (
-            <LeaveDialog
-              space={shown}
-              onClose={() => setLeaveSpace(null)}
-              onLeave={(keep) => leaveTo(shown, keep)}
+          )}
+          {/* S3a (SPACE-05, SPACE-08): Invite, the share sheet, the space's card. */}
+          {inviteTo && (
+            <InviteDialog
+              space={inviteTo}
+              {...(invitePeople && { people: invitePeople })}
+              accounts={accounts}
+              onAddAccount={addAccount}
+              onClose={() => {
+                setInviteTo(null);
+                setInvitePeople(undefined);
+              }}
+              onInvite={async (people, note, account) => {
+                if (account !== null) {
+                  const synced = await window.flintMain.spaceSync(inviteTo.id, account);
+                  if (!synced) return 'Flint could not share the space';
+                  if (!synced.ok) return synced.problem;
+                }
+                const invite = await window.flintMain.spaceInvite(inviteTo.id, people, note);
+                if (!invite) return 'Flint could not invite them';
+                if (!invite.ok) return invite.problem;
+                await refresh();
+                setShareSheet({ space: inviteTo, invite });
+                return null;
+              }}
             />
-          ) : null;
-        })()}
-        {syncTo && (
-          <SyncSpaceDialog
-            space={syncTo}
-            accounts={accounts}
-            onAddAccount={addAccount}
-            onClose={() => setSyncTo(null)}
-            onSync={async (account) => {
-              const synced = await window.flintMain.spaceSync(syncTo.id, account);
-              if (!synced) return 'Flint could not sync the space';
-              if (!synced.ok) return synced.problem;
-              await refresh();
-              showToast(`${syncTo.name} syncs to your devices`, false);
-              return null;
-            }}
-          />
-        )}
-        {shareSheet && (
-          <ShareSheet
-            space={shareSheet.space}
-            invite={shareSheet.invite}
-            onClose={() => setShareSheet(null)}
-            onSend={(how) => {
-              void window.flintMain.spaceShareOut(shareSheet.space.id, how).then((done) => {
-                if (done)
-                  showToast(how === 'gmail' ? 'Opened in Gmail' : 'Invite link copied', false);
-              });
-            }}
-          />
-        )}
-        {spaceCard &&
-          (() => {
-            const current = spaces.find((each) => each.id === space);
-            return current
-              ? createPortal(
-                  <SpaceCard
-                    space={current}
-                    at={spaceCard}
-                    onClose={() => setSpaceCard(null)}
-                    onInvite={() => {
-                      setSpaceCard(null);
-                      loadAccounts();
-                      setInviteTo(current);
-                    }}
-                    onSettings={() => {
-                      setSpaceCard(null);
-                      setSpaceSettings(current.id);
-                    }}
-                  />,
-                  document.body,
-                )
-              : null;
+          )}
+          {joiningName !== null && (
+            <JoiningDialog
+              name={joiningName}
+              onShow={() => void window.flintMain.spaceJoinShow()}
+              onCancel={() => {
+                setJoiningName(null);
+                void window.flintMain.spaceJoinCancel();
+              }}
+            />
+          )}
+          {joinLink && (
+            <JoinLinkDialog
+              onClose={() => setJoinLink(false)}
+              onJoin={async (link) => {
+                const started = await window.flintMain.spaceJoinLink(link);
+                if (!started) return 'Flint could not read the link';
+                return started.ok ? null : started.problem;
+              }}
+            />
+          )}
+          {(() => {
+            const shown = spaces.find((each) => each.id === spaceSettings);
+            return shown ? (
+              <SpaceSettingsDialog
+                space={shown}
+                onClose={() => setSpaceSettings(null)}
+                onAgents={(canChange) => {
+                  void window.flintMain
+                    .spaceAgents(shown.id, canChange)
+                    .then(() => refreshRef.current());
+                }}
+                onLeave={() => {
+                  setSpaceSettings(null);
+                  setLeaveSpace(shown.id);
+                }}
+                onRemovePerson={async (address) => {
+                  const removed = await window.flintMain.spaceRemovePerson(shown.id, address);
+                  if (!removed) return 'Flint could not remove them';
+                  if (!removed.ok) return removed.problem;
+                  const person = shown.people?.find((each) => each.address === address);
+                  showToast(`Removed ${person?.name ?? address} from ${shown.name}`, false);
+                  return null;
+                }}
+              />
+            ) : null;
           })()}
-        {/* SYNC-01, D-161: sync's dialogs. */}
-        {syncDialog?.kind === 'setup' && (
-          <SetupDialog status={sync} onClose={() => setSyncDialog(null)} />
-        )}
-        {syncDialog?.kind === 'choose' && (
-          <ChooseDialog
-            status={sync}
-            lists={lists}
-            items={sidebarView?.items ?? []}
-            onClose={() => setSyncDialog(null)}
-          />
-        )}
-        {syncDialog?.kind === 'stop' && (
-          <StopDialog
-            id={syncDialog.id}
-            name={syncDialog.name}
-            mode={syncDialog.mode}
-            lists={syncDialog.lists}
-            onClose={() => setSyncDialog(null)}
-          />
-        )}
-        {syncDialog?.kind === 'disconnect' && (
-          <SyncQuestion
-            title="Disconnect Google Drive?"
-            text="Everything stays on this PC, and your Drive keeps its copy."
-            confirm="Disconnect"
-            onConfirm={() => void syncAct({ kind: 'disconnect' })}
-            onClose={() => setSyncDialog(null)}
-          />
-        )}
-        {syncDialog?.kind === 'everything' && (
-          <SyncQuestion
-            title="Sync everything on this PC?"
-            text={everythingText(syncDialog.preview)}
-            confirm="Sync everything"
-            onConfirm={() => void syncAct({ kind: 'mode', mode: 'everything' })}
-            onClose={() => setSyncDialog(null)}
-          />
-        )}
-      </div>
+          {moveOut &&
+            (() => {
+              const from = spaces.find(
+                (each) => each.id === (moveOut.list.space ?? PERSONAL_SPACE),
+              );
+              return from ? (
+                <MoveOutDialog
+                  space={from}
+                  name={moveOut.list.name}
+                  onClose={() => setMoveOut(null)}
+                  onMove={() => void moveListToSpace(moveOut.list, moveOut.target)}
+                />
+              ) : null;
+            })()}
+          {(() => {
+            const shown = spaces.find((each) => each.id === leaveSpace);
+            return shown ? (
+              <LeaveDialog
+                space={shown}
+                onClose={() => setLeaveSpace(null)}
+                onLeave={(keep) => leaveTo(shown, keep)}
+              />
+            ) : null;
+          })()}
+          {syncTo && (
+            <SyncSpaceDialog
+              space={syncTo}
+              accounts={accounts}
+              onAddAccount={addAccount}
+              onClose={() => setSyncTo(null)}
+              onSync={async (account) => {
+                const synced = await window.flintMain.spaceSync(syncTo.id, account);
+                if (!synced) return 'Flint could not sync the space';
+                if (!synced.ok) return synced.problem;
+                await refresh();
+                showToast(`${syncTo.name} syncs to your devices`, false);
+                return null;
+              }}
+            />
+          )}
+          {shareSheet && (
+            <ShareSheet
+              space={shareSheet.space}
+              invite={shareSheet.invite}
+              onClose={() => setShareSheet(null)}
+              onSend={(how) => {
+                void window.flintMain.spaceShareOut(shareSheet.space.id, how).then((done) => {
+                  if (done)
+                    showToast(how === 'gmail' ? 'Opened in Gmail' : 'Invite link copied', false);
+                });
+              }}
+            />
+          )}
+          {spaceCard &&
+            (() => {
+              const current = spaces.find((each) => each.id === space);
+              return current
+                ? createPortal(
+                    <SpaceCard
+                      space={current}
+                      at={spaceCard}
+                      onClose={() => setSpaceCard(null)}
+                      onInvite={() => {
+                        setSpaceCard(null);
+                        loadAccounts();
+                        setInviteTo(current);
+                      }}
+                      onSettings={() => {
+                        setSpaceCard(null);
+                        setSpaceSettings(current.id);
+                      }}
+                    />,
+                    document.body,
+                  )
+                : null;
+            })()}
+          {/* SYNC-01, D-161: sync's dialogs. */}
+          {syncDialog?.kind === 'setup' && (
+            <SetupDialog status={sync} onClose={() => setSyncDialog(null)} />
+          )}
+          {syncDialog?.kind === 'choose' && (
+            <ChooseDialog
+              status={sync}
+              lists={lists}
+              items={sidebarView?.items ?? []}
+              onClose={() => setSyncDialog(null)}
+            />
+          )}
+          {syncDialog?.kind === 'stop' && (
+            <StopDialog
+              id={syncDialog.id}
+              name={syncDialog.name}
+              mode={syncDialog.mode}
+              lists={syncDialog.lists}
+              onClose={() => setSyncDialog(null)}
+            />
+          )}
+          {syncDialog?.kind === 'disconnect' && (
+            <SyncQuestion
+              title="Disconnect Google Drive?"
+              text="Everything stays on this PC, and your Drive keeps its copy."
+              confirm="Disconnect"
+              onConfirm={() => void syncAct({ kind: 'disconnect' })}
+              onClose={() => setSyncDialog(null)}
+            />
+          )}
+          {syncDialog?.kind === 'everything' && (
+            <SyncQuestion
+              title="Sync everything on this PC?"
+              text={everythingText(syncDialog.preview)}
+              confirm="Sync everything"
+              onConfirm={() => void syncAct({ kind: 'mode', mode: 'everything' })}
+              onClose={() => setSyncDialog(null)}
+            />
+          )}
+        </div>
+      </DetachedContext.Provider>
     </SyncContext.Provider>
   );
 }
@@ -7630,6 +7720,7 @@ function NavItem(props: {
 }): ReactElement {
   const { list, active, marked = false, icon, onSelect, onMenu, onRename } = props;
   const sync = useSyncStatus();
+  const detached = useContext(DetachedContext).get(list.id);
   const wasActive = useRef(false);
   const slow = useRef(0);
   useEffect(() => () => window.clearTimeout(slow.current), []);
@@ -7674,6 +7765,11 @@ function NavItem(props: {
       <span className={active ? 'tile strong' : 'tile'}>{icon}</span>
       <span className="nav-name">{list.name}</span>
       <NavCloud attention={conflictsIn(sync, [list.id])} />
+      {detached && (
+        <span className="nav-cloud" title={`No longer shared · ${detachedText(detached)}`}>
+          <CloudIcon size={13} mark="slash" />
+        </span>
+      )}
       {list.mode === 'tasks' && <span className="nav-count">{list.open}</span>}
     </button>
   );

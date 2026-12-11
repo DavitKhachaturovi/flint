@@ -8,6 +8,7 @@
  * end up with one name are told apart ("Groceries 2"), the same on every device.
  */
 import { mergeSpacePeople, readSpacePeople, writeSpacePeople } from './space-people.js';
+import { mergeSpaceRemoved, readSpaceRemoved, writeSpaceRemoved } from './space-removed.js';
 import { mergeSpaceItems, readSpaceItems, writeSpaceItems } from './space-items.js';
 import { mergeSpaceGroups, readSpaceGroups, writeSpaceGroups } from './space-groups.js';
 import {
@@ -168,6 +169,14 @@ function mergeMeta(
       );
       continue;
     }
+    // removed.json per list ID (the later record, D-190 Q15): both sides' lists taken out.
+    if (name === 'removed.json' && ours !== undefined && their !== undefined) {
+      out.set(
+        name,
+        writeSpaceRemoved(mergeSpaceRemoved(readSpaceRemoved(ours), readSpaceRemoved(their))),
+      );
+      continue;
+    }
     // people.json per address (the later report).
     if (name === 'people.json' && ours !== undefined && their !== undefined) {
       out.set(
@@ -224,8 +233,15 @@ export function spaceMerge3(
           ...(person !== null && { theirsPerson: () => person }),
         }
       : context;
-    const lists = mergeSpaceLists(base?.lists ?? null, mine.lists, theirs.lists, named).lists;
     const meta = mergeMeta(base, mine, theirs);
+    // D-190 Q15: a list a member took out of the space leaves every copy, whatever was edited
+    // meanwhile (each other member keeps theirs, detached, so no edit is lost).
+    const unshared = readSpaceRemoved(meta.get('removed.json'));
+    const lists = new Map(
+      [...mergeSpaceLists(base?.lists ?? null, mine.lists, theirs.lists, named).lists].filter(
+        ([name, text]) => !unshared.has(listIdOf(name, text)),
+      ),
+    );
     // items.json: who created and changed what, for what the merged space still holds.
     const present = { lists: new Set<string>(), tasks: new Map<string, string>() };
     for (const [name, text] of lists) {

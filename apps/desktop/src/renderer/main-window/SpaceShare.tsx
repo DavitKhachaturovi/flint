@@ -5,7 +5,14 @@
  * files, shares them and keeps the invite's links; these only ask and show. S3c (SPACE-08, D-190
  * Q13, Q14; mockup 18's "Removed"): Space settings, Leave, and the notice of a space that ended.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
+import {
+  createContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import type { AccountView, NewSpaceRequest, SpaceInviteView, SpaceView } from '../../shared/ipc.js';
 import {
   AgentIcon,
@@ -1161,5 +1168,84 @@ export function EndedNotice(props: {
         </div>
       </div>
     </div>
+  );
+}
+
+/** D-190 Q15: lists another member took out of a space, kept here: by list ID. */
+export interface DetachedList {
+  readonly space: SpaceView;
+  readonly by: string;
+  readonly at: string;
+}
+export const DetachedContext = createContext<ReadonlyMap<string, DetachedList>>(new Map());
+
+/** Every space's detached lists, by list ID. */
+export function detachedLists(spaces: readonly SpaceView[]): Map<string, DetachedList> {
+  const out = new Map<string, DetachedList>();
+  for (const space of spaces)
+    for (const each of space.detached ?? [])
+      out.set(each.listId, { space, by: each.by, at: each.at });
+  return out;
+}
+
+/** "Alex took it out of Home, 10 Mar" (mockup 18's "No longer shared"). */
+export function detachedText(detached: DetachedList): string {
+  const who = detached.by === 'You' ? 'You' : detached.by;
+  return `${who} took it out of ${detached.space.name}, ${dayOf(detached.at)}`;
+}
+
+/**
+ * Out of a shared space (D-190 Q15; mockup 18's "Move out"): the others keep their copies, which
+ * stop syncing. Under the same upload wait as any move (Undo reaches no one).
+ */
+export function MoveOutDialog(props: {
+  readonly space: SpaceView;
+  readonly name: string;
+  readonly onMove: () => void;
+  readonly onClose: () => void;
+}): ReactElement {
+  const { space } = props;
+  const others = othersIn(space);
+  return (
+    <SyncDialog
+      label={`Take ${props.name} out of ${space.name}`}
+      className="space-dialog"
+      onClose={props.onClose}
+    >
+      {(close) => (
+        <>
+          <div className="space-dialog-head">
+            <SpaceTile space={space} size="xl" />
+            <div className="space-dialog-titles">
+              <span className="space-dialog-title">
+                Take “{props.name}” out of {space.name}?
+              </span>
+              <span className="space-dialog-sub">
+                {others.length === 1
+                  ? `${others[0] ?? ''} keeps their copy, which stops syncing.`
+                  : `${others.length > 0 ? names(others) : 'The others'} keep their copies, which stop syncing.`}
+              </span>
+            </div>
+          </div>
+          <div className="sync-dialog-foot">
+            <div className="sync-dialog-buttons">
+              <button type="button" className="quiet-button" onClick={close}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => {
+                  props.onMove();
+                  close();
+                }}
+              >
+                Move out
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </SyncDialog>
   );
 }

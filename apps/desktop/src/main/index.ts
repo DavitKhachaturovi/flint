@@ -189,7 +189,10 @@ import {
   SPACE_MIME_TYPE,
   findJoinAppLink,
   joinPageLink,
+  listIdOf,
   parseJoinPageLink,
+  readSpaceArchive,
+  withUnshared,
   writeFilesArchive,
   writeSpaceArchive,
   writeSpaceFile,
@@ -1046,10 +1049,18 @@ async function start(): Promise<void> {
       workspace.moveToSpaceProblem(id, target) === null;
     // SPACE-07: a synced space's upload waits until the move's toast (and its Undo) is gone.
     if (target !== 'personal') spaceHub?.service.hold(target, MOVE_UNDO_MS);
-    if (!leaving) return workspace.moveToSpace(id, target, now);
+    // D-190 Q15: out of a space that syncs, it is taken out for the others (their copies stay,
+    // detached); into one it was taken out of, it comes in as a fresh copy.
+    const source = workspace.spaceOfList(id);
+    const allowed = workspace.moveToSpaceProblem(id, target) === null;
+    if (allowed && source !== 'personal' && source !== target)
+      await spaceHub?.markUnshared(source, id, MOVE_UNDO_MS);
+    const fresh =
+      allowed && target !== 'personal' && ((await spaceHub?.wasUnshared(target, id)) ?? false);
+    if (!leaving) return workspace.moveToSpace(id, target, now, { fresh });
     const wasSynced = await sync.stopHereBeforeMove(id);
     try {
-      return await workspace.moveToSpace(id, target, now);
+      return await workspace.moveToSpace(id, target, now, { fresh });
     } finally {
       // Refused or failed after the stop: it syncs again as before (the review of preview 3).
       sync.afterMove(id, wasSynced, workspace.syncPath(id) !== null);
@@ -2767,6 +2778,30 @@ async function start(): Promise<void> {
         const space = seeded.get(name);
         if (space) await spaceCloud.as(space.owner).trash(space.files);
       };
+      // D-190 Q15: the seeded space's owner takes a list out, as their Flint would.
+      syncHooks.unshareList = (name, listName) => {
+        const space = seeded.get(name);
+        const fileId = space?.files[0];
+        const content = fileId === undefined ? undefined : spaceCloud.content(fileId);
+        if (!space || fileId === undefined || !content) return Promise.resolve();
+        const archive = readSpaceArchive(content, spaceCodec);
+        const text = archive.lists.get(listName);
+        if (text === undefined) return Promise.resolve();
+        const lists = new Map(archive.lists);
+        lists.delete(listName);
+        const meta = new Map(archive.meta);
+        meta.set(
+          'removed.json',
+          withUnshared(
+            meta.get('removed.json'),
+            [listIdOf(listName, text)],
+            space.owner,
+            Date.now(),
+          ),
+        );
+        spaceCloud.writeNow(fileId, writeSpaceArchive({ lists, meta }, spaceCodec));
+        return Promise.resolve();
+      };
       syncHooks.seedSpace = async (owner, name, lists) => {
         const store = spaceCloud.as(owner);
         const id = `s-seed${Math.random().toString(36).slice(2, 8)}`;
@@ -2841,6 +2876,7 @@ async function start(): Promise<void> {
         ...(found.account !== null && { account: found.account }),
         people: found.people,
         ended: found.ended,
+        ...(found.detached && { detached: found.detached }),
       };
     if (!found || found.kind === 'local') return { id: space.id, name: space.name, kind: 'local' };
     return {
@@ -2850,6 +2886,7 @@ async function start(): Promise<void> {
       ...(found.account !== null && { account: found.account }),
       owned: found.owned,
       people: found.people,
+      ...(found.detached && { detached: found.detached }),
       ...(found.status && {
         sync: {
           phase: found.status.phase,

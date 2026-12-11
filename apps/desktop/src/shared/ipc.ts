@@ -458,6 +458,15 @@ export interface SpaceView {
    * settings (else it follows the kind: read-only once others are in it).
    */
   readonly agents?: { readonly canChange: boolean; readonly chosen: boolean };
+  /**
+   * D-190 Q15: its lists another member took out, kept here not syncing: who (a name, or "You")
+   * and when (ISO).
+   */
+  readonly detached?: readonly {
+    readonly listId: string;
+    readonly by: string;
+    readonly at: string;
+  }[];
 }
 
 export interface SpacePersonView {

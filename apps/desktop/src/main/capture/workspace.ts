@@ -1866,7 +1866,16 @@ export class Workspace {
     return null;
   }
 
-  moveToSpace(id: string, target: string, now: Date): Promise<ListOutcome> {
+  moveToSpace(
+    id: string,
+    target: string,
+    now: Date,
+    /**
+     * D-190 Q15 (Davit, 11 Dec 2026): into a space it was taken out of, it comes in as a fresh copy
+     * (new list and task IDs): the copies other members kept stay beside it, never merged.
+     */
+    options: { readonly fresh?: boolean } = {},
+  ): Promise<ListOutcome> {
     return this.serial(async () => {
       void now;
       const problem = this.moveToSpaceProblem(id, target);
@@ -1894,13 +1903,25 @@ export class Workspace {
         loaded.file = await ListFile.open(path);
       };
       await move(list, to);
+      let movedId = id;
+      if (options.fresh) {
+        movedId = generateId(this.isTaken);
+        const fresh = duplicateDocument(list.file.document, movedId, () =>
+          generateId(this.isTaken),
+        );
+        await writeFileAtomic(list.entry.path, fresh, {
+          tempDirectory: tempDirectoryFor(list.entry.path),
+        });
+        list.file = await ListFile.open(list.entry.path);
+        list.entry = { ...list.entry, id: movedId };
+      }
       const label = `Moved to ${spaceName}`;
       const step = (back: string | undefined, forth: string | undefined): UndoEntry => ({
         label,
         // Moving it back to `back` takes it out of Personal: sync stops for it first (SPACE-07).
-        ...(forth === undefined && back !== undefined && { leavesPersonal: id }),
+        ...(forth === undefined && back !== undefined && { leavesPersonal: movedId }),
         run: async () => {
-          const current = this.find(id);
+          const current = this.find(movedId);
           if (!current || current.entry.space !== forth) return null;
           // The space it goes back to was removed meanwhile: refused (never Personal's folder).
           if (back !== undefined && this.spaceKey(back) === undefined) return null;
@@ -1910,7 +1931,7 @@ export class Workspace {
         },
       });
       this.remember(step(from, to));
-      return { ok: true, listId: id, label };
+      return { ok: true, listId: movedId, label };
     });
   }
 

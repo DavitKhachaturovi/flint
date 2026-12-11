@@ -5,6 +5,7 @@ import type { ListsMergeContext } from '../sync/merge.js';
 import { FakeSpaceStore } from './fake-store.js';
 import { readSpaceArchive, writeSpaceArchive, type SpaceMetaName } from './space-archive.js';
 import { SpaceVersionError } from './space-compat.js';
+import { readSpaceRemoved, withUnshared } from './space-removed.js';
 import { spaceRound, type LocalSpace, type SpaceBase } from './space-sync.js';
 import type { SpaceStore } from './store.js';
 import type { ZipCodec } from './zip.js';
@@ -21,6 +22,8 @@ const spaceJson = '{"flint":1,"id":"s-home1","name":"Home"}';
 /** A member's folder in memory, with Trash; `editing` simulates an edit during the round. */
 class Folder implements LocalSpace {
   readonly files = new Map<string, string>();
+  /** D-190 Q15: lists taken out of the space by another member, kept here (their names held). */
+  readonly detached = new Map<string, string>();
   readonly trashed: string[] = [];
   readonly trashedTasks: string[] = [];
   readonly metaFiles = new Map<SpaceMetaName, string>([['space.json', spaceJson]]);
@@ -72,7 +75,7 @@ class Folder implements LocalSpace {
   }
   /** Windows: names compared without case. */
   private taken(name: string, except?: string): boolean {
-    return [...this.files.keys()].some(
+    return [...this.files.keys(), ...this.detached.keys()].some(
       (key) => key !== except && key.toUpperCase() === name.toUpperCase(),
     );
   }
@@ -102,6 +105,12 @@ class Folder implements LocalSpace {
     if (this.stopped()) return Promise.resolve();
     this.files.delete(name);
     this.trashed.push(name);
+    return Promise.resolve();
+  }
+  detach(name: string): Promise<void> {
+    const text = this.files.get(name);
+    this.files.delete(name);
+    if (text !== undefined) this.detached.set(name, text);
     return Promise.resolve();
   }
   trashTask(_name: string, block: string): Promise<void> {
@@ -800,5 +809,91 @@ describe('conflicts in a space name the person (docs/04 §9)', () => {
     const text = alex.folder.files.get('Trip') ?? '';
     expect(text).toContain('Also changed by sam@example.com on SAM-PC');
     expect(text).toContain('> Leave at 10.');
+  });
+});
+
+describe('a list taken out of a space (D-190 Q15)', () => {
+  const samCopy = list(
+    'gro1',
+    '- [ ] Eggs [id:: eg01]\n- [ ] Milk [id:: mi01]\n- [ ] Bread [id:: br01]\n',
+  );
+  const takeOut = (folder: {
+    files: Map<string, string>;
+    metaFiles: Map<SpaceMetaName, string>;
+  }) => {
+    folder.files.delete('Groceries');
+    folder.metaFiles.set(
+      'removed.json',
+      withUnshared(folder.metaFiles.get('removed.json'), ['gro1'], 'Alex@example.com', 1000),
+    );
+  };
+
+  it('Alex takes Groceries out while Sam edits it: out for good; Sam keeps his copy with his edit, detached, never in Trash', async () => {
+    const { cloud, id, alex, sam } = await members();
+    sam.folder.files.set('Groceries', samCopy);
+    takeOut(alex.folder);
+    await alex.round();
+    const report = await sam.round();
+    expect(report.detached).toEqual(['Groceries']);
+    expect(report.trashed).toEqual([]);
+    expect(sam.folder.trashed).toEqual([]);
+    expect(sam.folder.detached.get('Groceries')).toBe(samCopy);
+    // Sam's later rounds and Alex's bring nothing back.
+    await sam.round();
+    await alex.round();
+    const shared = readSpaceArchive(cloud.content(id) ?? new Uint8Array(), codec);
+    expect([...shared.lists.keys()]).toEqual([]);
+    expect(alex.folder.files.size).toBe(0);
+    expect(readSpaceRemoved(shared.meta.get('removed.json')).get('gro1')).toEqual({
+      how: 'unshared',
+      at: 1000,
+      by: 'alex@example.com',
+    });
+  });
+
+  it('Sam’s edit went up first: Alex’s take-out still wins (the edit doesn’t bring it back); Sam keeps it', async () => {
+    const { cloud, id, alex, sam } = await members();
+    sam.folder.files.set('Groceries', samCopy);
+    await sam.round();
+    takeOut(alex.folder);
+    await alex.round();
+    expect(alex.folder.files.size).toBe(0);
+    await sam.round();
+    expect(sam.folder.detached.get('Groceries')).toBe(samCopy);
+    expect(sam.folder.trashed).toEqual([]);
+    const shared = readSpaceArchive(cloud.content(id) ?? new Uint8Array(), codec);
+    expect(shared.lists.size).toBe(0);
+  });
+
+  it('a list Sam is typing in during the round is still kept, detached, as typed', async () => {
+    const { alex, sam } = await members();
+    takeOut(alex.folder);
+    await alex.round();
+    sam.folder.editing = { name: 'Groceries', text: samCopy };
+    await sam.round();
+    expect(sam.folder.detached.get('Groceries')).toBe(samCopy);
+    expect(sam.folder.trashed).toEqual([]);
+  });
+
+  it('two members each take out a list at once: both stay out (removed.json merges per list)', async () => {
+    const { cloud, id, alex, sam } = await members();
+    const repairs = list('rep1', '- [ ] Fix the tap [id:: ft01]\n');
+    alex.folder.files.set('Repairs', repairs);
+    await alex.round();
+    await sam.round();
+    takeOut(alex.folder);
+    sam.folder.files.delete('Repairs');
+    sam.folder.metaFiles.set(
+      'removed.json',
+      withUnshared(undefined, ['rep1'], 'sam@example.com', 2000),
+    );
+    await alex.round();
+    await sam.round();
+    await alex.round();
+    const shared = readSpaceArchive(cloud.content(id) ?? new Uint8Array(), codec);
+    expect(shared.lists.size).toBe(0);
+    expect([...readSpaceRemoved(shared.meta.get('removed.json')).keys()]).toEqual(['gro1', 'rep1']);
+    expect(alex.folder.detached.get('Repairs')).toBe(repairs);
+    expect(sam.folder.detached.get('Groceries')).toBeDefined();
   });
 });

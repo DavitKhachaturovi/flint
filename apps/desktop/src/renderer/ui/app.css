@@ -10129,3 +10129,17 @@ body[data-tour-step='5'] .main .row .pin-hover {
     animation: none;
   }
 }
+
+/* D-190 Q15 (S3c): a list another member took out of a space: its line and its two actions. */
+.sync-line.space-detached {
+  flex-wrap: wrap;
+  animation: extra-in var(--fl-dur-state) ease;
+}
+.space-detached .subtitle-link {
+  margin-left: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sync-line.space-detached {
+    animation: none;
+  }
+}

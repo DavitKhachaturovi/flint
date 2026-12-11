@@ -14,6 +14,7 @@ import { basename, join } from 'node:path';
 import { parseDocument, type TaskNode } from '@flint/core';
 import {
   isSafeAttachmentName,
+  listIdOf,
   readSpaceFile,
   readSpaceGroups,
   readSpaceItems,
@@ -21,6 +22,8 @@ import {
   writeSpaceFile,
   writeSpaceGroups,
   writeSpaceItems,
+  withUnshared,
+  type SpaceRemoval,
   type ItemTimes,
   type SpaceItem,
   type LocalFiles,
@@ -39,6 +42,12 @@ import { markFromWeb } from './platform.js';
 export interface SpaceMetaStore {
   readMeta(name: SpaceMetaName): Promise<string | null>;
   writeMeta(name: SpaceMetaName, text: string): Promise<void>;
+  /** D-190 Q15: lists moved out here, waiting for the next round (`SpaceData`'s). */
+  readUnsharing?(): Promise<Map<string, number>>;
+  writeUnsharing?(unsharing: ReadonlyMap<string, number>): Promise<void>;
+  /** D-190 Q15: lists another member took out, kept here out of the space's sync. */
+  readDetached?(): Promise<Map<string, { by: string; at: number }>>;
+  writeDetached?(detached: ReadonlyMap<string, { by: string; at: number }>): Promise<void>;
 }
 
 export interface FolderSpaceOptions {
@@ -48,6 +57,8 @@ export interface FolderSpaceOptions {
   /** A note being typed in with nothing saved yet (an open editor): left for the next round. */
   readonly busy: (listId: string) => boolean;
   readonly meta: SpaceMetaStore;
+  /** This member's address (the space's account here): who took a list out (Q15). */
+  readonly member?: () => Promise<string | null>;
   readonly now?: () => number;
 }
 
@@ -143,6 +154,10 @@ export class FolderSpace implements LocalSpace {
     const folder = this.folder();
     const out = new Map<string, string>();
     this.seen.clear();
+    // D-190 Q15: a list another member took out stays in the folder, out of the space's sync.
+    const detached =
+      (await this.options.meta.readDetached?.()) ?? new Map<string, { by: string; at: number }>();
+    const present = new Set<string>();
     const entries = await readdir(folder, { withFileTypes: true }).catch(() => {
       throw new SpaceFolderError('gone', `${folder} can't be read`);
     });
@@ -154,9 +169,17 @@ export class FolderSpace implements LocalSpace {
       // round would delete it for everyone: the round waits instead.
       if (read.kind !== 'text' || read.text === '')
         throw new SpaceFolderError('unreadable', `${name} couldn't be read just now`);
+      const id = listIdOf(name, read.text);
+      present.add(id);
+      if (detached.has(id)) continue;
       out.set(name, read.text);
       this.seen.set(keyOf(name), read.text);
     }
+    // A detached list moved to Personal or removed: its record goes.
+    if ([...detached.keys()].some((id) => !present.has(id)))
+      await this.options.meta.writeDetached?.(
+        new Map([...detached].filter(([id]) => present.has(id))),
+      );
     return out;
   }
 
@@ -168,11 +191,62 @@ export class FolderSpace implements LocalSpace {
     out.set('groups.json', writeSpaceGroups(this.workspace.syncGroups(this.options.space)));
     // Who created and changed what, from the space's own meta.json (D-190 Q12).
     out.set('items.json', writeSpaceItems(this.items()));
+    await this.recordUnshared();
     for (const name of ['removed.json', 'compat.json', 'people.json'] as const) {
       const text = await this.options.meta.readMeta(name);
       if (text !== null) out.set(name, text);
     }
     return out;
+  }
+
+  /**
+   * D-190 Q15: lists moved out of the space here go into its `removed.json` (kept here first, so
+   * the record survives a failed round); one an Undo brought back is forgotten.
+   */
+  private async recordUnshared(): Promise<void> {
+    const unsharing = (await this.options.meta.readUnsharing?.()) ?? new Map<string, number>();
+    if (unsharing.size === 0) return;
+    const member = (await this.options.member?.()) ?? null;
+    if (member === null) return;
+    const here = new Set(
+      this.workspace.spaceItemIds(this.options.space).map((each) => each.listId),
+    );
+    let removed = (await this.options.meta.readMeta('removed.json')) ?? undefined;
+    for (const [id, at] of unsharing)
+      if (!here.has(id)) removed = withUnshared(removed, [id], member, at);
+    if (removed !== undefined) await this.options.meta.writeMeta('removed.json', removed);
+    await this.options.meta.writeUnsharing?.(new Map());
+  }
+
+  /** D-190 Q15: another member took this list out: it stays here as it is, out of the sync. */
+  async detach(name: string, id: string, removal: SpaceRemoval): Promise<void> {
+    const store = this.options.meta;
+    if (!store.readDetached || !store.writeDetached) return this.trash(name);
+    const detached = await store.readDetached();
+    detached.set(id, { by: removal.by, at: removal.at });
+    await store.writeDetached(detached);
+    this.seen.delete(keyOf(name));
+  }
+
+  /**
+   * A new list's name held by a detached list's file (only on this PC): that file moves aside,
+   * "Groceries (not shared)", so the space's list can come in.
+   */
+  private async moveDetachedAside(name: string): Promise<void> {
+    const detached =
+      (await this.options.meta.readDetached?.()) ?? new Map<string, { by: string; at: number }>();
+    const text = await this.text(name);
+    if (text === null || !detached.has(listIdOf(name, text))) return;
+    const source = this.path(name);
+    for (let n = 1; n < 100; n++) {
+      const aside = n === 1 ? `${name} (not shared)` : `${name} (not shared ${n})`;
+      const target = this.path(aside);
+      if (await exists(target)) continue;
+      await rename(source, target);
+      await this.workspace.syncWritten(source);
+      await this.workspace.syncWritten(target);
+      return;
+    }
   }
 
   /** The space's lists and tasks as its `.flint/meta.json` has them. */
@@ -229,6 +303,7 @@ export class FolderSpace implements LocalSpace {
   create(name: string, text: string): Promise<void> {
     return this.workspace.spaceRun(async () => {
       const path = this.path(name);
+      if (await exists(path)) await this.moveDetachedAside(name);
       if (await exists(path)) throw new SpaceFolderError('taken', `${name} exists`);
       // Written whole under a temporary name, then linked in: the link fails on a name taken
       // meanwhile, so no file is ever replaced, and no half-written list is ever seen.

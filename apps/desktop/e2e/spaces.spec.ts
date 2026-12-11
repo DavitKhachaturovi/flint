@@ -294,6 +294,7 @@ interface SpaceHooks {
   spaceCloud?: { person(address: string, name: string): void };
   seedSpace?: (owner: string, name: string, lists: Record<string, string>) => Promise<string>;
   endSpace?: (name: string) => Promise<void>;
+  unshareList?: (name: string, listName: string) => Promise<void>;
 }
 const opened = (): Promise<string[]> =>
   app.evaluate(() => (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.opened);
@@ -490,4 +491,56 @@ test('S3c: Space settings from the card: Remove Nino from Trip crew; Leave ends 
   await expect(
     main.locator('#settings-spaces .settings-row', { hasText: 'Trip crew' }),
   ).toHaveCount(0);
+});
+
+test('S3c: Sam takes Seeds out of Garden: my copy stays, not syncing, with its notice; taking Tools out asks first (SPACE-07, D-190 Q15)', async () => {
+  const link = await app.evaluate(async () => {
+    const hooks = (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E;
+    return (
+      (await hooks.seedSpace?.('sam@example.com', 'Garden', {
+        Seeds: '---\nflint: 1\nid: see1\nmode: tasks\n---\n- [ ] Tomatoes [id:: to01]\n',
+        Tools: '---\nflint: 1\nid: too1\nmode: tasks\n---\n- [ ] Rake [id:: ra01]\n',
+      })) ?? ''
+    );
+  });
+  await main.keyboard.press('Control+k');
+  await main.keyboard.type('Join with');
+  await main.locator('.palette-item', { hasText: 'Join with an invite link…' }).click();
+  await main.locator('.space-link').fill(link);
+  await main.locator('.space-link').press('Enter');
+  await expect(switcherName()).toHaveText('Garden');
+  const seeds = main.locator('.space-body .nav', { hasText: 'Seeds' });
+  await expect(seeds).toBeVisible();
+
+  // Sam takes Seeds out: it stays here, its row with the crossed-out cloud, its line with the notice.
+  await app.evaluate(async () => {
+    const hooks = (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E;
+    await hooks.unshareList?.('Garden', 'Seeds');
+  });
+  await spacesNow();
+  await expect(seeds.locator('.nav-cloud')).toHaveAttribute(
+    'title',
+    /^No longer shared · Sam took it out of Garden/,
+  );
+  await seeds.click();
+  const line = main.locator('.sync-line.space-detached');
+  await expect(line).toContainText('Your copy stays here and no longer syncs.');
+  await expect(main.locator('.tasks .row .title', { hasText: 'Tomatoes' })).toBeVisible();
+  await line.locator('button', { hasText: 'Move to Personal' }).click();
+  await expect(switcherName()).toHaveText('Personal');
+
+  // Taking Tools out myself asks first; Cancel leaves it, Move out moves it.
+  await main.keyboard.press('Control+k');
+  await main.keyboard.type('Switch to “Garden”');
+  await main.locator('.palette-item', { hasText: 'Switch to “Garden”' }).first().click();
+  await main.locator('.space-body .nav', { hasText: 'Tools' }).click();
+  await main.keyboard.press('Control+k');
+  await main.keyboard.type('Move “Tools” to Personal');
+  await main.locator('.palette-item', { hasText: 'Move “Tools” to Personal' }).click();
+  const ask = main.locator('.space-dialog', { hasText: 'Take “Tools” out of Garden?' });
+  await expect(ask.locator('.space-dialog-sub')).toHaveText(
+    'Sam keeps their copy, which stops syncing.',
+  );
+  await ask.locator('.primary-button', { hasText: 'Move out' }).click();
+  await expect(main.locator('.toast', { hasText: 'Moved to Personal' })).toBeVisible();
 });

@@ -10,7 +10,8 @@
  * 2. It is written safely (`writeSafely`, Q9), merged with whatever the provider holds
  *    (`spaceMerge3`: lists by ID, deletes against edits, renames; the other side's file checked).
  * 3. The merged space comes back to the local files **by list ID**, never by name alone, and no
- *    file is ever replaced: lists the merge dropped go to Trash; renames go where the name is free
+ *    file is ever replaced: lists the merge dropped go to Trash, except a list a member took out
+ *    of the space (D-190 Q15: `removed.json`), which stays here detached; renames go where the name is free
  *    (names compared as Windows does), a cycle (a swap) through a temporary name, and one waiting
  *    on a list left alone waits a round; changed lists are written, new ones created; tasks another
  *    member deleted go to Trash; the bookkeeping is written. A list or bookkeeping file changed
@@ -41,6 +42,7 @@ import {
   type SpaceMetaName,
 } from './space-archive.js';
 import { withSpaceDevice, type SpaceDevice } from './space-compat.js';
+import { readSpaceRemoved, type SpaceRemoval } from './space-removed.js';
 import { listIdOf, spaceMerge3 } from './space-merge.js';
 import type { SpaceStore } from './store.js';
 import { windowsKeys } from './untrusted-names.js';
@@ -74,6 +76,11 @@ export interface LocalSpace {
   rename(from: string, to: string): Promise<void>;
   /** Into the space's Trash (Undo-able, never deleted outright). */
   trash(name: string): Promise<void>;
+  /**
+   * D-190 Q15: a list a member took out of the space: the file stays as it is and leaves the
+   * space's sync (`lists()` no longer returns it). Without this, such a list goes to Trash.
+   */
+  detach?(name: string, id: string, removal: SpaceRemoval): Promise<void>;
   /** A task another member deleted, into the space's Trash (`block`: its text, as in the list). */
   trashTask(name: string, block: string): Promise<void>;
   writeMeta(name: SpaceMetaName, text: string): Promise<void>;
@@ -105,6 +112,8 @@ export interface SpaceRoundReport {
   readonly created: readonly string[];
   readonly renamed: readonly (readonly [string, string])[];
   readonly trashed: readonly string[];
+  /** Lists another member took out of the space, kept here detached (D-190 Q15). */
+  readonly detached: readonly string[];
   /** Tasks another member deleted, put in Trash: `list name` and task ID. */
   readonly trashedTasks: readonly (readonly [string, string])[];
   /** Lists left for the next round (changed here meanwhile, or their name held). */
@@ -301,6 +310,7 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
     created: [] as string[],
     renamed: [] as [string, string][],
     trashed: [] as string[],
+    detached: [] as string[],
     trashedTasks: [] as [string, string][],
     skipped: [] as string[],
   };
@@ -323,9 +333,20 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
   // Lists changed during the round are left alone, whatever the merge did to them.
   for (const [id, here] of localById)
     if (await local.changedSince(here.name, here.text)) skip(id, here.name);
+  // Lists another member took out of the space (D-190 Q15): kept here, detached, even when changed
+  // during the round (only the bookkeeping changes; the file keeps its name, still held).
+  const unshared = readSpaceRemoved(merged.meta.get('removed.json'));
+  const detached = new Set<string>();
+  for (const [id, here] of localById) {
+    const removal = unshared.get(id);
+    if (mergedById.has(id) || !removal || !local.detach) continue;
+    await local.detach(here.name, id, removal);
+    detached.add(id);
+    report.detached.push(here.name);
+  }
   // Lists the merge dropped: to Trash.
   for (const [id, here] of localById) {
-    if (mergedById.has(id) || skipped.has(id)) continue;
+    if (mergedById.has(id) || skipped.has(id) || detached.has(id)) continue;
     await local.trash(here.name);
     holder.delete(nameKey(here.name));
     where.delete(id);
@@ -474,6 +495,7 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
   };
   for (const [id, target] of mergedById) if (!skipped.has(id)) put(target.name, target.text);
   for (const id of skipped) {
+    if (detached.has(id)) continue;
     const text = sharedById.get(id);
     const name = upNames.get(id);
     if (text !== undefined && name !== undefined) put(name, text);

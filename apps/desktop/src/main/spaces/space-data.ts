@@ -7,6 +7,7 @@
  * files the space's folder doesn't hold, as last merged; Proposed). Losing any of it turns the
  * next round into a first meeting (docs/04 §7), never lost data. Every write is atomic.
  */
+import { ID_PATTERN } from '@flint/core/format';
 import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type {
@@ -99,6 +100,28 @@ async function readOrNull(path: string): Promise<Buffer | null> {
     if ((error as { code?: string }).code === 'ENOENT') return null;
     throw error;
   });
+}
+
+/** A `{ "<key>": { "<list ID>": value } }` file, each value checked; unreadable reads empty. */
+async function readIdMap<T>(
+  path: string,
+  key: string,
+  read: (value: unknown) => T | null,
+): Promise<Map<string, T>> {
+  const out = new Map<string, T>();
+  try {
+    const data: unknown = JSON.parse((await readOrNull(path))?.toString('utf8') ?? 'null');
+    const entries =
+      typeof data === 'object' && data !== null ? (data as Record<string, unknown>)[key] : null;
+    if (typeof entries !== 'object' || entries === null) return out;
+    for (const [id, value] of Object.entries(entries as Record<string, unknown>)) {
+      const checked = read(value);
+      if (ID_PATTERN.test(id) && checked !== null) out.set(id, checked);
+    }
+  } catch {
+    // Unreadable: as if empty (the next write makes it whole again).
+  }
+  return out;
 }
 
 export class SpaceData implements SpaceBase, SpaceMetaStore, MineState, FilesState {
@@ -207,6 +230,42 @@ export class SpaceData implements SpaceBase, SpaceMetaStore, MineState, FilesSta
 
   writeMine(text: string): Promise<void> {
     return this.save(join(this.folder, 'mine.json'), text);
+  }
+
+  /**
+   * D-190 Q15 (S3c, Proposed): lists moved out of this space here, by list ID with the time (ms),
+   * until the next round records them in `removed.json` (an Undo meanwhile takes one back).
+   */
+  async readUnsharing(): Promise<Map<string, number>> {
+    return readIdMap(join(this.folder, 'unsharing.json'), 'unsharing', (value) =>
+      typeof value === 'number' && Number.isFinite(value) ? value : null,
+    );
+  }
+
+  writeUnsharing(unsharing: ReadonlyMap<string, number>): Promise<void> {
+    return this.save(
+      join(this.folder, 'unsharing.json'),
+      `${JSON.stringify({ flint: 1, unsharing: Object.fromEntries(unsharing) }, null, 2)}\n`,
+    );
+  }
+
+  /**
+   * D-190 Q15: lists another member took out of this space, kept here, out of its sync: by list
+   * ID, who took it out and when. Kept through Share again (they stay out of the new files too).
+   */
+  async readDetached(): Promise<Map<string, { by: string; at: number }>> {
+    return readIdMap(join(this.folder, 'detached.json'), 'detached', (value) => {
+      if (typeof value !== 'object' || value === null) return null;
+      const { by, at } = value as Record<string, unknown>;
+      return typeof by === 'string' && typeof at === 'number' ? { by, at } : null;
+    });
+  }
+
+  writeDetached(detached: ReadonlyMap<string, { by: string; at: number }>): Promise<void> {
+    return this.save(
+      join(this.folder, 'detached.json'),
+      `${JSON.stringify({ flint: 1, detached: Object.fromEntries(detached) }, null, 2)}\n`,
+    );
   }
 
   async readMeta(name: SpaceMetaName): Promise<string | null> {

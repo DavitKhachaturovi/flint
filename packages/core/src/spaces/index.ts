@@ -115,7 +115,7 @@ export {
   nameTaken,
   windowsKeys,
 } from './untrusted-names.js';
-export { mergeSpaceLists, spaceMerge3, type SpaceListsMerge } from './space-merge.js';
+export { listIdOf, mergeSpaceLists, spaceMerge3, type SpaceListsMerge } from './space-merge.js';
 export {
   MOVING_PREFIX,
   SpaceRoundError,
@@ -173,3 +173,10 @@ export {
   writeSpacePeople,
   type SpacePerson,
 } from './space-people.js';
+export {
+  mergeSpaceRemoved,
+  readSpaceRemoved,
+  withUnshared,
+  writeSpaceRemoved,
+  type SpaceRemoval,
+} from './space-removed.js';

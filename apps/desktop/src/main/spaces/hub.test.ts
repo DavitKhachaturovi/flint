@@ -263,6 +263,44 @@ describe('ending (SPACE-08, D-190 Q13, Q14; S3c)', () => {
     expect(await laptop.hub.offers()).toEqual([]);
   });
 
+  it('Alex takes Packing out (D-190 Q15): Sam keeps his copy, detached, never trashed; moved back in it is a fresh copy beside Sam’s', async () => {
+    const { alex, sam, space } = await shared();
+    const listId = 'pac1';
+    // Sam's edit, not synced yet when Alex takes the list out.
+    const samPacking = join(sam.spaceFolder(space), 'Packing.md');
+    await writeFile(samPacking, task('Passport and tickets', 'pa01'));
+    await sam.workspace.syncWritten(samPacking);
+    await alex.hub.markUnshared(space, listId, 0);
+    expect((await alex.workspace.moveToSpace(listId, 'personal', new Date())).ok).toBe(true);
+    await alex.sync();
+    await sam.sync();
+    expect(await readFile(samPacking, 'utf8')).toContain('Passport and tickets');
+    const [details] = await sam.hub.details();
+    expect(details?.detached).toEqual([expect.objectContaining({ listId, by: 'Alex' })]);
+    // Out of the sync: Sam's next edit stays his; Alex never gets the list back in the space.
+    await writeFile(samPacking, task('Passport, tickets, charger', 'pa01'));
+    await sam.workspace.syncWritten(samPacking);
+    await sam.sync();
+    await alex.sync();
+    expect(alex.workspace.spaceItemIds(space)).toEqual([]);
+    // Alex moves it back in: a fresh copy (new IDs); Sam's own copy moves aside, kept.
+    expect(await alex.hub.wasUnshared(space, listId)).toBe(true);
+    const back = await alex.workspace.moveToSpace(listId, space, new Date(), { fresh: true });
+    expect(back.ok && back.listId !== listId).toBe(true);
+    await alex.sync();
+    await sam.sync();
+    const names = (await readdir(sam.spaceFolder(space))).filter((name) => name.endsWith('.md'));
+    expect(names.sort()).toEqual(['Packing (not shared).md', 'Packing.md']);
+    expect(
+      await readFile(join(sam.spaceFolder(space), 'Packing (not shared).md'), 'utf8'),
+    ).toContain('Passport, tickets, charger');
+    // Alex's copy as Alex had it (Sam's edits never reached it), under new IDs.
+    const fresh = await readFile(join(sam.spaceFolder(space), 'Packing.md'), 'utf8');
+    expect(fresh).toContain('- [ ] Passport [id:: ');
+    expect(fresh).not.toContain('id: pac1');
+    expect(fresh).not.toContain('pa01');
+  });
+
   it('a member’s Leave touches nothing at the provider; Remove from this PC keeps the folder in Trash', async () => {
     const { cloud, alex, sam, space, request } = await shared();
     const folder = sam.spaceFolder(space);

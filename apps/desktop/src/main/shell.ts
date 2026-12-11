@@ -163,6 +163,8 @@ export interface E2EHooks {
   seedSpace?: (owner: string, name: string, lists: Record<string, string>) => Promise<string>;
   /** S3c: a seeded space's owner ends it (its two files to their Drive's trash). */
   endSpace?: (name: string) => Promise<void>;
+  /** D-190 Q15: a seeded space's owner takes one of its lists out. */
+  unshareList?: (name: string, listName: string) => Promise<void>;
 }
 
 export function e2eHooks(): E2EHooks | undefined {

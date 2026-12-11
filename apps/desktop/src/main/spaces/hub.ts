@@ -18,6 +18,7 @@ import {
   readSpaceFile,
   currentPeople,
   readSpacePeople,
+  readSpaceRemoved,
   SpaceArchiveError,
   writeFilesArchive,
   writeSpaceArchive,
@@ -59,6 +60,12 @@ export interface SpaceDetails {
   readonly owned: boolean;
   readonly people: readonly SpacePerson[];
   readonly status: SpaceStatus | null;
+  /** D-190 Q15: its lists another member took out, kept here (who, by name, and when, ISO). */
+  readonly detached?: readonly {
+    readonly listId: string;
+    readonly by: string;
+    readonly at: string;
+  }[];
 }
 
 /** A space your other devices have and this PC doesn't (D-190 Q23). */
@@ -221,6 +228,7 @@ export class SpaceHub {
       space,
       busy: this.options.busy,
       meta: this.data(space),
+      member: async () => (await this.data(space).readLink())?.account.toLowerCase() ?? null,
     });
   }
 
@@ -253,6 +261,18 @@ export class SpaceHub {
         .sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name));
       const others = people.filter((person) => person.address !== link.account.toLowerCase());
       const owner = people.find((person) => person.owner);
+      // Names for who took a list out, members who left too (their names stay in people.json).
+      const everyone = readSpacePeople(
+        (await this.data(space.id).readMeta('people.json')) ?? undefined,
+      );
+      const detached = [...(await this.data(space.id).readDetached())].map(([listId, record]) => ({
+        listId,
+        by:
+          record.by === link.account.toLowerCase()
+            ? 'You'
+            : (everyone.get(record.by)?.name ?? record.by),
+        at: new Date(record.at).toISOString(),
+      }));
       const ended = link.extra?.['ended'];
       if (typeof ended === 'string') {
         out.push({
@@ -265,6 +285,7 @@ export class SpaceHub {
             at: ended,
             by: owner && owner.address !== link.account.toLowerCase() ? owner.name : null,
           },
+          ...(detached.length > 0 && { detached }),
         });
         continue;
       }
@@ -277,9 +298,33 @@ export class SpaceHub {
           : link.extra?.['owned'] === true,
         people,
         status: statuses.get(space.id) ?? null,
+        ...(detached.length > 0 && { detached }),
       });
     }
     return out;
+  }
+
+  /**
+   * D-190 Q15: a list leaving a space that syncs: recorded as taken out at the next round (the
+   * others keep their copies, detached), unless an Undo brings it back first. The upload waits
+   * until the move's Undo is gone.
+   */
+  async markUnshared(space: string, listId: string, holdMs: number): Promise<void> {
+    const data = this.data(space);
+    const link = await data.readLink();
+    if (!link || link.extra?.['ended']) return;
+    const unsharing = await data.readUnsharing();
+    unsharing.set(listId, this.now());
+    await data.writeUnsharing(unsharing);
+    this.service.hold(space, holdMs);
+  }
+
+  /** D-190 Q15: whether a list was taken out of this space (it comes back in as a fresh copy). */
+  async wasUnshared(space: string, listId: string): Promise<boolean> {
+    const data = this.data(space);
+    if (!(await data.readLink())) return false;
+    const removed = readSpaceRemoved((await data.readMeta('removed.json')) ?? undefined);
+    return removed.has(listId) || (await data.readUnsharing()).has(listId);
   }
 
   private base(space: { id: string; name: string }): { id: string; name: string; status: null } {
