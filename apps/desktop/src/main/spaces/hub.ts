@@ -16,6 +16,7 @@ import {
   readMineFile,
   readSpaceArchive,
   readSpaceFile,
+  currentPeople,
   readSpacePeople,
   SpaceArchiveError,
   writeFilesArchive,
@@ -27,7 +28,10 @@ import {
   type SpaceStore,
   type ZipCodec,
 } from '@flint/core/spaces';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { conflictTime, decodeUtf8 } from '@flint/core/sync';
+import { writeFileAtomic } from '../storage/atomic.js';
 import type { Workspace } from '../capture/workspace.js';
 import { FolderSpace, SpaceAttachments } from './local-space.js';
 import { SpaceData, linkedSpaces, spaceDataFolder, type SpaceLink } from './space-data.js';
@@ -160,6 +164,39 @@ export class SpaceHub {
     return new SpaceData(spaceDataFolder(this.options.userData, space));
   }
 
+  /**
+   * S3c (Proposed): the spaces left on this PC, never offered here again from your other devices
+   * (D-190 Q23); joining one by its link takes it off the list.
+   */
+  private leftPath(): string {
+    return join(this.options.userData, 'spaces-left.json');
+  }
+
+  private async leftSpaces(): Promise<Set<string>> {
+    try {
+      const value: unknown = JSON.parse(await readFile(this.leftPath(), 'utf8'));
+      const left =
+        typeof value === 'object' && value !== null ? (value as { left?: unknown }).left : [];
+      return new Set(Array.isArray(left) ? left.filter((id) => typeof id === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  private async markLeft(space: string, left: boolean): Promise<void> {
+    const all = await this.leftSpaces();
+    if (all.has(space) === left) return;
+    if (left) all.add(space);
+    else all.delete(space);
+    await writeFileAtomic(
+      this.leftPath(),
+      `${JSON.stringify({ left: [...all].sort() }, null, 2)}\n`,
+      {
+        tempDirectory: join(this.options.userData, 'tmp'),
+      },
+    );
+  }
+
   private nameOf(space: string): string | null {
     return (
       this.options
@@ -208,7 +245,9 @@ export class SpaceHub {
         continue;
       }
       const people = [
-        ...readSpacePeople((await this.data(space.id).readMeta('people.json')) ?? undefined),
+        ...currentPeople(
+          readSpacePeople((await this.data(space.id).readMeta('people.json')) ?? undefined),
+        ),
       ]
         .map(([address, person]) => ({ name: person.name, address, owner: person.owner }))
         .sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name));
@@ -404,17 +443,27 @@ export class SpaceHub {
         .spaces()
         .map((space) => space.id),
     );
+    const left = await this.leftSpaces();
     const out: SpaceOffer[] = [];
     for (const account of await this.options.accounts()) {
       const store = this.storeOf(account);
       if (!store) continue;
       try {
         for (const mine of await store.mines()) {
-          if (here.has(mine.space)) continue;
+          if (here.has(mine.space) || left.has(mine.space)) continue;
           const read = await store.read(mine.fileId);
           const file = readMineFile(decodeUtf8(read.content), mine.space, new Date(this.now()));
           if (file.kind !== 'ok' || !file.file.about) continue;
           const { name, fileId, filesId } = file.file.about;
+          // A space that ended (its files gone) is no offer.
+          const there = await store.info(fileId).then(
+            () => true,
+            (error: unknown) => {
+              if (error instanceof SpaceStoreError && error.problem === 'gone') return false;
+              throw error;
+            },
+          );
+          if (!there) continue;
           out.push({
             space: mine.space,
             name,
@@ -473,6 +522,7 @@ export class SpaceHub {
       const old = await this.data(id).readLink();
       if (old && !old.extra?.['ended'])
         return { ok: false, problem: `${here.name} is already on this PC` };
+      await this.markLeft(id, false);
       await this.data(id).writeLink({
         space: id,
         provider: 'google',
@@ -491,6 +541,7 @@ export class SpaceHub {
     for (let n = 2; !made.ok && made.problem === 'A space with that name exists' && n < 100; n++)
       made = await this.options.workspace().createSpace(`${name} ${n}`, id);
     if (!made.ok) return made;
+    await this.markLeft(id, false);
     await this.data(id).writeLink({
       space: id,
       provider: 'google',
@@ -543,13 +594,19 @@ export class SpaceHub {
       const store = this.storeOf(link.account);
       if (!store) return { ok: false, problem: 'Sign in to Google again' };
       try {
+        // Your own `.flintmine` for it too: nothing of it is offered to your other devices.
         await store.trash([link.fileId, ...(link.filesId !== undefined ? [link.filesId] : [])]);
+        if (link.mineId !== undefined)
+          await store.trash([link.mineId]).catch((error: unknown) => {
+            this.options.log(`spaces: your .flintmine for ${space} stayed: ${String(error)}`);
+          });
       } catch (error) {
         this.options.log(`spaces: ending ${space} failed: ${String(error)}`);
         return { ok: false, problem: problemText(error) };
       }
     }
     if (link) await data.removeLink();
+    await this.markLeft(space, true);
     await this.service.reload();
     const outcome =
       keep === 'personal'
@@ -608,7 +665,7 @@ export class SpaceHub {
     if (!link?.extra?.['ended'] || name === null || !store)
       return { ok: false, problem: 'Connect a Google account first' };
     const people = [
-      ...readSpacePeople((await data.readMeta('people.json')) ?? undefined).keys(),
+      ...currentPeople(readSpacePeople((await data.readMeta('people.json')) ?? undefined)).keys(),
     ].filter((address) => address !== account.toLowerCase());
     await data.removeLink();
     await data.reset();

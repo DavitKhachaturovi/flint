@@ -246,6 +246,23 @@ describe('ending (SPACE-08, D-190 Q13, Q14; S3c)', () => {
     );
   });
 
+  it('a space that ended, or one left on this PC, is never offered from your other devices (D-190 Q23)', async () => {
+    const { cloud, alex, sam, space, request } = await shared();
+    // Sam leaves on this PC: his `.flintmine` stays (his other devices use it), yet no offer here.
+    expect((await cloud.as('sam@example.com').mines()).map((mine) => mine.space)).toEqual([space]);
+    expect(await sam.hub.leave(space, 'remove')).toEqual({ ok: true });
+    expect(await sam.hub.offers()).toEqual([]);
+    // Joining by the link again is still possible (and takes it off the list).
+    expect(await sam.hub.join({ ...request, account: 'sam@example.com' })).toMatchObject({
+      ok: true,
+    });
+    // The creator ends it: the files and the creator's own `.flintmine` go to Drive's trash.
+    expect(await alex.hub.leave(space, 'remove')).toEqual({ ok: true });
+    expect(await cloud.as('alex@example.com').mines()).toEqual([]);
+    const laptop = await pc('ALEX-LAPTOP', 'alex@example.com', cloud);
+    expect(await laptop.hub.offers()).toEqual([]);
+  });
+
   it('a member’s Leave touches nothing at the provider; Remove from this PC keeps the folder in Trash', async () => {
     const { cloud, alex, sam, space, request } = await shared();
     const folder = sam.spaceFolder(space);

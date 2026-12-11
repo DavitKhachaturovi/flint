@@ -293,6 +293,7 @@ interface SpaceHooks {
   spacesNow?: () => Promise<void>;
   spaceCloud?: { person(address: string, name: string): void };
   seedSpace?: (owner: string, name: string, lists: Record<string, string>) => Promise<string>;
+  endSpace?: (name: string) => Promise<void>;
 }
 const opened = (): Promise<string[]> =>
   app.evaluate(() => (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.opened);
@@ -415,7 +416,68 @@ test('S3b: Join with an invite link from Ctrl+K: a bad link is refused; Sam’s 
   await expect(main.locator('.space-field-problem')).toHaveText('That isn’t a Flint invite link');
   await field.fill(link);
   await field.press('Enter');
-  await expect(main.locator('.toast', { hasText: 'Joined Book club' })).toContainText('with Sam');
+  const joined = main.locator('.toast', { hasText: 'Joined Book club' });
+  await expect(joined).toContainText('with Sam');
+  // S3c: the Joined toast offers Leave.
+  await expect(joined.locator('button', { hasText: 'Leave' })).toBeVisible();
   await expect(switcherName()).toHaveText('Book club');
   await expect(main.locator('.space-body .nav', { hasText: 'Reading' })).toBeVisible();
+});
+
+test('S3c: Sam ends Book club: it stays here, not syncing, with the notice; Move its lists to Personal (SPACE-08, D-190 Q14)', async () => {
+  await app.evaluate(async () => {
+    await (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.endSpace?.('Book club');
+  });
+  await spacesNow();
+  await expect(main.locator('.space-people')).toHaveText('No longer shared with you');
+  await expect(main.locator('.space-cloud')).toHaveAttribute(
+    'aria-label',
+    'Book club: not syncing',
+  );
+  await main.locator('.space-body .nav', { hasText: 'Reading' }).click();
+  const notice = main.locator('.space-ended');
+  await expect(notice.locator('.space-ended-title')).toHaveText(
+    'Sam stopped sharing Book club with you',
+  );
+  await expect(main.locator('.sync-line')).toHaveText('Not syncing · no longer shared with you');
+  // Nothing was deleted: the task is still here.
+  await expect(main.locator('.tasks .row .title', { hasText: 'Finish chapter 3' })).toBeVisible();
+  await notice.locator('button', { hasText: 'Move its lists to Personal' }).click();
+  await expect(
+    main.locator('.toast', { hasText: 'Book club’s lists are in Personal' }),
+  ).toBeVisible();
+  await expect(switcherName()).toHaveText('Personal');
+  await expect(main.locator('.space-body .nav', { hasText: 'Reading' })).toBeVisible();
+  await expect(main.locator('.space-ended')).toHaveCount(0);
+});
+
+test('S3c: Space settings from the card: Remove Nino from Trip crew; Leave ends it for everyone, its copy out of this PC (SPACE-05, SPACE-08, D-190 Q13)', async () => {
+  await main.keyboard.press('Control+k');
+  await main.keyboard.type('Switch to “Trip crew”');
+  await main.locator('.palette-item', { hasText: 'Switch to “Trip crew”' }).first().click();
+  await expect(switcherName()).toHaveText('Trip crew');
+  await spacesNow();
+  await main.locator('.space-people').click();
+  await main.locator('.space-card button', { hasText: 'Space settings…' }).click();
+  const settings = main.locator('.space-dialog', { hasText: 'Remove from space' });
+  const nino = settings.locator('.space-member', { hasText: 'nino@example.com' });
+  await nino.locator('button', { hasText: 'Remove' }).click();
+  await nino.locator('button.asking').click();
+  await expect(main.locator('.toast', { hasText: 'Removed' })).toContainText('from Trip crew');
+  await spacesNow();
+  await expect(settings.locator('.space-member', { hasText: 'nino@example.com' })).toHaveCount(0);
+
+  await settings.locator('button', { hasText: 'Leave “Trip crew”…' }).click();
+  const leave = main.locator('.space-dialog', { hasText: 'Your copy on this PC' });
+  await expect(leave.locator('.space-dialog-title')).toHaveText(
+    'Leave and end Trip crew for everyone?',
+  );
+  await expect(leave.locator('.space-dialog-sub')).toContainText('Sam keep their copies');
+  await leave.locator('.space-leave-choice', { hasText: 'Remove from this PC' }).click();
+  await expect(main.locator('.toast', { hasText: 'Removed Trip crew' })).toBeVisible();
+  await expect(switcherName()).toHaveText('Personal');
+  await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
+  await expect(
+    main.locator('#settings-spaces .settings-row', { hasText: 'Trip crew' }),
+  ).toHaveCount(0);
 });

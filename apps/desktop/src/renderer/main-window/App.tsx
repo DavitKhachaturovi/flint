@@ -89,12 +89,16 @@ import { CloudIcon, FocusIcon, MoreIcon, SettingsIcon as GearIcon } from './icon
 import { FOCUS_ID, type FocusAction } from '../../shared/focus.js';
 import { NewSpaceDialog, PERSONAL_SPACE, SpaceHead, SpaceMenu } from './Spaces.js';
 import {
+  EndedNotice,
   InviteDialog,
   JoinLinkDialog,
   JoiningDialog,
+  LeaveDialog,
+  leaveLabel,
   PeopleLine,
   ShareSheet,
   SpaceCard,
+  SpaceSettingsDialog,
   SyncSpaceDialog,
 } from './SpaceShare.js';
 import { flyToSwitcher, land } from './space-flight.js';
@@ -493,7 +497,12 @@ export function App(): ReactElement {
   // S3a: accounts for New space and Invite; the Invite dialog, the share sheet, the space's card.
   const [accounts, setAccounts] = useState<readonly AccountView[]>([]);
   const [inviteTo, setInviteTo] = useState<SpaceView | null>(null);
+  /** Share again (D-190 Q14): the old people, filled into the invite. */
+  const [invitePeople, setInvitePeople] = useState<readonly string[] | undefined>(undefined);
   const [syncTo, setSyncTo] = useState<SpaceView | null>(null);
+  // S3c (SPACE-08): Space settings and Leave, by the space's ID (the views change under them).
+  const [spaceSettings, setSpaceSettings] = useState<string | null>(null);
+  const [leaveSpace, setLeaveSpace] = useState<string | null>(null);
   // S3b (SPACE-06): the join under way (its link's name), and Join with an invite link.
   const [joiningName, setJoiningName] = useState<string | null>(null);
   const [joinLink, setJoinLink] = useState(false);
@@ -522,7 +531,10 @@ export function App(): ReactElement {
       const who = joined.with;
       const list =
         who.length < 2 ? who.join('') : `${who.slice(0, -1).join(', ')} and ${who.at(-1) ?? ''}`;
-      showToastRef.current(`Joined ${joined.name}${list ? ` · with ${list}` : ''}`, false);
+      showToastRef.current(`Joined ${joined.name}${list ? ` · with ${list}` : ''}`, false, {
+        label: 'Leave',
+        run: () => setLeaveSpace(joined.space),
+      });
     });
     window.flintMain.onSpacesChanged(() => {
       void refreshRef.current();
@@ -534,6 +546,45 @@ export function App(): ReactElement {
     const added = await window.flintMain.addAccount();
     if (added && !added.ok) showToast(added.problem, false);
     loadAccounts();
+  };
+  /** SPACE-08 (D-190 Q13): Leave (or Remove): your copy's lists to Personal, or out of this PC. */
+  const leaveTo = async (left: SpaceView, keep: 'personal' | 'remove'): Promise<string | null> => {
+    const outcome = await window.flintMain.spaceLeave(left.id, keep);
+    if (!outcome) return 'Flint could not leave the space';
+    if (!outcome.ok) return outcome.problem;
+    await refreshRef.current();
+    showToast(
+      keep === 'personal' ? `${left.name}’s lists are in Personal` : `Removed ${left.name}`,
+      false,
+    );
+    return null;
+  };
+  /**
+   * Share again from my Drive (D-190 Q14): the ended space hosted afresh with your account (the one
+   * it lived with, else your first), then Invite with its old people filled in.
+   */
+  const shareAgain = async (ended: SpaceView): Promise<void> => {
+    let known = await window.flintMain.accounts();
+    const pick = (): string | undefined =>
+      known.find((each) => each.email.toLowerCase() === ended.account?.toLowerCase())?.email ??
+      known[0]?.email;
+    if (pick() === undefined) {
+      await addAccount();
+      known = await window.flintMain.accounts();
+    }
+    const account = pick();
+    if (account === undefined) return;
+    setAccounts(known);
+    const shared = await window.flintMain.spaceShareAgain(ended.id, account);
+    if (!shared || !shared.ok) {
+      showToast(shared?.problem ?? 'Flint could not share the space', false);
+      return;
+    }
+    await refreshRef.current();
+    const now = (await window.flintMain.spaces())?.find((each) => each.id === ended.id);
+    if (!now) return;
+    setInvitePeople(shared.people);
+    setInviteTo(now);
   };
   const [tilePop, setTilePop] = useState(0);
   /** SPACE-03's motion: the direction the lists slide on a switch (from the spaces' order). */
@@ -5073,14 +5124,31 @@ export function App(): ReactElement {
                     },
                   ]
                 : []),
+              ...(here.ended
+                ? []
+                : [
+                    {
+                      id: 'space:invite',
+                      label: `Invite people to “${here.name}”…`,
+                      keywords: 'share space people',
+                      run: () => {
+                        loadAccounts();
+                        setInviteTo(here);
+                      },
+                    },
+                  ]),
+              // S3c (SPACE-08, D-106): Space settings, and Leave (Remove for an On this PC space).
               {
-                id: 'space:invite',
-                label: `Invite people to “${here.name}”…`,
-                keywords: 'share space people',
-                run: () => {
-                  loadAccounts();
-                  setInviteTo(here);
-                },
+                id: 'space:settings',
+                label: 'Space settings',
+                keywords: `space people remove ${here.name}`,
+                run: () => setSpaceSettings(here.id),
+              },
+              {
+                id: 'space:leave',
+                label: leaveLabel(here),
+                keywords: 'space leave remove end',
+                run: () => setLeaveSpace(here.id),
               },
             ]
           : [];
@@ -5784,6 +5852,18 @@ export function App(): ReactElement {
    * "Synced · 2 min ago" with its conflicts), or the quiet "No longer synced" note.
    */
   function syncLine(id: string, kind: 'list' | 'note'): ReactElement | null {
+    // SPACE-08: a list in a space that ended (mockup 18's "Removed").
+    const home = lists.find((list) => list.id === id)?.space;
+    const ended = spaces.find((each) => each.id === home)?.ended;
+    if (ended)
+      return (
+        <span className="sync-line">
+          <CloudIcon size={13} mark="slash" />
+          {ended.by === null
+            ? 'Not syncing · its files are gone'
+            : 'Not syncing · no longer shared with you'}
+        </span>
+      );
     if (sync.notices.includes(id)) {
       return (
         <span className="sync-line">
@@ -5987,7 +6067,23 @@ export function App(): ReactElement {
                 )}
                 {(() => {
                   const here = spaces.find((each) => each.id === space);
-                  if (!here || (here.kind !== 'devices' && here.kind !== 'people')) return null;
+                  if (!here) return null;
+                  if (here.ended)
+                    return (
+                      <button
+                        type="button"
+                        className="sync-button space-cloud"
+                        aria-label={`${here.name}: not syncing`}
+                        title="Not syncing"
+                        onClick={(event) => {
+                          const box = event.currentTarget.getBoundingClientRect();
+                          setSpaceCard(spaceCard ? null : box);
+                        }}
+                      >
+                        <CloudIcon size={16} mark="slash" />
+                      </button>
+                    );
+                  if (here.kind !== 'devices' && here.kind !== 'people') return null;
                   const phase = here.sync?.phase ?? 'syncing';
                   const mark =
                     phase === 'synced'
@@ -6359,6 +6455,7 @@ export function App(): ReactElement {
                       loadAccounts();
                       setSyncTo(each);
                     }}
+                    onLeaveSpace={(each) => setLeaveSpace(each.id)}
                     onAddOffer={(id) => {
                       void window.flintMain.spaceAddOffer(id).then(async (added) => {
                         if (added && !added.ok) showToast(added.problem, false);
@@ -6601,6 +6698,25 @@ export function App(): ReactElement {
                     </header>
                   )}
 
+                {/* SPACE-08 (D-190 Q14; mockup 18's "Removed"): an ended space's notice. */}
+                {view &&
+                  !pageTask &&
+                  (() => {
+                    const home = lists.find((list) => list.id === view.id)?.space;
+                    const ended = spaces.find((each) => each.id === home && each.ended);
+                    return ended ? (
+                      <EndedNotice
+                        space={ended}
+                        onShareAgain={() => void shareAgain(ended)}
+                        onPersonal={() =>
+                          void leaveTo(ended, 'personal').then(
+                            (problem) => problem && showToast(problem, false),
+                          )
+                        }
+                        onRemove={() => setLeaveSpace(ended.id)}
+                      />
+                    ) : null;
+                  })()}
                 {view?.mode === 'note' && (
                   // NOTE-01, D-85: the note's title and text on a card, so it is clear where to type.
                   <div className="card note-card">
@@ -7174,9 +7290,13 @@ export function App(): ReactElement {
         {inviteTo && (
           <InviteDialog
             space={inviteTo}
+            {...(invitePeople && { people: invitePeople })}
             accounts={accounts}
             onAddAccount={addAccount}
-            onClose={() => setInviteTo(null)}
+            onClose={() => {
+              setInviteTo(null);
+              setInvitePeople(undefined);
+            }}
             onInvite={async (people, note, account) => {
               if (account !== null) {
                 const synced = await window.flintMain.spaceSync(inviteTo.id, account);
@@ -7212,6 +7332,37 @@ export function App(): ReactElement {
             }}
           />
         )}
+        {(() => {
+          const shown = spaces.find((each) => each.id === spaceSettings);
+          return shown ? (
+            <SpaceSettingsDialog
+              space={shown}
+              onClose={() => setSpaceSettings(null)}
+              onLeave={() => {
+                setSpaceSettings(null);
+                setLeaveSpace(shown.id);
+              }}
+              onRemovePerson={async (address) => {
+                const removed = await window.flintMain.spaceRemovePerson(shown.id, address);
+                if (!removed) return 'Flint could not remove them';
+                if (!removed.ok) return removed.problem;
+                const person = shown.people?.find((each) => each.address === address);
+                showToast(`Removed ${person?.name ?? address} from ${shown.name}`, false);
+                return null;
+              }}
+            />
+          ) : null;
+        })()}
+        {(() => {
+          const shown = spaces.find((each) => each.id === leaveSpace);
+          return shown ? (
+            <LeaveDialog
+              space={shown}
+              onClose={() => setLeaveSpace(null)}
+              onLeave={(keep) => leaveTo(shown, keep)}
+            />
+          ) : null;
+        })()}
         {syncTo && (
           <SyncSpaceDialog
             space={syncTo}
@@ -7254,6 +7405,10 @@ export function App(): ReactElement {
                       setSpaceCard(null);
                       loadAccounts();
                       setInviteTo(current);
+                    }}
+                    onSettings={() => {
+                      setSpaceCard(null);
+                      setSpaceSettings(current.id);
                     }}
                   />,
                   document.body,

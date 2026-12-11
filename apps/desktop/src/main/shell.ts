@@ -161,6 +161,8 @@ export interface E2EHooks {
   spacesNow?: () => Promise<void>;
   /** S3b: another member's space on the fake provider, shared with `you@gmail.com`: its invite link. */
   seedSpace?: (owner: string, name: string, lists: Record<string, string>) => Promise<string>;
+  /** S3c: a seeded space's owner ends it (its two files to their Drive's trash). */
+  endSpace?: (name: string) => Promise<void>;
 }
 
 export function e2eHooks(): E2EHooks | undefined {

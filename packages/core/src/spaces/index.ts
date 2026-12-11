@@ -169,6 +169,7 @@ export {
   mergeSpacePeople,
   readSpacePeople,
   withMembers,
+  currentPeople,
   writeSpacePeople,
   type SpacePerson,
 } from './space-people.js';

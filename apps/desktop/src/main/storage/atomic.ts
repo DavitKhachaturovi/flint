@@ -66,6 +66,27 @@ export async function writeFileAtomic(
   }
 }
 
+/**
+ * A rename retried with backoff while Windows reports the path briefly held (a watcher, the
+ * antivirus): S3c's Remove from this PC moves a whole space folder this way.
+ */
+export async function renameRetrying(
+  from: string,
+  to: string,
+  wait: (ms: number) => Promise<void> = sleep,
+): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      const delay = RETRY_DELAYS_MS[attempt];
+      if (delay === undefined || !TRANSIENT.has(code(error) ?? '')) throw error;
+      await wait(delay);
+    }
+  }
+}
+
 export type ReadResult =
   | { readonly kind: 'text'; readonly text: string }
   /** Not valid UTF-8: opened read-only so nothing is destroyed (docs/04 §6). */

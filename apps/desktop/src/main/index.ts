@@ -1369,6 +1369,25 @@ async function start(): Promise<void> {
     if (!offer) return { ok: false, problem: 'That space isn’t offered any more' };
     return spaceWork(() => spaceHub?.addOffer(offer));
   });
+  // S3c (SPACE-08, D-190 Q13, Q14): Leave or remove a space, Remove from space, Share again.
+  ipcMain.handle(Channels.mainSpaceLeave, async (event, space: unknown, keep: unknown) => {
+    if (!owns(event.sender) || !spaceHub || typeof space !== 'string') return null;
+    if (keep !== 'personal' && keep !== 'remove') return null;
+    return spaceWork(() => spaceHub?.leave(space, keep));
+  });
+  ipcMain.handle(
+    Channels.mainSpaceRemovePerson,
+    async (event, space: unknown, address: unknown) => {
+      if (!owns(event.sender) || !spaceHub || typeof space !== 'string') return null;
+      if (typeof address !== 'string') return null;
+      return spaceWork(() => spaceHub?.removePerson(space, address));
+    },
+  );
+  ipcMain.handle(Channels.mainSpaceShareAgain, async (event, space: unknown, account: unknown) => {
+    if (!owns(event.sender) || !spaceHub || typeof space !== 'string') return null;
+    if (typeof account !== 'string') return null;
+    return spaceWork(() => spaceHub?.shareAgain(space, account));
+  });
   ipcMain.handle(Channels.mainAccounts, async (event) =>
     owns(event.sender) ? accountViews() : [],
   );
@@ -2692,6 +2711,11 @@ async function start(): Promise<void> {
     app.on('before-quit', () => void hub.stop());
     if (syncHooks && spaceCloud) {
       syncHooks.spaceCloud = spaceCloud;
+      const seeded = new Map<string, { owner: string; files: string[] }>();
+      syncHooks.endSpace = async (name) => {
+        const space = seeded.get(name);
+        if (space) await spaceCloud.as(space.owner).trash(space.files);
+      };
       syncHooks.seedSpace = async (owner, name, lists) => {
         const store = spaceCloud.as(owner);
         const id = `s-seed${Math.random().toString(36).slice(2, 8)}`;
@@ -2712,6 +2736,7 @@ async function start(): Promise<void> {
           ),
         );
         await store.share([text.id, files.id], 'you@gmail.com');
+        seeded.set(name, { owner, files: [text.id, files.id] });
         return joinPageLink({
           provider: 'google',
           spaceFile: text.id,
@@ -2745,6 +2770,15 @@ async function start(): Promise<void> {
     return workspace.spaces().map((space): SpaceView => {
       if (space.id === 'personal') return { id: space.id, name: space.name, kind: 'personal' };
       const found = details.get(space.id);
+      if (found?.ended)
+        return {
+          id: space.id,
+          name: space.name,
+          kind: 'local',
+          ...(found.account !== null && { account: found.account }),
+          people: found.people,
+          ended: found.ended,
+        };
       if (!found || found.kind === 'local')
         return { id: space.id, name: space.name, kind: 'local' };
       return {

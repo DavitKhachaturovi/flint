@@ -531,6 +531,33 @@ export const main = {
       { ok: true; space: string } | { ok: false; problem: string } | null
     >;
   },
+  /** SPACE-08 (D-190 Q13): Leave a space (or remove an On this PC one): its lists to Personal, or Trash. */
+  spaceLeave(
+    space: string,
+    keep: 'personal' | 'remove',
+  ): Promise<{ ok: true } | { ok: false; problem: string } | null> {
+    return invoke(Channels.mainSpaceLeave, space, keep) as Promise<
+      { ok: true } | { ok: false; problem: string } | null
+    >;
+  },
+  /** SPACE-05: Remove from space: that person's access taken away. */
+  spaceRemovePerson(
+    space: string,
+    address: string,
+  ): Promise<{ ok: true } | { ok: false; problem: string } | null> {
+    return invoke(Channels.mainSpaceRemovePerson, space, address) as Promise<
+      { ok: true } | { ok: false; problem: string } | null
+    >;
+  },
+  /** D-190 Q14: Share again from my Drive: answers the old people, for the invite. */
+  spaceShareAgain(
+    space: string,
+    account: string,
+  ): Promise<{ ok: true; people: string[] } | { ok: false; problem: string } | null> {
+    return invoke(Channels.mainSpaceShareAgain, space, account) as Promise<
+      { ok: true; people: string[] } | { ok: false; problem: string } | null
+    >;
+  },
   /** SPACE-10: the accounts spaces can live with. */
   accounts(): Promise<readonly AccountView[]> {
     return invoke(Channels.mainAccounts) as Promise<readonly AccountView[]>;

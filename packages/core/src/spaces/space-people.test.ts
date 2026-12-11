@@ -3,6 +3,7 @@ import {
   mergeSpacePeople,
   readSpacePeople,
   withMembers,
+  currentPeople,
   writeSpacePeople,
 } from './space-people.js';
 
@@ -39,6 +40,26 @@ describe('a space’s people.json (D-190 Q12)', () => {
     );
     const after = withMembers(before, [], new Date('2026-03-11T09:00:00Z'));
     expect(readSpacePeople(after).get('sam@example.com')?.name).toBe('Sam');
+  });
+
+  it('someone the provider no longer lists is marked left (S3c): their name stays, they are no member; back when shared again', () => {
+    const you = { name: 'You', address: 'you@example.com', owner: true };
+    const sam = { name: 'Sam', address: 'sam@example.com', owner: false };
+    const both = withMembers(undefined, [you, sam], new Date('2026-03-10T09:00:00Z'));
+    const removed = withMembers(both, [you], new Date('2026-03-11T09:00:00Z'));
+    const people = readSpacePeople(removed);
+    expect(people.get('sam@example.com')).toMatchObject({ name: 'Sam', left: true });
+    expect([...currentPeople(people).keys()]).toEqual(['you@example.com']);
+    // A copy that still lists Sam from before loses to the later ask, either way round.
+    const merged = mergeSpacePeople(readSpacePeople(both), people);
+    expect(merged.get('sam@example.com')?.left).toBe(true);
+    expect(mergeSpacePeople(people, readSpacePeople(both)).get('sam@example.com')?.left).toBe(true);
+    // Shared with again: a member again.
+    const back = readSpacePeople(
+      withMembers(removed, [you, sam], new Date('2026-03-12T09:00:00Z')),
+    );
+    expect(back.get('sam@example.com')?.left).toBeUndefined();
+    expect(currentPeople(back).size).toBe(2);
   });
 
   it('another member’s file: names that aren’t plain text show the address; bad entries go', () => {

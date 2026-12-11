@@ -86,7 +86,7 @@ import {
 } from '@flint/core/focus';
 import { FocusFile } from '../focus-file.js';
 import { dayStamp, TodayFile } from '../today-file.js';
-import { writeFileAtomic } from '../storage/atomic.js';
+import { renameRetrying, writeFileAtomic } from '../storage/atomic.js';
 import type { SnapshotStore } from '../storage/snapshots.js';
 
 /**
@@ -556,7 +556,7 @@ export class Workspace {
       const state = this.others.get(id);
       if (!state) return { ok: false, problem: 'That space isn’t on this PC' };
       const trash = await ensureTrashFolder(this.folder);
-      await rename(state.folder, join(trash, `${stamp(now)}-space ${state.name}`));
+      await renameRetrying(state.folder, join(trash, `${stamp(now)}-space ${state.name}`));
       this.dropSpace(id);
       return { ok: true };
     });

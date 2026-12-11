@@ -70,6 +70,10 @@ export const Channels = {
   mainSpaceJoinShow: 'main:space-join-show',
   mainSpaceJoinLink: 'main:space-join-link',
   mainSpaceClipboardLink: 'main:space-clipboard-link',
+  /** S3c (SPACE-08, D-190 Q13, Q14): Leave (your copy to Personal or Trash), Remove, Share again. */
+  mainSpaceLeave: 'main:space-leave',
+  mainSpaceRemovePerson: 'main:space-remove-person',
+  mainSpaceShareAgain: 'main:space-share-again',
   /** Main → main window: a space, its people or its sync state changed (S3a). */
   mainSpacesChanged: 'main:spaces-changed',
 
@@ -442,6 +446,11 @@ export interface SpaceView {
   readonly people?: readonly SpacePersonView[];
   /** Its sync (SPACE-08's card, the switcher's cloud). */
   readonly sync?: SpaceSyncView;
+  /**
+   * SPACE-08: it ended or you were removed; On this PC since (D-190 Q14): when (ISO) and the name
+   * of whoever held its files (null when that was you). Its `people` are its last ones.
+   */
+  readonly ended?: { readonly at: string; readonly by: string | null };
 }
 
 export interface SpacePersonView {

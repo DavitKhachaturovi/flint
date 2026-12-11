@@ -2,7 +2,8 @@
  * S3a in the main window (SPACE-05, SPACE-08, D-190 Q14, Q18, Q19, Q26; mockup 18's "New space",
  * "Invite", "Invite · send" and "People & sync"): New space with its kinds, Invite people, the share
  * sheet that sends the invite your way, and the space's people line and card. Main makes the
- * files, shares them and keeps the invite's links; these only ask and show.
+ * files, shares them and keeps the invite's links; these only ask and show. S3c (SPACE-08, D-190
+ * Q13, Q14; mockup 18's "Removed"): Space settings, Leave, and the notice of a space that ended.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import type { AccountView, NewSpaceRequest, SpaceInviteView, SpaceView } from '../../shared/ipc.js';
@@ -319,6 +320,8 @@ export function NewSpaceDialog(props: {
  */
 export function InviteDialog(props: {
   readonly space: SpaceView;
+  /** Share again (D-190 Q14): the space's old people, filled in. */
+  readonly people?: readonly string[];
   readonly accounts: readonly AccountView[];
   readonly onAddAccount: () => Promise<void>;
   readonly onInvite: (
@@ -330,7 +333,7 @@ export function InviteDialog(props: {
 }): ReactElement {
   const { space } = props;
   const local = space.kind === 'local';
-  const [people, setPeople] = useState<string[]>([]);
+  const [people, setPeople] = useState<string[]>(() => [...(props.people ?? [])]);
   const [note, setNote] = useState('');
   const [account, setAccount] = useState<string | null>(
     space.account ?? props.accounts[0]?.email ?? null,
@@ -546,6 +549,10 @@ export function ShareSheet(props: {
 
 /** The sync state as words (SPACE-08's card). */
 function stateText(space: SpaceView): string {
+  if (space.ended)
+    return space.ended.by === null
+      ? 'Not syncing · its files are gone'
+      : 'Not syncing · no longer shared with you';
   const sync = space.sync;
   if (!sync) return 'Not synced yet';
   if (sync.phase === 'syncing') return 'Syncing…';
@@ -561,6 +568,13 @@ export function PeopleLine(props: {
   readonly onOpen: (at: DOMRect) => void;
 }): ReactElement | null {
   const others = othersIn(props.space);
+  if (props.space.ended)
+    return (
+      <span className="space-people ended">
+        <PeopleIcon size={14} />
+        {props.space.ended.by === null ? 'No longer syncs' : 'No longer shared with you'}
+      </span>
+    );
   if (props.space.kind !== 'people' || others.length === 0) return null;
   return (
     <button
@@ -588,6 +602,7 @@ export function SpaceCard(props: {
   readonly space: SpaceView;
   readonly at: DOMRect;
   readonly onInvite: () => void;
+  readonly onSettings: () => void;
   readonly onClose: () => void;
 }): ReactElement {
   const { space } = props;
@@ -616,7 +631,9 @@ export function SpaceCard(props: {
         <div className="space-dialog-titles">
           <span className="space-card-name">{space.name}</span>
           <span className="space-dialog-sub">
-            Google Drive · {space.owned === false ? 'in another member’s Drive' : 'in your Drive'}
+            {space.ended
+              ? 'On this PC'
+              : `Google Drive · ${space.owned === false ? 'in another member’s Drive' : 'in your Drive'}`}
           </span>
         </div>
       </div>
@@ -638,8 +655,13 @@ export function SpaceCard(props: {
         </>
       )}
       <div className="space-card-foot">
-        <button type="button" className="secondary-button" onClick={props.onInvite}>
-          Invite people…
+        {!space.ended && (
+          <button type="button" className="secondary-button" onClick={props.onInvite}>
+            Invite people…
+          </button>
+        )}
+        <button type="button" className="quiet-button" onClick={props.onSettings}>
+          Space settings…
         </button>
       </div>
     </div>
@@ -857,5 +879,252 @@ export function JoinLinkDialog(props: {
         );
       }}
     </SyncDialog>
+  );
+}
+
+/** "9 Mar" (SPACE-08's notices). */
+function dayOf(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
+
+/** The space's action that ends it here: Leave for one that syncs, Remove for one on this PC. */
+export function leaveLabel(space: SpaceView): string {
+  return space.kind === 'local' ? `Remove “${space.name}”…` : `Leave “${space.name}”…`;
+}
+
+/** What Leave asks (SPACE-08, D-190 Q13), by who it touches. */
+function leaveAsk(space: SpaceView): { readonly title: string; readonly text: string } {
+  const others = othersIn(space);
+  const owner = (space.people ?? []).find((person) => person.owner);
+  if (space.kind === 'local')
+    return {
+      title: `Remove ${space.name} from this PC?`,
+      text: space.ended
+        ? `${space.name} no longer syncs, so this touches only your copy.`
+        : `${space.name} is only on this PC.`,
+    };
+  if (space.owned !== false && others.length > 0)
+    return {
+      title: `Leave and end ${space.name} for everyone?`,
+      text: `Its files in your Drive go to Drive’s trash. ${names(others)} keep their copies on their PCs; ${space.name} stops syncing for them.`,
+    };
+  if (space.owned !== false)
+    return {
+      title: `Leave ${space.name}?`,
+      text: `Its files in your Drive go to Drive’s trash. Your other devices keep their copies; ${space.name} stops syncing there.`,
+    };
+  return {
+    title: `Leave ${space.name}?`,
+    text: `${space.name} stops syncing here. ${others.length > 0 ? names(others) : 'The others'} keep it as it is; its files stay in ${owner && owner.address !== space.account ? `${owner.name}’s` : 'its owner’s'} Drive.`,
+  };
+}
+
+/**
+ * Leave "<space>"… (SPACE-08, D-190 Q13; Remove for an On this PC space): what it touches, then
+ * your copy: its lists to Personal, or the whole space out of this PC (into Flint's trash folder).
+ */
+export function LeaveDialog(props: {
+  readonly space: SpaceView;
+  readonly onLeave: (keep: 'personal' | 'remove') => Promise<string | null>;
+  readonly onClose: () => void;
+}): ReactElement {
+  const { space } = props;
+  const ask = leaveAsk(space);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState<'personal' | 'remove' | null>(null);
+  return (
+    <SyncDialog label={ask.title} className="space-dialog" onClose={props.onClose}>
+      {(close) => {
+        const leave = async (keep: 'personal' | 'remove'): Promise<void> => {
+          if (busy) return;
+          setBusy(keep);
+          const answer = await props.onLeave(keep);
+          setBusy(null);
+          if (answer) setProblem(answer);
+          else close();
+        };
+        return (
+          <>
+            <div className="space-dialog-head">
+              <SpaceTile space={space} size="xl" />
+              <div className="space-dialog-titles">
+                <span className="space-dialog-title">{ask.title}</span>
+                <span className="space-dialog-sub">{ask.text}</span>
+              </div>
+            </div>
+            <span className="space-section-label">Your copy on this PC</span>
+            <div className="space-leave-choices">
+              <button
+                type="button"
+                className="space-leave-choice"
+                disabled={busy !== null}
+                onClick={() => void leave('personal')}
+              >
+                <span className="space-leave-name">Move its lists to Personal</span>
+                <span className="space-leave-note">
+                  Every list and note in {space.name} joins Personal, as it is.
+                </span>
+              </button>
+              <button
+                type="button"
+                className="space-leave-choice"
+                disabled={busy !== null}
+                onClick={() => void leave('remove')}
+              >
+                <span className="space-leave-name">Remove from this PC</span>
+                <span className="space-leave-note">
+                  The whole space goes to Flint’s trash folder (.flint\trash), nothing deleted.
+                </span>
+              </button>
+            </div>
+            {problem && <span className="space-field-problem">{problem}</span>}
+            <div className="sync-dialog-foot">
+              <div className="sync-dialog-buttons">
+                <button type="button" className="quiet-button" onClick={close}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </>
+        );
+      }}
+    </SyncDialog>
+  );
+}
+
+/**
+ * Space settings (SPACE-08; Proposed: mockup 18 names it on the card, undrawn): where it lives,
+ * its people with Remove from space (their copy stays with them), and Leave.
+ */
+export function SpaceSettingsDialog(props: {
+  readonly space: SpaceView;
+  readonly onRemovePerson: (address: string) => Promise<string | null>;
+  readonly onLeave: () => void;
+  readonly onClose: () => void;
+}): ReactElement {
+  const { space } = props;
+  const [asking, setAsking] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const sharing = space.kind === 'people' && !space.ended;
+  const where =
+    space.kind === 'local'
+      ? space.ended
+        ? 'On this PC · no longer syncs'
+        : 'On this PC'
+      : `Google Drive · ${space.owned === false ? 'in another member’s Drive' : 'in your Drive'}`;
+  return (
+    <SyncDialog label={`${space.name} settings`} className="space-dialog" onClose={props.onClose}>
+      {(close) => (
+        <>
+          <div className="space-dialog-head">
+            <SpaceTile space={space} size="xl" />
+            <div className="space-dialog-titles">
+              <span className="space-dialog-title">{space.name}</span>
+              <span className="space-dialog-sub">{where}</span>
+            </div>
+          </div>
+          {sharing && (
+            <>
+              <span className="space-section-label">People</span>
+              <div className="space-members">
+                {(space.people ?? []).map((person) => {
+                  const you = person.address === space.account;
+                  return (
+                    <div key={person.address} className="space-member">
+                      <span className="space-disc">{person.name.slice(0, 1).toUpperCase()}</span>
+                      <span>{you ? 'You' : person.name}</span>
+                      <span className="space-member-address">{person.address}</span>
+                      {!you && !person.owner && (
+                        <button
+                          type="button"
+                          className={
+                            asking === person.address
+                              ? 'quiet-button space-member-remove asking'
+                              : 'quiet-button space-member-remove'
+                          }
+                          onClick={() => {
+                            if (asking !== person.address) {
+                              setAsking(person.address);
+                              return;
+                            }
+                            setAsking(null);
+                            void props.onRemovePerson(person.address).then(setProblem);
+                          }}
+                        >
+                          {asking === person.address ? `Remove ${person.name}?` : 'Remove'}
+                        </button>
+                      )}
+                      {person.owner && (
+                        <span className="space-member-note">its files are in this Drive</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <span className="space-dialog-text">
+                Remove from space takes away their access; their copy stays with them.
+              </span>
+            </>
+          )}
+          {problem && <span className="space-field-problem">{problem}</span>}
+          <div className="sync-dialog-foot split">
+            <button type="button" className="quiet-button space-leave" onClick={props.onLeave}>
+              {leaveLabel(space)}
+            </button>
+            <div className="sync-dialog-buttons">
+              <button type="button" className="primary-button" onClick={close}>
+                Done
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </SyncDialog>
+  );
+}
+
+/**
+ * A space that ended or that you were removed from (SPACE-08, D-190 Q14; mockup 18's "Removed"):
+ * on its open list. Nothing was deleted; it stays here, On this PC, until you choose.
+ */
+export function EndedNotice(props: {
+  readonly space: SpaceView;
+  readonly onShareAgain: () => void;
+  readonly onPersonal: () => void;
+  readonly onRemove: () => void;
+}): ReactElement | null {
+  const { space } = props;
+  if (!space.ended) return null;
+  const others = othersIn(space);
+  const title =
+    space.ended.by === null
+      ? `${space.name}’s files are gone from your Google Drive`
+      : `${space.ended.by} stopped sharing ${space.name} with you`;
+  return (
+    <div className="space-ended" role="status">
+      <SpaceTile space={space} size="xl" />
+      <div className="space-ended-body">
+        <span className="space-ended-title">{title}</span>
+        <span className="space-ended-text">
+          On {dayOf(space.ended.at)}. Your copy stays on this PC as it was and no longer syncs;
+          nothing in it was deleted. Until you choose, it stays here as its own space, on this PC
+          only.{' '}
+          {others.length > 0
+            ? `Share it again from your Google Drive and ${names(others)} are filled in: each who joins merges with their own copy, nothing doubles.`
+            : 'Share it again from your Google Drive to sync it again.'}
+        </span>
+        <div className="space-ended-actions">
+          <button type="button" className="primary-button" onClick={props.onShareAgain}>
+            Share again from my Google Drive
+          </button>
+          <button type="button" className="secondary-button" onClick={props.onPersonal}>
+            Move its lists to Personal
+          </button>
+          <button type="button" className="quiet-button" onClick={props.onRemove}>
+            Remove from this PC
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

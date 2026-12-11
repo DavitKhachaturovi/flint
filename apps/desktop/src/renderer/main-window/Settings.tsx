@@ -154,6 +154,10 @@ function rowMatches(props: Pick<RowProps, 'name' | 'note' | 'words'>, filter: st
 function spaceNote(space: SpaceView): string {
   if (space.kind === 'personal')
     return 'Only you. Settings → Sync chooses what reaches your devices.';
+  if (space.ended)
+    return space.ended.by === null
+      ? 'No longer syncs · its files are gone from Google Drive'
+      : `No longer shared with you · ${space.ended.by} stopped sharing it`;
   if (space.kind === 'local') return 'Only you · on this PC. Invite people to share it.';
   const where = space.owned === false ? 'in another member’s Drive' : 'in your Drive';
   const account = space.account ? ` (${space.account})` : '';
@@ -271,6 +275,8 @@ export function SettingsScreen(props: {
   readonly onNewSpace: () => void;
   readonly onInviteSpace: (space: SpaceView) => void;
   readonly onSyncSpace: (space: SpaceView) => void;
+  /** S3c (SPACE-08): Leave a space that syncs, Remove one on this PC. */
+  readonly onLeaveSpace: (space: SpaceView) => void;
   readonly onJoinLink: () => void;
   readonly onAddOffer: (space: string) => void;
   readonly onAddAccount: () => void;
@@ -948,13 +954,22 @@ export function SettingsScreen(props: {
                 Sync to your devices…
               </button>
             )}
-            {space.kind !== 'personal' && (
+            {space.kind !== 'personal' && !space.ended && (
               <button
                 type="button"
                 className="secondary-button"
                 onClick={() => props.onInviteSpace(space)}
               >
                 Invite…
+              </button>
+            )}
+            {space.kind !== 'personal' && (
+              <button
+                type="button"
+                className="quiet-button"
+                onClick={() => props.onLeaveSpace(space)}
+              >
+                {space.kind === 'local' ? 'Remove…' : 'Leave…'}
               </button>
             )}
           </Row>

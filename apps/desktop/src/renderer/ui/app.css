@@ -10001,3 +10001,101 @@ body[data-tour-step='5'] .main .row .pin-hover {
   font-family: var(--fl-font-mono);
   font-size: 12px;
 }
+
+/* S3c (SPACE-08, D-190 Q13, Q14): Leave's choices, Space settings' Remove, an ended space's notice. */
+.space-card-foot {
+  justify-content: space-between;
+}
+.space-people.ended {
+  cursor: default;
+}
+.space-people.ended:hover {
+  background: none;
+  color: var(--fl-text-muted);
+}
+.space-leave-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.space-leave-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: var(--fl-radius-row);
+  background: var(--fl-ground-tile);
+  color: var(--fl-text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--fl-dur-fast) ease,
+    transform var(--fl-dur-fast) ease;
+}
+.space-leave-choice:hover:not(:disabled) {
+  background: var(--fl-ground-hover);
+}
+.space-leave-choice:active:not(:disabled) {
+  transform: scale(0.99);
+}
+.space-leave-choice:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.space-leave-name {
+  font-size: 13px;
+}
+.space-leave-note {
+  font-size: 12px;
+  color: var(--fl-text-muted);
+}
+.space-member-remove {
+  margin-left: auto;
+}
+.space-member-remove.asking {
+  color: var(--fl-text-primary);
+  animation: extra-in var(--fl-dur-state) ease;
+}
+.space-ended {
+  display: flex;
+  gap: 14px;
+  margin-bottom: 16px;
+  padding: 16px 18px;
+  border-radius: var(--fl-radius-card);
+  background: var(--fl-ground-float);
+  box-shadow: 0 0 0 1px var(--fl-edge-float);
+  animation: notice-in var(--fl-dur-base) var(--fl-ease-spring);
+}
+.space-ended-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.space-ended-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fl-text-primary);
+}
+.space-ended-text {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--fl-text-secondary);
+}
+.space-ended-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .space-member-remove.asking,
+  .space-ended {
+    animation: none;
+  }
+  .space-leave-choice {
+    transition: none;
+  }
+}
