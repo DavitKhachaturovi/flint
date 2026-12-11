@@ -195,12 +195,12 @@ function blockText(node: TaskNode): string {
     .join('\n');
 }
 
-function sameMembers(a: readonly string[], b: readonly string[]): boolean {
+export function sameMembers(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((entry, index) => entry === b[index]);
 }
 
 /** Three-way merge of group membership: what either side added, minus what either removed. */
-function mergeMembers(
+export function mergeMembers(
   base: readonly string[],
   mine: readonly string[],
   theirs: readonly string[],

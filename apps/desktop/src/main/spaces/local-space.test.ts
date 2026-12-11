@@ -259,4 +259,24 @@ describe('a space round on real folders (SPACE-02)', () => {
     });
     expect(await sam.file(decomposed)).toBe(list('caf2', '- [ ] Milk [id:: mi02]\n'));
   });
+
+  it('a group made in the space on one PC appears in the other’s sidebar (SPACE-02)', async () => {
+    const { alex, sam } = await members();
+    await alex.edit('Groceries', list('gro1', '- [ ] Eggs [id:: eg01]\n'));
+    await alex.edit('Flat', list('fla1', '- [ ] Fix tap [id:: ta01]\n'));
+    await alex.round();
+    await sam.round();
+    await alex.workspace.applySyncGroups(
+      [{ id: 'g-home', name: 'Home jobs', lists: ['fla1'] }],
+      [],
+      SPACE,
+    );
+    await alex.round();
+    await sam.round();
+    expect(sam.workspace.syncGroups(SPACE)).toEqual([
+      { id: 'g-home', name: 'Home jobs', lists: ['fla1'] },
+    ]);
+    // Personal's sidebar is untouched.
+    expect(sam.workspace.syncGroups()).toEqual([]);
+  });
 });

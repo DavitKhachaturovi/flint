@@ -7,6 +7,7 @@
  * wins, as in personal sync). A rename on one side is taken (on both, this side's); two lists that
  * end up with one name are told apart ("Groceries 2"), the same on every device.
  */
+import { mergeSpaceGroups, readSpaceGroups, writeSpaceGroups } from './space-groups.js';
 import {
   checkSpaceVersion,
   mergeSpaceCompat,
@@ -149,6 +150,20 @@ function mergeMeta(
     const their = theirs.meta.get(name);
     const was = base?.meta.get(name);
     // compat.json per device (the later `seen`) and the higher sync version: never a whole side's.
+    // groups.json three ways by group ID (personal sync's rules).
+    if (name === 'groups.json') {
+      out.set(
+        name,
+        writeSpaceGroups(
+          mergeSpaceGroups(
+            was === undefined ? null : readSpaceGroups(was),
+            readSpaceGroups(ours),
+            readSpaceGroups(their),
+          ),
+        ),
+      );
+      continue;
+    }
     if (name === 'compat.json' && ours !== undefined && their !== undefined) {
       out.set(
         name,

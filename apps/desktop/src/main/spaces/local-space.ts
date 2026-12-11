@@ -15,8 +15,10 @@ import { parseDocument, type TaskNode } from '@flint/core';
 import {
   isSafeAttachmentName,
   readSpaceFile,
+  readSpaceGroups,
   windowsKeys,
   writeSpaceFile,
+  writeSpaceGroups,
   type LocalFiles,
   type LocalSpace,
   type SpaceMetaName,
@@ -157,13 +159,9 @@ export class FolderSpace implements LocalSpace {
     const out = new Map<SpaceMetaName, string>();
     const read = await readListFile(spaceFilePath(this.folder()));
     if (read.kind === 'text') out.set('space.json', read.text);
-    for (const name of [
-      'items.json',
-      'groups.json',
-      'removed.json',
-      'compat.json',
-      'people.json',
-    ] as const) {
+    // The space's groups, from its sidebar (every group in a space is shared).
+    out.set('groups.json', writeSpaceGroups(this.workspace.syncGroups(this.options.space)));
+    for (const name of ['items.json', 'removed.json', 'compat.json', 'people.json'] as const) {
       const text = await this.options.meta.readMeta(name);
       if (text !== null) out.set(name, text);
     }
@@ -264,6 +262,17 @@ export class FolderSpace implements LocalSpace {
   }
 
   async writeMeta(name: SpaceMetaName, text: string): Promise<void> {
+    if (name === 'groups.json') {
+      // Into the space's sidebar: groups made, renamed, their lists set; groups gone removed.
+      const groups = readSpaceGroups(text);
+      const kept = new Set(groups.map((group) => group.id));
+      const removed = this.workspace
+        .syncGroups(this.options.space)
+        .map((group) => group.id)
+        .filter((id) => !kept.has(id));
+      await this.workspace.applySyncGroups(groups, removed, this.options.space);
+      return;
+    }
     if (name !== 'space.json') {
       await this.options.meta.writeMeta(name, text);
       return;

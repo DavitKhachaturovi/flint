@@ -148,3 +148,9 @@ export {
   type SpaceCompat,
   type SpaceDevice,
 } from './space-compat.js';
+export {
+  mergeSpaceGroups,
+  readSpaceGroups,
+  writeSpaceGroups,
+  type SpaceGroup,
+} from './space-groups.js';

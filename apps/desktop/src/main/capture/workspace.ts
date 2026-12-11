@@ -3807,9 +3807,11 @@ export class Workspace {
     );
   }
 
-  /** SYNC-01: the sidebar's groups (ID, name, lists in order). */
-  syncGroups(): { readonly id: string; readonly name: string; readonly lists: string[] }[] {
-    return arrange(this.sidebarFile, this.sidebarLists(), 'manual').flatMap((item) =>
+  /** SYNC-01: the sidebar's groups (ID, name, lists in order); a space's with `space` (SPACE-02). */
+  syncGroups(
+    space?: string,
+  ): { readonly id: string; readonly name: string; readonly lists: string[] }[] {
+    return arrange(this.sidebarFileOf(space), this.sidebarLists(space), 'manual').flatMap((item) =>
       item.kind === 'group' ? [{ id: item.id, name: item.name, lists: [...item.lists] }] : [],
     );
   }
@@ -3826,12 +3828,19 @@ export class Workspace {
       readonly lists: readonly string[];
     }[],
     removed: readonly string[],
+    /** SPACE-02: a space's sidebar (its `groups.json` from a round); Personal's without. */
+    space?: string,
   ): Promise<void> {
     // D-183: the sidebar as it was tells no one (a sync run would answer it with another run).
     const run = this.serial(async () => {
-      let items = arrange(this.sidebarFile, this.sidebarLists(), 'manual');
+      const sidebar = this.sidebarFileOf(space);
+      let items = arrange(sidebar, this.sidebarLists(space), 'manual');
       for (const id of removed) items = deleteGroup(items, id);
-      const known = new Set(this.syncEntries().map((entry) => entry.id));
+      const known = new Set(
+        space === undefined
+          ? this.syncEntries().map((entry) => entry.id)
+          : this.sidebarLists(space).map((list) => list.id),
+      );
       for (const group of groups) {
         const exists = items.some((item) => item.kind === 'group' && item.id === group.id);
         if (!exists)
@@ -3850,9 +3859,9 @@ export class Workspace {
             items = moveInSidebar(items, list, { group: group.id, index });
           });
       }
-      const after = fromItems(items, this.sidebarFile.extra);
-      if (writeSidebar(after) === writeSidebar(this.sidebarFile)) return false;
-      await this.saveSidebar(after);
+      const after = fromItems(items, sidebar.extra);
+      if (writeSidebar(after) === writeSidebar(sidebar)) return false;
+      await this.saveSidebar(after, space);
       return true;
     }, Boolean);
     return run.then(() => undefined);
