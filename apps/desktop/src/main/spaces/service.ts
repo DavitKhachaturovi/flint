@@ -218,6 +218,19 @@ export class SpaceSyncService {
     void this.requestAll();
   }
 
+  /**
+   * A space stops syncing here at once (Leave, the S3 review): no round starts for it again until
+   * it is linked and reloaded; resolves once a round already running has finished.
+   */
+  async forget(space: string): Promise<void> {
+    const runner = this.runners.get(space);
+    if (!runner) return;
+    this.timers.clearTimeout(runner.retry);
+    this.timers.clearTimeout(runner.holdTimer);
+    this.runners.delete(space);
+    await runner.running?.catch(() => undefined);
+  }
+
   /** The links read again (a space linked, unlinked, or its `.flintmine` found). */
   async reload(): Promise<void> {
     const links = await this.options.links();
@@ -412,13 +425,26 @@ export class SpaceSyncService {
       // Lists changed here during the round: their turn comes in a moment.
       if (text.skipped.length > 0 || mine.skipped.length > 0) this.soon(runner);
     } catch (error) {
-      // Recorded before the round ends, so the space reads as ended at once.
-      if (error instanceof SpaceStoreError && error.problem === 'gone')
+      // Recorded before the round ends, so the space reads as ended at once; only when the space's
+      // own file is gone (an attachments file's 404 is no end: the S3 review).
+      if (
+        error instanceof SpaceStoreError &&
+        error.problem === 'gone' &&
+        (await store.info(runner.link.fileId).then(
+          () => false,
+          (again: unknown) => again instanceof SpaceStoreError && again.problem === 'gone',
+        ))
+      )
         await this.options.onGone?.(space);
       const result = verdict(error, name);
       // A file here that stays unreadable: said after a few rounds, still retried.
       runner.stalled = result.again ? runner.stalled + 1 : 0;
-      if (result.again && runner.stalled >= STALLED_ROUNDS && error instanceof SpaceFolderError)
+      if (
+        result.again &&
+        runner.stalled >= STALLED_ROUNDS &&
+        error instanceof SpaceFolderError &&
+        error.problem !== 'waiting'
+      )
         this.set(runner, 'attention', `${name}: ${error.message}`);
       else this.set(runner, result.phase, result.problem);
       if (result.phase === 'attention' || !(error instanceof SpaceStoreError))

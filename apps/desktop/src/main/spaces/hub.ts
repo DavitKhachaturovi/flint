@@ -313,8 +313,9 @@ export class SpaceHub {
     const data = this.data(space);
     const link = await data.readLink();
     if (!link || link.extra?.['ended']) return;
+    // Recorded only once the move's Undo is gone (a round already running included: the S3 review).
     const unsharing = await data.readUnsharing();
-    unsharing.set(listId, this.now());
+    unsharing.set(listId, this.now() + holdMs);
     await data.writeUnsharing(unsharing);
     this.service.hold(space, holdMs);
   }
@@ -323,8 +324,8 @@ export class SpaceHub {
   async wasUnshared(space: string, listId: string): Promise<boolean> {
     const data = this.data(space);
     if (!(await data.readLink())) return false;
-    const removed = readSpaceRemoved((await data.readMeta('removed.json')) ?? undefined);
-    return removed.has(listId) || (await data.readUnsharing()).has(listId);
+    // Only a take-out already recorded: one still waiting is undone by moving the list back.
+    return readSpaceRemoved((await data.readMeta('removed.json')) ?? undefined).has(listId);
   }
 
   private base(space: { id: string; name: string }): { id: string; name: string; status: null } {
@@ -567,6 +568,9 @@ export class SpaceHub {
       const old = await this.data(id).readLink();
       if (old && !old.extra?.['ended'])
         return { ok: false, problem: `${here.name} is already on this PC` };
+      // Other files than the ones it ended with (someone's Share again): a first meeting, never
+      // the old base (it would read what the new host lacks as deleted: the S3 review).
+      if (old?.fileId !== request.spaceFile) await this.data(id).reset();
       await this.markLeft(id, false);
       await this.data(id).writeLink({
         space: id,
@@ -586,6 +590,8 @@ export class SpaceHub {
     for (let n = 2; !made.ok && made.problem === 'A space with that name exists' && n < 100; n++)
       made = await this.options.workspace().createSpace(`${name} ${n}`, id);
     if (!made.ok) return made;
+    // A new folder: nothing of an earlier time here counts (a base would delete for everyone).
+    await this.data(id).reset();
     await this.markLeft(id, false);
     await this.data(id).writeLink({
       space: id,
@@ -615,8 +621,30 @@ export class SpaceHub {
     this.options.onChange();
   }
 
+  /**
+   * D-190 Q12 (the S3 review): the linked spaces anyone besides this account is or was ever in (a
+   * member who left included): for agents, read-only stays read-only.
+   */
+  async everShared(): Promise<string[]> {
+    const out: string[] = [];
+    for (const link of await linkedSpaces(this.options.userData)) {
+      const people = readSpacePeople(
+        (await this.data(link.space).readMeta('people.json')) ?? undefined,
+      );
+      if ([...people.keys()].some((address) => address !== link.account.toLowerCase()))
+        out.push(link.space);
+    }
+    return out;
+  }
+
   /** Whether this account holds the space's files (made it): its Leave ends the space (Q13). */
   private async owns(space: string, link: SpaceLink): Promise<boolean> {
+    // The provider says who holds the files (people.json is written by everyone in the space: the
+    // S3 review); people.json only when the provider can't be asked.
+    const store = this.storeOf(link.account);
+    const members = await store?.members(link.fileId).catch(() => null);
+    const holder = members?.find((member) => member.owner);
+    if (holder) return holder.address.toLowerCase() === link.account.toLowerCase();
     const people = readSpacePeople((await this.data(space).readMeta('people.json')) ?? undefined);
     const owner = [...people].find(([, person]) => person.owner)?.[0];
     return owner !== undefined
@@ -650,7 +678,12 @@ export class SpaceHub {
         return { ok: false, problem: problemText(error) };
       }
     }
+    // No round runs for it any more, and one already running finishes before anything moves (it
+    // would upload the space without the lists being moved: deleted for everyone).
+    await this.service.forget(space);
     if (link) await data.removeLink();
+    // Its sync state goes with it: joined again later, it starts afresh (the S3 review).
+    await data.reset();
     await this.markLeft(space, true);
     await this.service.reload();
     const outcome =
@@ -712,10 +745,15 @@ export class SpaceHub {
     const people = [
       ...currentPeople(readSpacePeople((await data.readMeta('people.json')) ?? undefined)).keys(),
     ].filter((address) => address !== account.toLowerCase());
+    await this.service.forget(space);
     await data.removeLink();
     await data.reset();
     const shared = await this.share(space, name, account, store);
-    return shared.ok ? { ok: true, people } : shared;
+    if (shared.ok) return { ok: true, people };
+    // Not shared after all: it stays as it was, ended, with Share again still offered.
+    await data.writeLink(link);
+    await this.service.reload();
+    return shared;
   }
 
   /** Add to this PC (D-190 Q23): the space made here under its own ID, then synced down. */

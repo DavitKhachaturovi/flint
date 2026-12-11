@@ -148,6 +148,8 @@ function mergeMeta(
   base: SpaceArchive | null,
   mine: SpaceArchive,
   theirs: SpaceArchive,
+  /** The other copy's upload time (ms): its times are no later (the S3 review). */
+  uploaded: number,
 ): Map<SpaceMetaName, string> {
   const out = new Map<SpaceMetaName, string>();
   for (const name of new Set([...mine.meta.keys(), ...theirs.meta.keys()])) {
@@ -173,7 +175,9 @@ function mergeMeta(
     if (name === 'removed.json' && ours !== undefined && their !== undefined) {
       out.set(
         name,
-        writeSpaceRemoved(mergeSpaceRemoved(readSpaceRemoved(ours), readSpaceRemoved(their))),
+        writeSpaceRemoved(
+          mergeSpaceRemoved(readSpaceRemoved(ours), readSpaceRemoved(their, uploaded)),
+        ),
       );
       continue;
     }
@@ -181,7 +185,7 @@ function mergeMeta(
     if (name === 'people.json' && ours !== undefined && their !== undefined) {
       out.set(
         name,
-        writeSpacePeople(mergeSpacePeople(readSpacePeople(ours), readSpacePeople(their))),
+        writeSpacePeople(mergeSpacePeople(readSpacePeople(ours), readSpacePeople(their, uploaded))),
       );
       continue;
     }
@@ -220,7 +224,7 @@ export function spaceMerge3(
     const writer = lastWriter(theirs.meta.get('compat.json'), context.mineDevice);
     const people = mergeSpacePeople(
       readSpacePeople(mine.meta.get('people.json')),
-      readSpacePeople(theirs.meta.get('people.json')),
+      readSpacePeople(theirs.meta.get('people.json'), uploaded),
     );
     const person = writer?.person
       ? (people.get(writer.person.toLowerCase())?.name ?? writer.person)
@@ -233,15 +237,19 @@ export function spaceMerge3(
           ...(person !== null && { theirsPerson: () => person }),
         }
       : context;
-    const meta = mergeMeta(base, mine, theirs);
+    const meta = mergeMeta(base, mine, theirs, uploaded);
     // D-190 Q15: a list a member took out of the space leaves every copy, whatever was edited
-    // meanwhile (each other member keeps theirs, detached, so no edit is lost).
+    // meanwhile (each other member keeps theirs, detached, so no edit is lost). Taken out before
+    // the merge, so it never shapes the others' names or task IDs (the S3 review).
     const unshared = readSpaceRemoved(meta.get('removed.json'));
-    const lists = new Map(
-      [...mergeSpaceLists(base?.lists ?? null, mine.lists, theirs.lists, named).lists].filter(
-        ([name, text]) => !unshared.has(listIdOf(name, text)),
-      ),
-    );
+    const kept = (lists: ReadonlyMap<string, string>): Map<string, string> =>
+      new Map([...lists].filter(([name, text]) => !unshared.has(listIdOf(name, text))));
+    const lists = mergeSpaceLists(
+      base ? kept(base.lists) : null,
+      kept(mine.lists),
+      kept(theirs.lists),
+      named,
+    ).lists;
     // items.json: who created and changed what, for what the merged space still holds.
     const present = { lists: new Set<string>(), tasks: new Map<string, string>() };
     for (const [name, text] of lists) {

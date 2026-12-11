@@ -18,11 +18,15 @@ export interface SpaceRemoval {
   readonly by: string;
 }
 
-/** At most this many records are read (a list moved out of a space at a time). */
+/** At most this many records are kept, the newest (a list moved out of a space at a time). */
 const MAX_RECORDS = 10_000;
 const LABEL_MAX = 320;
 
-export function readSpaceRemoved(source: string | undefined): Map<string, SpaceRemoval> {
+export function readSpaceRemoved(
+  source: string | undefined,
+  /** Another copy's upload time (ms): no record in it is later. */
+  notAfter?: number,
+): Map<string, SpaceRemoval> {
   const out = new Map<string, SpaceRemoval>();
   let data: unknown;
   try {
@@ -34,14 +38,19 @@ export function readSpaceRemoved(source: string | undefined): Map<string, SpaceR
     typeof data === 'object' && data !== null ? (data as Record<string, unknown>)['removed'] : null;
   if (typeof removed !== 'object' || removed === null || Array.isArray(removed)) return out;
   for (const [id, value] of Object.entries(removed as Record<string, unknown>)) {
-    if (out.size >= MAX_RECORDS) break;
     if (!ID_PATTERN.test(id) || typeof value !== 'object' || value === null) continue;
     const { how, at, by } = value as Record<string, unknown>;
     if (how !== 'unshared' || typeof at !== 'number' || !Number.isFinite(at)) continue;
     if (typeof by !== 'string' || by.length > LABEL_MAX || !isSafeLabel(by)) continue;
-    out.set(id, { how, at, by: by.toLowerCase() });
+    out.set(id, {
+      how,
+      at: notAfter !== undefined ? Math.min(at, notAfter) : at,
+      by: by.toLowerCase(),
+    });
   }
-  return out;
+  if (out.size <= MAX_RECORDS) return out;
+  // Too many: the newest are kept (never the first by ID, which a copy could fill with junk).
+  return new Map([...out].sort(([, a], [, b]) => b.at - a.at).slice(0, MAX_RECORDS));
 }
 
 export function writeSpaceRemoved(removed: ReadonlyMap<string, SpaceRemoval>): string {

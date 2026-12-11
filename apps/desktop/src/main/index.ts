@@ -88,6 +88,7 @@ import { isPreset, LIMIT_PRESETS } from '@flint/core/agents';
 import type { AgentsAction, AgentsActionOutcome, AgentsSettingsView } from '../shared/agents.js';
 import type { AgentSpace } from './agents/api.js';
 import { AgentService } from './agents/service.js';
+import { agentSpacesOf } from './agents/spaces.js';
 import {
   claudeCodeCommand,
   cliPath,
@@ -200,6 +201,7 @@ import {
 } from '@flint/core/spaces';
 import { AccountStore } from './spaces/accounts.js';
 import { googleSpaceStore } from './spaces/google-store.js';
+import { linkedSpaces } from './spaces/space-data.js';
 import {
   SpaceHub,
   isNewSpaceRequest,
@@ -1049,18 +1051,10 @@ async function start(): Promise<void> {
       workspace.moveToSpaceProblem(id, target) === null;
     // SPACE-07: a synced space's upload waits until the move's toast (and its Undo) is gone.
     if (target !== 'personal') spaceHub?.service.hold(target, MOVE_UNDO_MS);
-    // D-190 Q15: out of a space that syncs, it is taken out for the others (their copies stay,
-    // detached); into one it was taken out of, it comes in as a fresh copy.
-    const source = workspace.spaceOfList(id);
-    const allowed = workspace.moveToSpaceProblem(id, target) === null;
-    if (allowed && source !== 'personal' && source !== target)
-      await spaceHub?.markUnshared(source, id, MOVE_UNDO_MS);
-    const fresh =
-      allowed && target !== 'personal' && ((await spaceHub?.wasUnshared(target, id)) ?? false);
-    if (!leaving) return workspace.moveToSpace(id, target, now, { fresh });
+    if (!leaving) return workspace.moveToSpace(id, target, now);
     const wasSynced = await sync.stopHereBeforeMove(id);
     try {
-      return await workspace.moveToSpace(id, target, now, { fresh });
+      return await workspace.moveToSpace(id, target, now);
     } finally {
       // Refused or failed after the stop: it syncs again as before (the review of preview 3).
       sync.afterMove(id, wasSynced, workspace.syncPath(id) !== null);
@@ -1315,31 +1309,43 @@ async function start(): Promise<void> {
   // S3a: the spaces hub and the accounts it uses are made with sync, below.
   let spaceHub: SpaceHub | null = null;
   /**
-   * D-190 Q12, Q26 (S3c): the spaces others are in (or were, for an ended one), refreshed when the
-   * spaces change; agents may only read those unless Space settings allows changes. A space not
-   * known yet is one only you are in.
+   * D-190 Q12, Q26 (S3c): which spaces agents may change. A space someone else is or was ever in
+   * is read-only for them unless Space settings allows changes (a forged "left" mark in
+   * people.json can't open it: the S3 review); one Flint doesn't know yet (a synced space before
+   * the hub has read it, or a read that failed) is read-only too: never open by default.
    */
   let sharedSpaces = new Set<string>();
+  let knownSpaces = new Set<string>();
   const refreshSharedSpaces = async (): Promise<void> => {
-    const shared = new Set<string>();
-    for (const space of (await spaceHub?.details()) ?? []) {
-      const me = space.account?.toLowerCase();
-      if (space.people.some((person) => person.address.toLowerCase() !== me)) shared.add(space.id);
+    try {
+      const linked = new Set(
+        (await linkedSpaces(app.getPath('userData'))).map((link) => link.space),
+      );
+      const known = new Set(
+        workspace
+          .spaces()
+          .filter((space) => space.id !== 'personal' && !linked.has(space.id))
+          .map((space) => space.id),
+      );
+      const shared = new Set<string>();
+      if (spaceHub) {
+        for (const space of await spaceHub.details()) known.add(space.id);
+        for (const space of await spaceHub.everShared()) shared.add(space);
+      }
+      knownSpaces = known;
+      sharedSpaces = shared;
+    } catch (error) {
+      log(`spaces: agents' view of the spaces wasn't read: ${String(error)}`);
     }
-    sharedSpaces = shared;
   };
-  const agentSpaces = (): ReadonlyMap<string, AgentSpace> => {
-    const choices = settingsFile.current.agentsSpaces;
-    return new Map(
-      workspace
-        .spaces()
-        .filter((space) => space.id !== 'personal')
-        .map((space) => {
-          const shared = sharedSpaces.has(space.id);
-          return [space.id, { name: space.name, shared, writable: choices[space.id] ?? !shared }];
-        }),
-    );
-  };
+  void refreshSharedSpaces();
+  const agentSpaces = (): ReadonlyMap<string, AgentSpace> =>
+    agentSpacesOf({
+      spaces: workspace.spaces(),
+      choices: settingsFile.current.agentsSpaces,
+      known: knownSpaces,
+      shared: sharedSpaces,
+    });
   let spaceAccounts: AccountStore | null = null;
   /** The last invite made per space: what the share sheet sends (main keeps the URLs). */
   const lastInvite = new Map<string, Extract<InviteOutcome, { ok: true }>>();
@@ -2769,6 +2775,14 @@ async function start(): Promise<void> {
     const hub = spaceHub;
     void refreshSharedSpaces();
     workspace.onChange(() => hub.service.changed());
+    // D-190 Q15: every move between spaces (Undo and Redo too): out of a space that syncs it is
+    // taken out for the others (their copies stay, detached) once the move's Undo is gone; into
+    // one it was taken out of, it comes in as a fresh copy; a synced space's upload waits.
+    workspace.onSpaceMove(async (listId, from, to) => {
+      if (to !== 'personal') hub.service.hold(to, MOVE_UNDO_MS);
+      if (from !== 'personal') await hub.markUnshared(from, listId, MOVE_UNDO_MS);
+      return { fresh: to !== 'personal' && (await hub.wasUnshared(to, listId)) };
+    });
     powerMonitor.on('resume', () => hub.service.wake());
     app.on('before-quit', () => void hub.stop());
     if (syncHooks && spaceCloud) {

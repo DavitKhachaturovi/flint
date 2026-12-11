@@ -7,7 +7,7 @@ import { Workspace } from '../capture/workspace.js';
 import { prepareFlintFolder } from '../storage/flint-folder.js';
 import { SpaceHub } from './hub.js';
 import { spaceCodec, spaceHash } from './platform.js';
-import { linkedSpaces } from './space-data.js';
+import { SpaceData, linkedSpaces, spaceDataFolder } from './space-data.js';
 import type { SpaceTimers } from './service.js';
 
 /**
@@ -353,5 +353,152 @@ describe('ending (SPACE-08, D-190 Q13, Q14; S3c)', () => {
     const [details] = await sam.hub.details();
     expect(details).toMatchObject({ kind: 'devices', owned: true });
     expect(details?.ended).toBeUndefined();
+  });
+});
+
+describe('the S3 review’s findings (D-190 Q13–Q15)', () => {
+  const task = (title: string, id: string, list = 'pac1') =>
+    `---\nflint: 1\nid: ${list}\nmode: tasks\n---\n- [ ] ${title} [id:: ${id}]\n`;
+
+  async function shared(people: readonly string[] = ['sam@example.com']) {
+    const cloud = new FakeSpaceStore();
+    cloud.person('alex@example.com', 'Alex');
+    cloud.person('sam@example.com', 'Sam');
+    cloud.person('nino@example.com', 'Nino');
+    const alex = await pc('ALEX-PC', 'alex@example.com', cloud);
+    const made = await alex.hub.createSpace({
+      name: 'Trip crew',
+      kind: 'people',
+      account: 'alex@example.com',
+      people,
+    });
+    if (!made.ok) throw new Error(made.problem);
+    const packing = join(alex.spaceFolder(made.space), 'Packing.md');
+    await writeFile(packing, task('Passport', 'pa01'));
+    await alex.workspace.syncWritten(packing);
+    await alex.sync();
+    const [link] = await linkedSpaces(alex.userData);
+    const request = { spaceFile: link?.fileId ?? '', filesFile: link?.filesId ?? '' };
+    const sam = await pc('SAM-PC', 'sam@example.com', cloud);
+    await sam.hub.join({ ...request, account: 'sam@example.com' });
+    return { cloud, alex, sam, space: made.space, request };
+  }
+  const exists = (path: string) =>
+    readFile(path, 'utf8').then(
+      () => true,
+      () => false,
+    );
+
+  it('1: Sam leaves and joins again by the same link: nothing is deleted for anyone', async () => {
+    const { alex, sam, space, request } = await shared();
+    expect(await sam.hub.leave(space, 'remove')).toEqual({ ok: true });
+    expect(await sam.hub.join({ ...request, account: 'sam@example.com' })).toMatchObject({
+      ok: true,
+    });
+    await sam.sync();
+    await alex.sync();
+    expect(await exists(join(alex.spaceFolder(space), 'Packing.md'))).toBe(true);
+    expect(await readFile(join(sam.spaceFolder(space), 'Packing.md'), 'utf8')).toContain(
+      'Passport',
+    );
+  });
+
+  it('2: an ended copy joining someone else’s Share again keeps what the new host lacked', async () => {
+    const { cloud, alex, sam, space, request } = await shared([
+      'sam@example.com',
+      'nino@example.com',
+    ]);
+    const nino = await pc('NINO-PC', 'nino@example.com', cloud);
+    await nino.hub.join({ ...request, account: 'nino@example.com' });
+    // Repairs is made while Nino is away: Sam has it, Nino doesn't.
+    const repairs = join(alex.spaceFolder(space), 'Repairs.md');
+    await writeFile(repairs, task('Fix the tap', 'ft01', 'rep1'));
+    await alex.workspace.syncWritten(repairs);
+    await alex.sync();
+    await sam.sync();
+    expect(await alex.hub.leave(space, 'personal')).toEqual({ ok: true });
+    await sam.sync();
+    await nino.sync();
+    const again = await nino.hub.shareAgain(space, 'nino@example.com');
+    expect(again.ok).toBe(true);
+    await nino.hub.invite(space, ['sam@example.com'], '');
+    const [ninoLink] = await linkedSpaces(nino.userData);
+    expect(
+      await sam.hub.join({
+        spaceFile: ninoLink?.fileId ?? '',
+        filesFile: ninoLink?.filesId ?? '',
+        account: 'sam@example.com',
+      }),
+    ).toMatchObject({ ok: true });
+    await sam.sync();
+    await nino.sync();
+    expect(await exists(join(sam.spaceFolder(space), 'Repairs.md'))).toBe(true);
+    expect(await exists(join(nino.spaceFolder(space), 'Repairs.md'))).toBe(true);
+  });
+
+  it('3: Undo and Redo of a move out go through the spaces too: undone, it reaches no one; redone, it is taken out', async () => {
+    const { alex, sam, space } = await shared();
+    // As the app wires it: every move between spaces, Undo and Redo too (no Undo window here).
+    alex.workspace.onSpaceMove(async (listId, from, to) => {
+      if (from !== 'personal') await alex.hub.markUnshared(from, listId, 0);
+      return { fresh: to !== 'personal' && (await alex.hub.wasUnshared(to, listId)) };
+    });
+    expect((await alex.workspace.moveToSpace('pac1', 'personal', new Date())).ok).toBe(true);
+    expect(await alex.workspace.undoLast(new Date())).not.toBeNull();
+    await alex.sync();
+    await sam.sync();
+    expect(alex.workspace.spaceItemIds(space).map((each) => each.listId)).toEqual(['pac1']);
+    expect((await sam.hub.details())[0]?.detached).toBeUndefined();
+    expect(await readFile(join(sam.spaceFolder(space), 'Packing.md'), 'utf8')).toContain(
+      'Passport',
+    );
+    // Redo: taken out (the hook told), Sam's copy kept detached, never trashed.
+    expect(await alex.workspace.redoLast(new Date())).not.toBeNull();
+    await alex.sync();
+    await sam.sync();
+    expect((await sam.hub.details())[0]?.detached).toEqual([
+      expect.objectContaining({ listId: 'pac1', by: 'Alex' }),
+    ]);
+    expect(await exists(join(sam.spaceFolder(space), 'Packing.md'))).toBe(true);
+  });
+
+  it('4: a list renamed onto a detached list’s name comes in; the detached copy moves aside', async () => {
+    const { alex, sam, space } = await shared();
+    await alex.hub.markUnshared(space, 'pac1', 0);
+    await alex.workspace.moveToSpace('pac1', 'personal', new Date());
+    await alex.sync();
+    await sam.sync();
+    const shopping = join(alex.spaceFolder(space), 'Shopping.md');
+    await writeFile(shopping, task('Bread', 'br01', 'sho1'));
+    await alex.workspace.syncWritten(shopping);
+    await alex.sync();
+    await sam.sync();
+    expect((await alex.workspace.renameList('sho1', 'Packing', new Date())).ok).toBe(true);
+    await alex.sync();
+    await sam.sync();
+    expect(await readFile(join(sam.spaceFolder(space), 'Packing.md'), 'utf8')).toContain('Bread');
+    expect(
+      await readFile(join(sam.spaceFolder(space), 'Packing (not shared).md'), 'utf8'),
+    ).toContain('Passport');
+  });
+
+  it('8: the attachments file alone gone doesn’t end the space', async () => {
+    const { cloud, sam, space, request } = await shared();
+    cloud.remove(request.filesFile);
+    await sam.sync();
+    const [details] = await sam.hub.details();
+    expect(details?.ended).toBeUndefined();
+    expect(details?.id).toBe(space);
+  });
+
+  it('10: starting a space’s sync afresh keeps its taken-out records; moves still waiting go', async () => {
+    const data = new SpaceData(spaceDataFolder(join(root, 'DATA'), 's-trip01'));
+    await data.writeMeta('removed.json', '{"flint":1,"removed":{}}\n');
+    await data.writeMeta('people.json', '{"flint":1,"people":{}}\n');
+    await data.writeUnsharing(new Map([['pac1', 1]]));
+    await data.reset();
+    expect(await data.readMeta('removed.json')).toBe('{"flint":1,"removed":{}}\n');
+    expect(await data.readMeta('people.json')).toBeNull();
+    expect((await data.readUnsharing()).size).toBe(0);
   });
 });

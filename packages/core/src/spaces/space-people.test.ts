@@ -76,4 +76,24 @@ describe('a space’s people.json (D-190 Q12)', () => {
     expect([...people.keys()]).toEqual(['sam@example.com']);
     expect(people.get('sam@example.com')?.name).toBe('sam@example.com');
   });
+
+  it('another copy’s times are no later than its upload: a far-future "left" can’t win every merge (the S3 review)', () => {
+    const forged = JSON.stringify({
+      flint: 1,
+      people: {
+        'sam@example.com': { name: 'Sam', owner: false, at: '2099-01-01T00:00:00Z', left: true },
+      },
+    });
+    const uploaded = Date.parse('2026-03-10T09:00:00Z');
+    expect(readSpacePeople(forged, uploaded).get('sam@example.com')?.at).toBe(
+      '2026-03-10T09:00:00.000Z',
+    );
+    // The next ask of the provider, later, puts Sam back.
+    const asked = withMembers(
+      writeSpacePeople(readSpacePeople(forged, uploaded)),
+      [{ name: 'Sam', address: 'sam@example.com', owner: false }],
+      new Date('2026-03-10T10:00:00Z'),
+    );
+    expect(readSpacePeople(asked).get('sam@example.com')?.left).toBeUndefined();
+  });
 });

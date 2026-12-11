@@ -213,6 +213,9 @@ export class SpaceData implements SpaceBase, SpaceMetaStore, MineState, FilesSta
    */
   async reset(): Promise<void> {
     // The old people too: the new files have their own owner and members (a stale owner otherwise).
+    // `removed.json` stays (the S3 review: lists taken out stay out of new files too), and so does
+    // `detached.json`; moves out still waiting are moot.
+    const removed = await this.readMeta('removed.json');
     for (const name of [
       'base',
       'meta',
@@ -220,8 +223,10 @@ export class SpaceData implements SpaceBase, SpaceMetaStore, MineState, FilesSta
       'mine.json',
       'files.json',
       'mine-pending.json',
+      'unsharing.json',
     ])
       await rm(join(this.folder, name), { recursive: true, force: true });
+    if (removed !== null) await this.writeMeta('removed.json', removed);
   }
 
   async readMine(): Promise<string | null> {

@@ -25,7 +25,14 @@ const LABEL_MAX = 320;
 const clean = (value: unknown): string | null =>
   typeof value === 'string' && value.length <= LABEL_MAX && isSafeLabel(value) ? value : null;
 
-export function readSpacePeople(source: string | undefined): Map<string, SpacePerson> {
+export function readSpacePeople(
+  source: string | undefined,
+  /**
+   * Another copy's upload time (ms): no time in it is later (a far-future time would win every
+   * merge, the S3 review).
+   */
+  notAfter?: number,
+): Map<string, SpacePerson> {
   const out = new Map<string, SpacePerson>();
   let data: unknown;
   try {
@@ -45,7 +52,8 @@ export function readSpacePeople(source: string | undefined): Map<string, SpacePe
     out.set(address.toLowerCase(), {
       name: shown,
       owner: owner === true,
-      at,
+      at:
+        notAfter !== undefined && Date.parse(at) > notAfter ? new Date(notAfter).toISOString() : at,
       ...(left === true && { left: true }),
     });
   }

@@ -64,7 +64,8 @@ export interface FolderSpaceOptions {
 
 /** A local file changed in a way the round must not write over: the round stops, nothing lost. */
 export class SpaceFolderError extends Error {
-  readonly problem: 'gone' | 'unreadable' | 'changed' | 'taken';
+  /** `waiting`: a list moved out whose Undo isn't gone yet (D-190 Q15): the round waits. */
+  readonly problem: 'gone' | 'unreadable' | 'changed' | 'taken' | 'waiting';
 
   constructor(problem: SpaceFolderError['problem'], message: string) {
     super(message);
@@ -175,6 +176,13 @@ export class FolderSpace implements LocalSpace {
       out.set(name, read.text);
       this.seen.set(keyOf(name), read.text);
     }
+    // D-190 Q15 (the S3 review): a list moved out whose Undo isn't gone yet would read as deleted
+    // for everyone; the round waits until it is recorded as taken out (or back by Undo).
+    const now = this.now().getTime();
+    const unsharing = (await this.options.meta.readUnsharing?.()) ?? new Map<string, number>();
+    for (const [id, due] of unsharing)
+      if (due > now && !present.has(id))
+        throw new SpaceFolderError('waiting', `a list moved out of the space is still undoable`);
     // A detached list moved to Personal or removed: its record goes.
     if ([...detached.keys()].some((id) => !present.has(id)))
       await this.options.meta.writeDetached?.(
@@ -207,15 +215,29 @@ export class FolderSpace implements LocalSpace {
     const unsharing = (await this.options.meta.readUnsharing?.()) ?? new Map<string, number>();
     if (unsharing.size === 0) return;
     const member = (await this.options.member?.()) ?? null;
-    if (member === null) return;
     const here = new Set(
       this.workspace.spaceItemIds(this.options.space).map((each) => each.listId),
     );
+    // Each waits until its time (the move's Undo gone); one an Undo brought back is forgotten.
+    const now = this.now().getTime();
     let removed = (await this.options.meta.readMeta('removed.json')) ?? undefined;
-    for (const [id, at] of unsharing)
-      if (!here.has(id)) removed = withUnshared(removed, [id], member, at);
-    if (removed !== undefined) await this.options.meta.writeMeta('removed.json', removed);
-    await this.options.meta.writeUnsharing?.(new Map());
+    const waiting = new Map<string, number>();
+    let recorded = false;
+    for (const [id, due] of unsharing) {
+      if (here.has(id)) continue;
+      if (due > now) {
+        waiting.set(id, due);
+        continue;
+      }
+      // Never up without its record (it would read as deleted for everyone): the round waits.
+      if (member === null)
+        throw new SpaceFolderError('waiting', "a list moved out waits for this PC's account");
+      removed = withUnshared(removed, [id], member, due);
+      recorded = true;
+    }
+    if (recorded && removed !== undefined)
+      await this.options.meta.writeMeta('removed.json', removed);
+    if (waiting.size !== unsharing.size) await this.options.meta.writeUnsharing?.(waiting);
   }
 
   /** D-190 Q15: another member took this list out: it stays here as it is, out of the sync. */
@@ -326,6 +348,8 @@ export class FolderSpace implements LocalSpace {
       const text = await this.text(from);
       if (text === null || text !== this.seen.get(keyOf(from)))
         throw new SpaceFolderError('changed', `${from} changed during the round`);
+      // A detached list holding the name (only on this PC) moves aside first (the S3 review).
+      if (keyOf(from) !== keyOf(to) && (await exists(target))) await this.moveDetachedAside(to);
       // A name differing only in case is the same file to Windows: renamed in place. Only when it
       // really is the same file: two Unicode forms of a name are two files to NTFS.
       if (await exists(target)) {

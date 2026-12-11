@@ -813,6 +813,26 @@ describe('conflicts in a space name the person (docs/04 §9)', () => {
 });
 
 describe('a list taken out of a space (D-190 Q15)', () => {
+  it('moved back in as a fresh copy of the same name, it keeps its name: the old one never shapes the merge (the S3 review)', async () => {
+    const { cloud, id, alex, sam } = await members();
+    const old = alex.folder.files.get('Groceries') ?? '';
+    // Alex takes it out, then moves it back in as a fresh copy (new ID, sorting after the old).
+    alex.folder.files.delete('Groceries');
+    alex.folder.metaFiles.set(
+      'removed.json',
+      withUnshared(undefined, ['gro1'], 'alex@example.com', 1000),
+    );
+    alex.folder.files.set('Groceries', old.replace('id: gro1', 'id: zzz1'));
+    // Sam edits his copy meanwhile: it takes part in the round, as an edit would.
+    sam.folder.files.set('Groceries', old.replace('- [ ] Milk', '- [ ] Oat milk'));
+    await alex.round();
+    await sam.round();
+    await alex.round();
+    const shared = readSpaceArchive(cloud.content(id) ?? new Uint8Array(), codec);
+    expect([...shared.lists.keys()]).toEqual(['Groceries']);
+    expect(sam.folder.detached.has('Groceries')).toBe(true);
+  });
+
   const samCopy = list(
     'gro1',
     '- [ ] Eggs [id:: eg01]\n- [ ] Milk [id:: mi01]\n- [ ] Bread [id:: br01]\n',

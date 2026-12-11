@@ -59,6 +59,7 @@ async function pc(name: string, address: string, cloud: FakeSpaceStore, fileId: 
     space: SPACE,
     busy: (id) => busy.has(id),
     meta: data,
+    member: () => Promise.resolve(address),
   });
   const store: SpaceStore = cloud.as(address);
   const round = () =>
@@ -314,5 +315,25 @@ describe('a space round on real folders (SPACE-02)', () => {
       createdPerson: 'alex@example.com',
       touchedPerson: 'sam@example.com',
     });
+  });
+});
+
+describe('a list moved out, during its Undo (D-190 Q15, the S3 review)', () => {
+  it('a round waits while it can still be undone: the list never reads as deleted for everyone', async () => {
+    const { alex, sam } = await members();
+    await alex.edit('Groceries', list('gro1', '- [ ] Eggs [id:: eg01]\n'));
+    await alex.round();
+    await sam.round();
+    // Moved out, its Undo still offered: recorded only once that is gone.
+    await alex.data.writeUnsharing(new Map([['gro1', Date.now() + 60_000]]));
+    await alex.workspace.moveToSpace('gro1', 'personal', new Date());
+    await expect(alex.round()).rejects.toMatchObject({ problem: 'waiting' });
+    await sam.round();
+    expect(await sam.file('Groceries')).toContain('Eggs');
+    // Undone: the list is back, the waiting move forgotten, nothing recorded.
+    await alex.workspace.moveToSpace('gro1', SPACE, new Date());
+    await alex.round();
+    expect((await alex.data.readUnsharing()).size).toBe(0);
+    expect(await alex.data.readMeta('removed.json')).toBeNull();
   });
 });

@@ -1866,6 +1866,20 @@ export class Workspace {
     return null;
   }
 
+  /**
+   * D-190 Q15: told of every move of a list between spaces (Undo and Redo too) before it happens;
+   * answers whether it comes in as a fresh copy (into a space it was taken out of).
+   */
+  private spaceMoveHook:
+    ((listId: string, from: string, to: string) => Promise<{ readonly fresh: boolean }>) | null =
+    null;
+
+  onSpaceMove(
+    hook: (listId: string, from: string, to: string) => Promise<{ readonly fresh: boolean }>,
+  ): void {
+    this.spaceMoveHook = hook;
+  }
+
   moveToSpace(
     id: string,
     target: string,
@@ -1902,35 +1916,45 @@ export class Workspace {
         loaded.entry = { ...rest, path, ...(space !== undefined ? { space } : {}) };
         loaded.file = await ListFile.open(path);
       };
-      await move(list, to);
-      let movedId = id;
-      if (options.fresh) {
-        movedId = generateId(this.isTaken);
-        const fresh = duplicateDocument(list.file.document, movedId, () =>
-          generateId(this.isTaken),
-        );
-        await writeFileAtomic(list.entry.path, fresh, {
-          tempDirectory: tempDirectoryFor(list.entry.path),
+      /** A fresh copy (D-190 Q15): new list and task IDs; answers the new list ID. */
+      const freshen = async (loaded: Loaded): Promise<string> => {
+        const fresh = generateId(this.isTaken);
+        const text = duplicateDocument(loaded.file.document, fresh, () => generateId(this.isTaken));
+        await writeFileAtomic(loaded.entry.path, text, {
+          tempDirectory: tempDirectoryFor(loaded.entry.path),
         });
-        list.file = await ListFile.open(list.entry.path);
-        list.entry = { ...list.entry, id: movedId };
-      }
+        loaded.file = await ListFile.open(loaded.entry.path);
+        loaded.entry = { ...loaded.entry, id: fresh };
+        return fresh;
+      };
+      /** D-190 Q15: the spaces' side of every move between spaces, Undo and Redo too. */
+      const spaces = async (key: string, back: string | undefined, forth: string | undefined) =>
+        (await this.spaceMoveHook?.(key, back ?? PERSONAL, forth ?? PERSONAL)) ?? { fresh: false };
+      const first = await spaces(id, from, to);
+      await move(list, to);
+      const movedId = options.fresh || first.fresh ? await freshen(list) : id;
       const label = `Moved to ${spaceName}`;
-      const step = (back: string | undefined, forth: string | undefined): UndoEntry => ({
+      const step = (
+        key: string,
+        back: string | undefined,
+        forth: string | undefined,
+      ): UndoEntry => ({
         label,
         // Moving it back to `back` takes it out of Personal: sync stops for it first (SPACE-07).
-        ...(forth === undefined && back !== undefined && { leavesPersonal: movedId }),
+        ...(forth === undefined && back !== undefined && { leavesPersonal: key }),
         run: async () => {
-          const current = this.find(movedId);
+          const current = this.find(key);
           if (!current || current.entry.space !== forth) return null;
           // The space it goes back to was removed meanwhile: refused (never Personal's folder).
           if (back !== undefined && this.spaceKey(back) === undefined) return null;
           if (this.sameName(current.entry.name, current, back ?? PERSONAL)) return null;
+          const hooked = await spaces(key, forth, back);
           await move(current, back);
-          return step(forth, back);
+          const next = hooked.fresh ? await freshen(current) : key;
+          return step(next, forth, back);
         },
       });
-      this.remember(step(from, to));
+      this.remember(step(movedId, from, to));
       return { ok: true, listId: movedId, label };
     });
   }

@@ -47,4 +47,16 @@ describe('a space’s removed.json (D-190 Q15)', () => {
     expect(readSpaceRemoved('not json').size).toBe(0);
     expect(readSpaceRemoved(undefined).size).toBe(0);
   });
+
+  it('over the cap the newest records are kept, never the first by ID; another copy’s times no later than its upload', () => {
+    const removed: Record<string, unknown> = {};
+    for (let n = 0; n < 10_000; n++)
+      removed[`a${String(n).padStart(5, '0')}`] = { how: 'unshared', at: 1, by: 'x@example.com' };
+    removed['zzz1'] = { how: 'unshared', at: 5000, by: 'alex@example.com' };
+    const read = readSpaceRemoved(JSON.stringify({ flint: 1, removed }));
+    expect(read.size).toBe(10_000);
+    expect(read.get('zzz1')?.by).toBe('alex@example.com');
+    const future = withUnshared(undefined, ['gro1'], 'alex@example.com', 9_999_999_999_999);
+    expect(readSpaceRemoved(future, 1000).get('gro1')?.at).toBe(1000);
+  });
 });
