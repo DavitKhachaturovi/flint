@@ -280,7 +280,7 @@ My Drive/Flint/                 ← found by its Drive ID, so renaming or moving
 
 ### Merge rules (core, `packages/core/src/sync/`)
 - **Task lists:** three-way by task ID (D-161 Q4); the rules are in 02 SYNC-01. The result is written by the canonical writer, so lines nobody changed stay byte for byte. A **title conflict** keeps the other title as the body's first line: `Other version (DAVIT-LAPTOP): <title>` (indented as body text).
-- **Notes, bodies and non-task content:** a line-based three-way merge (diff3). Where both sides changed the same lines, this PC's lines stay and the other side's follow as a callout:
+- **Notes, bodies and non-task content:** a line-based three-way merge (diff3). **Lines both sides added at one place are both kept, with no callout (Davit, 11 Dec 2026, after the spaces preview):** the block whose text sorts first first, so every PC builds the same result (two new paragraphs at the end of a note, two new bullets); identical additions once. Kept as a callout, as before (the S3 merge review): at a first meeting (no base: a line both changed reads as two added); when the two blocks share a line other than a blank one ("- call Bob" twice must never become once); when a line of either is the base's line just before or after the place (a later merge could match it there and double a line); when either holds a code fence (the order would move lines into or out of code); and in an agent's undo (never over a later change, D-185). Where both sides changed the same lines, this PC's lines stay and the other side's follow as a callout:
   ```markdown
   > [!conflict] Also changed on DAVIT-LAPTOP, 10 Nov 14:02 (the 1 line above is WORK-PC's)
   > Leave Saturday morning instead. The drive is about three hours.

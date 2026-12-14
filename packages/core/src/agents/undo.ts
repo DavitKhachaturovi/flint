@@ -105,6 +105,8 @@ export function planInverse(
  */
 export function planText(before: string, after: string, now: string): string | null {
   if (now === after) return before;
-  const merged = mergeText(after, now, before, { mine: 'this', theirs: 'undo', when: '' });
+  // Never over a later change (D-185): lines added at one place by the user and by the undo are
+  // a clash here, not a merge (the S3 merge review).
+  const merged = mergeText(after, now, before, { mine: 'this', theirs: 'undo', when: '' }, false);
   return merged.conflicts > 0 ? null : merged.text;
 }

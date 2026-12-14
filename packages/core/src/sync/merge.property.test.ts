@@ -46,4 +46,39 @@ describe('mergeText never loses a line (SYNC-01)', () => {
       { numRuns: RUNS },
     );
   });
+
+  it('lines both PCs add at one place: both kept, no callout, the same on both PCs (Davit, 11 Dec 2026)', () => {
+    const added = fc.array(fc.constantFrom('m1', 'm2', 'n1', 'n2', '', 'a', '# Head'), {
+      minLength: 1,
+      maxLength: 3,
+    });
+    fc.assert(
+      fc.property(
+        lines.chain((base) =>
+          fc.tuple(fc.constant(base), fc.nat({ max: base.length }), added, added),
+        ),
+        ([base, at, ours, others]) => {
+          const join = (text: string[]) => (text.length > 0 ? text.join('\n') + '\n' : '');
+          const mine = [...base.slice(0, at), ...ours, ...base.slice(at)];
+          const theirs = [...base.slice(0, at), ...others, ...base.slice(at)];
+          const here = mergeText(join(base), join(mine), join(theirs), labels);
+          const there = mergeText(join(base), join(theirs), join(mine), labels);
+          // Never lost: every line either added is there, as many times as either side has it.
+          const out = here.text.split('\n').map((entry) => entry.replace(/^> ?/, ''));
+          const count = (list: readonly string[], entry: string) =>
+            list.filter((each) => each === entry).length;
+          for (const entry of [...ours, ...others])
+            expect(count(out, entry)).toBeGreaterThanOrEqual(
+              Math.max(count(mine, entry), count(theirs, entry)),
+            );
+          // A callout only where the line diff can't tell the additions from the base's lines.
+          // The same on both PCs (each merges the other's copy). Known, from before this change
+          // (docs/06 §0): the other PC merging this one's upload again can double a line beside
+          // repeated or blank lines, the line diff placing them differently; never a loss.
+          if (here.conflicts === 0 && there.conflicts === 0) expect(here.text).toBe(there.text);
+        },
+      ),
+      { numRuns: RUNS },
+    );
+  });
 });

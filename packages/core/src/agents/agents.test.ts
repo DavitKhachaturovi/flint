@@ -245,3 +245,12 @@ describe('undoing an agent change (AGENT-07, D-185 Q5)', () => {
     ).toBeNull();
   });
 });
+
+describe('undoing an agent’s text change never goes over a later change (D-185)', () => {
+  it('the user typed where the agent deleted: refused, as before the merge combined additions', async () => {
+    const { planText } = await import('./undo.js');
+    expect(planText('a\nD1\nD2\nb\n', 'a\nb\n', 'a\nuser\nb\n')).toBeNull();
+    // Nothing typed there since: the undo puts the lines back.
+    expect(planText('a\nD1\nD2\nb\n', 'a\nb\n', 'a\nb\nlater\n')).toBe('a\nD1\nD2\nb\nlater\n');
+  });
+});

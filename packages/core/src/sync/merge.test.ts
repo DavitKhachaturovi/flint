@@ -123,6 +123,63 @@ describe('mergeText (SYNC-01, D-161 Q5)', () => {
     expect(result.text).toBe('﻿A\r\nb\r\nC\r\n');
   });
 
+  it('two people adding lines at one place keep both, no callout, the same on both PCs (Davit, 11 Dec 2026)', () => {
+    const base = 'Trip\n- Leave at 9\n';
+    const alex = 'Trip\n- Leave at 9\n- Bring snacks\n';
+    const sam = 'Trip\n- Leave at 9\n- Book the hut\n';
+    const one = mergeText(base, alex, sam, labels);
+    const other = mergeText(base, sam, alex, labels);
+    expect(one).toEqual({
+      text: 'Trip\n- Leave at 9\n- Book the hut\n- Bring snacks\n',
+      conflicts: 0,
+    });
+    expect(other).toEqual(one);
+  });
+
+  it('the same lines added on both sides are kept once; lines one side added twice are never merged into one', () => {
+    expect(mergeText('a\n', 'a\nx\n', 'a\nx\n', labels)).toEqual({ text: 'a\nx\n', conflicts: 0 });
+    // The S3 merge review's 2: Alex moved "- call Bob" under Friday; Sam kept it under Today and
+    // added another under Friday. Both of Sam's stay (a callout), never one.
+    const base = '## Today\n- call Bob\n- pay rent\n## Friday\n';
+    const alex = '## Today\n- pay rent\n## Friday\n- call Bob\n';
+    const sam = '## Today\n- call Bob\n- pay rent\n## Friday\n- call Bob\n- book hut\n';
+    const merged = mergeText(base, alex, sam, labels);
+    const calls = merged.text
+      .split('\n')
+      .filter((line) => line.replace(/^> ?/, '') === '- call Bob');
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('a new paragraph from each at the end of a note: both kept, no callout (blank lines shared)', () => {
+    const base = '# Trip\n\nIntro.\n';
+    const alex = '# Trip\n\nIntro.\n\nAlex para.\n';
+    const sam = '# Trip\n\nIntro.\n\nSam para.\n';
+    const one = mergeText(base, alex, sam, labels);
+    expect(one).toEqual({ text: '# Trip\n\nIntro.\n\nAlex para.\n\nSam para.\n', conflicts: 0 });
+    expect(mergeText(base, sam, alex, labels)).toEqual(one);
+  });
+
+  it('additions that repeat the base’s line beside them, or hold a code fence, keep the callout (the S3 merge review)', () => {
+    // 1: Sam's block holds the base's next line: merged again later it could be doubled.
+    const base = 'Intro\n- item\nend\n';
+    const merged = mergeText(
+      base,
+      'Intro\np\n- item\nend\n',
+      'Intro\nm\n- item\n- item\nend\n',
+      labels,
+    );
+    expect(merged.conflicts).toBe(1);
+    // 6: a fence in one block: no reordering of lines into or out of code.
+    const fenced = mergeText('text\n', 'text\n```\ncode\n```\n', 'text\nmore\n', labels);
+    expect(fenced.conflicts).toBe(1);
+  });
+
+  it('the same line changed differently on both sides still gets its callout', () => {
+    const result = mergeText('Leave at 9.\n', 'Leave at 8.\n', 'Leave at 10.\n', labels);
+    expect(result.conflicts).toBe(1);
+    expect(result.text).toContain('> Leave at 10.');
+  });
+
   it('a first meeting keeps what both have once', () => {
     const result = mergeText(null, 'a\nb\nc\n', 'a\nx\nc\n', labels);
     expect(result.conflicts).toBe(1);

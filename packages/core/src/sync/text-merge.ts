@@ -1,7 +1,9 @@
 /**
  * Three-way text merge (diff3) for notes, task bodies and non-task text (SYNC-01, D-161 Q5,
- * docs/04 §7). Changes to different lines combine; where both sides changed the same lines, this
- * PC's lines stay and the other side's follow in a conflict callout (never lost, never a copy file).
+ * docs/04 §7). Changes to different lines combine; lines both sides added at the same place are
+ * both kept, in an order every device agrees on (Davit, 11 Dec 2026: two people typing at the end
+ * of a note is no conflict); where both sides changed the same lines, this PC's lines stay and the
+ * other side's follow in a conflict callout (never lost, never a copy file).
  */
 import { fenceOpen, isFenceClose, type Fence } from '../format/markdown-blocks.js';
 import { dominantEol, splitLines } from '../format/lines.js';
@@ -43,6 +45,33 @@ function sameLines(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /**
+ * Lines both sides added at one place (nothing of the base changed there): both kept, the block
+ * whose text sorts first first, so every device builds the same text whichever side it is. Null
+ * (the callout, as before) where the line diff could see them otherwise (the S3 merge review):
+ * when the blocks share a line other than a blank one, when a line of either is the base's line
+ * just before or after the place (a later merge could match it there and double a line), and when
+ * either holds a code fence (the order would move lines into or out of code).
+ */
+function bothInserted(
+  mine: readonly string[],
+  theirs: readonly string[],
+  before: string | undefined,
+  after: string | undefined,
+): string[] | null {
+  const blank = (line: string): boolean => line.trim() === '';
+  const theirSet = new Set(theirs.filter((line) => !blank(line)));
+  if (mine.some((line) => !blank(line) && theirSet.has(line))) return null;
+  for (const block of [mine, theirs]) {
+    if (block[0] === after || block[block.length - 1] === before) return null;
+    if (block.some((line) => !blank(line) && (line === before || line === after))) return null;
+    if (block.some((line) => fenceOpen(line) !== null)) return null;
+  }
+  const a = mine.join('\n');
+  const b = theirs.join('\n');
+  return a <= b ? [...mine, ...theirs] : [...theirs, ...mine];
+}
+
+/**
  * Merges line arrays. `base` null is a first meeting: the lines both sides have in common act as
  * the base, so only what differs can conflict.
  */
@@ -51,6 +80,8 @@ export function mergeLines(
   mine: readonly string[],
   theirs: readonly string[],
   labels: ConflictLabels,
+  /** Lines both sides added at one place combined (sync); false keeps the callout (agent undo). */
+  combine = true,
 ): { lines: string[]; conflicts: number } {
   if (sameLines(mine, theirs)) return { lines: [...mine], conflicts: 0 };
   let ground: readonly string[];
@@ -118,6 +149,21 @@ export function mergeLines(
       for (const line of mineLines) emit(line);
     } else if (mineHunks.length === 0) {
       for (const line of theirLines) emit(line);
+    } else if (
+      combine &&
+      base !== null &&
+      region.start === region.end &&
+      bothInserted(mineLines, theirLines, ground[region.start - 1], ground[region.start]) !== null
+    ) {
+      // Both added lines here, neither changed the base's: both kept (Davit, 11 Dec 2026). Not at
+      // a first meeting: without a base, a line both changed reads as two lines added.
+      for (const line of bothInserted(
+        mineLines,
+        theirLines,
+        ground[region.start - 1],
+        ground[region.start],
+      ) ?? [])
+        emit(line);
     } else {
       conflicts++;
       for (const line of mineLines) emit(line);
@@ -144,6 +190,8 @@ export function mergeText(
   mine: string,
   theirs: string,
   labels: ConflictLabels,
+  /** See `mergeLines`: false keeps the callout for lines both added at one place. */
+  combine = true,
 ): TextMergeResult {
   if (mine === theirs) return { text: mine, conflicts: 0 };
   if (base !== null && mine === base) return { text: theirs, conflicts: 0 };
@@ -159,6 +207,7 @@ export function mergeText(
     mineLines.map((line) => line.text),
     texts(theirs),
     labels,
+    combine,
   );
   const eol = dominantEol(mineLines);
   let text = merged.lines.join(eol);
