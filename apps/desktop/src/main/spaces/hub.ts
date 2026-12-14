@@ -19,6 +19,7 @@ import {
   currentPeople,
   readSpacePeople,
   readSpaceRemoved,
+  withMembers,
   SpaceArchiveError,
   writeFilesArchive,
   writeSpaceArchive,
@@ -580,10 +581,7 @@ export class SpaceHub {
         filesId: request.filesFile,
       });
       await this.service.reload();
-      this.service.askPeopleSoon(id);
-      await this.service.request(id);
-      await this.service.idle();
-      this.options.onChange();
+      await this.joined(id, request);
       return { ok: true, space: id, name: here.name };
     }
     let made = await this.options.workspace().createSpace(name, id);
@@ -601,11 +599,35 @@ export class SpaceHub {
       filesId: request.filesFile,
     });
     await this.service.reload();
-    this.service.askPeopleSoon(id);
-    await this.service.request(id);
-    await this.service.idle();
-    this.options.onChange();
+    await this.joined(id, request);
     return { ok: true, space: id, name: made.space.name };
+  }
+
+  /**
+   * Joined (the spaces preview): its members asked of the provider at once (one call: the Joined
+   * toast names them), its first sync left to run in the background, its cloud showing it; the
+   * Joining dialog closes as soon as the space is made here.
+   */
+  private async joined(
+    space: string,
+    request: { readonly spaceFile: string; readonly account: string },
+  ): Promise<void> {
+    const members = await this.storeOf(request.account)
+      ?.members(request.spaceFile)
+      .catch(() => null);
+    const data = this.data(space);
+    if (members && members.length > 0)
+      await data.writeMeta(
+        'people.json',
+        withMembers(
+          (await data.readMeta('people.json')) ?? undefined,
+          members,
+          new Date(this.now()),
+        ),
+      );
+    this.service.askPeopleSoon(space);
+    void this.service.request(space);
+    this.options.onChange();
   }
 
   /** SPACE-08: the space's files are gone for this account: it ended, or you were removed. */

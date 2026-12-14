@@ -55,6 +55,14 @@ async function pc(name: string, account: string | null, cloud: FakeSpaceStore) {
     timers: quiet,
   });
   await hub.start();
+  // Joining returns once the space is made here; its first sync runs in the background (the spaces
+  // preview). These tests look at what that sync brought, so they wait for it.
+  const joinSpace = hub.join.bind(hub);
+  hub.join = async (request) => {
+    const outcome = await joinSpace(request);
+    await hub.service.idle();
+    return outcome;
+  };
   cleanup.push(async () => {
     await hub.stop();
     await workspace.settled();

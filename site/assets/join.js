@@ -74,6 +74,14 @@
     title.textContent = 'Opening Flint to join ' + request.name;
     open.setAttribute('href', app);
     actions.hidden = false;
+    // The spaces preview: after a click, people waited seconds for Flint and thought nothing happened.
+    open.addEventListener('click', function () {
+      open.textContent = 'Opening Flint…';
+      line.textContent =
+        'Flint is starting. It can take a few seconds; Google then opens here, showing only ' +
+        request.name +
+        '.';
+    });
     window.location.href = app;
   }
 

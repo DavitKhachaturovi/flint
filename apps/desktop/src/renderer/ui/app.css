@@ -10143,3 +10143,13 @@ body[data-tour-step='5'] .main .row .pin-hover {
     animation: none;
   }
 }
+
+/* The spaces preview: the Joining dialog's step, said as it changes. */
+.space-joining-step {
+  animation: extra-in var(--fl-dur-state) ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .space-joining-step {
+    animation: none;
+  }
+}

@@ -515,6 +515,7 @@ export function App(): ReactElement {
   const [leaveSpace, setLeaveSpace] = useState<string | null>(null);
   // S3b (SPACE-06): the join under way (its link's name), and Join with an invite link.
   const [joiningName, setJoiningName] = useState<string | null>(null);
+  const [joiningStep, setJoiningStep] = useState<'browser' | 'checking'>('browser');
   const [joinLink, setJoinLink] = useState(false);
   const [shareSheet, setShareSheet] = useState<{
     readonly space: SpaceView;
@@ -530,7 +531,10 @@ export function App(): ReactElement {
   };
   // S3a: a space, its people or its sync state changed in main: the spaces are read again.
   useEffect(() => {
-    window.flintMain.onSpaceJoining(({ name }) => setJoiningName(name));
+    window.flintMain.onSpaceJoining(({ name, step }) => {
+      setJoiningName(name);
+      setJoiningStep(step);
+    });
     window.flintMain.onSpaceJoined((joined) => {
       setJoiningName(null);
       if (!joined.ok) {
@@ -7414,6 +7418,7 @@ export function App(): ReactElement {
           {joiningName !== null && (
             <JoiningDialog
               name={joiningName}
+              step={joiningStep}
               onShow={() => void window.flintMain.spaceJoinShow()}
               onCancel={() => {
                 setJoiningName(null);

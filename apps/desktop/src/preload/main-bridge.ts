@@ -575,9 +575,14 @@ export const main = {
     return invoke(Channels.mainRemoveAccount, email) as Promise<boolean | null>;
   },
   /** S3b (SPACE-06): joining a space. */
-  onSpaceJoining(listener: (joining: { name: string }) => void): void {
-    ipcRenderer.on(Channels.mainSpaceJoining, (_event, joining: { name: string }) =>
-      listener(joining),
+  /** `browser`: Google's picker is open; `checking`: Google is done, the space is being made here. */
+  onSpaceJoining(
+    listener: (joining: { name: string; step: 'browser' | 'checking' }) => void,
+  ): void {
+    ipcRenderer.on(
+      Channels.mainSpaceJoining,
+      (_event, joining: { name: string; step?: 'browser' | 'checking' }) =>
+        listener({ name: joining.name, step: joining.step ?? 'browser' }),
     );
   },
   onSpaceJoined(listener: (joined: SpaceJoinedView) => void): void {

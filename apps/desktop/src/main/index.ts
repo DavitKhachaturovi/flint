@@ -3452,7 +3452,7 @@ async function start(): Promise<void> {
     if (!spaceHub || joining) return;
     const hub = spaceHub;
     showMain();
-    mainWindow.webContents.send(Channels.mainSpaceJoining, { name: request.name });
+    mainWindow.webContents.send(Channels.mainSpaceJoining, { name: request.name, step: 'browser' });
     const pending = syncConnection.pickSpace([request.spaceFile, request.filesFile]);
     let cancelled = false;
     joining = {
@@ -3468,6 +3468,13 @@ async function start(): Promise<void> {
     spacesBusy++;
     void pending.result
       .then(async (signed) => {
+        // Google is done: the dialog says Flint is checking and making the space (the preview:
+        // it sat on "Waiting for Google" for seconds after the browser had finished).
+        if (!cancelled && !mainWindow.isDestroyed())
+          mainWindow.webContents.send(Channels.mainSpaceJoining, {
+            name: request.name,
+            step: 'checking',
+          });
         if (!signed.picked.includes(request.spaceFile))
           return {
             ok: false as const,

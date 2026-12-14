@@ -771,6 +771,8 @@ export function SyncSpaceDialog(props: {
  */
 export function JoiningDialog(props: {
   readonly name: string;
+  /** `checking`: Google is done; Flint checks the space's file and makes it here. */
+  readonly step?: 'browser' | 'checking';
   readonly onShow: () => void;
   readonly onCancel: () => void;
 }): ReactElement {
@@ -795,26 +797,42 @@ export function JoiningDialog(props: {
               </span>
             </div>
           </div>
-          <div className="space-well">
-            <div className="space-fact">
-              <CloudIcon size={15} mark="arrow" />
-              <span>
-                Google’s picker is open in your browser, showing only this space. Select both files
-                there, then click Select, and Flint joins: Google lets Flint open a file someone
-                shared with you only after you pick it.
-              </span>
+          {props.step === 'checking' ? (
+            <div className="space-well" key="checking">
+              <div className="space-fact">
+                <CloudIcon size={15} mark="arrow" />
+                <span>
+                  Google is done. Flint checks {props.name}’s file and makes the space here; its
+                  lists follow in a moment, and this closes by itself.
+                </span>
+              </div>
             </div>
-            <div className="space-fact">
-              <PeopleIcon size={15} />
-              <span>No Google account in Flint yet? The same step connects it.</span>
+          ) : (
+            <div className="space-well" key="browser">
+              <div className="space-fact">
+                <CloudIcon size={15} mark="arrow" />
+                <span>
+                  Google’s picker is open in your browser, showing only this space. Select both
+                  files there, then click Select, and Flint joins: Google lets Flint open a file
+                  someone shared with you only after you pick it.
+                </span>
+              </div>
+              <div className="space-fact">
+                <PeopleIcon size={15} />
+                <span>No Google account in Flint yet? The same step connects it.</span>
+              </div>
             </div>
-          </div>
+          )}
           <div className="sync-dialog-foot">
-            <span className="sync-caption">Waiting for Google…</span>
+            <span className="sync-caption space-joining-step" key={props.step ?? 'browser'}>
+              {props.step === 'checking' ? 'Checking the space…' : 'Waiting for Google…'}
+            </span>
             <div className="sync-dialog-buttons">
-              <button type="button" className="quiet-button" onClick={props.onShow}>
-                Show the browser
-              </button>
+              {props.step !== 'checking' && (
+                <button type="button" className="quiet-button" onClick={props.onShow}>
+                  Show the browser
+                </button>
+              )}
               <button type="button" className="secondary-button" onClick={close}>
                 Cancel
               </button>
