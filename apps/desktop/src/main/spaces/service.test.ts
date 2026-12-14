@@ -9,7 +9,7 @@ import {
   type SpaceStore,
 } from '@flint/core/spaces';
 import type { ListsMergeContext } from '@flint/core/sync';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { vi, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Workspace } from '../capture/workspace.js';
 import { prepareFlintFolder } from '../storage/flint-folder.js';
 import { AFTER_CHANGE_MS, EVERY_MS } from '../sync/service.js';
@@ -26,6 +26,10 @@ let root: string;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'flint-space-service-'));
 });
+// Two PCs' real folders through several rounds: under the whole suite's parallel load a test can
+// take more than Vitest's 5 s (a ceiling only; nothing here waits for a time, D-156).
+vi.setConfig({ testTimeout: 30_000 });
+
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const each of cleanup.splice(0)) await each();
@@ -173,14 +177,15 @@ async function members() {
 }
 
 describe('spaces’ sync in the app (SPACE-02)', () => {
-  it('syncs 5 s after a change and every 3 minutes; Sam gets Alex’s list', async () => {
+  it('syncs a second after a change (not restarted by more) and every 3 minutes; Sam gets Alex’s list', async () => {
     const { pc } = await members();
     const alex = await pc('ALEX-PC', 'alex@example.com');
     const sam = await pc('SAM-PC', 'sam@example.com');
     await alex.sync();
     await alex.edit('Groceries', list('gro1', '- [ ] Eggs [id:: eg01]\n'));
     alex.service.changed();
-    expect(alex.clock.waiting()).toEqual([AFTER_CHANGE_MS]);
+    alex.service.changed();
+    expect(alex.clock.waiting()).toEqual([1_000]);
     alex.clock.fire();
     await alex.service.idle();
     await sam.sync();
@@ -218,7 +223,10 @@ describe('spaces’ sync in the app (SPACE-02)', () => {
     await laptop.sync();
     await desk.edit('Groceries', list('gro1', '- [ ] Eggs [pinned:: true] [id:: eg01]\n'));
     await desk.sync();
-    await laptop.sync();
+    // Drive's change feed tells the laptop your .flintmine changed.
+    const [mineLink] = await linkedSpaces(desk.userData);
+    laptop.service.remoteChanged('alex@example.com', new Set([mineLink?.mineId ?? '']));
+    await laptop.service.idle();
     expect(await laptop.file('Groceries')).toBe(
       list('gro1', '- [ ] Eggs [pinned:: true] [id:: eg01]\n'),
     );
@@ -367,6 +375,27 @@ describe('spaces’ sync in the app (SPACE-02)', () => {
     expect(cloud.calls.length).toBe(calls);
   });
 
+  it('Drive’s change feed: a change to the space’s file syncs Sam at once; another file starts nothing', async () => {
+    const { cloud, id, pc } = await members();
+    const alex = await pc('ALEX-PC', 'alex@example.com');
+    const sam = await pc('SAM-PC', 'sam@example.com');
+    await sam.sync();
+    const feed = cloud.feed('sam@example.com');
+    const token = await feed.changesStart();
+    await alex.edit('Groceries', list('gro1', '- [ ] Eggs [id:: eg01]\n'));
+    await alex.sync();
+    const changed = await feed.changes(token);
+    expect(changed.fileIds).toContain(id);
+    const before = cloud.calls.length;
+    sam.service.remoteChanged('sam@example.com', new Set(['some-other-file']));
+    await sam.service.idle();
+    expect(cloud.calls.length).toBe(before);
+    sam.service.remoteChanged('sam@example.com', new Set(changed.fileIds));
+    await sam.service.idle();
+    expect(await sam.file('Groceries')).toBe(list('gro1', '- [ ] Eggs [id:: eg01]\n'));
+    expect(sam.service.spaceFileIds('sam@example.com').has(id)).toBe(true);
+  });
+
   it('one round at a time per space: asks during a round make one more, not many', async () => {
     const { cloud, pc } = await members();
     const alex = await pc('ALEX-PC', 'alex@example.com');
@@ -378,7 +407,8 @@ describe('spaces’ sync in the app (SPACE-02)', () => {
     void alex.service.requestAll();
     await first;
     await alex.service.idle();
-    // Two rounds (the one running and one queued), each reading the space and the .flintmine.
-    expect(reads() - before).toBe(4);
+    // Two rounds (the one running and one queued), each reading the space (quick rounds: only
+    // the text; the .flintmine and attachments at their turn).
+    expect(reads() - before).toBe(2);
   });
 });

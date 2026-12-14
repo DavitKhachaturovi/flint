@@ -25,6 +25,8 @@ interface Stored {
   readonly shared: Set<string>;
   readonly revisions: { revision: string; modifiedTime: number; content: Uint8Array }[];
   deleted: boolean;
+  /** The change feed's mark: when it last changed (written, shared, trashed). */
+  changed: number;
 }
 
 export class FakeSpaceStore {
@@ -32,6 +34,34 @@ export class FakeSpaceStore {
   /** Display names by address. */
   private readonly people = new Map<string, string>();
   private counter = 0;
+  /** The change feed's clock (Drive's change feed, as the app polls it). */
+  private changes = 0;
+
+  private touch(file: Stored): void {
+    file.changed = ++this.changes;
+  }
+
+  /**
+   * Drive's change feed for one member (the app's `ChangeFeed` source): the files they can
+   * see that changed since a token.
+   */
+  feed(address: string): {
+    changesStart(): Promise<string>;
+    changes(token: string): Promise<{ fileIds: string[]; token: string }>;
+  } {
+    return {
+      changesStart: () => Promise.resolve(String(this.changes)),
+      changes: (token) => {
+        const since = Number(token);
+        const fileIds = [...this.files.values()]
+          .filter(
+            (file) => file.changed > since && (file.owner === address || file.shared.has(address)),
+          )
+          .map((file) => file.id);
+        return Promise.resolve({ fileIds, token: String(this.changes) });
+      },
+    };
+  }
   /** The provider's clock (ms); each write moves it on a second. */
   clock = Date.UTC(2026, 2, 10, 9, 0);
   /** Drive by default: the revision is checked right before writing, not with it. */
@@ -79,6 +109,7 @@ export class FakeSpaceStore {
 
   private append(file: Stored, content: Uint8Array): SpaceFileRef {
     this.clock += 1000;
+    this.touch(file);
     file.revisions.push({
       revision: this.next('r'),
       modifiedTime: this.clock,
@@ -151,6 +182,7 @@ export class FakeSpaceStore {
             shared: new Set(),
             revisions: [],
             deleted: false,
+            changed: 0,
           };
           this.files.set(file.id, file);
           return this.append(file, content);
@@ -159,7 +191,11 @@ export class FakeSpaceStore {
         this.later(() => {
           check(`share ${to}`);
           if (this.noAccount.has(to)) throw new SpaceStoreError('no-account');
-          for (const fileId of fileIds) this.stored(fileId, address).shared.add(to);
+          for (const fileId of fileIds) {
+            const file = this.stored(fileId, address);
+            file.shared.add(to);
+            this.touch(file);
+          }
         }),
       unshare: (fileIds, to) =>
         this.later(() => {
@@ -182,6 +218,7 @@ export class FakeSpaceStore {
             shared: new Set(),
             revisions: [],
             deleted: false,
+            changed: 0,
           };
           this.files.set(made.id, made);
           this.mines.set(key, made.id);
@@ -194,6 +231,7 @@ export class FakeSpaceStore {
             const file = this.stored(fileId, address);
             if (file.owner !== address) throw new SpaceStoreError('other', 'only the owner can');
             file.deleted = true;
+            this.touch(file);
           }
         }),
       mines: () =>
@@ -236,6 +274,9 @@ export class FakeSpaceStore {
   /** The owner deletes the file (Leave by the creator, SPACE-08). */
   remove(fileId: string): void {
     const file = this.files.get(fileId);
-    if (file) file.deleted = true;
+    if (file) {
+      file.deleted = true;
+      this.touch(file);
+    }
   }
 }

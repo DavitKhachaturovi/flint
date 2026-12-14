@@ -29,6 +29,8 @@ import type { SyncStore } from './store.js';
 
 export const AFTER_CHANGE_MS = 5_000;
 export const EVERY_MS = 3 * 60_000;
+/** A change here goes up this soon (D-161 with the spaces preview's speed-up, 11 Dec 2026). */
+export const QUICK_AFTER_CHANGE_MS = 1_000;
 
 /** Sign-in and Drive, real or (in test runs) the fake. */
 export interface SyncConnection {
@@ -102,6 +104,8 @@ export class SyncService {
   private running: Promise<void> | null = null;
   private queued = false;
   private changeTimer: NodeJS.Timeout | undefined;
+  /** The first change's timer (a second, not restarted by the next ones). */
+  private quickTimer: NodeJS.Timeout | undefined;
   private everyTimer: NodeJS.Timeout | undefined;
   private retryTimer: NodeJS.Timeout | undefined;
   private retryDelay = 2_000;
@@ -155,12 +159,22 @@ export class SyncService {
     this.everyTimer.unref?.();
   }
 
-  /** The Flint folder changed (Workspace.onChange): sync 5 s after the last change. */
+  /**
+   * The Flint folder changed (Workspace.onChange): sync a second after the first change, not
+   * restarted by the next ones (the spaces preview: 5 s after the last change was slow).
+   */
   changed(): void {
-    if (!this.engine || this.state.mode === null) return;
-    clearTimeout(this.changeTimer);
-    this.changeTimer = setTimeout(() => void this.request(), AFTER_CHANGE_MS);
-    this.changeTimer.unref?.();
+    if (!this.engine || this.state.mode === null || this.quickTimer) return;
+    this.quickTimer = setTimeout(() => {
+      this.quickTimer = undefined;
+      void this.request();
+    }, QUICK_AFTER_CHANGE_MS);
+    this.quickTimer.unref?.();
+  }
+
+  /** Drive's change feed says this account's files changed (another device): sync now. */
+  remoteChanged(): void {
+    void this.request();
   }
 
   /** Woken from sleep, or back online: now. */
@@ -576,6 +590,8 @@ export class SyncService {
 
   private stopTimers(): void {
     clearTimeout(this.changeTimer);
+    clearTimeout(this.quickTimer);
+    this.quickTimer = undefined;
     clearTimeout(this.retryTimer);
     clearInterval(this.everyTimer);
   }

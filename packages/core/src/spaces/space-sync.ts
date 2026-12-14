@@ -32,6 +32,7 @@ import {
   type FlintDocument,
 } from '../format/document.js';
 import { ID_PATTERN } from '../format/fields.js';
+import { attachmentNames } from '../sync/engine.js';
 import type { ListsMergeContext } from '../sync/merge.js';
 import { applyPersonal, splitPersonal, type PersonalFields } from './personal.js';
 import {
@@ -118,6 +119,12 @@ export interface SpaceRoundReport {
   readonly trashedTasks: readonly (readonly [string, string])[];
   /** Lists left for the next round (changed here meanwhile, or their name held). */
   readonly skipped: readonly string[];
+  /**
+   * What this side's lists hold besides the shared text, as a key: your pins, reminders and mutes,
+   * and the attachments linked. When it changes, the app syncs your `.flintmine` and the
+   * attachments at once rather than at their next turn (the quick rounds send only the text).
+   */
+  readonly beside: string;
 }
 
 export class SpaceRoundError extends Error {
@@ -517,5 +524,19 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
       state.carried.set(task, fields);
   state.moving = [...where.values()].some((name) => name.startsWith(MOVING_PREFIX));
   await saveState();
-  return { uploaded: written.wrote, ...report };
+  const beside = JSON.stringify({
+    fields: [...mine]
+      .map(([task, fields]) => [
+        task,
+        fields.reminder?.raw?.value ?? '',
+        fields.muted?.raw?.value ?? '',
+        fields.pinned?.raw?.value ?? '',
+      ])
+      .sort(([a], [b]) => (String(a) < String(b) ? -1 : 1)),
+    // As this side holds them after the round: an attachment another member just linked counts.
+    files: [
+      ...new Set([...mergedById.values()].flatMap((list) => attachmentNames(list.text))),
+    ].sort(),
+  });
+  return { uploaded: written.wrote, ...report, beside };
 }

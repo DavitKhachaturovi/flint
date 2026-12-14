@@ -295,6 +295,7 @@ interface SpaceHooks {
   seedSpace?: (owner: string, name: string, lists: Record<string, string>) => Promise<string>;
   endSpace?: (name: string) => Promise<void>;
   unshareList?: (name: string, listName: string) => Promise<void>;
+  editList?: (name: string, listName: string, text: string) => Promise<void>;
 }
 const opened = (): Promise<string[]> =>
   app.evaluate(() => (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.opened);
@@ -543,4 +544,32 @@ test('S3c: Sam takes Seeds out of Garden: my copy stays, not syncing, with its n
   );
   await ask.locator('.primary-button', { hasText: 'Move out' }).click();
   await expect(main.locator('.toast', { hasText: 'Moved to Personal' })).toBeVisible();
+});
+
+test('a change another member makes arrives by itself, through Drive’s change feed (the spaces preview’s speed-up)', async () => {
+  const songs = (body: string) => `---\nflint: 1\nid: son1\nmode: tasks\n---\n${body}`;
+  const link = await app.evaluate(async (_electron, text) => {
+    const hooks = (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E;
+    return (await hooks.seedSpace?.('sam@example.com', 'Choir', { Songs: text })) ?? '';
+  }, songs('- [ ] Learn the alto part [id:: al01]\n'));
+  await main.locator('.sidebar > .nav', { hasText: 'Inbox' }).click();
+  await main.keyboard.press('Control+k');
+  await expect(main.locator('.palette-field')).toBeFocused();
+  await main.keyboard.type('Join with');
+  await main.locator('.palette-item', { hasText: 'Join with an invite link…' }).click();
+  await main.locator('.space-link').fill(link);
+  await main.locator('.space-link').press('Enter');
+  await expect(switcherName()).toHaveText('Choir');
+  await main.locator('.space-body .nav', { hasText: 'Songs' }).click();
+  await expect(
+    main.locator('.tasks .row .title', { hasText: 'Learn the alto part' }),
+  ).toBeVisible();
+  // Sam adds a task; nothing here asks for a sync: the change feed brings it.
+  await app.evaluate(async (_electron, text) => {
+    const hooks = (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E;
+    await hooks.editList?.('Choir', 'Songs', text);
+  }, songs('- [ ] Learn the alto part [id:: al01]\n- [ ] Bring the folder [id:: bf01]\n'));
+  await expect(main.locator('.tasks .row .title', { hasText: 'Bring the folder' })).toBeVisible({
+    timeout: 10_000,
+  });
 });

@@ -158,6 +158,9 @@ export function mergeSpaceCompat(a: SpaceCompat, b: SpaceCompat): SpaceCompat {
 }
 
 /** The file with this device's entry, as of `now`. */
+/** How often an unchanged device's `seen` is refreshed (it only says the device still syncs). */
+const SEEN_REFRESH_MS = 24 * 60 * 60_000;
+
 export function withSpaceDevice(
   source: string | undefined,
   device: SpaceDevice,
@@ -166,6 +169,20 @@ export function withSpaceDevice(
   const compat = readSpaceCompat(source);
   const devices = new Map(compat.devices);
   const known = devices.get(device.device);
+  // Unchanged and seen within a day: the file stays as it is, so a round with nothing new uploads
+  // nothing (a fresh `seen` each round made every member upload every round: the preview).
+  const person = device.person !== undefined ? text(device.person, 320) : undefined;
+  if (
+    source !== undefined &&
+    known &&
+    known.app === (text(device.app) || 'Flint') &&
+    known.version === text(device.version) &&
+    known.sync === SPACE_SYNC_VERSION &&
+    (person === undefined || known['person'] === person) &&
+    now.getTime() - Date.parse(known.seen) < SEEN_REFRESH_MS &&
+    now.getTime() >= Date.parse(known.seen)
+  )
+    return source;
   devices.set(device.device, {
     ...known,
     app: text(device.app) || 'Flint',

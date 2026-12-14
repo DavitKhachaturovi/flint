@@ -874,7 +874,7 @@ Opt-in sync of chosen lists, notes and groups between your PCs through **your ow
 - **Today** always shows everything on this PC, synced or not, never affected by the sidebar's filter. Pins live in the task lines, so they carry across devices; Today's manual order and the rollover prompt's day stay per PC (D-161 Q3).
 
 **How it syncs**
-- **Automatic:** 5 s after the last change, every 3 minutes, on waking and when the network comes back, plus **Sync now** (Proposed, D-161). Main-process work, never blocking the UI.
+- **Automatic:** a second after a change, within seconds of a change on another device while Flint is in front (Drive's change feed, docs/05 §5; Davit, 11 Dec 2026), every 3 minutes, on waking and when the network comes back, plus **Sync now** (D-161). Main-process work, never blocking the UI.
 - **What travels:** synced list and note files, the attachments inside the Flint folder they link (`attachments/`), synced groups (name and members), and per-task bookkeeping (`created`, `lastTouched`) in Drive's `Flint/.flint-sync/` (04 §7). `.flint/` itself is never uploaded; snapshots and Trash stay local (Trash receives synced deletes); sidebar order is per PC.
 - **Lists and notes without Flint's header** (made outside Flint, D-23) have no ID yet: they sync once Flint gives them one (the first edit in Flint). A note typed in during the last 3 seconds waits for the next run, so a merge never lands under unsaved typing (Proposed).
 - **What comes down (D-161 Q1):** under **Everything**, everything in Drive; under **Chosen items**, only what was chosen, from this PC or from Drive (Choose…). An item stopped on this PC (below) is not downloaded there again.

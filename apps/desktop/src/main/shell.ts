@@ -165,6 +165,8 @@ export interface E2EHooks {
   endSpace?: (name: string) => Promise<void>;
   /** D-190 Q15: a seeded space's owner takes one of its lists out. */
   unshareList?: (name: string, listName: string) => Promise<void>;
+  /** The speed-up: a seeded space's owner changes one of its lists. */
+  editList?: (name: string, listName: string, text: string) => Promise<void>;
 }
 
 export function e2eHooks(): E2EHooks | undefined {

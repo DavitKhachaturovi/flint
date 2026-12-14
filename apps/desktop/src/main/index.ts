@@ -88,6 +88,8 @@ import { isPreset, LIMIT_PRESETS } from '@flint/core/agents';
 import type { AgentsAction, AgentsActionOutcome, AgentsSettingsView } from '../shared/agents.js';
 import type { AgentSpace } from './agents/api.js';
 import { AgentService } from './agents/service.js';
+import { ChangeFeed, type FeedSource } from './sync/change-feed.js';
+import type { GoogleDrive } from './sync/google-drive.js';
 import { agentSpacesOf } from './agents/spaces.js';
 import {
   claudeCodeCommand,
@@ -2735,11 +2737,23 @@ async function start(): Promise<void> {
   );
   /** Each connected account's sign-in, by address (the hub asks for a provider synchronously). */
   let accountTokens = new Map<string, string>();
+  /** One Drive client per account and token: a new one each round refreshed its token each time. */
+  const accountDrives = new Map<string, { token: string; drive: GoogleDrive }>();
+  const driveOf = (account: string, token: string): GoogleDrive => {
+    const known = accountDrives.get(account);
+    if (known?.token === token) return known.drive;
+    const drive = googleDriveFor((url, init) => syncSession.fetch(url, init), token);
+    accountDrives.set(account, { token, drive });
+    return drive;
+  };
+  /** Personal sync's account (the change feed's other changes there are its). */
+  let personalAccount: string | null = null;
   const refreshAccounts = async (): Promise<void> => {
     const list = (await spaceAccounts?.list()) ?? [];
     accountTokens = new Map(
       list.map((account) => [account.email.toLowerCase(), account.refreshToken]),
     );
+    personalAccount = (await syncStore.readAccount())?.email.toLowerCase() ?? null;
     mainWindowSend(Channels.mainSpacesChanged);
   };
   const mainWindowSend = (channel: string): void => {
@@ -2757,7 +2771,7 @@ async function start(): Promise<void> {
         return token === undefined
           ? null
           : googleSpaceStore({
-              drive: googleDriveFor((url, init) => syncSession.fetch(url, init), token),
+              drive: driveOf(key, token),
               folderName: BUILD === 'installed' ? 'Flint spaces' : 'Flint spaces (development)',
               device: deviceName(),
             });
@@ -2785,12 +2799,57 @@ async function start(): Promise<void> {
     });
     powerMonitor.on('resume', () => hub.service.wake());
     app.on('before-quit', () => void hub.stop());
+    // The spaces preview (11 Dec 2026): Drive's change feed, one call per account, at a pace that
+    // follows Flint: about every 3 s in front, 30 s behind other windows, 3 min while the PC is
+    // idle; at once when a Flint window comes to the front. A change starts the rounds it needs.
+    const feed = new ChangeFeed({
+      sources: () => {
+        const out = new Map<string, FeedSource>();
+        for (const [account, token] of accountTokens)
+          out.set(account, spaceCloud ? spaceCloud.feed(account) : driveOf(account, token));
+        return out;
+      },
+      pace: () =>
+        syncHooks
+          ? 500
+          : BrowserWindow.getFocusedWindow()
+            ? 3_000
+            : powerMonitor.getSystemIdleTime() >= 300
+              ? 180_000
+              : 30_000,
+      onChanges: (account, fileIds) => {
+        hub.service.remoteChanged(account, fileIds);
+        if (sync && account === personalAccount) {
+          const spaces = hub.service.spaceFileIds(account);
+          if ([...fileIds].some((id) => !spaces.has(id))) sync.remoteChanged();
+        }
+      },
+      onGap: (account) => {
+        hub.service.accountGap(account);
+        if (sync && account === personalAccount) sync.remoteChanged();
+      },
+      log,
+    });
+    feed.start();
+    app.on('browser-window-focus', () => void feed.now());
+    app.on('before-quit', () => feed.stop());
     if (syncHooks && spaceCloud) {
       syncHooks.spaceCloud = spaceCloud;
       const seeded = new Map<string, { owner: string; files: string[] }>();
       syncHooks.endSpace = async (name) => {
         const space = seeded.get(name);
         if (space) await spaceCloud.as(space.owner).trash(space.files);
+      };
+      // The speed-up: the seeded space's owner changes a list (their Flint's upload).
+      syncHooks.editList = (name, listName, text) => {
+        const fileId = seeded.get(name)?.files[0];
+        const content = fileId === undefined ? undefined : spaceCloud.content(fileId);
+        if (fileId === undefined || !content) return Promise.resolve();
+        const archive = readSpaceArchive(content, spaceCodec);
+        const lists = new Map(archive.lists);
+        lists.set(listName, text);
+        spaceCloud.writeNow(fileId, writeSpaceArchive({ lists, meta: archive.meta }, spaceCodec));
+        return Promise.resolve();
       };
       // D-190 Q15: the seeded space's owner takes a list out, as their Flint would.
       syncHooks.unshareList = (name, listName) => {

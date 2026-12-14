@@ -117,9 +117,22 @@ interface Runner {
   /** SPACE-07: no round before this time (a list just moved in, while its Undo lasts). */
   heldUntil: number;
   holdTimer: unknown;
+  /** When your pins and the attachments last synced (a quick round sends only the text). */
+  fullAt: number;
+  /** Your `.flintmine` or the attachments changed at the provider: the next round does them. */
+  fullNext: boolean;
+  /** Your fields and the attachments linked here when they last synced (the round's `beside`). */
+  beside: string | null;
 }
 
 const FIRST_RETRY_MS = 2_000;
+/** A change here goes up this soon (the spaces preview: 5 s, restarted while typing, was slow). */
+const QUICK_AFTER_CHANGE_MS = 1_000;
+/**
+ * A quick round sends only the lists' text; your pins (`.flintmine`) and the attachments go at
+ * most this often, and at once when the provider says they changed.
+ */
+const FULL_EVERY_MS = 30_000;
 /** How often each space's members are asked of the provider (their names for `people.json`). */
 const PEOPLE_EVERY_MS = 60 * 60_000;
 /** Rounds in a row a file here may stop before the space says so. */
@@ -254,6 +267,9 @@ export class SpaceSyncService {
           peopleAt: 0,
           heldUntil: 0,
           holdTimer: null,
+          fullAt: 0,
+          fullNext: true,
+          beside: null,
         });
     }
     this.emit();
@@ -269,9 +285,48 @@ export class SpaceSyncService {
 
   /** The Flint folder changed: every linked space syncs 5 s after the last change. */
   changed(): void {
-    if (this.stopped || this.runners.size === 0) return;
-    this.timers.clearTimeout(this.changeTimer);
-    this.changeTimer = this.timers.setTimeout(() => void this.requestAll(), AFTER_CHANGE_MS);
+    if (this.stopped || this.runners.size === 0 || this.changeTimer !== null) return;
+    // Soon after the first change, not restarted by the next ones: typing goes up as it goes.
+    this.changeTimer = this.timers.setTimeout(() => {
+      this.changeTimer = null;
+      void this.requestAll();
+    }, QUICK_AFTER_CHANGE_MS);
+  }
+
+  /**
+   * Drive's change feed: these files changed in this account. The spaces whose files they are
+   * sync now (their pins and attachments too when those changed).
+   */
+  remoteChanged(account: string, fileIds: ReadonlySet<string>): void {
+    for (const [space, runner] of this.runners) {
+      if (runner.link.account.toLowerCase() !== account.toLowerCase()) continue;
+      const { fileId, mineId, filesId } = runner.link;
+      const other =
+        (mineId !== undefined && fileIds.has(mineId)) ||
+        (filesId !== undefined && fileIds.has(filesId));
+      if (other) runner.fullNext = true;
+      if (other || fileIds.has(fileId)) void this.request(space);
+    }
+  }
+
+  /** The spaces' files in this account (the change feed's other changes are personal sync's). */
+  spaceFileIds(account: string): Set<string> {
+    const out = new Set<string>();
+    for (const runner of this.runners.values()) {
+      if (runner.link.account.toLowerCase() !== account.toLowerCase()) continue;
+      const { fileId, mineId, filesId } = runner.link;
+      for (const id of [fileId, mineId, filesId]) if (id !== undefined) out.add(id);
+    }
+    return out;
+  }
+
+  /** The feed lost track of this account for a while: its spaces sync whole. */
+  accountGap(account: string): void {
+    for (const [space, runner] of this.runners)
+      if (runner.link.account.toLowerCase() === account.toLowerCase()) {
+        runner.fullNext = true;
+        void this.request(space);
+      }
   }
 
   /** Woken from sleep, or back online: now. */
@@ -372,6 +427,16 @@ export class SpaceSyncService {
         now: () => new Date(this.now()),
         member: runner.link.account,
       });
+      // Your pins or the attachments linked changed here: they go now too (not at their turn).
+      const full =
+        runner.fullNext ||
+        text.beside !== runner.beside ||
+        this.now() - runner.fullAt >= FULL_EVERY_MS;
+      if (!full) {
+        this.finished(runner, text, null, null);
+        return;
+      }
+      runner.fullNext = false;
       const mineFile = await store.mine(space, `${name}.flintmine`, runner.link.mineId);
       if (mineFile.id !== runner.link.mineId) {
         // Another file than the last one applied (the first round, or two made at once): your
@@ -407,51 +472,76 @@ export class SpaceSyncService {
             member: runner.link.account,
           })
         : null;
-      if (files && files.leftOut.length > 0)
-        this.options.log(
-          `space ${space}: ${files.leftOut.length} attachments wait for room (100 MB)`,
-        );
-      runner.retryDelay = FIRST_RETRY_MS;
-      runner.stalled = 0;
-      runner.status = { space, phase: 'synced', problem: null, lastSync: this.now() };
-      this.emit();
-      const changed =
-        text.written.length + text.created.length + text.renamed.length + text.trashed.length;
-      const moved = (files?.uploaded.length ?? 0) + (files?.downloaded.length ?? 0);
-      if (text.uploaded || changed > 0 || mine.written.length > 0 || moved > 0)
-        this.options.log(
-          `space ${space}: ${changed} lists changed here, ${mine.written.length} with your fields, ${moved} attachments moved${text.uploaded ? ', uploaded' : ''}`,
-        );
-      // Lists changed here during the round: their turn comes in a moment.
-      if (text.skipped.length > 0 || mine.skipped.length > 0) this.soon(runner);
+      runner.fullAt = this.now();
+      runner.beside = text.beside;
+      this.finished(runner, text, mine, files);
     } catch (error) {
-      // Recorded before the round ends, so the space reads as ended at once; only when the space's
-      // own file is gone (an attachments file's 404 is no end: the S3 review).
-      if (
-        error instanceof SpaceStoreError &&
-        error.problem === 'gone' &&
-        (await store.info(runner.link.fileId).then(
-          () => false,
-          (again: unknown) => again instanceof SpaceStoreError && again.problem === 'gone',
-        ))
-      )
-        await this.options.onGone?.(space);
-      const result = verdict(error, name);
-      // A file here that stays unreadable: said after a few rounds, still retried.
-      runner.stalled = result.again ? runner.stalled + 1 : 0;
-      if (
-        result.again &&
-        runner.stalled >= STALLED_ROUNDS &&
-        error instanceof SpaceFolderError &&
-        error.problem !== 'waiting'
-      )
-        this.set(runner, 'attention', `${name}: ${error.message}`);
-      else this.set(runner, result.phase, result.problem);
-      if (result.phase === 'attention' || !(error instanceof SpaceStoreError))
-        this.options.log(`space ${space}: ${String(error)}`);
-      if (result.retry) this.retry(runner);
-      else if (result.again) this.soon(runner);
+      await this.failed(runner, store, error, name);
     }
+  }
+
+  /** A round done: its status, what it did in the log, and the next one soon if lists waited. */
+  private finished(
+    runner: Runner,
+    text: Awaited<ReturnType<typeof spaceRound>>,
+    mine: Awaited<ReturnType<typeof mineRound>> | null,
+    files: Awaited<ReturnType<typeof filesRound>> | null,
+  ): void {
+    const { space } = runner.link;
+    if (files && files.leftOut.length > 0)
+      this.options.log(
+        `space ${space}: ${files.leftOut.length} attachments wait for room (100 MB)`,
+      );
+    runner.retryDelay = FIRST_RETRY_MS;
+    runner.stalled = 0;
+    runner.status = { space, phase: 'synced', problem: null, lastSync: this.now() };
+    this.emit();
+    const changed =
+      text.written.length + text.created.length + text.renamed.length + text.trashed.length;
+    const moved = (files?.uploaded.length ?? 0) + (files?.downloaded.length ?? 0);
+    const fields = mine?.written.length ?? 0;
+    if (text.uploaded || changed > 0 || fields > 0 || moved > 0)
+      this.options.log(
+        `space ${space}: ${changed} lists changed here, ${fields} with your fields, ${moved} attachments moved${text.uploaded ? ', uploaded' : ''}`,
+      );
+    // Lists changed here during the round: their turn comes in a moment.
+    if (text.skipped.length > 0 || (mine?.skipped.length ?? 0) > 0) this.soon(runner);
+  }
+
+  /** A round stopped: its status, and whether and when to try again. */
+  private async failed(
+    runner: Runner,
+    store: SpaceStore,
+    error: unknown,
+    name: string,
+  ): Promise<void> {
+    const { space } = runner.link;
+    // Recorded before the round ends, so the space reads as ended at once; only when the space's
+    // own file is gone (an attachments file's 404 is no end: the S3 review).
+    if (
+      error instanceof SpaceStoreError &&
+      error.problem === 'gone' &&
+      (await store.info(runner.link.fileId).then(
+        () => false,
+        (again: unknown) => again instanceof SpaceStoreError && again.problem === 'gone',
+      ))
+    )
+      await this.options.onGone?.(space);
+    const result = verdict(error, name);
+    // A file here that stays unreadable: said after a few rounds, still retried.
+    runner.stalled = result.again ? runner.stalled + 1 : 0;
+    if (
+      result.again &&
+      runner.stalled >= STALLED_ROUNDS &&
+      error instanceof SpaceFolderError &&
+      error.problem !== 'waiting'
+    )
+      this.set(runner, 'attention', `${name}: ${error.message}`);
+    else this.set(runner, result.phase, result.problem);
+    if (result.phase === 'attention' || !(error instanceof SpaceStoreError))
+      this.options.log(`space ${space}: ${String(error)}`);
+    if (result.retry) this.retry(runner);
+    else if (result.again) this.soon(runner);
   }
 
   /** The members changed (an invite): their names are asked again at the next round. */

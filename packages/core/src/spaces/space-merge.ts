@@ -226,17 +226,48 @@ export function spaceMerge3(
       readSpacePeople(mine.meta.get('people.json')),
       readSpacePeople(theirs.meta.get('people.json'), uploaded),
     );
-    const person = writer?.person
-      ? (people.get(writer.person.toLowerCase())?.name ?? writer.person)
-      : null;
-    const named: ListsMergeContext = writer
-      ? {
-          ...context,
-          theirsDevice: () => writer.device,
-          when: () => conflictTime(new Date(uploaded)),
-          ...(person !== null && { theirsPerson: () => person }),
-        }
-      : context;
+    // Who changed each list last on the other side (its items.json: the list's or one of its
+    // tasks' latest change), and that person's device; the copy's last writer only when there's
+    // no record (the preview: an idle member's upload was named in everyone's callouts).
+    const theirItems = readSpaceItems(theirs.meta.get('items.json'));
+    const compat = readSpaceCompat(theirs.meta.get('compat.json'));
+    const changer = (listId: string): string | null => {
+      const item = theirItems.get(listId);
+      if (!item) return null;
+      let best = item.t !== undefined && item.tp ? { t: item.t, p: item.tp } : null;
+      for (const entry of item.tasks.values())
+        if (entry.t !== undefined && entry.tp && (!best || entry.t > best.t))
+          best = { t: entry.t, p: entry.tp };
+      return best?.p.toLowerCase() ?? null;
+    };
+    const deviceOf = (address: string): string | null => {
+      let best: { device: string; seen: number } | null = null;
+      for (const [device, entry] of compat.devices) {
+        if (device.toUpperCase() === context.mineDevice.toUpperCase()) continue;
+        const person = typeof entry['person'] === 'string' ? entry['person'].toLowerCase() : '';
+        const seen = Date.parse(entry.seen);
+        if (person === address && (!best || seen > best.seen)) best = { device, seen };
+      }
+      return best?.device ?? null;
+    };
+    const nameOf = (address: string): string => people.get(address)?.name ?? address;
+    const fallback = writer?.person ? nameOf(writer.person.toLowerCase()) : null;
+    const named: ListsMergeContext = {
+      ...context,
+      ...(writer && { when: () => conflictTime(new Date(uploaded)) }),
+      theirsDevice: (listId) => {
+        const address = changer(listId);
+        return (
+          (address !== null ? deviceOf(address) : null) ??
+          writer?.device ??
+          context.theirsDevice(listId)
+        );
+      },
+      theirsPerson: (listId) => {
+        const address = changer(listId);
+        return address !== null ? nameOf(address) : fallback;
+      },
+    };
     const meta = mergeMeta(base, mine, theirs, uploaded);
     // D-190 Q15: a list a member took out of the space leaves every copy, whatever was edited
     // meanwhile (each other member keeps theirs, detached, so no edit is lost). Taken out before

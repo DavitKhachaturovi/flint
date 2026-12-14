@@ -137,6 +137,42 @@ export class GoogleDrive implements Drive {
     return files;
   }
 
+  /**
+   * Drive's change feed (the spaces preview, 11 Dec 2026): where to start from now. With
+   * `drive.file` it holds only files Flint made or was given, so any change in it is Flint's.
+   */
+  async changesStart(): Promise<string> {
+    const body = await this.json<{ startPageToken?: string }>(
+      `${DRIVE_API}/changes/startPageToken?fields=startPageToken`,
+    );
+    if (!body.startPageToken) throw new DriveError('other', 'Drive gave no change token');
+    return body.startPageToken;
+  }
+
+  /** The files changed since `token` (one call when nothing changed) and the token to ask next. */
+  async changes(token: string): Promise<{ fileIds: string[]; token: string }> {
+    const fileIds: string[] = [];
+    let page = token;
+    for (;;) {
+      const params = new URLSearchParams({
+        pageToken: page,
+        pageSize: '1000',
+        spaces: 'drive',
+        includeRemoved: 'true',
+        fields: 'nextPageToken,newStartPageToken,changes(fileId)',
+      });
+      const body = await this.json<{
+        changes?: { fileId?: string }[];
+        nextPageToken?: string;
+        newStartPageToken?: string;
+      }>(`${DRIVE_API}/changes?${params.toString()}`);
+      for (const change of body.changes ?? []) if (change.fileId) fileIds.push(change.fileId);
+      if (body.newStartPageToken) return { fileIds, token: body.newStartPageToken };
+      if (!body.nextPageToken) return { fileIds, token: page };
+      page = body.nextPageToken;
+    }
+  }
+
   async folder(knownId: string | null, name: string): Promise<RemoteFolder> {
     const gone = (): never => {
       throw new DriveError('folder-gone');

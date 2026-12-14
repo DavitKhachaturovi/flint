@@ -2,13 +2,17 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeSpaceStore } from '@flint/core/spaces';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workspace } from '../capture/workspace.js';
 import { prepareFlintFolder } from '../storage/flint-folder.js';
 import { SpaceHub } from './hub.js';
 import { spaceCodec, spaceHash } from './platform.js';
 import { SpaceData, linkedSpaces, spaceDataFolder } from './space-data.js';
 import type { SpaceTimers } from './service.js';
+
+// Several PCs' real folders through many rounds each: under the whole suite's parallel load a
+// test can take more than Vitest's 5 s (a ceiling only; nothing here waits for a time, D-156).
+vi.setConfig({ testTimeout: 30_000 });
 
 /**
  * S3a (SPACE-05, SPACE-10, D-190 Q14, Q18, Q23): making spaces of each kind, inviting, and your

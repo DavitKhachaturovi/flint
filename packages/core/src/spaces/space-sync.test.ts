@@ -812,6 +812,65 @@ describe('conflicts in a space name the person (docs/04 §9)', () => {
   });
 });
 
+describe('after the spaces preview (11 Dec 2026)', () => {
+  const note = (body: string) => `---\nflint: 1\nid: not1\nmode: note\n---\n${body}`;
+  let clock = Date.parse('2026-03-10T09:00:00Z');
+  const round = (
+    cloud: FakeSpaceStore,
+    id: string,
+    who: { folder: Folder; base: Base },
+    address: string,
+    device: string,
+  ) =>
+    spaceRound({
+      store: cloud.as(address),
+      fileId: id,
+      local: who.folder,
+      base: who.base,
+      codec,
+      context: context(device),
+      device: { device, app: 'Flint', version: '1.8.0' },
+      member: address,
+      now: () => new Date((clock += 60_000)),
+    });
+
+  it('a round with nothing new uploads nothing (a member’s Flint left open no longer writes every round)', async () => {
+    const { cloud, id, sam } = await members();
+    await round(cloud, id, sam, 'sam@example.com', 'SAM-PC');
+    const before = (await cloud.as('sam@example.com').revisions(id)).length;
+    const again = await round(cloud, id, sam, 'sam@example.com', 'SAM-PC');
+    expect(again.uploaded).toBe(false);
+    expect((await cloud.as('sam@example.com').revisions(id)).length).toBe(before);
+  });
+
+  it('the callout names who changed that note, not a member whose Flint synced last', async () => {
+    const { cloud, id, alex, sam } = await members();
+    await cloud.as('alex@example.com').share([id], 'nino@example.com');
+    const nino = { folder: new Folder(), base: new Base() };
+    nino.folder.files.set('Groceries', alex.folder.files.get('Groceries') ?? '');
+    nino.base.content = cloud.content(id) ?? null;
+    alex.folder.files.set('Trip', note('Leave at 9.\n'));
+    await round(cloud, id, alex, 'alex@example.com', 'ALEX-PC');
+    await round(cloud, id, sam, 'sam@example.com', 'SAM-PC');
+    await round(cloud, id, nino, 'nino@example.com', 'NINO-PC');
+    // Sam edits the note (his Flint records the change in items.json); Alex edits the same line.
+    sam.folder.files.set('Trip', note('Leave at 10.\n'));
+    sam.folder.metaFiles.set(
+      'items.json',
+      JSON.stringify({ flint: 1, items: { not1: { t: clock + 1, tasks: {} } } }),
+    );
+    alex.folder.files.set('Trip', note('Leave at 8.\n'));
+    await round(cloud, id, sam, 'sam@example.com', 'SAM-PC');
+    // Nino's Flint uploads after Sam's (its device entry refreshed), changing nothing in the note.
+    nino.folder.metaFiles.set('compat.json', '');
+    await round(cloud, id, nino, 'nino@example.com', 'NINO-PC');
+    await round(cloud, id, alex, 'alex@example.com', 'ALEX-PC');
+    const text = alex.folder.files.get('Trip') ?? '';
+    expect(text).toContain('Also changed by sam@example.com on SAM-PC');
+    expect(text).not.toContain('nino');
+  });
+});
+
 describe('a list taken out of a space (D-190 Q15)', () => {
   it('moved back in as a fresh copy of the same name, it keeps its name: the old one never shapes the merge (the S3 review)', async () => {
     const { cloud, id, alex, sam } = await members();
