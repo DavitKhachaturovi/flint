@@ -2,7 +2,9 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 1. Finish the 1.9.0 release (in progress)
+## 1. The 1.9.0 release: done (22 Dec 2026)
+
+**Released:** `main` at `7d505bc`, tag `v1.9.0` on it, the release run passed and GitHub Releases has the installer. What follows is kept as the record of how it went and what to do if a release run's audit stops again.
 
 1.9.0 is **spaces with Google**: spaces On this PC, Your devices and With people, sharing through Google Drive, joining by invite link, Space settings (Remove, Leave, agents' permission), moving a list out of a shared space, sync within seconds (Drive's change feed, also for personal sync), and the note merge's option B. Release notes: `docs/release-notes.md`; What's new: `docs/whats-new.md`.
 
