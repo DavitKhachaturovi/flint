@@ -35,6 +35,15 @@ const EXCEPTIONS = [
       'GHSA-xm6h-2993-3ch9',
     ],
   },
+  {
+    // D-30, 22 Dec 2026 (Davit): plist 3.1.0 is used only by electron-builder's macOS signing
+    // (@electron/osx-sign) and expo's iOS project tools (xcode, simple-plist), at build time, on
+    // .plist files of our own builds; nothing in the app or the Windows build parses one. Its fix
+    // is plist 5, which neither supports yet. Until they do (checked at each release), or this date.
+    package: 'plist',
+    until: '2027-01-31',
+    advisories: ['GHSA-rwwr-mcmf-whxp'],
+  },
 ];
 
 const todayArg = process.argv.find((arg) => arg.startsWith('--today='));
