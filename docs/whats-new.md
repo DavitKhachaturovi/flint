@@ -2,6 +2,14 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
+## 1.9.0 (21 Dec 2026)
+
+- **Spaces:** keep work, home and side projects apart. Press **Ctrl+Shift+S** (or click the name above your lists) and choose **New space…**. A space can stay on this PC, sync to your own devices, or be shared with people. Today and search show every space, and Inbox stays yours, above the line.
+- **Share a space:** choose **With people** and type their e-mail addresses. Flint shares it through your Google Drive, then you send the invite from Gmail or copy its link. They click the link, pick the space in Google's window, and they're in. Pins, reminders and mutes stay each person's own.
+- **Changes arrive in seconds:** what you type goes up about a second later and shows for the others within a few seconds while Flint is open, in shared spaces and in your Google Drive sync alike. Two people adding lines at the end of the same note no longer get a conflict.
+- **Space settings:** click the people under a space's name to see who's in it, then **Space settings…** to remove someone, leave the space, or let AI agents change it (a space you share is read-only for agents until you allow it). Moving a list out of a shared space leaves the others their own copy.
+- **Small things:** pressing Enter in a list no longer leaves a blank line before the new item.
+
 ## 1.8.0 (13 Nov 2026)
 
 - **Let AI agents work with Flint:** turn on **Settings → AI agents** and Claude, Cursor, VS Code and other AI apps can find, read, add and change your tasks and notes for you: "add a task to Backend to fix the login loop, remind me tomorrow at 9". It's off until you turn it on, and you can make it read-only.
