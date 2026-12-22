@@ -708,7 +708,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
           await a.sync();
           points = Math.max(points, stop === 'none' ? count : 14);
           // The stop may come in a later run: from then on it is the PC started again.
-          const now = (): Pc => (closed) ?? a;
+          const now = (): Pc => closed ?? a;
           for (let round = 0; round < 3; round++) {
             await b.sync();
             await now().sync();
