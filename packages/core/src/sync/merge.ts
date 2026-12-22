@@ -157,23 +157,22 @@ export function mergeLists(
         mine: split(version.mine).rest,
         theirs: split(version.theirs).rest,
       };
-      // Writes made side by side, merged back by several devices at once (D-190 Q9).
-      const holding =
-        version.known != null && rests.base !== null
-          ? holdingSide(
-              rests.base.split(/\r?\n/),
-              rests.mine.split(/\r?\n/),
-              rests.theirs.split(/\r?\n/),
-            )
-          : null;
-      const result = holding
-        ? { text: rests[holding], conflicts: 0 }
-        : mergeText(rests.base, rests.mine, rests.theirs, {
-            mine: context.mineDevice,
-            theirs: context.theirsDevice(listId),
-            when: context.when(listId),
-            ...((person) => (person ? { person } : {}))(context.theirsPerson?.(listId) ?? null),
-          });
+      let result = mergeText(rests.base, rests.mine, rests.theirs, {
+        mine: context.mineDevice,
+        theirs: context.theirsDevice(listId),
+        when: context.when(listId),
+        ...((person) => (person ? { person } : {}))(context.theirsPerson?.(listId) ?? null),
+      });
+      // Writes made side by side, merged back by several devices at once (D-190 Q9): a side that
+      // already holds the other's changes is no conflict.
+      if (result.conflicts > 0 && version.known != null && rests.base !== null) {
+        const holding = holdingSide(
+          rests.base.split(/\r?\n/),
+          rests.mine.split(/\r?\n/),
+          rests.theirs.split(/\r?\n/),
+        );
+        if (holding) result = { text: rests[holding], conflicts: 0 };
+      }
       merged = result.text;
       bodyOnly = true;
       conflicts.set(listId, result.conflicts);

@@ -225,7 +225,14 @@ export async function writeSafely(
   ): Promise<Uint8Array | null> => {
     if (baseless) return null;
     const index = startedFrom(history.list, from);
-    return index === from ? had : history.read(index);
+    if (index === from) return had;
+    try {
+      return await history.read(index);
+    } catch (error) {
+      // No longer stored: what this device had read is the best start there is.
+      if (error instanceof SpaceStoreError && error.problem === 'gone') return had;
+      throw error;
+    }
   };
 
   /** Writes not settled yet, oldest first: kept until nothing is left to merge back. */
@@ -312,7 +319,7 @@ export async function writeSafely(
         ? merge(had, content, caughtUp(start, had, current.content, uploaded), uploaded, {
             known: content,
           })
-        : merge(had, content, current.content, uploaded);
+        : merge(had, content, current.content, uploaded, { known: content });
       continue;
     }
     wrote = true;

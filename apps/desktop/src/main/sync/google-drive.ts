@@ -667,25 +667,36 @@ export class GoogleDrive implements Drive {
   }
 
   /** A file's stored revisions, oldest first (Drive keeps a binary file's for 30 days). */
-  async revisions(
-    fileId: string,
-  ): Promise<{ readonly id: string; readonly md5?: string; readonly modifiedTime: number }[]> {
-    const out: { id: string; md5?: string; modifiedTime: number }[] = [];
+  async revisions(fileId: string): Promise<
+    {
+      readonly id: string;
+      readonly md5?: string;
+      readonly size?: number;
+      readonly modifiedTime: number;
+    }[]
+  > {
+    const out: { id: string; md5?: string; size?: number; modifiedTime: number }[] = [];
     let page: string | undefined;
     do {
       const params = new URLSearchParams({
-        fields: 'nextPageToken,revisions(id,md5Checksum,modifiedTime)',
+        fields: 'nextPageToken,revisions(id,md5Checksum,size,modifiedTime)',
         pageSize: '1000',
         ...(page ? { pageToken: page } : {}),
       });
       const body = await this.json<{
-        revisions?: { id: string; md5Checksum?: string; modifiedTime?: string }[];
+        revisions?: {
+          id: string;
+          md5Checksum?: string;
+          size?: string;
+          modifiedTime?: string;
+        }[];
         nextPageToken?: string;
       }>(`${DRIVE_API}/files/${encodeURIComponent(fileId)}/revisions?${params.toString()}`);
       for (const revision of body.revisions ?? [])
         out.push({
           id: revision.id,
           ...(revision.md5Checksum !== undefined && { md5: revision.md5Checksum }),
+          ...(revision.size !== undefined && { size: Number(revision.size) }),
           modifiedTime: revision.modifiedTime ? Date.parse(revision.modifiedTime) : 0,
         });
       page = body.nextPageToken;

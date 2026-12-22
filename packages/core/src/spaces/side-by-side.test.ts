@@ -154,6 +154,34 @@ describe('a race right after another change', () => {
       list(eggs, task('milk1', 'oat milk'), tea),
     ],
   ];
+  // Changes a comparison of lines alone wouldn't see: Sam only adds a line elsewhere, or a task.
+  const base = page('One', '    code', '- item', '> said', 'Two', 'Three', '', 'End');
+  const more = page('One', '    code', '- item', '> said', 'Two', 'Three', '', 'End', 'More');
+  const formats: [string, string[]][] = [
+    ['a line of code indented more', ['One', '        code', '- item', '> said', 'Two', 'Three']],
+    ['a list item indented', ['One', '    code', '  - item', '> said', 'Two', 'Three']],
+    ['a line of code no longer indented', ['One', 'code', '- item', '> said', 'Two', 'Three']],
+    ['a quote removed', ['One', '    code', '- item', 'said', 'Two', 'Three']],
+    ['two lines swapped', ['One', '    code', '- item', '> said', 'Three', 'Two']],
+  ];
+  for (const [name, lines] of formats) {
+    cases.push([
+      `${name}, a line added by the other`,
+      base,
+      base,
+      page(...lines, '', 'End'),
+      more,
+      page(...lines, '', 'End', 'More'),
+    ]);
+    cases.push([
+      `${name}, a task added by the other`,
+      { ...base, ...list(eggs) },
+      { ...base, ...list(eggs) },
+      { ...page(...lines, '', 'End'), ...list(eggs) },
+      { ...base, ...list(eggs, milk) },
+      { ...page(...lines, '', 'End'), ...list(eggs, milk) },
+    ]);
+  }
   for (const [name, before, recent, alex, sam, expected] of cases)
     it(name, async () => {
       expect(await raced(before, recent, alex, sam)).toEqual(expected);
@@ -167,6 +195,91 @@ describe('a race right after another change', () => {
       list(eggs, task('jam01')),
     );
     for (const id of ['eggs1', 'milk1', 'tea01', 'jam01']) expect(result['Home']).toContain(id);
+  });
+});
+
+describe('a round that stopped, with the real merge', () => {
+  /** Alex's upload lands (over Sam's of that moment, if any), and his check never runs. */
+  async function stopped(sam: Lists | null, after: Lists | null) {
+    const cloud = new FakeSpaceStore();
+    const store = cloud.as('alex@example.com');
+    const start = pack(list(eggs));
+    const { id } = await store.create('Home.flintspace', 'x/y', start);
+    cloud.clock += 60 * 60 * 1000;
+    let pending: PendingWrite | null = null;
+    const journal = {
+      read: () => Promise.resolve(readPendingWrite(pending)),
+      write: (value: PendingWrite | null) => {
+        pending = value;
+        return Promise.resolve();
+      },
+    };
+    if (sam)
+      cloud.beforeWrite = () => {
+        cloud.beforeWrite = null;
+        cloud.writeNow(id, pack(sam));
+      };
+    const cut = {
+      ...store,
+      conditionalWrites: false,
+      revisions: () => Promise.reject(new SpaceStoreError('offline')),
+    };
+    const merge = spaceMerge3(codec, context('ALEX-PC'));
+    await writeSafely(cut, id, start, pack(list(eggs, milk)), merge, { journal }).catch(
+      () => undefined,
+    );
+    if (after) cloud.writeNow(id, pack(after));
+    // The next round starts from the base saved before; meanwhile Alex retitled his new task.
+    const next = async (mine: Lists): Promise<Lists> => {
+      await writeSafely(store, id, start, pack(mine), merge, { journal });
+      expect(pending).toBeNull();
+      return unpack(cloud.content(id));
+    };
+    return { cloud, next };
+  }
+  const oat = task('milk1', 'oat milk');
+
+  it('a task that went up and was retitled since stays one task', async () => {
+    const { next } = await stopped(null, null);
+    expect(await next(list(eggs, oat))).toEqual(list(eggs, oat));
+  });
+
+  it('what it replaced comes back, and a later change here wins over it', async () => {
+    const { next } = await stopped(list(eggs, tea), null);
+    expect(await next(list(task('eggs1', 'eggs1', true), oat))).toEqual(
+      list(task('eggs1', 'eggs1', true), tea, oat),
+    );
+  });
+
+  it('its own write replaced in turn, before anyone looked: still there', async () => {
+    const { next } = await stopped(null, list(eggs, tea));
+    const result = await next(list(eggs));
+    for (const id of ['eggs1', 'milk1', 'tea01']) expect(result['Home']).toContain(id);
+  });
+
+  it('the revision all started from no longer stored: merged against what is known', async () => {
+    const cloud = new FakeSpaceStore();
+    const store = cloud.as('alex@example.com');
+    const { id } = await store.create('Home.flintspace', 'x/y', pack(list(eggs)));
+    cloud.writeNow(id, pack(list(eggs, milk)));
+    const oldest = (await store.revisions(id))[0]?.revision;
+    const trimmed = {
+      ...store,
+      conditionalWrites: false,
+      readRevision: (file: string, revision: string) =>
+        revision === oldest
+          ? Promise.reject(new SpaceStoreError('gone'))
+          : store.readRevision(file, revision),
+    };
+    cloud.beforeWrite = () => {
+      cloud.beforeWrite = null;
+      cloud.writeNow(id, pack(list(eggs, milk, tea)));
+    };
+    const merge = spaceMerge3(codec, context('ALEX-PC'));
+    const jam = task('jam01');
+    await writeSafely(trimmed, id, pack(list(eggs, milk)), pack(list(eggs, milk, jam)), merge);
+    const result = unpack(cloud.content(id))['Home'] ?? '';
+    for (const word of ['eggs1', 'milk1', 'tea01', 'jam01']) expect(result).toContain(word);
   });
 });
 

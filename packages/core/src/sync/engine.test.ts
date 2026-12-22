@@ -10,6 +10,7 @@ import { FakeDrive } from './fake-drive.js';
 import { SyncEngine } from './engine.js';
 import { conflictTime } from './conflict.js';
 import { emptyState, readState, type SyncMode, type SyncState } from './state.js';
+import { DriveError } from './drive.js';
 import type {
   AgentFlag,
   BaseStore,
@@ -73,11 +74,30 @@ class Pc implements LocalSide {
     const pc = new Pc(this.device, drive, 'everything', readState(this.saved));
     for (const [id, list] of this.lists) pc.lists.set(id, { ...list });
     for (const [id, text] of this.bases) pc.bases.set(id, text);
+    pc.groupList = this.groupList.map((group) => ({ ...group }));
     return pc;
   }
 
-  sync() {
-    return this.engine.run();
+  async sync() {
+    const report = await this.engine.run();
+    this.saved = JSON.stringify(this.engine.state);
+    return report;
+  }
+
+  /** Sends this PC's requests through `through` (to stop it, or let another PC in between). */
+  intercept(through: <T>(call: () => Promise<T>) => Promise<T>): void {
+    const engine = this.engine as unknown as { drive: Drive };
+    const real = engine.drive;
+    engine.drive = {
+      folder: (...args) => through(() => real.folder(...args)),
+      list: (...args) => through(() => real.list(...args)),
+      read: (...args) => through(() => real.read(...args)),
+      create: (...args) => through(() => real.create(...args)),
+      update: (...args) => through(() => real.update(...args)),
+      versions: (...args) => through(() => real.versions(...args)),
+      readVersion: (...args) => through(() => real.readVersion(...args)),
+      trash: (...args) => through(() => real.trash(...args)),
+    };
   }
 
   add(id: string, name: string, text: string): void {
@@ -653,6 +673,206 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     const calls = drive.calls.filter((call) => call !== 'folder' && call !== 'list');
     expect(calls.slice(0, 2)).toEqual(['update', 'versions']);
     expect(calls).not.toContain('readVersion');
+  });
+
+  const addTask = (pc: Pc, id: string, list = 'groc'): void =>
+    pc.edit(list, (text) => `${text}- [ ] ${id} [id:: ${id}]\n`);
+
+  it('another PC syncs at any point of a run, which may stop at any other: nothing is lost', async () => {
+    // Every request of A's run is a point where B can sync, and where A can lose the network
+    // (before or after the request) or be closed.
+    for (const stop of ['none', 'offline', 'lost answer', 'closed'] as const) {
+      let points = 1;
+      for (let at = 1; at <= points; at++) {
+        for (let end = stop === 'none' ? 0 : 1; end <= (stop === 'none' ? 0 : points); end++) {
+          const { drive, laptop: a, work: b } = await twoPcs();
+          addTask(a, 'fromA');
+          addTask(b, 'fromB');
+          a.groupList = [{ id: 'g-a', name: 'From A', lists: ['groc'] }];
+          b.groupList = [{ id: 'g-b', name: 'From B', lists: ['trip'] }];
+          let count = 0;
+          let closed: Pc | null = null;
+          a.intercept(async (call) => {
+            count++;
+            if (closed) throw new Error('closed');
+            if (count === at) await b.sync();
+            if (count === end && stop === 'offline') throw new DriveError('offline');
+            const answer = await call();
+            if (count === end && stop === 'lost answer') throw new DriveError('offline');
+            if (count === end && stop === 'closed') {
+              closed = a.restarted(drive);
+              throw new Error('closed');
+            }
+            return answer;
+          });
+          await a.sync();
+          points = Math.max(points, stop === 'none' ? count : 14);
+          // The stop may come in a later run: from then on it is the PC started again.
+          const now = (): Pc => (closed) ?? a;
+          for (let round = 0; round < 3; round++) {
+            await b.sync();
+            await now().sync();
+          }
+          await b.sync();
+          const pc = now();
+          const where = `${stop}: B at ${at}, stopped at ${end}`;
+          for (const each of [pc, b]) {
+            const text = each.text('groc') ?? '';
+            expect(text.match(/fromA \[/g), where).toHaveLength(1);
+            expect(text.match(/fromB \[/g), where).toHaveLength(1);
+            expect(each.groupList.map((group) => group.name).sort(), where).toEqual([
+              'From A',
+              'From B',
+            ]);
+          }
+        }
+      }
+    }
+  }, 60_000);
+
+  it('a task moved to another list while the other PC edits it: once, moved, with the edit', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    a.add('work', 'Work', `${head('work')}- [ ] Report [id:: rrrrrr]\n`);
+    await a.sync();
+    await b.sync();
+    a.edit('groc', (text) => text.replace('- [ ] Oat milk [id:: aaaaaa]\n', ''));
+    a.edit('work', (text) => `${text}- [ ] Oat milk [id:: aaaaaa]\n`);
+    b.edit('groc', (text) => text.replace('Oat milk', 'Oat milk, two'));
+    race(drive, a, b);
+    await a.sync();
+    for (const pc of [b, a, b]) await pc.sync();
+    for (const pc of [a, b]) {
+      expect(pc.text('groc')).not.toContain('aaaaaa');
+      expect(pc.text('work')).toContain('- [ ] Oat milk, two [id:: aaaaaa]');
+    }
+  });
+
+  /** A's write replaced B's, and A lost the network before looking. */
+  const waiting = async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    addTask(a, 'fromA');
+    addTask(b, 'fromB');
+    race(drive, a, b);
+    drive.landed = async (_file, device) => {
+      if (device !== a.device) return;
+      drive.landed = null;
+      drive.offline = true;
+    };
+    await a.sync();
+    drive.offline = false;
+    return { drive, a, b };
+  };
+
+  it('a list deleted here while a replaced edit waits: the edit wins, as ever', async () => {
+    const { a, b } = await waiting();
+    a.lists.delete('groc');
+    for (const pc of [a, b, a]) await pc.sync();
+    for (const pc of [a, b]) {
+      expect(pc.text('groc')).toContain('fromB');
+      expect(pc.trash).toEqual([]);
+    }
+    expect(a.engine.state.replaced).toEqual({});
+  });
+
+  it('a list stopped or moved to a space while a replaced edit waits: Drive gets the edit', async () => {
+    for (const how of ['stopped', 'moved']) {
+      const { drive, a, b } = await waiting();
+      if (how === 'stopped') a.engine.stop(['groc'], false, () => []);
+      else a.away.add('groc');
+      delete a.engine.state.items['groc'];
+      for (const pc of [a, b, a]) await pc.sync();
+      expect(b.text('groc')).toContain('fromA');
+      expect(b.text('groc')).toContain('fromB');
+      expect(a.engine.state.replaced).toEqual({});
+      expect(a.engine.state.writes).toEqual({});
+      drive.calls.length = 0;
+      await a.sync();
+      expect(drive.calls).toEqual(['folder', 'list']);
+    }
+  });
+
+  it('a version Drive lists but won’t give: everything else still syncs', async () => {
+    const { drive, a, b } = await waiting();
+    const real = drive.readVersion.bind(drive);
+    drive.readVersion = (file, version) => {
+      if (file.name === 'Groceries') throw new DriveError('other', 'Drive answered 403: no');
+      return real(file, version);
+    };
+    a.edit('trip', (text) => `${text}\nTents\n`);
+    expect((await a.sync()).status).toBe('synced');
+    await b.sync();
+    expect(b.text('trip')).toContain('Tents');
+  });
+
+  it('a write not listed yet is looked for again; a passing error drops nothing', async () => {
+    for (const trouble of ['lag', 'error']) {
+      const { drive, laptop: a, work: b } = await twoPcs();
+      addTask(a, 'fromA');
+      addTask(b, 'fromB');
+      race(drive, a, b);
+      const versions = drive.versions.bind(drive);
+      const read = drive.readVersion.bind(drive);
+      if (trouble === 'lag') drive.versions = (file) => versions(file).slice(0, -1);
+      else
+        drive.readVersion = () => {
+          throw new DriveError('other', 'Drive answered 403: rateLimitExceeded');
+        };
+      await a.sync();
+      drive.versions = versions;
+      drive.readVersion = read;
+      for (const pc of [a, b, a, b]) await pc.sync();
+      for (const pc of [a, b])
+        for (const word of ['fromA', 'fromB']) expect(pc.text('groc'), trouble).toContain(word);
+    }
+  });
+
+  it('“Also remove from Drive” is done after a restart when Flint closed in between', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    a.groupList = [{ id: 'g-a', name: 'From A', lists: ['groc'] }];
+    await a.sync();
+    await b.sync();
+    a.engine.stop(['g-a'], true, () => ['groc']);
+    a.edit('trip', (text) => `${text}\nTents\n`);
+    let closed: Pc | null = null;
+    drive.landed = async (file, device) => {
+      if (device !== a.device || file.name !== 'Trip ideas') return;
+      drive.landed = null;
+      closed = a.restarted(drive);
+      throw new Error('closed');
+    };
+    a.saved = JSON.stringify(a.engine.state);
+    await a.sync();
+    await (closed as unknown as Pc).sync();
+    expect(drive.fileNamed('Groceries')).toBeUndefined();
+    expect(drive.contents('meta').get('groups.json')).not.toContain('g-a');
+    expect(drive.contents('meta').get('removed.json')).toContain('groc');
+  });
+
+  it('a state that can’t be saved doesn’t stop sync', async () => {
+    const { laptop: a, work: b } = await twoPcs();
+    (a.engine as unknown as { save: () => Promise<void> }).save = () =>
+      Promise.reject(new Error('disk full'));
+    addTask(a, 'fromA');
+    expect((await a.sync()).status).toBe('synced');
+    await b.sync();
+    expect(b.text('groc')).toContain('fromA');
+  });
+
+  it('groups in another order on another PC are left as they are', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    const [one, two] = [
+      { id: 'g-1', name: 'One', lists: ['groc'] },
+      { id: 'g-2', name: 'Two', lists: ['trip'] },
+    ];
+    a.groupList = [one, two];
+    await a.sync();
+    await b.sync();
+    b.groupList = [two, one];
+    for (const pc of [b, a, b, a]) await pc.sync();
+    drive.calls.length = 0;
+    await b.sync();
+    await a.sync();
+    expect(drive.calls.filter((call) => call === 'update')).toEqual([]);
   });
 
   it('fuzzed: PCs syncing at once, in any order of requests: no line is lost (D-190 Q9)', async () => {

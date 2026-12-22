@@ -56,7 +56,7 @@ export interface SyncState {
   pending: string[];
   lastSync: number | null;
   /** D-190 Q9: writes whose check isn't done, by list ID or `meta:<file>`. */
-  writes: Record<string, WriteMark>;
+  writes: Record<string, readonly WriteMark[]>;
   /** D-190 Q9: other PCs' versions this PC's writes replaced, still to be merged back, likewise. */
   replaced: Record<string, Replaced>;
 }

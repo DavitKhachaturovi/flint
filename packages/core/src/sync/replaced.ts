@@ -14,6 +14,8 @@ export interface WriteMark {
   readonly from: string;
   /** SHA-256 of what was written: a write is found by its content, never by the answer to it. */
   readonly hash: string;
+  /** How often it was looked for among the versions (Drive's list may lag, or fail). */
+  readonly tries?: number;
 }
 
 /**

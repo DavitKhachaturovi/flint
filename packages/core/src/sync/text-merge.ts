@@ -185,9 +185,9 @@ export function mergeLines(
  * Merges three texts. Line endings: unchanged sides come back byte for byte; a real merge uses this
  * PC's most common line ending, BOM and final line break.
  */
-/** A line without callout quoting; null for a callout's own lines and blank ones. */
+/** A line without callout quoting, its indentation kept; null for a callout's own and blank ones. */
 function bareLine(line: string): string | null {
-  const bare = line.replace(/^(?:[ \t]*>)+[ \t]?/, '').trim();
+  const bare = line.replace(/^(?:[ \t]*>[ \t]?)+/, '').trimEnd();
   return bare === '' || bare.startsWith('[!conflict]') || bare === '(deleted these lines)'
     ? null
     : bare;
@@ -205,8 +205,8 @@ function tally(lines: readonly string[]): Map<string, number> {
 /**
  * Whether `mine` already holds everything `theirs` changed since `base`: each line it added (also
  * inside a conflict callout), none it took out. Used only where writes made side by side are merged
- * back (D-190 Q9): several devices may do so at once, and merging their results as if each were new
- * would put callouts inside callouts.
+ * back (D-190 Q9), and only instead of a conflict: several devices may do so at once, and merging
+ * their results as if each were new would put callouts inside callouts. It says nothing of order.
  */
 export function alreadyHolds(
   base: readonly string[],

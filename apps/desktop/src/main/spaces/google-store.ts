@@ -83,6 +83,7 @@ export function googleSpaceStore(options: GoogleStoreOptions): SpaceStore {
         (await drive.revisions(fileId)).map((revision) => ({
           revision: revision.id,
           modifiedTime: revision.modifiedTime,
+          ...(revision.size !== undefined && { size: revision.size }),
         })),
       ),
     readRevision: (fileId, revision) => call(() => drive.readRevision(fileId, revision)),

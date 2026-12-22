@@ -16,9 +16,16 @@ import {
   type TaskTimes,
 } from './drive.js';
 import { mergeLists, type ListVersions } from './merge.js';
-import { madeAtOnce, mergeJson, type SideBySide } from './replaced.js';
+import { madeAtOnce, mergeJson, type SideBySide, type WriteMark } from './replaced.js';
 import type { LinkedFile, SyncState, SyncedGroup } from './state.js';
-import { documentLines, isNewerFormat, parseDocument, type TaskNode } from '../format/document.js';
+import {
+  allTasks,
+  documentLines,
+  isNewerFormat,
+  parseDocument,
+  serializeDocument,
+  type TaskNode,
+} from '../format/document.js';
 import { sha256 } from '../spaces/sha256.js';
 import { decodeUtf8, encodeUtf8 } from './utf8.js';
 
@@ -141,6 +148,16 @@ function compatDevices(compat: CompatFile): SyncDevice[] {
 /** Runs right after one another to merge back what a write replaced (each takes one version). */
 const REPAIR_RUNS = 4;
 
+/** How often a write is looked for among the versions, and a waiting version asked for. */
+const LOOK_TRIES = 5;
+
+/** Unchecked writes kept per file. */
+const WRITES_MAX = 8;
+
+/** Drive has no such file or version (any more); any other refusal may pass. */
+const isGone = (error: DriveError): boolean =>
+  error.problem === 'other' && /\b404\b/.test(error.message);
+
 const KEEP_REMOVED_MS = 90 * 24 * 60 * 60 * 1000;
 const encoder = { encode: encodeUtf8 };
 const decoder = { decode: decodeUtf8 };
@@ -202,6 +219,33 @@ function blockText(node: TaskNode): string {
     .join('\n');
 }
 
+/** The IDs of a list's tasks, subtasks included. */
+function taskIds(text: string | null): Set<string> {
+  return new Set(
+    text === null ? [] : [...allTasks(parseDocument(text))].map(({ task }) => task.key),
+  );
+}
+
+/** A list without these tasks (with their subtasks). */
+function withoutTasks(text: string, ids: ReadonlySet<string>): string {
+  const document = parseDocument(text);
+  return serializeDocument({
+    ...document,
+    blocks: document.blocks
+      .filter((block) => block.kind !== 'task' || !ids.has(block.key))
+      .map((block) =>
+        block.kind === 'task'
+          ? {
+              ...block,
+              children: block.children.filter(
+                (child) => child.kind !== 'task' || !ids.has(child.key),
+              ),
+            }
+          : block,
+      ),
+  });
+}
+
 export function sameMembers(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((entry, index) => entry === b[index]);
 }
@@ -247,9 +291,19 @@ export class SyncEngine {
     this.save = options.save ?? (() => Promise.resolve());
   }
 
+  /** Waiting versions this PC can't merge now (refused by Drive, or a newer Flint's): how often. */
+  private readonly refused = new Map<string, number>();
+
+  /** Whether a waiting version is worth asking for in this session. */
+  private readonly askable = (version: SideBySide): boolean =>
+    (this.refused.get(version.id) ?? 0) < LOOK_TRIES;
+
   /** D-190 Q9: how many replaced versions wait to be merged back. */
   private waiting(): number {
-    return Object.values(this.state.replaced).reduce((sum, each) => sum + each.versions.length, 0);
+    return Object.values(this.state.replaced).reduce(
+      (sum, each) => sum + each.versions.filter(this.askable).length,
+      0,
+    );
   }
 
   /**
@@ -257,8 +311,11 @@ export class SyncEngine {
    * between and was replaced (D-190 Q9): such a version waits in the state to be merged back.
    */
   private async write(key: string, file: RemoteFile, content: Uint8Array): Promise<RemoteFile> {
-    this.state.writes[key] = { fileId: file.id, from: file.revision, hash: sha256(content) };
-    await this.save();
+    const mark: WriteMark = { fileId: file.id, from: file.revision, hash: sha256(content) };
+    const before = (this.state.writes[key] ?? []).filter((each) => each.fileId === file.id);
+    this.state.writes[key] = [...before, mark].slice(-WRITES_MAX);
+    // Not saved (a full disk): only a stop right now would leave this write unchecked.
+    await this.save().catch(() => undefined);
     let written: RemoteFile;
     try {
       written = await this.drive.update(file, content, {
@@ -266,75 +323,151 @@ export class SyncEngine {
         expect: file.revision,
       });
     } catch (error) {
-      if (error instanceof DriveError && error.problem === 'changed') delete this.state.writes[key];
+      if (error instanceof DriveError && error.problem === 'changed') this.settled(key, mark);
       throw error;
     }
     const own = await this.settle(key, file, written.revision);
     return own ? { ...written, revision: own.revision, modifiedTime: own.modifiedTime } : written;
   }
 
+  /** A write needs no check any more. */
+  private settled(key: string, mark: WriteMark): void {
+    const left = (this.state.writes[key] ?? []).filter((each) => each !== mark);
+    if (left.length > 0) this.state.writes[key] = left;
+    else delete this.state.writes[key];
+  }
+
   /**
-   * The check after a write: finds this PC's own version by its content and notes what it replaced.
-   * Null when the write isn't among the versions (it never landed, or they are no longer kept).
+   * The check after a write: finds this PC's own versions by their content and notes what they
+   * replaced. Answers the last one found; null when none is among the versions. One not found stays
+   * to be looked for by the next runs (Drive's list may lag), `LOOK_TRIES` times.
    */
   private async settle(
     key: string,
     file: RemoteFile,
     named?: string,
   ): Promise<{ revision: string; modifiedTime: number; content: Uint8Array | null } | null> {
-    const mark = this.state.writes[key];
-    if (!mark) return null;
-    const versions = mark.fileId === file.id ? await this.drive.versions(file) : [];
-    let own = versions.length - 1;
-    let content: Uint8Array | null = null;
-    // The last version, the one Drive named, right after the one written over: nothing between.
-    const plain =
-      named !== undefined &&
-      versions[own]?.revision === named &&
-      versions[own - 1]?.revision === mark.from;
-    if (!plain) {
-      const first = versions.findIndex((each) => each.revision === mark.from);
-      for (; first >= 0 && own > first; own--) {
-        content = await this.drive.readVersion(file, versions[own]?.id ?? '');
-        if (sha256(content) === mark.hash) break;
+    const marks = (this.state.writes[key] ?? []).filter((each) => each.fileId === file.id);
+    if (marks.length === 0) {
+      delete this.state.writes[key];
+      return null;
+    }
+    /** Drive's refusals (never the network's or the sign-in's) don't stop the run. */
+    const ask = async <T>(call: () => Promise<T>): Promise<T | null> => {
+      try {
+        return await call();
+      } catch (error) {
+        if (error instanceof DriveError && error.problem === 'other') return null;
+        throw error;
       }
-      if (first < 0 || own <= first) own = -1;
+    };
+    const versions = (await ask(() => this.drive.versions(file))) ?? [];
+    let result: { revision: string; modifiedTime: number; content: Uint8Array | null } | null =
+      null;
+    for (const mark of marks) {
+      let own = versions.length - 1;
+      let content: Uint8Array | null = null;
+      // The last version, the one Drive named, right after the one written over: nothing between.
+      const plain =
+        named !== undefined &&
+        mark === marks.at(-1) &&
+        versions[own]?.revision === named &&
+        versions[own - 1]?.revision === mark.from;
+      if (!plain) {
+        const first = versions.findIndex((each) => each.revision === mark.from);
+        for (; first >= 0 && own > first; own--) {
+          const id = versions[own]?.id ?? '';
+          content = await ask(() => this.drive.readVersion(file, id));
+          if (content && sha256(content) === mark.hash) break;
+        }
+        if (first < 0 || own <= first) own = -1;
+      }
+      const found = versions[own];
+      if (!found) {
+        const tries = (mark.tries ?? 0) + 1;
+        const others = (this.state.writes[key] ?? []).filter((each) => each !== mark);
+        if (tries >= LOOK_TRIES) this.settled(key, mark);
+        else this.state.writes[key] = [...others, { ...mark, tries }];
+        continue;
+      }
+      const replaced = madeAtOnce(versions, mark.from, own);
+      if (replaced.length > 0) {
+        const before = this.state.replaced[key];
+        const known = before?.fileId === file.id ? before.versions : [];
+        this.state.replaced[key] = {
+          fileId: file.id,
+          versions: [
+            ...known,
+            ...replaced.filter((each) => !known.some((other) => other.id === each.id)),
+          ],
+        };
+      }
+      this.settled(key, mark);
+      result = { revision: found.revision, modifiedTime: found.modifiedTime, content };
     }
-    const found = versions[own];
-    const replaced = found ? madeAtOnce(versions, mark.from, own) : [];
-    if (replaced.length > 0) {
-      const before = this.state.replaced[key];
-      const known = before?.fileId === file.id ? before.versions : [];
-      this.state.replaced[key] = {
-        fileId: file.id,
-        versions: [
-          ...known,
-          ...replaced.filter((each) => !known.some((other) => other.id === each.id)),
-        ],
-      };
-    }
-    delete this.state.writes[key];
-    return found ? { revision: found.revision, modifiedTime: found.modifiedTime, content } : null;
+    return result;
   }
 
-  /** The texts of a version made at the same moment; null when Drive no longer has them. */
+  /**
+   * The texts of a version made at the same moment: `gone` when Drive no longer has them, `later`
+   * when it refuses them now.
+   */
   private async textsOf(
     file: RemoteFile,
     version: SideBySide,
-  ): Promise<{ had: string; start: string; theirs: string } | null> {
+  ): Promise<{ had: string; start: string; theirs: string } | 'gone' | 'later'> {
     const read = async (id: string): Promise<string> =>
       decoder.decode(await this.drive.readVersion(file, id));
     try {
       const had = await read(version.had);
-      return {
-        had,
-        start: version.start === version.had ? had : await read(version.start),
-        theirs: await read(version.id),
-      };
+      const theirs = await read(version.id);
+      // Without the older one, what it had is the best start there is.
+      const start =
+        version.start === version.had
+          ? had
+          : await read(version.start).catch((error: unknown) => {
+              if (error instanceof DriveError && isGone(error)) return had;
+              throw error;
+            });
+      return { had, start, theirs };
     } catch (error) {
-      if (error instanceof DriveError && error.problem === 'other') return null;
-      throw error;
+      if (!(error instanceof DriveError) || error.problem !== 'other') throw error;
+      if (isGone(error)) return 'gone';
+      this.refused.set(version.id, (this.refused.get(version.id) ?? 0) + 1);
+      return 'later';
     }
+  }
+
+  /**
+   * A list's text in Drive with every waiting version merged in, for a list this PC no longer has
+   * or syncs: what its write replaced isn't left out of Drive (D-190 Q9).
+   */
+  private async withWaiting(listId: string, file: RemoteFile, now: number): Promise<string> {
+    let text = decoder.decode(await this.drive.read(file));
+    for (const version of this.state.replaced[listId]?.versions ?? []) {
+      const read = await this.textsOf(file, version);
+      if (typeof read === 'string') continue;
+      const theirs = this.caughtUp(listId, read, now);
+      if (version.revision === file.revision) {
+        text = theirs;
+        continue;
+      }
+      if ([text, theirs].some((each) => isNewerFormat(parseDocument(each)))) continue;
+      text =
+        this.mergeOne({ listId, base: read.had, mine: text, theirs, known: theirs }, now) ?? text;
+    }
+    return text;
+  }
+
+  private mergeOne(version: ListVersions, now: number): string | undefined {
+    return mergeLists([version], {
+      mineDevice: this.local.device,
+      theirsDevice: () => 'another PC',
+      when: () => conflictTime(new Date(now)),
+      touched: () => null,
+      isTaken: () => false,
+      ...(this.random ? { random: this.random } : {}),
+    }).texts.get(version.listId);
   }
 
   /**
@@ -344,20 +477,11 @@ export class SyncEngine {
   private caughtUp(
     listId: string,
     { had, start, theirs }: { had: string; start: string; theirs: string },
-    device: string,
     now: number,
   ): string {
     if (had === start || had === theirs) return theirs;
     if ([had, start, theirs].some((text) => isNewerFormat(parseDocument(text)))) return theirs;
-    const merged = mergeLists([{ listId, base: start, mine: had, theirs, known: had }], {
-      mineDevice: device,
-      theirsDevice: () => 'another PC',
-      when: () => conflictTime(new Date(now)),
-      touched: () => null,
-      isTaken: () => false,
-      ...(this.random ? { random: this.random } : {}),
-    });
-    return merged.texts.get(listId) ?? theirs;
+    return this.mergeOne({ listId, base: start, mine: had, theirs, known: had }, now) ?? theirs;
   }
 
   /** Takes a waiting version off (merged back, or gone from Drive). */
@@ -579,7 +703,10 @@ export class SyncEngine {
     for (const key of Object.keys(state.writes)) {
       const file = key.startsWith('meta:')
         ? meta(key.slice(5))
-        : files.find((each) => each.kind === 'list' && each.id === state.writes[key]?.fileId);
+        : files.find(
+            (each) =>
+              each.kind === 'list' && state.writes[key]?.some((mark) => mark.fileId === each.id),
+          );
       if (!file) {
         delete state.writes[key];
         continue;
@@ -591,13 +718,16 @@ export class SyncEngine {
         state.items[key] = { ...item, revision: own.revision };
       }
     }
+    /** Bookkeeping versions Drive refused this time: they wait on. */
+    const unread = new Set<string>();
     const mergeBack = async (name: string, value: object): Promise<void> => {
       const file = meta(name);
       const entry = state.replaced[`meta:${name}`];
       if (!file || !entry || entry.fileId !== file.id) return;
       for (const version of entry.versions) {
         const read = await this.textsOf(file, version);
-        if (!read) continue;
+        if (read === 'later') unread.add(version.id);
+        if (typeof read === 'string') continue;
         const parse = (text: string): unknown => json<unknown>(encoder.encode(text), null);
         const [had, start, theirs] = [parse(read.had), parse(read.start), parse(read.theirs)];
         if (had === null || theirs === null) continue;
@@ -629,7 +759,9 @@ export class SyncEngine {
     ];
 
     // "Also remove from Drive": those lists leave Drive, recorded as unsynced (each PC keeps its copy).
-    for (const id of state.removals.splice(0)) {
+    // Kept in the state until the bookkeeping says so in Drive (Flint may close before).
+    const removing = [...state.removals];
+    for (const id of removing) {
       for (const listId of [id, ...memberLists(id)]) {
         const file = remote.get(listId);
         if (file) {
@@ -645,6 +777,23 @@ export class SyncEngine {
     }
 
     const wanted = (listId: string): boolean => this.wanted(listId, groupOf);
+
+    // D-190 Q9: a list this PC no longer syncs, whose write had replaced another PC's: Drive still
+    // gets that edit, and nothing waits for a list that is gone.
+    for (const id of new Set([...Object.keys(state.replaced), ...Object.keys(state.writes)])) {
+      if (id.startsWith('meta:') || (state.items[id] && wanted(id))) continue;
+      const file = remote.get(id);
+      const entry = state.replaced[id];
+      if (file && entry?.fileId === file.id) {
+        const text = await this.withWaiting(id, file, now);
+        const content = encoder.encode(text);
+        delete state.replaced[id];
+        if (text !== decoder.decode(await drive.read(file)))
+          remote.set(id, await this.write(id, file, content));
+      } else delete state.replaced[id];
+      // What this write itself replaced is seen to by the next run; no other mark matters here.
+      if (!state.replaced[id]) delete state.writes[id];
+    }
 
     // Decide per list what this run does.
     const versions: ListVersions[] = [];
@@ -705,6 +854,15 @@ export class SyncEngine {
           continue;
         }
         if (!mineItem) {
+          if (state.replaced[id]?.fileId === file.id) {
+            // Another PC's edit, replaced by this PC's write, still waits: the edit wins, as below.
+            const theirs = await this.withWaiting(id, file, now);
+            versions.push({ listId: id, base: null, mine: null, theirs });
+            texts.set(id, { mine: null, theirs: decoder.decode(await drive.read(file)), file });
+            delete state.replaced[id];
+            delete state.items[id];
+            continue;
+          }
           if (file.revision === previous.revision) {
             await drive.trash(file);
             removedFile.removed[id] = { how: 'deleted', at: now, device };
@@ -742,23 +900,30 @@ export class SyncEngine {
         if (waiting && waiting.fileId !== file.id) delete state.replaced[id];
         // D-190 Q9: Drive holds what this PC wrote: what that replaced is merged in now. Or it holds
         // one that landed on this PC's write and may not have seen it: merged as such.
-        const next = remoteChanged
-          ? waiting?.versions.find((each) => each.revision === file.revision)
-          : waiting?.versions[0];
+        const next = (waiting?.versions ?? [])
+          .filter(this.askable)
+          .find((each) => !remoteChanged || each.revision === file.revision);
         if (next && waiting?.fileId === file.id && base !== null) {
           const read = await this.textsOf(file, next);
-          if (read) {
-            const theirs = this.caughtUp(id, read, device, now);
-            versions.push({ listId: id, base: read.had, mine, theirs, known: theirs });
-            texts.set(id, {
-              mine,
-              theirs: remoteChanged ? read.theirs : base,
-              file: remote.get(id) ?? file,
-            });
-            mergingBack.set(id, next.id);
-            continue;
+          if (read === 'gone') this.taken(id, next.id);
+          else if (read !== 'later') {
+            const theirs = this.caughtUp(id, read, now);
+            const newerFormat = [mine, theirs, read.had].some(
+              (text) => text !== null && isNewerFormat(parseDocument(text)),
+            );
+            // SYNC-02: a newer Flint's version is never merged here: it waits for the update.
+            if (newerFormat) this.refused.set(next.id, LOOK_TRIES);
+            else {
+              versions.push({ listId: id, base: read.had, mine, theirs, known: theirs });
+              texts.set(id, {
+                mine,
+                theirs: remoteChanged ? read.theirs : base,
+                file: remote.get(id) ?? file,
+              });
+              mergingBack.set(id, next.id);
+              continue;
+            }
           }
-          this.taken(id, next.id);
         }
         if (!localChanged && !remoteChanged) continue;
         const theirs = remoteChanged ? decoder.decode(await drive.read(file)) : base;
@@ -772,6 +937,25 @@ export class SyncEngine {
       const theirs = file ? decoder.decode(await drive.read(file)) : null;
       versions.push({ listId: id, base: null, mine, theirs });
       texts.set(id, { mine, theirs, file });
+    }
+
+    // A task this PC moved to another list since: that list takes part too, as it was before the
+    // move, or the replaced version's edit would bring the task back where it was.
+    for (const id of mergingBack.keys()) {
+      const version = versions.find((each) => each.listId === id);
+      if (!version) continue;
+      const here = taskIds(version.mine);
+      const left = new Set([...taskIds(version.base)].filter((task) => !here.has(task)));
+      if (left.size === 0) continue;
+      for (const other of Object.keys(state.items)) {
+        if (versions.some((each) => each.listId === other)) continue;
+        const file = remote.get(other);
+        const text = localById.has(other) ? await local.read(other) : null;
+        if (!file || text === null || ![...taskIds(text)].some((task) => left.has(task))) continue;
+        const before = withoutTasks(text, left);
+        versions.push({ listId: other, base: before, mine: text, theirs: before });
+        texts.set(other, { mine: text, theirs: await bases.get(other), file });
+      }
     }
 
     // SYNC-02 (D-166): a list or note written by a newer Flint is never merged. When only one side
@@ -976,7 +1160,8 @@ export class SyncEngine {
     const toRemove: string[] = [];
     const changed = (group: LocalGroup | SyncedGroup, base: SyncedGroup): boolean =>
       group.name !== base.name || !sameMembers(group.lists, base.lists);
-    for (const id of new Set([...hereGroups.keys(), ...theirGroups.keys()])) {
+    // In Drive's order: a PC that shows them in another one never rewrites the file for it.
+    for (const id of new Set([...theirGroups.keys(), ...hereGroups.keys()])) {
       const b = baseGroups.get(id);
       const here = hereGroups.get(id);
       const m = here && syncedHere(id) ? here : undefined;
@@ -1017,7 +1202,6 @@ export class SyncEngine {
     }
     if (toApply.length > 0 || toRemove.length > 0) await local.applyGroups(toApply, toRemove);
     groupsFile.groups = toWrite;
-    state.groups = toWrite.map((group) => ({ ...group, lists: [...group.lists] }));
 
     // Attachments inside the Flint folder (Q3): text first, then the smallest first; never deleted.
     const attachmentFiles = new Map(
@@ -1073,13 +1257,17 @@ export class SyncEngine {
       before: string,
       value: unknown,
       file: RemoteFile | undefined,
-    ): Promise<void> => {
+    ): Promise<boolean> => {
       const text = JSON.stringify(value);
       const key = `meta:${name}`;
-      const waiting = state.replaced[key];
+      /** What was merged back is in the file now; what this very write replaced waits on. */
+      const waiting = (state.replaced[key]?.versions ?? []).filter((each) => !unread.has(each.id));
+      const mergedBack = (): void => {
+        for (const version of waiting) this.taken(key, version.id);
+      };
       if (text === before && file) {
-        delete state.replaced[key];
-        return;
+        mergedBack();
+        return true;
       }
       const pretty = JSON.stringify(value, null, 2);
       const content = encoder.encode(pretty);
@@ -1090,17 +1278,11 @@ export class SyncEngine {
               ? await drive.update(file, content, { device, expect: file.revision })
               : await this.write(key, file, content);
           this.metaCache.set(name, { revision: written.revision, text: pretty });
-          // What was merged back is written; what this very write replaced waits for the next run.
-          const left = (state.replaced[key]?.versions ?? []).filter(
-            (version) => !waiting?.versions.some((each) => each.id === version.id),
-          );
-          const entry = state.replaced[key];
-          if (entry && left.length > 0) state.replaced[key] = { ...entry, versions: left };
-          else delete state.replaced[key];
+          mergedBack();
         } catch (error) {
           if (error instanceof DriveError && error.problem === 'changed') {
             setAgain(`${name}: changed in Drive (${error.message})`);
-            return;
+            return false;
           }
           throw error;
         }
@@ -1108,6 +1290,7 @@ export class SyncEngine {
         const written = await drive.create(folder.id, 'meta', name, name, content, device);
         this.metaCache.set(name, { revision: written.revision, text: pretty });
       }
+      return true;
     };
     // AGENT-06 (D-185 Q15): Hidden from agents travels with synced lists, notes and groups; per
     // item, the later change wins, on every PC.
@@ -1140,9 +1323,13 @@ export class SyncEngine {
       if (Object.keys(theirs).length > 0 || itemsFile.agents) itemsFile.agents = theirs;
       if (Object.keys(adopt).length > 0) await local.applyAgentFlags(adopt);
     }
-    await writeMeta('groups.json', groupsBefore, groupsFile, groupsFileRemote);
+    // The base of the next group merge only once Drive has it: a group made here whose write was
+    // refused would read as deleted there.
+    if (await writeMeta('groups.json', groupsBefore, groupsFile, groupsFileRemote))
+      state.groups = toWrite.map((group) => ({ ...group, lists: [...group.lists] }));
     await writeMeta('items.json', itemsBefore, itemsFile, itemsFileRemote);
-    await writeMeta('removed.json', removedBefore, removedFile, removedFileRemote);
+    if (await writeMeta('removed.json', removedBefore, removedFile, removedFileRemote))
+      state.removals = state.removals.filter((id) => !removing.includes(id));
     await writeMeta('compat.json', compatBefore, compat, compatFileRemote);
 
     state.lastSync = now;

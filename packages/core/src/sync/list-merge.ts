@@ -341,20 +341,14 @@ function mergeContent(
   let body: Line[] | null = null;
   let conflicts = 0;
   if (!sameBody || otherTitle) {
-    const holding =
-      repair && base && !sameBody
-        ? holdingSide(strip(bodyLines(base)), strip(mineBody), strip(theirBody))
-        : null;
-    const merged = sameBody
+    let merged = sameBody
       ? { lines: strip(mineBody), conflicts: 0 }
-      : holding
-        ? { lines: strip(holding === 'mine' ? mineBody : theirBody), conflicts: 0 }
-        : mergeLines(
-            base ? strip(bodyLines(base)) : null,
-            strip(mineBody),
-            strip(theirBody),
-            labels,
-          );
+      : mergeLines(base ? strip(bodyLines(base)) : null, strip(mineBody), strip(theirBody), labels);
+    if (repair && base && merged.conflicts > 0) {
+      const holding = holdingSide(strip(bodyLines(base)), strip(mineBody), strip(theirBody));
+      if (holding)
+        merged = { lines: strip(holding === 'mine' ? mineBody : theirBody), conflicts: 0 };
+    }
     conflicts = merged.conflicts;
     const texts = otherTitle
       ? [`Other version (${otherTitle.device}): ${otherTitle.title}`, ...merged.lines]
