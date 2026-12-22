@@ -67,16 +67,17 @@ export function startedFrom(
 }
 
 /**
- * The version a write was made over: the very one Drive named, or else the last with that revision no
- * later than it was then (the same content may have been there before, and may come back). -1: no
- * longer stored.
+ * The version a write was made over: the very one Drive named, or, when it named none, the last with
+ * that revision no later than it was then (the same content may have been there before, and may come
+ * back). -1: not listed.
  */
 export function writtenOver(
   versions: readonly RemoteVersion[],
   mark: Pick<WriteMark, 'from' | 'fromTime' | 'over'>,
 ): number {
-  const named = versions.findIndex((each) => each.id === mark.over);
-  if (named >= 0) return named;
+  // Named but not listed (the list is behind, or no longer goes back so far): not known. An older
+  // version with the same content isn't it.
+  if (mark.over !== undefined) return versions.findIndex((each) => each.id === mark.over);
   let last = -1;
   let then = -1;
   versions.forEach((each, index) => {

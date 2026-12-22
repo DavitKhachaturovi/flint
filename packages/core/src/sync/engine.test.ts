@@ -1084,6 +1084,37 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     }
   });
 
+  it('one PC, the same text again and again, an upload cut off, the list behind: as typed (CI’s fuzz)', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    const tick = (): void =>
+      a.edit('groc', (text) =>
+        text.includes('- [x] Oat')
+          ? text.replace('- [x] Oat', '- [ ] Oat')
+          : text.replace('- [ ] Oat', '- [x] Oat'),
+      );
+    const plain = a.text('groc') ?? '';
+    tick();
+    await a.sync();
+    addTask(a, 'first');
+    await a.sync();
+    a.edit('groc', () => plain);
+    await a.sync();
+    // Ticked once more: this upload never leaves the PC; unticked before the next sync.
+    tick();
+    drive.gap = async () => {
+      drive.gap = null;
+      throw new DriveError('offline');
+    };
+    expect((await a.sync()).status).toBe('offline');
+    tick();
+    const typed = a.text('groc');
+    await a.sync();
+    behind(drive, 1);
+    for (let round = 0; round < 6; round++) for (const pc of [a, b]) await pc.sync();
+    for (const pc of [a, b]) expect(pc.text('groc')).toBe(typed);
+    expect(a.engine.state.writes).toEqual({});
+  });
+
   it('one PC, Drive’s list behind: something done and undone stays undone', async () => {
     for (const looks of [1, 2, 3, 4]) {
       const { drive, laptop: a, work: b } = await twoPcs();

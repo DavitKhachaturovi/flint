@@ -411,7 +411,7 @@ export class SyncEngine {
       else {
         // While the list is behind, nothing is decided: another PC's version with the very same
         // content would pass for this one (looked for anyway once it stays behind for long).
-        const wait = behind && (mark.tries ?? 0) < 1;
+        const wait = behind && (mark.tries ?? 0) < LOOK_TRIES - 1;
         for (let at = wait ? -1 : until; over >= 0 && at > over; at--) {
           const id = versions[at]?.id ?? '';
           content = await ask(() => this.drive.readVersion(file, id));

@@ -23,6 +23,7 @@ describe('writtenOver', () => {
     expect(writtenOver(versions, { from: 'a' })).toBe(4);
     // The very version Drive named, whatever the times say.
     expect(writtenOver(versions, { from: 'a', over: '3', fromTime: at(5) })).toBe(2);
+    expect(writtenOver(versions, { from: 'a', over: '9', fromTime: at(20) })).toBe(-1);
     expect(writtenOver(versions, { from: 'gone', fromTime: at(20) })).toBe(-1);
   });
 });
