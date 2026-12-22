@@ -52,10 +52,12 @@ describe('madeAtOnce', () => {
     ]);
     expect(madeAtOnce(after(40), 0, 1)).toEqual([]);
     // Found late: this PC's own version is what may be missing now.
-    expect(madeAtOnce(after(31), 0, 1, true)).toEqual([
+    expect(madeAtOnce(after(31), 0, 1, { late: true })).toEqual([
       { id: '2', revision: 'mine', had: '1', start: '1' },
     ]);
-    expect(madeAtOnce(after(40), 0, 1, true)).toEqual([]);
+    expect(madeAtOnce(after(40), 0, 1, { late: true })).toEqual([]);
+    // What followed is this PC's own next write.
+    expect(madeAtOnce(after(31), 0, 1, { late: true, ours: new Set([2]) })).toEqual([]);
   });
 
   it('a content that came back later is written over where it last was', () => {

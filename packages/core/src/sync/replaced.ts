@@ -91,12 +91,13 @@ export function writtenOver(
  * The versions made at the same moment as this PC's own (at `own`): those between the one it wrote
  * over (at `over`) and it, and the newest one after it when the first after it came right away.
  * `late`: found only after the list moved on; then its own, replaced right away, is one of them.
+ * `ours`: this PC's later writes, made knowing this one, which are no such version.
  */
 export function madeAtOnce(
   versions: readonly RemoteVersion[],
   over: number,
   own: number,
-  late = false,
+  { late = false, ours }: { readonly late?: boolean; readonly ours?: ReadonlySet<number> } = {},
 ): SideBySide[] {
   const mine = versions[own];
   if (over < 0 || over >= own || !mine) return [];
@@ -112,7 +113,12 @@ export function madeAtOnce(
     .map(({ id, revision }) => ({ id, revision, had: had.id, start: start.id }));
   const next = versions[own + 1];
   const last = versions.at(-1);
-  if (next && last && next.modifiedTime - mine.modifiedTime < SIDE_BY_SIDE_MS)
+  if (
+    next &&
+    last &&
+    !ours?.has(own + 1) &&
+    next.modifiedTime - mine.modifiedTime < SIDE_BY_SIDE_MS
+  )
     out.push(
       late
         ? { id: mine.id, revision: mine.revision, had: had.id, start: start.id }

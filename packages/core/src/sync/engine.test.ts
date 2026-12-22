@@ -953,8 +953,13 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
           }),
           { minLength: 2, maxLength: 8 },
         ),
-        async (steps) => {
+        // Drive's version list lagging now and then.
+        fc.array(fc.boolean(), { maxLength: 12 }),
+        async (steps, lags) => {
           const { drive, laptop: a, work: b } = await twoPcs();
+          const versions = drive.versions.bind(drive);
+          const behindNow = [...lags];
+          drive.versions = (file) => versions(file).slice(0, behindNow.shift() ? -1 : undefined);
           let count = 0;
           let fail: { at: number; after: boolean } | null = null;
           a.intercept(async (call) => {
@@ -982,7 +987,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
           }
           fail = null;
           const typed = a.text('groc');
-          for (let round = 0; round < 6; round++) await a.sync();
+          for (let round = 0; round < 18; round++) await a.sync();
           await b.sync();
           expect(a.text('groc')).toBe(typed);
           expect(b.text('groc')).toBe(typed);
@@ -1057,6 +1062,90 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       await a.sync();
       expect(drive.calls, refused).toEqual(['folder', 'list']);
     }
+  });
+
+  /** Drive's version list lacks the newest version for its next `looks` answers. */
+  const behind = (drive: FakeDrive, looks: number): void => {
+    const versions = drive.versions.bind(drive);
+    let left = looks;
+    drive.versions = (file) => versions(file).slice(0, left-- > 0 ? -1 : undefined);
+  };
+
+  it('one PC, Drive’s list behind: a list deleted right after an edit stays deleted', async () => {
+    for (const looks of [1, 2, 3]) {
+      const { drive, laptop: a, work: b } = await twoPcs();
+      behind(drive, looks);
+      addTask(a, 'first');
+      await a.sync();
+      a.lists.delete('groc');
+      for (const pc of [a, b, a, b, a]) await pc.sync();
+      for (const pc of [a, b]) expect(pc.text('groc'), `${looks} looks`).toBeUndefined();
+      expect(drive.fileNamed('Groceries')).toBeUndefined();
+    }
+  });
+
+  it('one PC, Drive’s list behind: something done and undone stays undone', async () => {
+    for (const looks of [1, 2, 3, 4]) {
+      const { drive, laptop: a, work: b } = await twoPcs();
+      const before = a.text('groc');
+      behind(drive, looks);
+      addTask(a, 'first');
+      await a.sync();
+      await a.sync();
+      drive.clock += 1000;
+      a.edit('groc', () => before ?? '');
+      for (const pc of [a, b, a, b, a]) await pc.sync();
+      for (const pc of [a, b]) expect(pc.text('groc'), `${looks} looks`).toBe(before);
+    }
+  });
+
+  it('a task moved while the other PC edits it, Drive’s list behind: moved, with the edit', async () => {
+    for (const looks of [1, 2, 3]) {
+      const { drive, laptop: a, work: b } = await twoPcs();
+      a.add('work', 'Work', `${head('work')}- [ ] Report [id:: rrrrrr]\n`);
+      await a.sync();
+      await b.sync();
+      a.edit('groc', (text) => text.replace('- [ ] Oat milk [id:: aaaaaa]\n', ''));
+      a.edit('work', (text) => `${text}- [ ] Oat milk [id:: aaaaaa]\n`);
+      b.edit('groc', (text) => text.replace('Oat milk', 'Oat milk, two'));
+      race(drive, a, b);
+      behind(drive, looks);
+      await a.sync();
+      for (let round = 0; round < 4; round++) for (const pc of [a, b]) await pc.sync();
+      for (const pc of [a, b]) {
+        const all = `${pc.text('groc') ?? ''}${pc.text('work') ?? ''}`;
+        expect(all, `${looks} looks`).toContain('Oat milk, two');
+        expect(all.match(/aaaaaa/g), `${looks} looks`).toHaveLength(1);
+      }
+    }
+  });
+
+  it('a state from the first 1.9.1 preview, stopped with a version waiting: both edits stay', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    const before = a.text('groc') ?? '';
+    addTask(a, 'fromA');
+    await a.sync();
+    const file = drive.fileNamed('Groceries');
+    if (!file) throw new Error('no file');
+    // B's write landed on A's, and the preview noted it without `landed`.
+    const theirs = `${before}- [ ] fromB [id:: fromB]\n`;
+    b.edit('groc', () => theirs);
+    const landed = await drive.as().update(file, encodeUtf8(theirs), { device: b.device });
+    const [start, own, last] = drive.versions(file).slice(-3);
+    a.engine.state.replaced['groc'] = {
+      fileId: file.id,
+      versions: [
+        {
+          id: last?.id ?? '',
+          revision: landed.revision,
+          had: own?.id ?? '',
+          start: start?.id ?? '',
+        },
+      ],
+    };
+    for (const pc of [a, b, a, b]) await pc.sync();
+    for (const pc of [a, b])
+      for (const id of ['fromA', 'fromB']) expect(pc.text('groc')).toContain(id);
   });
 
   it('Drive’s list behind, another PC’s very same text in it: not taken for this PC’s write', async () => {
@@ -1168,7 +1257,8 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
         async (s, edits, moving, lags) => {
           const drive = new FakeDrive();
           const versions = drive.versions.bind(drive);
-          drive.versions = (file) => versions(file).slice(0, lags.shift() ? -1 : undefined);
+          const behindNow = [...lags];
+          drive.versions = (file) => versions(file).slice(0, behindNow.shift() ? -1 : undefined);
           const view = (): Drive => {
             const real = drive.as();
             const step = (): Promise<unknown> => s.schedule(Promise.resolve());

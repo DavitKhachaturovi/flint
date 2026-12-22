@@ -394,6 +394,8 @@ export class SyncEngine {
     // The newest first: an older write landed, if at all, at or before the version the newer one
     // was made over. Looked for anywhere, a text typed again later would pass for it.
     let until = last;
+    /** Where this PC's own writes found so far are. */
+    const found = new Set<number>();
     for (const mark of [...marks].reverse()) {
       let own = -1;
       let content: Uint8Array | null = null;
@@ -418,19 +420,39 @@ export class SyncEngine {
           break;
         }
       }
-      const found = versions[own];
-      if (!found) {
+      const version = versions[own];
+      if (!version) {
         // A later write of ours is listed and this one isn't: it never landed.
+        // The first look after a run that stopped: the file itself may show that it landed, whatever
+        // the list says. What it replaced is still looked for.
+        if (!newest && !written && mark.tries === undefined) {
+          const now = await ask(() => this.drive.read(file));
+          if (now && sha256(now) === mark.hash)
+            newest = {
+              revision: file.revision,
+              modifiedTime: file.modifiedTime,
+              content: now,
+              first: true,
+            };
+          if (newest) {
+            left.unshift({ ...mark, tries: behind ? BEHIND_TRY : 1 });
+            continue;
+          }
+        }
         const tries = (mark.tries ?? 0) + (behind ? BEHIND_TRY : 1);
         if (!newest && tries < LOOK_TRIES) left.unshift({ ...mark, tries });
         continue;
       }
       replaced.unshift(
-        ...madeAtOnce(versions, plain ? own - 1 : over, own, mark.tries !== undefined),
+        ...madeAtOnce(versions, plain ? own - 1 : over, own, {
+          late: mark.tries !== undefined,
+          ours: found,
+        }),
       );
+      found.add(own);
       newest ??= {
-        revision: found.revision,
-        modifiedTime: found.modifiedTime,
+        revision: version.revision,
+        modifiedTime: version.modifiedTime,
         content,
         first: mark.tries === undefined,
       };
@@ -874,7 +896,7 @@ export class SyncEngine {
         setAgain(`${id}: being typed in`);
         continue;
       }
-      const previous = state.items[id];
+      let previous = state.items[id];
       const mineItem = localById.get(id);
       const file = remote.get(id) ?? null;
       if (previous && !wanted(id)) {
@@ -885,6 +907,12 @@ export class SyncEngine {
       }
       if (previous) {
         const base = await bases.get(id);
+        // This PC's last write wasn't among Drive's versions yet (`write`). The file still holds it:
+        // nothing changed there, and a list deleted or a task moved here counts as ever.
+        if (file && previous.revision === '' && decoder.decode(await drive.read(file)) === base) {
+          previous = { ...previous, revision: file.revision };
+          state.items[id] = previous;
+        }
         if (!file) {
           const record = removedFile.removed[id];
           if (!mineItem) {
@@ -963,13 +991,15 @@ export class SyncEngine {
         // one that landed on this PC's write and may not have seen it: merged as such.
         const next = (waiting?.versions ?? [])
           .filter(this.askable)
-          .find((each) => (each.landed ? each.revision === file.revision : !remoteChanged));
+          .find((each) => !(each.landed || remoteChanged) || each.revision === file.revision);
         // One that landed on this PC's write, the file holding a later one by now: read as any other.
         for (const each of waiting?.versions ?? [])
           if (each.landed && each.revision !== file.revision) this.taken(id, each.id);
         if (next && waiting?.fileId === file.id && base !== null) {
           const read = await this.textsOf(file, next);
-          const moved = typeof read !== 'string' && next.landed && read.had !== base;
+          // (An entry of the first 1.9.1 preview doesn't say `landed`.)
+          const moved =
+            typeof read !== 'string' && (next.landed || remoteChanged) && read.had !== base;
           if (read === 'gone' || moved) this.taken(id, next.id);
           else if (read !== 'later') {
             const theirs = this.caughtUp(id, read, now);
