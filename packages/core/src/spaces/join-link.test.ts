@@ -47,6 +47,17 @@ describe('join links (SPACE-06, D-189 Q6, D-190 Q8)', () => {
     ).toBeNull();
   });
 
+  it('a OneDrive space: the same link with m, never both providers in one', () => {
+    const drive: JoinRequest = { ...home, provider: 'microsoft' };
+    const link = joinPageLink(drive);
+    expect(link).toBe(`https://flintnotes.app/join#m=${SPACE}.${FILES}&n=Home`);
+    expect(parseJoinPageLink(link)).toEqual(drive);
+    expect(parseJoinAppLink(joinAppLink(drive), 'flint')).toEqual(drive);
+    for (const both of [`${link}&g=${SPACE}.${FILES}`, link.replace('#', `#g=${SPACE}.${FILES}&`)])
+      expect(parseJoinPageLink(both)).toBeNull();
+    expect(parseJoinPageLink(link.replace('#m=', '#x='))).toBeNull();
+  });
+
   it('refuses anything that is not exactly a join link', () => {
     const bad = [
       '',

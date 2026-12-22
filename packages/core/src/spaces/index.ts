@@ -10,6 +10,8 @@ export {
   parseJoinPageLink,
   type GoogleJoin,
   type JoinRequest,
+  type MicrosoftJoin,
+  type SpaceProvider,
 } from './join-link.js';
 export {
   PERSONAL_SPACE,

@@ -3520,6 +3520,9 @@ async function start(): Promise<void> {
     if (!owns(event.sender) || typeof text !== 'string') return null;
     const request = parseJoinPageLink(text.trim());
     if (!request) return { ok: false, problem: 'That isn’t a Flint invite link' };
+    // S5: OneDrive spaces are being built.
+    if (request.provider !== 'google')
+      return { ok: false, problem: 'This version of Flint can’t join OneDrive spaces yet' };
     if (!googleAvailable() && !syncHooks)
       return { ok: false, problem: 'This build can’t reach Google' };
     startJoin(request);
@@ -3539,7 +3542,7 @@ async function start(): Promise<void> {
     if (!join && !invite && !access) return false;
     // SPACE-06 (S3b): a join link joins in every build that can reach Google (the fake one in test
     // runs); the R-S1/R-S2 checks stay development-only.
-    if (join && (googleAvailable() || syncHooks)) {
+    if (join?.provider === 'google' && (googleAvailable() || syncHooks)) {
       startJoin(join);
       return true;
     }

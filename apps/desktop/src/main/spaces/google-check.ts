@@ -80,7 +80,8 @@ export function parseInviteCheck(argument: string, scheme: string): InviteCheck 
 export function parseAccessCheck(argument: string, scheme: string): GoogleJoin | null {
   const prefix = `${scheme}://dev/space-access`;
   if (!argument.startsWith(prefix)) return null;
-  return parseJoinAppLink(`${scheme}://join${argument.slice(prefix.length)}`, scheme);
+  const request = parseJoinAppLink(`${scheme}://join${argument.slice(prefix.length)}`, scheme);
+  return request?.provider === 'google' ? request : null;
 }
 
 const encoder = new TextEncoder();

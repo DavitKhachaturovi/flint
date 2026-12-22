@@ -5,7 +5,9 @@
 // joining; this page decides nothing. The same rules as core's join-link.ts.
 (function () {
   'use strict';
-  var DRIVE_ID = /^[A-Za-z0-9_-]{10,200}$/;
+  var FILE_REF = /^[A-Za-z0-9_-]{10,200}$/;
+  // Where a space lives, by the link's parameter (exactly one), and who opens after the click.
+  var PROVIDERS = { g: 'Google', m: 'Microsoft' };
 
   function readParams(query) {
     var params = {};
@@ -40,14 +42,24 @@
 
   function parse(hash) {
     var params = readParams(hash.replace(/^#/, ''));
-    if (!params || typeof params.g !== 'string') return null;
-    var ids = params.g.split('.');
-    if (ids.length !== 2 || !DRIVE_ID.test(ids[0]) || !DRIVE_ID.test(ids[1]) || ids[0] === ids[1])
+    if (!params) return null;
+    var keys = Object.keys(PROVIDERS).filter(function (key) {
+      return typeof params[key] === 'string';
+    });
+    if (keys.length !== 1) return null;
+    var ids = params[keys[0]].split('.');
+    if (ids.length !== 2 || !FILE_REF.test(ids[0]) || !FILE_REF.test(ids[1]) || ids[0] === ids[1])
       return null;
     var name = cleanName(params.n || '');
     if (name === '') return null;
     if (params.d !== undefined && params.d !== '1') return null;
-    return { spaceFile: ids[0], filesFile: ids[1], name: name, development: params.d === '1' };
+    return {
+      key: keys[0],
+      spaceFile: ids[0],
+      filesFile: ids[1],
+      name: name,
+      development: params.d === '1',
+    };
   }
 
   function start() {
@@ -64,23 +76,30 @@
     }
     var app =
       (request.development ? 'flint-dev' : 'flint') +
-      '://join?g=' +
+      '://join?' +
+      request.key +
+      '=' +
       request.spaceFile +
       '.' +
       request.filesFile +
       '&n=' +
       encodeURIComponent(request.name) +
       (request.development ? '&d=1' : '');
+    // What comes after Flint opens: Google's picker in this browser, or Microsoft's sign-in.
+    var next =
+      request.key === 'g'
+        ? 'Google then opens here, showing only ' + request.name + '.'
+        : 'Microsoft may then ask you here to sign in.';
+    line.textContent =
+      'If your browser asks whether to open Flint, choose Open. Flint can take a few seconds to come up; ' +
+      next;
     title.textContent = 'Opening Flint to join ' + request.name;
     open.setAttribute('href', app);
     actions.hidden = false;
     // The spaces preview: after a click, people waited seconds for Flint and thought nothing happened.
     open.addEventListener('click', function () {
       open.textContent = 'Opening Flint…';
-      line.textContent =
-        'Flint is starting. It can take a few seconds; Google then opens here, showing only ' +
-        request.name +
-        '.';
+      line.textContent = 'Flint is starting. It can take a few seconds; ' + next;
     });
     window.location.href = app;
   }

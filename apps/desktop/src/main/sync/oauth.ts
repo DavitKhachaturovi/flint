@@ -1,7 +1,8 @@
 /**
- * Signing in to Google for Drive sync (SYNC-01, D-161, docs/05 §5): OAuth 2.0 for desktop apps,
- * the authorization in the default browser, PKCE (S256), a `state` check, and the redirect to a
- * loopback listener on 127.0.0.1 that exists only while a sign-in is under way (two minutes at most).
+ * Signing in to a provider (docs/05 §5): OAuth 2.0 for desktop apps, the authorization in the
+ * default browser, PKCE (S256), a `state` check, and the redirect to a loopback listener on
+ * 127.0.0.1 that exists only while a sign-in is under way (two minutes at most). `browserSignIn` is
+ * that round trip; Google's use of it is here (SYNC-01, D-161), Microsoft's in `microsoft.ts` (S5).
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
@@ -60,9 +61,11 @@ const DONE_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Flint
 <style>body{background:#0D0E10;color:#E8E9EB;font:16px system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}</style>
 </head><body><p>You can close this tab and return to Flint.</p></body></html>`;
 
-const FAILED_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Flint</title>
+const failedPage = (
+  text: string,
+): string => `<!doctype html><html><head><meta charset="utf-8"><title>Flint</title>
 <style>body{background:#0D0E10;color:#E8E9EB;font:16px system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}</style>
-</head><body><p>Google Drive wasn't connected. You can close this tab and try again in Flint.</p></body></html>`;
+</head><body><p>${text} You can close this tab and try again in Flint.</p></body></html>`;
 
 export class SignInCancelled extends Error {
   constructor() {
@@ -72,22 +75,37 @@ export class SignInCancelled extends Error {
 }
 
 /** One sign-in under way: `result` settles with the tokens, or rejects (cancelled, refused, timed out). */
-export interface SignIn {
-  readonly result: Promise<Tokens>;
+export interface SignIn<T = Tokens> {
+  readonly result: Promise<T>;
   cancel(): void;
 }
 
-/**
- * Opens Google's sign-in in the browser (`open`) and waits for its answer on a loopback listener.
- * `fetch` is sync's own session (the network guard lets it reach Google's token host). With `pick`,
- * the sign-in shows Google's picker and the tokens carry the picked files.
- */
-export function signIn(
-  client: Client,
-  open: (url: string) => void,
-  fetch: Fetch,
-  pick?: PickOptions,
-): SignIn {
+/** What a provider's sign-in needs from the round trip. */
+export interface BrowserSignIn<T> {
+  readonly open: (url: string) => void;
+  /** The redirect address registered with the provider, for the listener's port. */
+  readonly redirect: (port: number) => string;
+  /** The authorization address to open. */
+  readonly url: (request: {
+    readonly redirect: string;
+    readonly challenge: string;
+    readonly state: string;
+  }) => string;
+  /** The tokens for the code in the answer (its state already checked). */
+  readonly exchange: (
+    code: string,
+    verifier: string,
+    redirect: string,
+    answer: URLSearchParams,
+  ) => Promise<T>;
+  /** What the browser's page says when it didn't work. */
+  readonly failed: string;
+  /** The error for a refusal (`error` in the answer; null when the answer isn't one of ours). */
+  readonly refused: (error: string | null, answer: URLSearchParams) => Error;
+}
+
+/** Opens a provider's sign-in in the browser and waits for its answer on a loopback listener. */
+export function browserSignIn<T>(options: BrowserSignIn<T>): SignIn<T> {
   const verifier = base64url(randomBytes(48));
   const challenge = base64url(createHash('sha256').update(verifier).digest());
   const state = base64url(randomBytes(24));
@@ -107,7 +125,7 @@ export function signIn(
     setTimeout(() => closing?.closeAllConnections(), 2000).unref();
   };
 
-  const result = new Promise<Tokens>((resolve, reject) => {
+  const result = new Promise<T>((resolve, reject) => {
     cancel = () => {
       close();
       reject(new SignInCancelled());
@@ -125,25 +143,13 @@ export function signIn(
       const error = url.searchParams.get('error');
       const ok = code !== null && returned === state && error === null;
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      response.end(ok ? DONE_PAGE : FAILED_PAGE);
+      response.end(ok ? DONE_PAGE : failedPage(options.failed));
       close();
       if (!ok) {
-        reject(
-          new Error(
-            error === 'access_denied' ? 'Google Drive access was declined' : 'Sign-in failed',
-          ),
-        );
+        reject(options.refused(returned === state ? error : null, url.searchParams));
         return;
       }
-      const picked = pick
-        ? (url.searchParams.get('picked_file_ids') ?? '')
-            .split(',')
-            .filter((id) => PICKED_ID.test(id))
-        : undefined;
-      exchange(client, code, verifier, redirect, fetch).then(
-        (tokens) => resolve(picked ? { ...tokens, picked } : tokens),
-        reject,
-      );
+      options.exchange(code, verifier, redirect, url.searchParams).then(resolve, reject);
     });
     server = listener;
     listener.on('error', (error) => {
@@ -152,7 +158,32 @@ export function signIn(
     });
     listener.listen(0, '127.0.0.1', () => {
       const { port } = listener.address() as AddressInfo;
-      redirect = `http://127.0.0.1:${port}/`;
+      redirect = options.redirect(port);
+      options.open(options.url({ redirect, challenge, state }));
+    });
+    timer = setTimeout(() => {
+      close();
+      reject(new Error('Sign-in timed out'));
+    }, SIGN_IN_TIMEOUT_MS);
+  });
+  return { result, cancel: () => cancel() };
+}
+
+/**
+ * Google's sign-in (`open` shows it in the browser). `fetch` is sync's own session (the network
+ * guard lets it reach Google's token host). With `pick`, the sign-in shows Google's picker and the
+ * tokens carry the picked files.
+ */
+export function signIn(
+  client: Client,
+  open: (url: string) => void,
+  fetch: Fetch,
+  pick?: PickOptions,
+): SignIn {
+  return browserSignIn<Tokens>({
+    open,
+    redirect: (port) => `http://127.0.0.1:${port}/`,
+    url: ({ redirect, challenge, state }) => {
       const params = new URLSearchParams({
         client_id: client.id,
         redirect_uri: redirect,
@@ -173,14 +204,20 @@ export function signIn(
         if (pick.fileIds?.length) params.set('file_ids', pick.fileIds.join(','));
         if (pick.mimeTypes?.length) params.set('mimetypes', pick.mimeTypes.join(','));
       }
-      open(`${AUTH_URL}?${params.toString()}`);
-    });
-    timer = setTimeout(() => {
-      close();
-      reject(new Error('Sign-in timed out'));
-    }, SIGN_IN_TIMEOUT_MS);
+      return `${AUTH_URL}?${params.toString()}`;
+    },
+    exchange: async (code, verifier, redirect, answer) => {
+      const tokens = await exchange(client, code, verifier, redirect, fetch);
+      if (!pick) return tokens;
+      const picked = (answer.get('picked_file_ids') ?? '')
+        .split(',')
+        .filter((id) => PICKED_ID.test(id));
+      return { ...tokens, picked };
+    },
+    failed: "Google Drive wasn't connected.",
+    refused: (error) =>
+      new Error(error === 'access_denied' ? 'Google Drive access was declined' : 'Sign-in failed'),
   });
-  return { result, cancel: () => cancel() };
 }
 
 async function exchange(

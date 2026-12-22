@@ -1,3 +1,9 @@
+/** What the invited person does after the click, per provider. */
+const HOW: Readonly<Record<JoinRequest['provider'], string>> = {
+  google: "Google will ask you to pick the space's two files: select both and click Select.",
+  microsoft: 'Sign in with the Microsoft account this invite was sent to.',
+};
+
 /**
  * The invite e-mail (SPACE-05, D-190 Q18): after R-S1 found the link in Google's own "shared with
  * you" e-mail can't be clicked, Flint shares a space's files silently and opens a ready-made e-mail
@@ -20,7 +26,7 @@ export function inviteEmail(note: string, request: JoinRequest): InviteEmail {
     `I'm sharing "${name}" with you in Flint. Click to join:`,
     joinPageLink(request),
     '',
-    `Google will ask you to pick the space's two files: select both and click Select. If the link doesn't open, copy it into your browser, or paste it in Flint (Ctrl+K, Join with an invite link).`,
+    `${HOW[request.provider]} If the link doesn't open, copy it into your browser, or paste it in Flint (Ctrl+K, Join with an invite link).`,
     '',
     `Don't have Flint yet? https://flintnotes.app`,
   ];

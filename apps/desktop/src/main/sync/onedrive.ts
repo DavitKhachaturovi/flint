@@ -1,0 +1,373 @@
+/**
+ * OneDrive through Microsoft Graph, as far as spaces need it (S5, docs/05 §5, R-S4 in docs/06 §8):
+ * one file read, written over a known version, its versions, who has it, and this account's own
+ * folder of space files. A file is named by its drive and its own ID together (`DriveRef`), since a
+ * member reads it in someone else's drive.
+ */
+import { DriveError } from '@flint/core/sync';
+import { GRAPH } from './microsoft.js';
+import type { Fetch } from './oauth.js';
+
+/** A file of any account: its drive's ID and its own. */
+export interface DriveRef {
+  readonly drive: string;
+  readonly item: string;
+}
+
+/** Graph's IDs: letters, digits and `!` for personal accounts; `-` and `_` too for organisations. */
+const GRAPH_ID = /^[A-Za-z0-9!_-]{1,120}$/;
+
+/** A file as one text, safe in links, file names and JSON (`join-link.ts`, `.flintmine`). */
+export function packRef({ drive, item }: DriveRef): string {
+  return Buffer.from(`${drive} ${item}`, 'utf8').toString('base64url');
+}
+
+/** Reads `packRef`'s text back; null for anything else (it comes from links and other devices). */
+export function unpackRef(text: string): DriveRef | null {
+  const [drive, item, ...rest] = Buffer.from(text, 'base64url').toString('utf8').split(' ');
+  if (drive === undefined || item === undefined || rest.length > 0) return null;
+  if (!GRAPH_ID.test(drive) || !GRAPH_ID.test(item)) return null;
+  return packRef({ drive, item }) === text ? { drive, item } : null;
+}
+
+export interface ItemFacts {
+  readonly ref: DriveRef;
+  readonly name: string;
+  /** Changes with the content (and a description): `If-Match` takes it as it is. */
+  readonly eTag: string;
+  readonly size: number;
+  readonly modifiedTime: number;
+  readonly createdTime: number;
+  readonly description: string;
+}
+
+export interface ItemVersion {
+  /** `14.0`: the number the eTag had (`"{…},14"`, R-S4). */
+  readonly id: string;
+  readonly size: number;
+  readonly modifiedTime: number;
+}
+
+export interface ItemPermission {
+  readonly id: string;
+  readonly name: string;
+  readonly address: string;
+  readonly owner: boolean;
+}
+
+/** An invite to an address with no Microsoft account: nothing was shared (R-S4: `sharingFailed`). */
+export class NoMicrosoftAccount extends Error {
+  readonly address: string;
+  constructor(address: string) {
+    super(`${address} has no Microsoft account`);
+    this.name = 'NoMicrosoftAccount';
+    this.address = address;
+  }
+}
+
+/** Graph's answer to a request that failed, with its code (`itemNotFound`, `resourceModified`…). */
+export class GraphError extends DriveError {
+  readonly status: number;
+  readonly code: string;
+  constructor(problem: DriveError['problem'], status: number, code: string) {
+    super(problem, `OneDrive answered ${status}${code === '' ? '' : ` ${code}`}`);
+    this.name = 'GraphError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+interface GraphItem {
+  readonly id: string;
+  readonly name?: string;
+  readonly eTag?: string;
+  readonly size?: number;
+  readonly description?: string;
+  readonly createdDateTime?: string;
+  readonly lastModifiedDateTime?: string;
+  readonly parentReference?: { readonly driveId?: string };
+  readonly folder?: object;
+}
+
+interface GraphIdentity {
+  readonly displayName?: string;
+  readonly email?: string;
+}
+
+interface GraphPermission {
+  readonly id: string;
+  readonly roles?: readonly string[];
+  readonly grantedToV2?: { readonly siteUser?: GraphIdentity; readonly user?: GraphIdentity };
+  readonly invitation?: { readonly email?: string };
+}
+
+const FACTS = 'id,name,eTag,size,description,createdDateTime,lastModifiedDateTime,parentReference';
+/** Requests tried again when Graph is busy, and how long each wait may be. */
+const TRIES = 4;
+const LONGEST_WAIT_MS = 30_000;
+
+const time = (text: string | undefined): number => (text === undefined ? 0 : Date.parse(text) || 0);
+
+export interface OneDriveOptions {
+  readonly fetch: Fetch;
+  /** A valid access token (refreshed when needed); `fresh`: the last one was refused. */
+  readonly token: (fresh: boolean) => Promise<string>;
+  readonly wait?: (ms: number) => Promise<void>;
+}
+
+export class OneDrive {
+  private readonly options: OneDriveOptions;
+  /** The account's own drive, asked once. */
+  private own: string | null = null;
+
+  constructor(options: OneDriveOptions) {
+    this.options = options;
+  }
+
+  private path({ drive, item }: DriveRef): string {
+    return `/drives/${encodeURIComponent(drive)}/items/${encodeURIComponent(item)}`;
+  }
+
+  /** One request, retried on 401 (once, a fresh token) and while Graph is busy (as long as it asks). */
+  private async request(path: string, init: RequestInit = {}): Promise<Response> {
+    const wait =
+      this.options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+    let fresh = false;
+    for (let attempt = 1; ; attempt++) {
+      const token = await this.options.token(fresh);
+      let response: Response;
+      try {
+        response = await this.options.fetch(`${GRAPH}${path}`, {
+          ...init,
+          headers: {
+            ...(init.headers as Record<string, string> | undefined),
+            Authorization: `Bearer ${token}`,
+          },
+        });
+      } catch (error) {
+        throw new DriveError('offline', error instanceof Error ? error.message : String(error));
+      }
+      if (response.ok) return response;
+      const { status } = response;
+      if (status === 401 && !fresh) {
+        fresh = true;
+        continue;
+      }
+      const code = await response
+        .json()
+        .then((body: { error?: { code?: string } }) => body.error?.code ?? '')
+        .catch(() => '');
+      const busy = status === 429 || status >= 500;
+      if (busy && status !== 507 && attempt < TRIES) {
+        const asked = Number(response.headers.get('Retry-After')) * 1000;
+        await wait(Math.min(asked > 0 ? asked : 1000 * 2 ** attempt, LONGEST_WAIT_MS));
+        continue;
+      }
+      if (status === 401) throw new GraphError('auth', status, code);
+      if (status === 507 || code === 'quotaLimitReached')
+        throw new GraphError('quota', status, code);
+      // A losing race answers either (R-S4); `nameAlreadyExists` is a 409 of another kind.
+      if (status === 412 || (status === 409 && code === 'resourceModified'))
+        throw new GraphError('changed', status, code);
+      throw new GraphError(busy ? 'offline' : 'other', status, code);
+    }
+  }
+
+  private async json<T>(path: string, init?: RequestInit): Promise<T> {
+    return (await (await this.request(path, init)).json()) as T;
+  }
+
+  private send<T>(path: string, method: string, body: object): Promise<T> {
+    return this.json<T>(path, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  private facts(item: GraphItem, drive: string): ItemFacts {
+    return {
+      ref: { drive: item.parentReference?.driveId ?? drive, item: item.id },
+      name: item.name ?? '',
+      eTag: item.eTag ?? '',
+      size: item.size ?? 0,
+      modifiedTime: time(item.lastModifiedDateTime),
+      createdTime: time(item.createdDateTime),
+      description: item.description ?? '',
+    };
+  }
+
+  private async ownDrive(): Promise<string> {
+    this.own ??= (await this.json<{ id: string }>('/me/drive?$select=id')).id;
+    return this.own;
+  }
+
+  /** Whether a file is in this account's own OneDrive. */
+  async owns(ref: DriveRef): Promise<boolean> {
+    return ref.drive.toLowerCase() === (await this.ownDrive()).toLowerCase();
+  }
+
+  async info(ref: DriveRef): Promise<ItemFacts> {
+    return this.facts(await this.json<GraphItem>(`${this.path(ref)}?$select=${FACTS}`), ref.drive);
+  }
+
+  async read(ref: DriveRef): Promise<Uint8Array> {
+    const response = await this.request(`${this.path(ref)}/content`);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  /**
+   * Writes a file whole, over the version `eTag` names: refused (`changed`) when it is no longer
+   * that, though not always (R-S4: both of two writes at once were accepted in 8 of 70 races).
+   */
+  async write(ref: DriveRef, content: Uint8Array, eTag: string): Promise<ItemFacts> {
+    return this.facts(
+      await this.json<GraphItem>(`${this.path(ref)}/content`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream', 'If-Match': eTag },
+        body: content as BodyInit,
+      }),
+      ref.drive,
+    );
+  }
+
+  /** The stored versions (a personal account keeps 25), oldest first (Graph lists the newest first). */
+  async versions(ref: DriveRef): Promise<ItemVersion[]> {
+    const out: ItemVersion[] = [];
+    let path: string | null = `${this.path(ref)}/versions`;
+    while (path !== null) {
+      const page: {
+        value?: { id: string; size?: number; lastModifiedDateTime?: string }[];
+        '@odata.nextLink'?: string;
+      } = await this.json(path);
+      for (const { id, size, lastModifiedDateTime } of page.value ?? [])
+        out.push({ id, size: size ?? 0, modifiedTime: time(lastModifiedDateTime) });
+      const next = page['@odata.nextLink'];
+      path = next?.startsWith(GRAPH) ? next.slice(GRAPH.length) : null;
+    }
+    return out.reverse();
+  }
+
+  /** An older version's content (the newest one answers 400 here: it is the file itself). */
+  async readVersion(ref: DriveRef, version: string): Promise<Uint8Array> {
+    const response = await this.request(
+      `${this.path(ref)}/versions/${encodeURIComponent(version)}/content`,
+    );
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  /** This account's folder for spaces at the top of its OneDrive; null when there is none yet. */
+  async findFolder(name: string): Promise<DriveRef | null> {
+    try {
+      const found = await this.json<GraphItem>(
+        `/me/drive/root:/${encodeURIComponent(name)}?$select=id,parentReference`,
+      );
+      return { drive: found.parentReference?.driveId ?? (await this.ownDrive()), item: found.id };
+    } catch (error) {
+      if (error instanceof GraphError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  /** That folder, made when there is none. */
+  async folder(name: string): Promise<DriveRef> {
+    const found = await this.findFolder(name);
+    if (found) return found;
+    try {
+      const made = await this.send<GraphItem>('/me/drive/root/children', 'POST', {
+        name,
+        folder: {},
+        '@microsoft.graph.conflictBehavior': 'fail',
+      });
+      return { drive: await this.ownDrive(), item: made.id };
+    } catch (error) {
+      // Another device made it a moment ago.
+      const there =
+        error instanceof GraphError && error.status === 409 ? await this.findFolder(name) : null;
+      if (there) return there;
+      throw error;
+    }
+  }
+
+  /** The files in a folder of this account. */
+  async files(folder: DriveRef): Promise<ItemFacts[]> {
+    const out: ItemFacts[] = [];
+    let path: string | null = `${this.path(folder)}/children?$select=${FACTS},folder&$top=200`;
+    while (path !== null) {
+      const page: { value?: GraphItem[]; '@odata.nextLink'?: string } = await this.json(path);
+      for (const item of page.value ?? [])
+        if (!item.folder) out.push(this.facts(item, folder.drive));
+      const next = page['@odata.nextLink'];
+      path = next?.startsWith(GRAPH) ? next.slice(GRAPH.length) : null;
+    }
+    return out;
+  }
+
+  /**
+   * A new file, never over one of the same name ("Home 1.flintspace"). `description` marks what it
+   * is (OneDrive doesn't keep Flint's file type, R-S4); set now, as it would move the eTag later.
+   */
+  async create(
+    folder: DriveRef,
+    name: string,
+    content: Uint8Array,
+    description: string,
+  ): Promise<ItemFacts> {
+    const made = await this.json<GraphItem>(
+      `${this.path(folder)}:/${encodeURIComponent(name)}:/content?@microsoft.graph.conflictBehavior=rename`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: content as BodyInit,
+      },
+    );
+    const ref = { drive: folder.drive, item: made.id };
+    return this.facts(
+      await this.send<GraphItem>(this.path(ref), 'PATCH', { description }),
+      ref.drive,
+    );
+  }
+
+  /** Write access for an address, with no e-mail of Microsoft's (D-190 Q18: the inviter sends it). */
+  async share(ref: DriveRef, address: string): Promise<void> {
+    try {
+      await this.send(`${this.path(ref)}/invite`, 'POST', {
+        recipients: [{ email: address }],
+        requireSignIn: true,
+        sendInvitation: false,
+        roles: ['write'],
+      });
+    } catch (error) {
+      if (error instanceof GraphError && error.code === 'sharingFailed')
+        throw new NoMicrosoftAccount(address);
+      throw error;
+    }
+  }
+
+  async permissions(ref: DriveRef): Promise<ItemPermission[]> {
+    const { value } = await this.json<{ value?: GraphPermission[] }>(
+      `${this.path(ref)}/permissions`,
+    );
+    return (value ?? []).map((permission) => {
+      const who = permission.grantedToV2?.siteUser ?? permission.grantedToV2?.user;
+      const address = who?.email ?? permission.invitation?.email ?? '';
+      return {
+        id: permission.id,
+        name: who?.displayName ?? address,
+        address,
+        owner: permission.roles?.includes('owner') === true,
+      };
+    });
+  }
+
+  async removePermission(ref: DriveRef, permission: string): Promise<void> {
+    await this.request(`${this.path(ref)}/permissions/${encodeURIComponent(permission)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  /** To the owner's recycle bin (OneDrive keeps it there for a while), never deleted for good. */
+  async trash(ref: DriveRef): Promise<void> {
+    await this.request(this.path(ref), { method: 'DELETE' });
+  }
+}

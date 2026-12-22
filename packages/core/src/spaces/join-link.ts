@@ -3,10 +3,13 @@
  * provider's invite e-mail, and the `flint://join` address the site's join page hands to Flint.
  *
  *   https://flintnotes.app/join#g=<space file ID>.<attachments file ID>&n=<space name>[&d=1]
+ *   https://flintnotes.app/join#m=<space file>.<attachments file>&n=<space name>[&d=1]
  *   flint://join?g=<…>&n=<…>            (flint-dev://join in development builds)
  *
  * `g` is a Google Drive space: its two files (`.flintspace`, `.flintfiles`), both picked in one
- * Select. `m` (OneDrive, S5) will be the base64url of the sharing link. Everything sits after the
+ * Select. `m` is a OneDrive space (S5, R-S4): its two files, each named by its drive's and its own
+ * ID in one base64url text (the app's OneDrive client reads it); the invited account opens them by
+ * those IDs, so no sharing link is in it. Everything sits after the
  * `#`, which browsers never send to a server, so flintnotes.app never learns which space. The link
  * is outside content: it is parsed strictly, and a link that doesn't match is no link at all.
  */
@@ -16,11 +19,20 @@ export const JOIN_PAGE = 'https://flintnotes.app/join';
 /** The longest space name a link carries (names are at most 60 characters, like groups'). */
 export const JOIN_NAME_MAX = 60;
 
-/** A Google Drive file ID: letters, digits, `-` and `_` (Drive's own alphabet). */
-const DRIVE_ID = /^[A-Za-z0-9_-]{10,200}$/;
+/** A file as a link names it: letters, digits, `-` and `_` (Drive's own IDs, and base64url). */
+const FILE_REF = /^[A-Za-z0-9_-]{10,200}$/;
 
-export interface GoogleJoin {
-  readonly provider: 'google';
+/** Where a space lives (D-189: one provider for its whole life). */
+export type SpaceProvider = 'google' | 'microsoft';
+
+/** Which provider a parameter of the link names. */
+const PROVIDERS: readonly (readonly [string, SpaceProvider])[] = [
+  ['g', 'google'],
+  ['m', 'microsoft'],
+];
+
+interface Join<P extends SpaceProvider> {
+  readonly provider: P;
   /** The space's `.flintspace` file. */
   readonly spaceFile: string;
   /** The space's `.flintfiles` file (its attachments). */
@@ -31,7 +43,9 @@ export interface GoogleJoin {
   readonly development: boolean;
 }
 
-export type JoinRequest = GoogleJoin;
+export type GoogleJoin = Join<'google'>;
+export type MicrosoftJoin = Join<'microsoft'>;
+export type JoinRequest = GoogleJoin | MicrosoftJoin;
 
 /** A name from a link, made safe to show: no control characters, trimmed, at most 60 characters. */
 export function cleanJoinName(raw: string): string {
@@ -80,23 +94,25 @@ function readParams(query: string): Map<string, string> | null {
 
 function fromParams(params: Map<string, string> | null): JoinRequest | null {
   if (!params) return null;
-  const google = params.get('g');
-  if (google === undefined) return null;
-  const ids = google.split('.');
+  // Exactly one provider: a space lives with one.
+  const named = PROVIDERS.filter(([key]) => params.has(key));
+  const [key, provider] = named[0] ?? [];
+  if (named.length !== 1 || key === undefined || provider === undefined) return null;
+  const ids = (params.get(key) ?? '').split('.');
   if (ids.length !== 2) return null;
   const [spaceFile, filesFile] = ids as [string, string];
-  if (!DRIVE_ID.test(spaceFile) || !DRIVE_ID.test(filesFile) || spaceFile === filesFile)
+  if (!FILE_REF.test(spaceFile) || !FILE_REF.test(filesFile) || spaceFile === filesFile)
     return null;
   const name = cleanJoinName(params.get('n') ?? '');
   if (name === '') return null;
   const flag = params.get('d');
   if (flag !== undefined && flag !== '1') return null;
-  return { provider: 'google', spaceFile, filesFile, name, development: flag === '1' };
+  return { provider, spaceFile, filesFile, name, development: flag === '1' };
 }
 
 function toParams(request: JoinRequest): string {
   const parts = [
-    `g=${request.spaceFile}.${request.filesFile}`,
+    `${request.provider === 'google' ? 'g' : 'm'}=${request.spaceFile}.${request.filesFile}`,
     `n=${encodeURIComponent(cleanJoinName(request.name))}`,
   ];
   if (request.development) parts.push('d=1');
