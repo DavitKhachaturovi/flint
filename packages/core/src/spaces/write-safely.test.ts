@@ -8,6 +8,8 @@ import { WRITE_TRIES, writeSafely, type Merge3 } from './write-safely.js';
  * D-190 Q9: a space's file written whole without losing another member's write, on a store whose
  * writes are only checked before writing (Drive) and on one whose writes are conditional (OneDrive).
  */
+/** CI sets FLINT_FUZZ_RUNS higher. */
+const RUNS = Number(process.env['FLINT_FUZZ_RUNS'] ?? 500);
 const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
 const decode = (bytes: Uint8Array | undefined): string => new TextDecoder().decode(bytes);
 const lines = (bytes: Uint8Array | null): Set<string> =>
@@ -150,9 +152,121 @@ describe('writing a space file safely (D-190 Q9)', () => {
           expect(lines(cloud.content(id) ?? null)).toEqual(added);
         },
       ),
-      { numRuns: 500 },
+      { numRuns: RUNS },
     );
+  }, 60_000);
+});
+
+describe('OneDrive accepting two writes at once (R-S4’s second run, docs/06 §8)', () => {
+  const set = (...values: string[]): Uint8Array => text(new Set(values));
+
+  it('answered with the winner’s revision: never takes their version for its own', async () => {
+    const { cloud, alex, id, base } = await setup(false);
+    // Alex's write lands, Sam's (made from the same start) lands on it, and Alex is told Sam's tag.
+    cloud.afterWrite = () => {
+      cloud.afterWrite = null;
+      cloud.writeNow(id, set('start', 'sam milk'));
+    };
+    const done = await writeSafely(alex, id, base, set('start', 'alex tea'), merge);
+    const now = await alex.info(id);
+    // What it says it wrote is what that revision holds, and the file has moved on since.
+    expect(lines(await alex.readRevision(id, done.ref.revision))).toEqual(lines(done.content));
+    expect(done.ref.revision).not.toBe(now.revision);
+    expect(lines(cloud.content(id) ?? null)).toEqual(new Set(['start', 'sam milk']));
   });
+
+  it('answered with the winner’s revision after replacing someone else: both are found', async () => {
+    const { cloud, alex, id, base } = await setup(false);
+    cloud.beforeWrite = () => {
+      cloud.beforeWrite = null;
+      cloud.writeNow(id, set('start', 'nino bread'));
+    };
+    // Sam writes on top of Alex's write, having read it.
+    cloud.afterWrite = () => {
+      cloud.afterWrite = null;
+      cloud.writeNow(id, set('start', 'alex tea', 'sam milk'));
+    };
+    const done = await writeSafely(alex, id, base, set('start', 'alex tea'), merge);
+    const all = new Set(['start', 'alex tea', 'nino bread', 'sam milk']);
+    expect(lines(cloud.content(id) ?? null)).toEqual(all);
+    expect(lines(done.content)).toEqual(all);
+  });
+
+  it('someone wrote the same content just before: what came between is still found', async () => {
+    const { cloud, alex, id, base } = await setup(false);
+    cloud.beforeWrite = () => {
+      cloud.beforeWrite = null;
+      cloud.writeNow(id, set('start', 'alex tea'));
+      cloud.writeNow(id, set('start', 'alex tea', 'sam milk'));
+    };
+    await writeSafely(alex, id, base, set('start', 'alex tea'), merge);
+    expect(lines(cloud.content(id) ?? null)).toEqual(new Set(['start', 'alex tea', 'sam milk']));
+  });
+
+  it('a plain write asks for nothing more than before (no content read back)', async () => {
+    const { cloud, alex, id, base } = await setup(false);
+    cloud.calls.length = 0;
+    await writeSafely(alex, id, base, set('start', 'alex tea'), merge);
+    expect(cloud.calls.map((call) => call.split(' ')[1])).toEqual(['read', 'write', 'revisions']);
+  });
+
+  it('fuzzed: members writing at the same moment, in any order of requests: nothing is lost', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.scheduler(),
+        fc.array(fc.integer({ min: 1, max: 2 }), { minLength: 2, maxLength: 3 }),
+        async (s, members) => {
+          const cloud = new FakeSpaceStore();
+          const first = cloud.as('m0@example.com');
+          const { id } = await first.create('Home.flintspace', 'x/y', set('start'));
+          const added = new Set(['start']);
+          const step = (): Promise<unknown> => s.schedule(Promise.resolve());
+          /** Every request takes its own time; a write is checked, lands and is answered apart. */
+          const slow = {
+            ...first,
+            conditionalWrites: false,
+            read: async (file: string) => (await step(), first.read(file)),
+            revisions: async (file: string) => (await step(), first.revisions(file)),
+            readRevision: async (file: string, revision: string) => (
+              await step(),
+              first.readRevision(file, revision)
+            ),
+            write: async (file: string, content: Uint8Array, expected: string) => {
+              await step();
+              if ((await first.info(file)).revision !== expected)
+                throw new SpaceStoreError('changed');
+              await step();
+              cloud.writeNow(file, content);
+              await step();
+              return first.info(file);
+            },
+          };
+          const member = async (who: number, writes: number): Promise<void> => {
+            for (let n = 0; n < writes; n++) {
+              await step();
+              const before = (await slow.read(id)).content;
+              const line = `line ${who}.${n}`;
+              added.add(line);
+              const mine = lines(before);
+              mine.add(line);
+              for (;;) {
+                try {
+                  await writeSafely(slow, id, before, text(mine), merge);
+                  break;
+                } catch (error) {
+                  // Gave up (changed): the next round starts from the same base.
+                  if (!(error instanceof SpaceStoreError)) throw error;
+                }
+              }
+            }
+          };
+          await s.waitFor(Promise.all(members.map((writes, who) => member(who, writes))));
+          expect(lines(cloud.content(id) ?? null)).toEqual(added);
+        },
+      ),
+      { numRuns: RUNS },
+    );
+  }, 60_000);
 });
 
 describe('a write whose gap check didn’t run (the sync round’s third review, R2)', () => {

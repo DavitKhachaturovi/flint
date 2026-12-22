@@ -71,6 +71,11 @@ export class FakeSpaceStore {
   readonly noAccount = new Set<string>();
   /** Called right after a write's revision check, before it lands: another member can write here. */
   beforeWrite: ((fileId: string) => void) | null = null;
+  /**
+   * Called once a write has landed, before it is answered: another member can write here too, and the
+   * answer then carries *their* revision, as OneDrive once answered (R-S4, docs/06 §8).
+   */
+  afterWrite: ((fileId: string) => void) | null = null;
   readonly calls: string[] = [];
   /** Each account's `.flintmine` per space (`<address> <space>` → file ID). */
   private readonly mines = new Map<string, string>();
@@ -153,7 +158,9 @@ export class FakeSpaceStore {
             if (this.conditionalWrites && this.ref(file).revision !== before)
               throw new SpaceStoreError('changed');
           }
-          return this.append(file, content);
+          this.append(file, content);
+          this.afterWrite?.(fileId);
+          return this.ref(file);
         }),
       revisions: (fileId) =>
         this.later(() => {
