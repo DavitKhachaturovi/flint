@@ -168,7 +168,7 @@ interface OwnVersion {
   readonly modifiedTime: number;
   /** Null when it needn't be read (the plain case). */
   readonly content: Uint8Array | null;
-  /** Whether it came after the last version with this revision. */
+  /** Whether it came after the version with this revision (the one it was made over included). */
   readonly after: (revision: string) => boolean;
 }
 
@@ -412,7 +412,9 @@ export class SyncEngine {
         revision: found.revision,
         modifiedTime: found.modifiedTime,
         content,
-        after: (revision) => versions.map((each) => each.revision).lastIndexOf(revision) < own,
+        after: (revision) =>
+          revision === mark.from ||
+          versions.map((each) => each.revision).lastIndexOf(revision) < own,
       };
       let over = own - 1;
       while (over >= 0 && versions[over]?.revision !== mark.from) over--;
@@ -455,6 +457,7 @@ export class SyncEngine {
               if (error instanceof DriveError && isGone(error)) return had;
               throw error;
             });
+      this.refused.delete(version.id);
       return { had, start, theirs };
     } catch (error) {
       if (!(error instanceof DriveError) || error.problem !== 'other') throw error;
@@ -828,7 +831,8 @@ export class SyncEngine {
         // Only now that Drive has it (a stop before keeps it waiting).
         this.returned(id, entry.versions);
       } else delete state.replaced[id];
-      if (!state.replaced[id]) delete state.writes[id];
+      // One Drive didn't let be checked is looked for again, a few times (`settle`).
+      if (!file) delete state.writes[id];
     }
 
     // Decide per list what this run does.

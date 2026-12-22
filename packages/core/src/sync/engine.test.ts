@@ -1034,6 +1034,48 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
         }
   }, 60_000);
 
+  it('a list stopped while an edit waits, Drive refusing once: the edit goes back, then it is quiet', async () => {
+    for (const refused of ['version', 'list']) {
+      const { drive, a, b } = await waiting();
+      a.engine.stop(['groc'], false, () => []);
+      delete a.engine.state.items['groc'];
+      const [read, versions] = [drive.readVersion.bind(drive), drive.versions.bind(drive)];
+      let times = 0;
+      const no = (): never => {
+        throw new DriveError('other', 'Drive answered 403: rateLimitExceeded');
+      };
+      // The version is refused after the check found it; the list, at the check itself.
+      if (refused === 'version')
+        drive.readVersion = (file, id) =>
+          a.engine.state.replaced['groc'] && times++ === 0 ? no() : read(file, id);
+      else drive.versions = (file) => (times++ === 0 ? no() : versions(file));
+      for (let run = 0; run < 3; run++) await a.sync();
+      expect(times, refused).toBeGreaterThan(0);
+      await b.sync();
+      expect(b.text('groc'), refused).toContain('fromB');
+      drive.calls.length = 0;
+      await a.sync();
+      expect(drive.calls, refused).toEqual(['folder', 'list']);
+    }
+  });
+
+  it('a task that went up unanswered and was deleted by the other PC stays deleted', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    addTask(a, 'first');
+    drive.landed = async () => {
+      drive.landed = null;
+      throw new DriveError('offline');
+    };
+    expect((await a.sync()).status).toBe('offline');
+    drive.clock += 5 * 60_000;
+    await b.sync();
+    b.edit('groc', (text) => text.replace('- [ ] first [id:: first]\n', ''));
+    await b.sync();
+    drive.clock += 5 * 60_000;
+    for (const pc of [a, b, a]) await pc.sync();
+    for (const pc of [a, b]) expect(pc.text('groc')).not.toContain('first');
+  });
+
   it('bookkeeping Drive won’t give isn’t asked for on every run', async () => {
     const { drive, laptop: a } = await twoPcs();
     await a.sync();
