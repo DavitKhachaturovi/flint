@@ -2,7 +2,14 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { FakeSpaceStore } from './fake-store.js';
 import { SpaceStoreError } from './store.js';
-import { WRITE_TRIES, writeSafely, type Merge3 } from './write-safely.js';
+import {
+  WRITE_TRIES,
+  readPendingWrite,
+  writeSafely,
+  type Merge3,
+  type PendingWrite,
+  type WriteJournal,
+} from './write-safely.js';
 
 /**
  * D-190 Q9: a space's file written whole without losing another member's write, on a store whose
@@ -160,7 +167,7 @@ describe('writing a space file safely (D-190 Q9)', () => {
 describe('OneDrive accepting two writes at once (R-S4’s second run, docs/06 §8)', () => {
   const set = (...values: string[]): Uint8Array => text(new Set(values));
 
-  it('answered with the winner’s revision: never takes their version for its own', async () => {
+  it('answered with the winner’s revision: theirs isn’t taken for its own, and both stay', async () => {
     const { cloud, alex, id, base } = await setup(false);
     // Alex's write lands, Sam's (made from the same start) lands on it, and Alex is told Sam's tag.
     cloud.afterWrite = () => {
@@ -168,11 +175,10 @@ describe('OneDrive accepting two writes at once (R-S4’s second run, docs/06 §
       cloud.writeNow(id, set('start', 'sam milk'));
     };
     const done = await writeSafely(alex, id, base, set('start', 'alex tea'), merge);
-    const now = await alex.info(id);
-    // What it says it wrote is what that revision holds, and the file has moved on since.
+    // Merged with Sam's at once: his device may be closed by now.
+    expect(lines(cloud.content(id) ?? null)).toEqual(new Set(['start', 'alex tea', 'sam milk']));
     expect(lines(await alex.readRevision(id, done.ref.revision))).toEqual(lines(done.content));
-    expect(done.ref.revision).not.toBe(now.revision);
-    expect(lines(cloud.content(id) ?? null)).toEqual(new Set(['start', 'sam milk']));
+    expect(done.ref.revision).toBe((await alex.info(id)).revision);
   });
 
   it('answered with the winner’s revision after replacing someone else: both are found', async () => {
@@ -309,5 +315,108 @@ describe('a write whose gap check didn’t run (the sync round’s third review,
     expect(lines(cloud.content(id) ?? null)).toEqual(new Set(['start', 'sam milk', 'alex tea']));
     expect(pending.value).toBeNull();
     void alex;
+  });
+});
+
+/** A journal in memory, kept as JSON (as the app keeps it). */
+function memoryJournal(): WriteJournal & { value: PendingWrite | null } {
+  return {
+    value: null,
+    read() {
+      return Promise.resolve(readPendingWrite(JSON.parse(JSON.stringify(this.value))));
+    },
+    write(value) {
+      this.value = value;
+      return Promise.resolve();
+    },
+  };
+}
+
+describe('a repair that doesn’t land (the review of 22 Dec 2026)', () => {
+  const set = (...values: string[]): Uint8Array => text(new Set(values));
+
+  /** Alex's write replaces Sam's, then his connection fails for his next writes. */
+  async function interrupted(failures: number) {
+    const { cloud, alex, id, base } = await setup(false);
+    const journal = memoryJournal();
+    cloud.beforeWrite = () => {
+      cloud.beforeWrite = null;
+      cloud.writeNow(id, set('start', 'sam milk'));
+    };
+    let writes = 0;
+    const flaky = {
+      ...alex,
+      conditionalWrites: false,
+      write: (file: string, content: Uint8Array, expected: string) => {
+        writes++;
+        if (writes > 1 && writes <= 1 + failures)
+          return Promise.reject(new SpaceStoreError('offline'));
+        return alex.write(file, content, expected);
+      },
+    };
+    const mine = set('start', 'alex tea');
+    const run = () => writeSafely(flaky, id, base, mine, merge, { journal });
+    return { cloud, id, journal, run };
+  }
+
+  it('is done by the next run, however often it fails', async () => {
+    for (const failures of [1, 2, 3]) {
+      const { cloud, id, journal, run } = await interrupted(failures);
+      for (let n = 0; n < failures; n++)
+        await expect(run()).rejects.toMatchObject({ problem: 'offline' });
+      await run();
+      expect(lines(cloud.content(id) ?? null)).toEqual(new Set(['start', 'alex tea', 'sam milk']));
+      expect(journal.value).toBeNull();
+    }
+  });
+
+  it('a write that isn’t listed yet: what is listed is merged, and its check stays', async () => {
+    const { cloud, alex, id, base } = await setup(false);
+    const journal = memoryJournal();
+    cloud.beforeWrite = () => {
+      cloud.beforeWrite = null;
+      cloud.writeNow(id, set('start', 'sam milk'));
+    };
+    // The list lags: it never shows the newest revision.
+    const lagging = {
+      ...alex,
+      conditionalWrites: false,
+      revisions: async (file: string) => (await alex.revisions(file)).slice(0, -1),
+    };
+    await writeSafely(lagging, id, base, set('start', 'alex tea'), merge, { journal }).catch(
+      () => undefined,
+    );
+    expect(lines(cloud.content(id) ?? null)).toEqual(new Set(['start', 'alex tea', 'sam milk']));
+    expect(journal.value).not.toBeNull();
+    // Listed by the next run: settled.
+    const now = cloud.content(id) ?? base;
+    await writeSafely(alex, id, now, now, merge, { journal });
+    expect(journal.value).toBeNull();
+  });
+
+  it('a replaced copy that can’t be read is left out, and doesn’t come back every run', async () => {
+    const { cloud, alex, id, base } = await setup(false);
+    const journal = memoryJournal();
+    cloud.beforeWrite = () => {
+      cloud.beforeWrite = null;
+      cloud.writeNow(id, encode('BROKEN'));
+    };
+    class Broken extends Error {}
+    const strict: Merge3 = (b, m, t) => {
+      if (decode(t) === 'BROKEN') throw new Broken();
+      return merge(b, m, t, 0);
+    };
+    await writeSafely(alex, id, base, set('start', 'alex tea'), strict, {
+      journal,
+      unreadable: (error) => error instanceof Broken,
+    });
+    expect(lines(cloud.content(id) ?? null)).toEqual(new Set(['start', 'alex tea']));
+    expect(journal.value).toBeNull();
+  });
+
+  it('journals kept by 1.9.0 (one write, no size) still read', () => {
+    expect(readPendingWrite({ revision: 'r', hash: 'h' })).toEqual({ revision: 'r', hash: 'h' });
+    expect(readPendingWrite({ revision: 'r' })).toBeNull();
+    expect(readPendingWrite(null)).toBeNull();
   });
 });

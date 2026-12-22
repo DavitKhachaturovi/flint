@@ -67,6 +67,8 @@ export {
   WRITE_TRIES,
   writeSafely,
   type Merge3,
+  readPendingWrite,
+  type MergeHistory,
   type PendingWrite,
   type WriteJournal,
   type Written,

@@ -23,7 +23,7 @@ import type { Line } from '../format/lines.js';
 import { formatTaskLine, isCompletedStatus, type TaskLine } from '../format/task-line.js';
 import { childIndent, shiftTask } from '../model/tree.js';
 import type { ConflictLabels } from './conflict.js';
-import { mergeLines } from './text-merge.js';
+import { holdingSide, mergeLines } from './text-merge.js';
 
 /** One list as each side has it; null where that side doesn't have the list. */
 export interface ListVersions {
@@ -31,6 +31,11 @@ export interface ListVersions {
   readonly base: string | null;
   readonly mine: string | null;
   readonly theirs: string | null;
+  /**
+   * D-190 Q9, writes made side by side: a copy both sides may have tasks from that the base lacks.
+   * Such a task is the same one on both sides and is compared with this copy.
+   */
+  readonly known?: string | null;
 }
 
 export interface ListsMergeContext {
@@ -81,6 +86,8 @@ interface Target {
 }
 
 const OTHER = 'o:';
+/** The body line that keeps the title that lost (`Other version (WORK-PC): Milk`). */
+const OTHER_VERSION = /^[ \t>]*Other version \([^)]*\): (.*)$/;
 
 /** Keys for the top-level blocks of a document: task keys, and content keys for other blocks. */
 function blockKeys(blocks: readonly Block[]): string[] {
@@ -226,6 +233,8 @@ function mergeContent(
   document: FlintDocument,
   labels: ConflictLabels,
   later: 'mine' | 'theirs',
+  /** Writes made side by side, merged back by several devices at once (D-190 Q9). */
+  repair = false,
 ): MergedContent {
   const choose = (choice: 'mine' | 'theirs' | 'conflict'): 'mine' | 'theirs' =>
     choice === 'conflict' ? later : choice;
@@ -285,7 +294,14 @@ function mergeContent(
   if (extrasOf(mine) !== extrasOf(theirs)) note(extrasSide);
   const extras = extrasSide === 'mine' ? mine.line : theirs.line;
 
-  const titleChoice = pick(base?.line.title, mine.line.title, theirs.line.title, same);
+  let titleChoice = pick(base?.line.title, mine.line.title, theirs.line.title, same);
+  if (repair && titleChoice === 'conflict') {
+    // A side whose body already names the other's title as "Other version" settled it before.
+    const names = (node: TaskNode, title: string): boolean =>
+      bodyLines(node).some((entry) => OTHER_VERSION.exec(entry.text)?.[1] === title);
+    if (names(mine, theirs.line.title)) titleChoice = 'mine';
+    else if (names(theirs, mine.line.title)) titleChoice = 'theirs';
+  }
   const titleSide = choose(titleChoice);
   if (mine.line.title !== theirs.line.title) note(titleSide);
   const title = (titleSide === 'mine' ? mine : theirs).line.title;
@@ -325,9 +341,20 @@ function mergeContent(
   let body: Line[] | null = null;
   let conflicts = 0;
   if (!sameBody || otherTitle) {
+    const holding =
+      repair && base && !sameBody
+        ? holdingSide(strip(bodyLines(base)), strip(mineBody), strip(theirBody))
+        : null;
     const merged = sameBody
       ? { lines: strip(mineBody), conflicts: 0 }
-      : mergeLines(base ? strip(bodyLines(base)) : null, strip(mineBody), strip(theirBody), labels);
+      : holding
+        ? { lines: strip(holding === 'mine' ? mineBody : theirBody), conflicts: 0 }
+        : mergeLines(
+            base ? strip(bodyLines(base)) : null,
+            strip(mineBody),
+            strip(theirBody),
+            labels,
+          );
     conflicts = merged.conflicts;
     const texts = otherTitle
       ? [`Other version (${otherTitle.device}): ${otherTitle.title}`, ...merged.lines]
@@ -369,9 +396,11 @@ export function mergeTaskLists(
   const base = new Index();
   const mine = new Index();
   const theirs = new Index();
+  const known = new Index();
   for (const version of versions) {
     if (version.base !== null) base.add(version.listId, parse(version.base, version.listId));
     if (version.mine !== null) mine.add(version.listId, parse(version.mine, version.listId));
+    if (version.known != null) known.add(version.listId, parse(version.known, version.listId));
   }
 
   // Incoming tasks whose ID this PC uses for a different task (never in the base): new IDs.
@@ -384,6 +413,10 @@ export function mergeTaskLists(
     if (version.theirs !== null)
       incoming.add(version.listId, parse(version.theirs, version.listId));
   }
+  // Not in the base, but both sides have it from one history: compared with the copy known.
+  for (const [key, found] of known.tasks)
+    if (!base.tasks.has(key) && mine.tasks.has(key) && incoming.tasks.has(key))
+      base.tasks.set(key, found);
   for (const [listId, input] of incoming.docs) {
     const rename = (node: TaskNode): TaskNode => {
       let next = node;
@@ -490,7 +523,7 @@ export function mergeTaskLists(
       let node: TaskNode;
       if (m && t && contentOf(m) !== contentOf(t)) {
         const document = mine.docs.get(mine.tasks.get(key)?.list ?? list) ?? skeleton;
-        const merged = mergeContent(b, m, t, document, labels, later(key));
+        const merged = mergeContent(b, m, t, document, labels, later(key), version.known != null);
         count += merged.conflicts;
         const text: TextChunk[] =
           merged.body === null

@@ -185,6 +185,57 @@ export function mergeLines(
  * Merges three texts. Line endings: unchanged sides come back byte for byte; a real merge uses this
  * PC's most common line ending, BOM and final line break.
  */
+/** A line without callout quoting; null for a callout's own lines and blank ones. */
+function bareLine(line: string): string | null {
+  const bare = line.replace(/^(?:[ \t]*>)+[ \t]?/, '').trim();
+  return bare === '' || bare.startsWith('[!conflict]') || bare === '(deleted these lines)'
+    ? null
+    : bare;
+}
+
+function tally(lines: readonly string[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const line of lines) {
+    const bare = bareLine(line);
+    if (bare !== null) out.set(bare, (out.get(bare) ?? 0) + 1);
+  }
+  return out;
+}
+
+/**
+ * Whether `mine` already holds everything `theirs` changed since `base`: each line it added (also
+ * inside a conflict callout), none it took out. Used only where writes made side by side are merged
+ * back (D-190 Q9): several devices may do so at once, and merging their results as if each were new
+ * would put callouts inside callouts.
+ */
+export function alreadyHolds(
+  base: readonly string[],
+  mine: readonly string[],
+  theirs: readonly string[],
+): boolean {
+  const [b, m, t] = [tally(base), tally(mine), tally(theirs)];
+  for (const line of new Set([...b.keys(), ...t.keys()])) {
+    const [was, here, there] = [b.get(line) ?? 0, m.get(line) ?? 0, t.get(line) ?? 0];
+    if (there > was ? here < there : there < was && here > there) return false;
+  }
+  return true;
+}
+
+/**
+ * In such a merge: the side that already holds the other's changes; when both do, the same one on
+ * every device. Null when neither does.
+ */
+export function holdingSide(
+  base: readonly string[],
+  mine: readonly string[],
+  theirs: readonly string[],
+): 'mine' | 'theirs' | null {
+  const here = alreadyHolds(base, mine, theirs);
+  const there = alreadyHolds(base, theirs, mine);
+  if (here && there) return mine.join('\n') <= theirs.join('\n') ? 'mine' : 'theirs';
+  return here ? 'mine' : there ? 'theirs' : null;
+}
+
 export function mergeText(
   base: string | null,
   mine: string,

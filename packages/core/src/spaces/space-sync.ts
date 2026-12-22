@@ -37,6 +37,7 @@ import type { ListsMergeContext } from '../sync/merge.js';
 import { applyPersonal, splitPersonal, type PersonalFields } from './personal.js';
 import {
   MOVING_PREFIX,
+  SpaceArchiveError,
   readSpaceArchive,
   writeSpaceArchive,
   type SpaceArchive,
@@ -47,8 +48,8 @@ import { readSpaceRemoved, type SpaceRemoval } from './space-removed.js';
 import { listIdOf, spaceMerge3 } from './space-merge.js';
 import type { SpaceStore } from './store.js';
 import { windowsKeys } from './untrusted-names.js';
-import { writeSafely, type PendingWrite } from './write-safely.js';
-import type { ZipCodec } from './zip.js';
+import { readPendingWrite, writeSafely, type PendingWrite } from './write-safely.js';
+import { ZipError, type ZipCodec } from './zip.js';
 
 export { MOVING_PREFIX } from './space-archive.js';
 
@@ -189,9 +190,7 @@ function readState(text: string | null): RoundState {
   if (typeof data !== 'object' || data === null) return state;
   const record = data as Record<string, unknown>;
   state.moving = record['moving'] === true;
-  const pending = record['pending'] as Record<string, unknown> | null | undefined;
-  if (pending && typeof pending['revision'] === 'string' && typeof pending['hash'] === 'string')
-    state.pending = { revision: pending['revision'], hash: pending['hash'] };
+  state.pending = readPendingWrite(record['pending']);
   const carried = record['carried'];
   if (typeof carried !== 'object' || carried === null) return state;
   for (const [id, value] of Object.entries(carried as Record<string, unknown>)) {
@@ -305,6 +304,8 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
           return saveState();
         },
       },
+      // A replaced copy that is no space file at all has nothing to give back.
+      unreadable: (error) => error instanceof ZipError || error instanceof SpaceArchiveError,
     },
   );
   const merged = readSpaceArchive(written.content, codec);

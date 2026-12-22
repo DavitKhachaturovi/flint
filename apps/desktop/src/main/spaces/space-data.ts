@@ -13,12 +13,11 @@ import { basename, dirname, join } from 'node:path';
 import type {
   FilesState,
   MineState,
-  PendingWrite,
   SpaceBase,
   SpaceMetaName,
   WriteJournal,
 } from '@flint/core/spaces';
-import { SPACE_META } from '@flint/core/spaces';
+import { SPACE_META, readPendingWrite } from '@flint/core/spaces';
 import { writeFileAtomic } from '../storage/atomic.js';
 import type { SpaceMetaStore } from './local-space.js';
 
@@ -188,10 +187,7 @@ export class SpaceData implements SpaceBase, SpaceMetaStore, MineState, FilesSta
     read: async () => {
       const text = (await readOrNull(join(this.folder, 'mine-pending.json')))?.toString('utf8');
       try {
-        const data = text ? (JSON.parse(text) as Partial<PendingWrite> | null) : null;
-        return data && typeof data.revision === 'string' && typeof data.hash === 'string'
-          ? { revision: data.revision, hash: data.hash }
-          : null;
+        return text ? readPendingWrite(JSON.parse(text)) : null;
       } catch {
         return null;
       }

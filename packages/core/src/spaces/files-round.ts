@@ -21,6 +21,7 @@
 import { attachmentNames } from '../sync/engine.js';
 import {
   FILES_MAX_BYTES,
+  FilesArchiveError,
   filesTotal,
   mergeFiles,
   readFilesArchive,
@@ -31,8 +32,13 @@ import {
 import type { LocalSpace } from './space-sync.js';
 import type { SpaceStore } from './store.js';
 import { windowsKeys } from './untrusted-names.js';
-import { writeSafely, type PendingWrite, type WriteJournal } from './write-safely.js';
-import type { ZipCodec } from './zip.js';
+import {
+  readPendingWrite,
+  writeSafely,
+  type PendingWrite,
+  type WriteJournal,
+} from './write-safely.js';
+import { ZipError, type ZipCodec } from './zip.js';
 
 /** The space's `attachments/` folder on this device. */
 export interface LocalFiles {
@@ -106,9 +112,7 @@ function readSynced(text: string | null): Synced {
     for (const name of strings(data['names'])) synced.names.set(keyOf(name), name);
     for (const name of strings(data['leftOut'])) synced.leftOut.add(keyOf(name));
     for (const name of strings(data['stuck'])) synced.stuck.add(keyOf(name));
-    const pending = data['pending'] as Record<string, unknown> | null | undefined;
-    if (pending && typeof pending['revision'] === 'string' && typeof pending['hash'] === 'string')
-      synced.pending = { revision: pending['revision'], hash: pending['hash'] };
+    synced.pending = readPendingWrite(data['pending']);
   } catch {
     // Unreadable: as if never synced (every linked attachment here is offered again).
   }
@@ -231,7 +235,12 @@ export async function filesRound(options: FilesRoundOptions): Promise<FilesRound
         }
         return writeFilesArchive(result, codec);
       },
-      { journal, hash },
+      {
+        journal,
+        hash,
+        baseless: true,
+        unreadable: (error) => error instanceof ZipError || error instanceof FilesArchiveError,
+      },
     );
     merged = readFilesArchive(written.content, codec, hash);
     revision = written.ref.revision;

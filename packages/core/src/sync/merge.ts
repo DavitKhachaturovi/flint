@@ -10,7 +10,7 @@ import {
   type ListsMergeContext,
   type TrashedTask,
 } from './list-merge.js';
-import { mergeText } from './text-merge.js';
+import { holdingSide, mergeText } from './text-merge.js';
 
 export type { ListVersions, ListsMergeContext, TrashedTask } from './list-merge.js';
 
@@ -152,17 +152,28 @@ export function mergeLists(
       merged = (version.mine ?? version.theirs) as string;
       conflicts.set(listId, 0);
     } else {
-      const result = mergeText(
-        version.base === null ? null : split(version.base).rest,
-        split(version.mine).rest,
-        split(version.theirs).rest,
-        {
-          mine: context.mineDevice,
-          theirs: context.theirsDevice(listId),
-          when: context.when(listId),
-          ...((person) => (person ? { person } : {}))(context.theirsPerson?.(listId) ?? null),
-        },
-      );
+      const rests = {
+        base: version.base === null ? null : split(version.base).rest,
+        mine: split(version.mine).rest,
+        theirs: split(version.theirs).rest,
+      };
+      // Writes made side by side, merged back by several devices at once (D-190 Q9).
+      const holding =
+        version.known != null && rests.base !== null
+          ? holdingSide(
+              rests.base.split(/\r?\n/),
+              rests.mine.split(/\r?\n/),
+              rests.theirs.split(/\r?\n/),
+            )
+          : null;
+      const result = holding
+        ? { text: rests[holding], conflicts: 0 }
+        : mergeText(rests.base, rests.mine, rests.theirs, {
+            mine: context.mineDevice,
+            theirs: context.theirsDevice(listId),
+            when: context.when(listId),
+            ...((person) => (person ? { person } : {}))(context.theirsPerson?.(listId) ?? null),
+          });
       merged = result.text;
       bodyOnly = true;
       conflicts.set(listId, result.conflicts);

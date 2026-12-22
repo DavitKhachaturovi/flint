@@ -131,7 +131,11 @@ export async function mineRound(options: MineRoundOptions): Promise<MineRoundRep
           ),
         ),
       ),
-    options.journal ? { journal: options.journal } : {},
+    {
+      baseless: true,
+      unreadable: (error) => error instanceof MineRoundError && error.problem !== 'newer',
+      ...(options.journal && { journal: options.journal }),
+    },
   );
   // Bounded by its upload too (the clock rule, also for this device's own copy): a clock running
   // ahead never keeps winning with its own old change.

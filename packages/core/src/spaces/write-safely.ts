@@ -1,18 +1,21 @@
 /**
  * D-190 Q9 (docs/04 §9 "The write gap"): a space's file written whole without losing another
  * member's write. Read, merge, write with the expected revision; `changed` → read, merge, write
- * again. Drive has no conditional write (the revision is checked, then the file written), so after
- * every write to such a store the file's revisions are listed: if the one before ours isn't the one
- * merged against, another member's write landed in the gap and was replaced; each such revision is
- * read back (Drive keeps them 30 days), merged in, and the file written again. OneDrive's `If-Match`
- * refuses most such writes (`changed`) but let both through in 8 of 70 races, once answering the
- * replaced write with the other's revision (R-S4, docs/06 §8): so it gets the same check, and when
- * more than one revision followed, this device's own is found by its content, never by the answer.
+ * again. Drive has no conditional write (the revision is checked, then the file written), and
+ * OneDrive's `If-Match` let both writes through in 8 of 70 races, once answering the replaced write
+ * with the other's revision (R-S4, docs/06 §8). So after every write the file's revisions are listed:
  *
- * Writes made side by side don't know each other, so what one lacks isn't something it deleted: once
- * a write was replaced, everything is merged against a revision from before they all began
- * (`SIDE_BY_SIDE_MS`), never against one another (three at once would drop a line otherwise).
+ * - This device's own is the one holding what was written, never the one the store named.
+ * - Revisions between the one merged against and ours were **replaced**: each is read back and merged
+ *   in, and the file written again. One after ours, made at the same moment, may not have seen ours:
+ *   it is merged with ours at once too, whoever's device is still running.
+ * - Writes made side by side don't know each other, so what one lacks isn't something it deleted.
+ *   Such a revision is first brought up to date (merged with what this device had read, against a
+ *   revision from before them all) and only then merged as any other change.
+ * - A write stays in the journal until a later check finds nothing left to merge back, so a repair
+ *   that never landed is done by the next run.
  */
+import { startedFrom } from '../sync/replaced.js';
 import { sha256 } from './sha256.js';
 import {
   SpaceStoreError,
@@ -20,6 +23,17 @@ import {
   type SpaceRevision,
   type SpaceStore,
 } from './store.js';
+
+/** What the two sides of a merge have in common beyond its base (writes made side by side). */
+export interface MergeHistory {
+  /**
+   * A copy both sides may have things from that the base lacks: a task it holds is the same task on
+   * both sides, compared with this copy, never two that happen to share an ID.
+   */
+  readonly known: Uint8Array;
+  /** `mine` is the older copy, only being brought up to date: nothing in it was changed here. */
+  readonly older?: boolean;
+}
 
 /**
  * A three-way merge of a file's content: `base` → `mine` and `base` → `theirs`. `uploaded`: when
@@ -30,6 +44,7 @@ export type Merge3 = (
   mine: Uint8Array,
   theirs: Uint8Array,
   uploaded: number,
+  history?: MergeHistory,
 ) => Uint8Array;
 
 export interface Written {
@@ -43,11 +58,8 @@ export interface Written {
 /** Rounds before giving up (`changed`): another member writing continuously. */
 export const WRITE_TRIES = 6;
 
-/**
- * How long a member may take between reading the file and their write landing: writes closer than
- * this to a replaced one may not have seen each other (by the provider's clock).
- */
-export const SIDE_BY_SIDE_MS = 2 * 60 * 1000;
+/** Unfinished writes kept at most (a device that keeps stopping half-way). */
+const PENDING_MAX = 16;
 
 function same(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
@@ -56,13 +68,32 @@ function same(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 /**
- * A write whose gap check hadn't run when the device stopped (the network gone, the app closed):
- * the revision merged against, and the hash of what was written. Kept before each write and
- * cleared once checked, so the next run finishes the check (the third review of the sync round).
+ * A write whose check hadn't run, or whose repair hadn't landed, when the device stopped: the
+ * revision merged against, and the hash of what was written (the sync round's third review).
  */
 export interface PendingWrite {
   readonly revision: string;
   readonly hash: string;
+  readonly size?: number;
+  /** Writes before this one that aren't settled either, oldest first. */
+  readonly earlier?: readonly PendingWrite[];
+}
+
+/** A pending write as kept in JSON; null for anything else. */
+export function readPendingWrite(value: unknown): PendingWrite | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { revision, hash, size, earlier } = value as Record<string, unknown>;
+  if (typeof revision !== 'string' || typeof hash !== 'string') return null;
+  const before = (Array.isArray(earlier) ? earlier : [])
+    .slice(-PENDING_MAX)
+    .map((each: unknown) => readPendingWrite(each))
+    .filter((each): each is PendingWrite => each !== null);
+  return {
+    revision,
+    hash,
+    ...(typeof size === 'number' && { size }),
+    ...(before.length > 0 && { earlier: before }),
+  };
 }
 
 export interface WriteJournal {
@@ -74,67 +105,65 @@ export interface WriteOptions {
   readonly journal?: WriteJournal;
   /** SHA-256 as hex (the platform's in the app). */
   readonly hash?: (data: Uint8Array) => string;
+  /** The merge never looks at its base (`.flintmine`, `.flintfiles`): none is downloaded for it. */
+  readonly baseless?: boolean;
+  /**
+   * Whether a replaced revision that failed to merge with this error is left out (a broken file):
+   * otherwise the error ends the write, and would again on every run.
+   */
+  readonly unreadable?: (error: unknown) => boolean;
 }
 
-/**
- * The revision writes made side by side all started from: the newest one, at or before `from`, that
- * is older than the first of them by `SIDE_BY_SIDE_MS`; the oldest stored when there is none. On a
- * file nobody wrote lately that is `from` itself.
- */
-function startedFrom(revisions: readonly SpaceRevision[], from: number): number {
-  const first = revisions[from + 1]?.modifiedTime ?? 0;
-  let index = from;
-  while (index > 0 && (revisions[index]?.modifiedTime ?? 0) > first - SIDE_BY_SIDE_MS) index--;
-  return index;
-}
+/** A file's revisions as listed, with their contents read when needed. */
+class History {
+  readonly list: readonly SpaceRevision[];
+  private readonly store: SpaceStore;
+  private readonly fileId: string;
+  private readonly contents = new Map<string, Uint8Array>();
 
-/**
- * The revisions a write left unchecked replaced: those between the one merged against and the one
- * holding what was written (found by its hash). None when that write never landed.
- */
-async function replacedBy(
-  store: SpaceStore,
-  fileId: string,
-  pending: PendingWrite,
-  hash: (data: Uint8Array) => string,
-): Promise<{
-  readonly from: Uint8Array;
-  readonly lost: readonly { readonly data: Uint8Array; readonly uploaded: number }[];
-} | null> {
-  const revisions = await store.revisions(fileId);
-  const from = revisions.findIndex((each) => each.revision === pending.revision);
-  if (from < 0) return null;
-  const lost: { data: Uint8Array; uploaded: number }[] = [];
-  for (const each of revisions.slice(from + 1)) {
-    const data = await store.readRevision(fileId, each.revision);
-    if (hash(data) === pending.hash) {
-      const start = revisions[startedFrom(revisions, from)]?.revision ?? pending.revision;
-      return { from: await store.readRevision(fileId, start), lost };
-    }
-    lost.push({ data, uploaded: each.modifiedTime });
+  constructor(store: SpaceStore, fileId: string, list: readonly SpaceRevision[]) {
+    this.store = store;
+    this.fileId = fileId;
+    this.list = list;
   }
-  return null;
-}
 
-/** A revision that followed the one merged against, with its content. */
-interface Later {
-  readonly revision: string;
-  readonly uploaded: number;
-  readonly data: Uint8Array;
-}
+  find(revision: string): number {
+    return this.list.findIndex((each) => each.revision === revision);
+  }
 
-/**
- * Which of the revisions after the one merged against is this device's own write: the one holding
- * what was written. Were there several (someone wrote the very same), the one the store named, or
- * else the last, so whatever came between is looked at too. -1: none of them.
- */
-function ownWrite(later: readonly Later[], content: Uint8Array, named: string): number {
-  const holds = (each: Later | undefined): boolean =>
-    each !== undefined && same(each.data, content);
-  const at = later.findIndex((each) => each.revision === named);
-  if (holds(later[at])) return at;
-  for (let index = later.length - 1; index >= 0; index--) if (holds(later[index])) return index;
-  return -1;
+  knows(revision: string, content: Uint8Array): void {
+    this.contents.set(revision, content);
+  }
+
+  async read(index: number): Promise<Uint8Array> {
+    const revision = this.list[index]?.revision ?? '';
+    const known = this.contents.get(revision);
+    if (known) return known;
+    const content = await this.store.readRevision(this.fileId, revision);
+    this.contents.set(revision, content);
+    return content;
+  }
+
+  /**
+   * This device's own write among those after `from`, by its content: the one the store named, else
+   * the last that holds it (someone may have written the very same before). -1: none of them.
+   */
+  async own(
+    from: number,
+    holds: (content: Uint8Array) => boolean,
+    size: number | undefined,
+    named?: string,
+  ): Promise<number> {
+    const fits = (index: number): boolean => {
+      const listed = this.list[index]?.size;
+      return listed === undefined || size === undefined || listed === size;
+    };
+    const at = named === undefined ? -1 : this.find(named);
+    if (at > from && fits(at) && holds(await this.read(at))) return at;
+    for (let index = this.list.length - 1; index > from; index--)
+      if (index !== at && fits(index) && holds(await this.read(index))) return index;
+    return -1;
+  }
 }
 
 /**
@@ -149,91 +178,210 @@ export async function writeSafely(
   merge: Merge3,
   options: WriteOptions = {},
 ): Promise<Written> {
-  const { journal } = options;
+  const { journal, baseless = false } = options;
   const hash = options.hash ?? sha256;
+
+  /** `theirs`, written without knowing `had`, as it would be had its writer seen it. */
+  const caughtUp = (
+    start: Uint8Array | null,
+    had: Uint8Array,
+    theirs: Uint8Array,
+    uploaded: number,
+  ): Uint8Array =>
+    baseless || start === null || same(start, had)
+      ? theirs
+      : merge(start, had, theirs, uploaded, { known: had, older: true });
+
+  /** Merges in what a write (`own`) over `from` replaced; `had`: the content it was made over. */
+  const mergeReplaced = async (
+    history: History,
+    from: number,
+    own: number,
+    had: Uint8Array,
+    start: Uint8Array | null,
+    content: Uint8Array,
+    /** Found by a later run: what is here now is newer than what was replaced. */
+    late: boolean,
+  ): Promise<Uint8Array> => {
+    let out = content;
+    for (let index = from + 1; index < own; index++) {
+      const uploaded = history.list[index]?.modifiedTime ?? 0;
+      const theirs = await history.read(index);
+      try {
+        const caught = caughtUp(start, had, theirs, uploaded);
+        out = merge(had, out, caught, uploaded, { known: late ? caught : out });
+      } catch (error) {
+        if (!options.unreadable?.(error)) throw error;
+      }
+    }
+    return out;
+  };
+
+  /** The content all writes near the one after `from` started from. */
+  const startOf = async (
+    history: History,
+    from: number,
+    had: Uint8Array,
+  ): Promise<Uint8Array | null> => {
+    if (baseless) return null;
+    const index = startedFrom(history.list, from);
+    return index === from ? had : history.read(index);
+  };
+
+  /** Writes not settled yet, oldest first: kept until nothing is left to merge back. */
+  let unsettled: PendingWrite[] = [];
+  const pendingNow = (last?: PendingWrite): PendingWrite | null => {
+    const all = (last ? [...unsettled, last] : unsettled).slice(-PENDING_MAX);
+    const newest = all.at(-1);
+    if (!newest) return null;
+    const earlier = all.slice(0, -1);
+    return earlier.length > 0 ? { ...newest, earlier } : newest;
+  };
+
   /** The file as last known: what `content` was merged against. */
   let current = await store.read(fileId);
-  let content = merge(base, mine, current.content, current.ref.modifiedTime);
-  // A write the last run didn't get to check: what it replaced is merged in first.
-  const pending = await journal?.read();
-  if (pending && !store.conditionalWrites) {
-    const replaced = await replacedBy(store, fileId, pending, hash);
-    if (replaced) {
-      for (const theirs of replaced.lost)
-        content = merge(replaced.from, content, theirs.data, theirs.uploaded);
+  const pending = store.conditionalWrites ? null : ((await journal?.read()) ?? null);
+  let content: Uint8Array;
+  if (pending) {
+    // Writes the last run didn't settle: what they replaced is merged in first.
+    const { earlier, ...last } = pending;
+    unsettled = [...(earlier ?? []), last];
+    const history = new History(store, fileId, await store.revisions(fileId));
+    const found: { from: number; own: number }[] = [];
+    let written: Uint8Array | null = null;
+    for (const each of unsettled) {
+      const from = history.find(each.revision);
+      if (from < 0) continue;
+      try {
+        const own = await history.own(from, (data) => hash(data) === each.hash, each.size);
+        if (own < 0) continue;
+        written = await history.read(own);
+        found.push({ from, own });
+      } catch (error) {
+        // A revision no longer stored: nothing can be read back from it any more.
+        if (!(error instanceof SpaceStoreError) || error.problem !== 'gone') throw error;
+      }
     }
-  }
-  /** The merge base for what others wrote; it goes back, and stays, once writes were side by side. */
-  let known = current.content;
+    content = merge(
+      base,
+      mine,
+      current.content,
+      current.ref.modifiedTime,
+      written ? { known: written } : undefined,
+    );
+    for (const { from, own } of found) {
+      // Ours may itself have been replaced at that moment: then it counts as one of them.
+      const next = history.list[own + 1];
+      const at = history.list[own];
+      const replaced = next && at && startedFrom(history.list, own) !== own;
+      const until = replaced ? own + 1 : own;
+      if (until === from + 1) continue;
+      const had = await history.read(from);
+      const start = await startOf(history, from, had);
+      content = await mergeReplaced(history, from, until, had, start, content, true);
+    }
+  } else content = merge(base, mine, current.content, current.ref.modifiedTime);
+
+  /** Once writes were made side by side: the content they all started from. */
+  let start: Uint8Array | null = null;
   let sideBySide = false;
+  /** Our last write isn't listed yet: its check stays for the next run. */
+  let unseen = false;
   let wrote = false;
-  const done = async (written: Written): Promise<Written> => {
-    await journal?.write(null);
-    return written;
-  };
   for (let attempt = 0; attempt < WRITE_TRIES; attempt++) {
-    if (same(content, current.content)) return done({ ref: current.ref, content, wrote });
+    if (same(content, current.content)) {
+      await journal?.write(unseen ? pendingNow() : null);
+      return { ref: current.ref, content, wrote };
+    }
+    const entry: PendingWrite = {
+      revision: current.ref.revision,
+      hash: hash(content),
+      size: content.length,
+    };
     let written: SpaceFileRef;
     try {
-      await journal?.write({ revision: current.ref.revision, hash: hash(content) });
+      await journal?.write(pendingNow(entry));
       written = await store.write(fileId, content, current.ref.revision);
     } catch (error) {
       if (!(error instanceof SpaceStoreError) || error.problem !== 'changed') throw error;
       // Someone wrote since it was read: their version merged with ours, against what we had.
+      const had = current.content;
       current = await store.read(fileId);
-      content = merge(known, content, current.content, current.ref.modifiedTime);
-      if (!sideBySide) known = current.content;
+      const uploaded = current.ref.modifiedTime;
+      content = sideBySide
+        ? merge(had, content, caughtUp(start, had, current.content, uploaded), uploaded, {
+            known: content,
+          })
+        : merge(had, content, current.content, uploaded);
       continue;
     }
     wrote = true;
-    if (store.conditionalWrites) return done({ ref: written, content, wrote });
-    // The gap (Q9): did another write land between the one merged against and ours?
-    const revisions = await store.revisions(fileId);
-    const from = revisions.findIndex((each) => each.revision === current.ref.revision);
-    const after = from < 0 ? [] : revisions.slice(from + 1);
+    if (store.conditionalWrites) {
+      await journal?.write(null);
+      return { ref: written, content, wrote };
+    }
+    // The gap (Q9): did another write land between the one merged against and ours, or after it?
+    const history = new History(store, fileId, await store.revisions(fileId));
+    history.knows(current.ref.revision, current.content);
+    const from = history.find(current.ref.revision);
+    const followed = from < 0 ? 0 : history.list.length - from - 1;
     // One revision followed, the one the store named, of the size written: ours, nothing between.
     if (
-      after.length === 1 &&
-      after[0]?.revision === written.revision &&
+      followed === 1 &&
+      history.list[from + 1]?.revision === written.revision &&
       written.size === content.length
-    )
-      return done({ ref: written, content, wrote });
-    // Several followed, or ours isn't among them: written side by side with someone else's.
-    if (!sideBySide && from >= 0) {
-      const start = startedFrom(revisions, from);
-      const revision = revisions[start]?.revision;
-      if (start < from && revision !== undefined)
-        known = await store.readRevision(fileId, revision);
+    ) {
+      await journal?.write(null);
+      return { ref: written, content, wrote };
     }
+    unsettled = [...unsettled, entry];
+    const had = current.content;
+    const ours = content;
+    if (!sideBySide && from >= 0) start = await startOf(history, from, had);
     sideBySide = true;
-    const later: Later[] = [];
-    for (const each of after)
-      later.push({
-        revision: each.revision,
-        uploaded: each.modifiedTime,
-        data: await store.readRevision(fileId, each.revision),
-      });
-    const ours = ownWrite(later, content, written.revision);
-    const own = later[ours];
-    if (own) {
-      const ref: SpaceFileRef = {
-        id: written.id,
-        revision: own.revision,
-        size: content.length,
-        modifiedTime: own.uploaded,
+    const own =
+      from < 0
+        ? -1
+        : await history.own(from, (data) => same(data, ours), ours.length, written.revision);
+    unseen = own < 0;
+    const last = history.list.length - 1;
+    if (from >= 0)
+      content = await mergeReplaced(
+        history,
+        from,
+        own < 0 ? last + 1 : own,
+        had,
+        start,
+        content,
+        false,
+      );
+    const at = history.list[own];
+    if (at && own === last) {
+      // Ours is what the file holds; what it replaced is written again over it.
+      current = {
+        ref: {
+          id: written.id,
+          revision: at.revision,
+          size: ours.length,
+          modifiedTime: at.modifiedTime,
+        },
+        content: ours,
       };
-      // Replaced afterwards by someone else's write? Theirs to repair; the next read sees it.
-      if (ours === 0) return done({ ref, content, wrote });
-      // Each replaced revision merged in, in order; then written again over ours.
-      current = { ref, content };
-      for (const each of later.slice(0, ours))
-        content = merge(known, content, each.data, each.uploaded);
       continue;
     }
-    // The history doesn't show ours after the one merged against (trimmed, or not listed yet): read
-    // the file as it is now and merge again, as with a write made side by side.
+    // Someone's write landed on ours, or ours isn't listed: the file as it is now, merged with it.
     current = await store.read(fileId);
-    content = merge(known, content, current.content, current.ref.modifiedTime);
+    const uploaded = current.ref.modifiedTime;
+    if (!same(current.content, ours))
+      content = merge(
+        ours,
+        content,
+        caughtUp(start ?? had, ours, current.content, uploaded),
+        uploaded,
+        {
+          known: content,
+        },
+      );
   }
   throw new SpaceStoreError('changed', 'the file kept changing while it was written');
 }

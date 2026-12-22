@@ -80,10 +80,13 @@ export function mergeSpaceLists(
   mine: ReadonlyMap<string, string>,
   theirs: ReadonlyMap<string, string>,
   context: ListsMergeContext,
+  /** Writes made side by side: see `MergeHistory`. */
+  history: { readonly known: ReadonlyMap<string, string>; readonly older: boolean } | null = null,
 ): SpaceListsMerge {
   const b = byId(base);
   const m = byId(mine);
   const t = byId(theirs);
+  const k = byId(history?.known ?? null);
   const ids = [...new Set([...m.keys(), ...t.keys()])].sort();
   const versions: ListVersions[] = [];
   const names = new Map<string, string>();
@@ -112,11 +115,13 @@ export function mergeSpaceLists(
       base: ours && their ? (was?.text ?? null) : null,
       mine: ours?.text ?? null,
       theirs: their?.text ?? null,
+      known: ours && their ? (k.get(id)?.text ?? null) : null,
     });
-    // Its name: a rename on one side is taken; on both, this side's.
+    // Its name: a rename on one side is taken; on both, this side's (the other's when this side is
+    // only an older copy being brought up to date).
     const name =
       ours && their
-        ? was && ours.name === was.name
+        ? was && (ours.name === was.name || (history?.older && their.name !== was.name))
           ? their.name
           : ours.name
         : (ours ?? their)?.name;
@@ -213,7 +218,7 @@ export function spaceMerge3(
   /** This member (their account's address): named in `items.json` for what changed here. */
   member?: string,
 ): Merge3 {
-  return (baseBytes, mineBytes, theirsBytes, uploaded) => {
+  return (baseBytes, mineBytes, theirsBytes, uploaded, history) => {
     const base = baseBytes === null ? null : readSpaceArchive(baseBytes, codec);
     const mine = readSpaceArchive(mineBytes, codec);
     const theirs = readSpaceArchive(theirsBytes, codec);
@@ -280,6 +285,12 @@ export function spaceMerge3(
       kept(mine.lists),
       kept(theirs.lists),
       named,
+      history
+        ? {
+            known: kept(readSpaceArchive(history.known, codec).lists),
+            older: history.older === true,
+          }
+        : null,
     ).lists;
     // items.json: who created and changed what, for what the merged space still holds.
     const present = { lists: new Set<string>(), tasks: new Map<string, string>() };
@@ -292,7 +303,8 @@ export function spaceMerge3(
       base ? readSpaceItems(base.meta.get('items.json')) : null,
       readSpaceItems(mine.meta.get('items.json')),
       readSpaceItems(theirs.meta.get('items.json')),
-      member,
+      // An older copy being brought up to date: nothing in it was changed by this member.
+      history?.older ? undefined : member,
       present,
     );
     if (items.size > 0 || meta.has('items.json')) meta.set('items.json', writeSpaceItems(items));

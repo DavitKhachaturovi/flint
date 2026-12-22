@@ -22,6 +22,8 @@ export interface SpaceFileRef {
 export interface SpaceRevision {
   readonly revision: string;
   readonly modifiedTime: number;
+  /** Its size, when the provider lists it (a write is found among them by its content). */
+  readonly size?: number;
 }
 
 /** Someone with access to a space's files, as the provider reports them. */
@@ -59,9 +61,9 @@ export class SpaceStoreError extends Error {
 
 export interface SpaceStore {
   /**
-   * Whether `write` with `expect` is truly conditional (OneDrive's `If-Match`: another write in
-   * between is refused) or checked just before writing (Drive: another write can still land in the
-   * gap, so core checks `revisions` after writing, Q9).
+   * Whether `write` with `expect` is truly conditional: another write in between is always refused.
+   * No provider's is: Drive checks just before writing, and OneDrive's `If-Match` let both through in
+   * 8 of 70 races (R-S4), so core checks `revisions` after writing (Q9).
    */
   readonly conditionalWrites: boolean;
   info(fileId: string): Promise<SpaceFileRef>;
