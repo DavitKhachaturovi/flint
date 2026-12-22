@@ -16,6 +16,7 @@ import {
   readMineFile,
   readSpaceArchive,
   readSpaceFile,
+  readSpaceGroups,
   currentPeople,
   readSpacePeople,
   readSpaceRemoved,
@@ -33,7 +34,7 @@ import {
 } from '@flint/core/spaces';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { conflictTime, decodeUtf8 } from '@flint/core/sync';
+import { conflictTime, decodeUtf8, isTaskList } from '@flint/core/sync';
 import { writeFileAtomic } from '../storage/atomic.js';
 import type { Workspace } from '../capture/workspace.js';
 import { FolderSpace, SpaceAttachments } from './local-space.js';
@@ -109,6 +110,28 @@ export type InviteOutcome =
 export type CreateOutcome =
   | { readonly ok: true; readonly space: string; readonly invite?: InviteOutcome }
   | { readonly ok: false; readonly problem: string };
+
+/** What an invited space holds, looked at before joining (SPACE-06): nothing is made here yet. */
+export type SpaceLook =
+  | {
+      readonly ok: true;
+      readonly name: string;
+      /** Whose account holds its files; null when the provider doesn't say. */
+      readonly by: string | null;
+      /** The others in it, without this account and the holder, by name. */
+      readonly with: readonly string[];
+      readonly lists: number;
+      readonly notes: number;
+      readonly groups: number;
+      /** Both files together, in bytes. */
+      readonly size: number;
+    }
+  | {
+      readonly ok: false;
+      /** `no-access`: not shared with this account (or gone); `signed-out`: sign in again. */
+      readonly reason: 'no-access' | 'signed-out' | 'other';
+      readonly problem: string;
+    };
 
 export interface SpaceHubOptions {
   readonly userData: string;
@@ -547,6 +570,49 @@ export class SpaceHub {
       }
     }
     return out;
+  }
+
+  /** What a space holds, for the question before joining it (S5): read and checked, nothing made. */
+  async look(request: {
+    readonly spaceFile: string;
+    readonly filesFile: string;
+    readonly account: string;
+  }): Promise<SpaceLook> {
+    const store = this.storeOf(request.account);
+    if (!store) return { ok: false, reason: 'signed-out', problem: 'Connect an account first' };
+    try {
+      const read = await store.read(request.spaceFile);
+      const archive = readSpaceArchive(read.content, this.options.codec);
+      const file = readSpaceFile(archive.meta.get('space.json') ?? null);
+      if (!file) return { ok: false, reason: 'other', problem: 'That isn’t a Flint space' };
+      const files = await store.info(request.filesFile);
+      const members = await store.members(request.spaceFile).catch(() => []);
+      const own = readAccountKey(request.account).address;
+      const lists = [...archive.lists.values()].filter(isTaskList).length;
+      return {
+        ok: true,
+        name: file.name,
+        by: members.find((member) => member.owner)?.name ?? null,
+        with: members
+          .filter((member) => !member.owner && member.address.toLowerCase() !== own)
+          .map((member) => member.name),
+        lists,
+        notes: archive.lists.size - lists,
+        groups: readSpaceGroups(archive.meta.get('groups.json')).length,
+        size: read.ref.size + files.size,
+      };
+    } catch (error) {
+      const problem = error instanceof SpaceStoreError ? error.problem : null;
+      this.options.log(`spaces: looking at an invited space: ${String(error)}`);
+      return {
+        ok: false,
+        reason: problem === 'gone' ? 'no-access' : problem === 'auth' ? 'signed-out' : 'other',
+        problem:
+          error instanceof SpaceArchiveError
+            ? 'The space’s file couldn’t be read safely'
+            : problemText(error, request.account),
+      };
+    }
   }
 
   /**
