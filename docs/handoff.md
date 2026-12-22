@@ -38,7 +38,7 @@ The plan is in `docs/06` §8 (R-S4 and S5) and D-190 Q17. In short:
 2. **Joining:** `startJoin` for a `microsoft` request: no picker; the connected account that can open the files, else the sign-in; then the Join dialog with what the space holds (mockup 18, Join · OneDrive).
 3. **The change feed:** Graph's delta for the account's own drive; for a space in someone else's, the shared file's own delta (0.6 s in R-S4; the whole drive showed nothing).
 4. **Wording:** the problems in `hub.ts` and `service.ts` say Google in every case.
-5. **Then the screens** (mockup 18: New space's "Where it lives", Join · OneDrive, the Settings rows). **Drawn 23 Dec 2026, waiting for Davit’s OK:** `joinmswait`, `joinnoaccess`, `joinwork` (Proposed). Not known yet: whether a work account can open a shared space with `Files.ReadWrite` alone once its administrator has approved Flint (Microsoft lists that as enough for personal accounts).
+5. **Then the screens** (mockup 18: New space's "Where it lives", Join · OneDrive, the Settings rows). **Drawn and approved by Davit (23 Dec 2026), being built:** `joinmswait`, `joinnoaccess`, `joinwork` (Proposed). Not known yet: whether a work account can open a shared space with `Files.ReadWrite` alone once its administrator has approved Flint (Microsoft lists that as enough for personal accounts).
 
 ## 3. Open items to raise with Davit
 
