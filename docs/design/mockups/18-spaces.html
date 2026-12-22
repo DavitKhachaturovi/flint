@@ -750,6 +750,30 @@ function googleWaiting(){
     '<div class="fact"><span class="i">' + ic('user', 15) + '</span><span>No Google account in Flint yet? The same step connects it.</span></div></div>' +
     '<div class="actions"><span class="left">Waiting for Google…</span><button class="quiet-button">Show the browser</button><button class="secondary-button">Cancel</button></div></div>';
 }
+/* S5 (D-190 Q17): joining a OneDrive space before the Join question can be asked. */
+function msHead(title, sub){
+  return '<div class="dim"></div><div class="dialog" style="width:480px"><span class="panel-label" style="display:flex;align-items:center;gap:6px">' + ic('link', 12, 2) + 'From the invite link in your e-mail</span><div class="hd">' + stile(SP.u, 'xl') + '<div><div class="dt">' + title + '</div><div class="dsub">' + sub + '</div></div></div>';
+}
+function microsoftWaiting(){
+  return msHead('Joining Unicorn', 'Microsoft OneDrive · as the link says; Flint checks it once it can open it') +
+    '<div class="well"><div class="fact"><span class="i">' + ic('user', 15) + '</span><span>Microsoft’s sign-in is open in your browser. <b style="font-weight:500">Choose the account the invite was sent to</b>; Flint then shows you the space before you join.</span></div>' +
+    '<div class="fact"><span class="i">' + ic('folder', 15, 1.9) + '</span><span>Microsoft asks whether Flint may open and change your OneDrive files: it has no narrower permission that lets people share. Flint only uses its own “Flint spaces” folder and the spaces you join.</span></div></div>' +
+    '<div class="actions"><span class="left">Waiting for Microsoft…</span><button class="quiet-button">Show the browser</button><button class="secondary-button">Cancel</button></div></div>';
+}
+function microsoftNoAccess(){
+  return msHead('This account can’t open Unicorn', 'Microsoft OneDrive · signed in as you@example.com') +
+    '<p class="dp">The invite was probably sent to another of your addresses, or you were removed from the space since.</p>' +
+    '<div class="well"><div class="fact"><span class="i">' + ic('user', 15) + '</span><span>Sign in with the address the invite came to, or ask the person who invited you to add <span class="mono" style="font-size:12px">you@example.com</span>.</span></div></div>' +
+    '<div class="actions"><button class="quiet-button">Cancel</button><button class="primary-button">Try another account</button></div></div>';
+}
+function microsoftWork(){
+  return msHead('Your organisation has to approve Flint', 'Microsoft OneDrive · a work or school account') +
+    '<p class="dp">Only an administrator can let Flint use this account. Send them this link; it opens Microsoft’s own approval page.</p>' +
+    '<div class="field"><span class="mono" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fl-text-secondary)">https://login.microsoftonline.com/organizations/adminconsent?client_id=949e80d4…</span></div>' +
+    '<div class="well"><div class="fact"><span class="i">' + ic('check', 14, 2.4) + '</span><span>Once they have approved it, click the invite link again.</span></div>' +
+    '<div class="fact"><span class="i">' + ic('user', 15) + '</span><span>A personal Microsoft account works without this, if the invite is sent to it.</span></div></div>' +
+    '<div class="actions"><button class="quiet-button">Close</button><button class="secondary-button">Try another account</button><button class="primary-button">Copy link</button></div></div>';
+}
 function joinedToast(){ return '<div class="toast" id="toast"><span class="tile strong">' + ic('check', 14, 2.6) + '</span><span>Joined Unicorn <span class="faint">· with Alex and Nino</span></span><button class="quiet-button" style="color:var(--fl-text-highlight)">Leave</button></div>'; }
 function emailAndPage(){
   var g = function(w){ return '<span class="gbar" style="width:' + w + '"></span>'; };
@@ -911,6 +935,12 @@ var STATES = {
      cap:'One click in the e-mail: since D-190 Q18 it is the inviter’s own (Gmail, from Flint’s share sheet; or the copied message anywhere), because the provider’s own e-mail can’t carry a clickable link. Mail apps drop flint:// links (Gmail removes them), so Flint’s line is an ordinary https link to a page on flintnotes.app, the existing static site. The page hands it to Flint as flint://join; the space’s ID sits after the #, which browsers never send to a server, so the site never learns which space. The first time, the browser asks “Open Flint?” (tick Always). No Flint yet? The page offers the download. On Android the same link can open Flint for Android directly (an App Link).'},
     {id:'joinok', label:'Join · OneDrive', side:{space:'p', open:'backend', joined:['p','h']}, page:'backend', over:'joinConfirm',
      cap:'Flint comes to the front with one question, built from what it can check (a OneDrive link can be read before joining): the space, who shared it, its size, where it goes. A link from an e-mail never joins by itself: it is outside content, so one confirmation stays. Join, and the sidebar switches to the new space.'},
+    {id:'joinmswait', label:'Join · Microsoft sign-in', side:{space:'p', open:'backend', joined:['p','h']}, page:'backend', over:'microsoftWaiting',
+     cap:'S5, Proposed. Only when no connected Microsoft account can open the space: with one that can, the link goes straight to the Join question. No picker as with Google, so what the browser asks is an ordinary sign-in; what Microsoft’s permission covers is said before it is given. Connecting an account in Settings or New space shows the same waiting line.'},
+    {id:'joinnoaccess', label:'Join · no access', side:{space:'p', open:'backend', joined:['p','h']}, page:'backend', over:'microsoftNoAccess',
+     cap:'S5, Proposed. OneDrive answers the same for “never invited” and “removed since”, and the link doesn’t say who was invited, so Flint names both and the account it tried. Try another account opens Microsoft’s sign-in again.'},
+    {id:'joinwork', label:'Join · work account', side:{space:'p', open:'backend', joined:['p','h']}, page:'backend', over:'microsoftWork',
+     cap:'S5, D-190 Q17: a work or school account whose administrator has to approve Flint first, with Microsoft’s approval link ready to copy and send. The same message in Settings → Accounts and New space.'},
     {id:'joingoogle', label:'Join · Google', side:{space:'p', open:'backend', joined:['p','h']}, page:'backend', over:'googleWaiting',
      cap:'For a Google space the one confirmation is Google’s own: drive.file can’t open a file shared with you until you pick it, so Flint opens Google’s picker in your browser filtered to this one file (its file_ids option) and waits. Select there, and Flint joins. With no Google account in Flint yet, the same step connects it. What the link says is shown as the link says it until Flint can check.'},
     {id:'joined', label:'Joined', side:{space:'u', open:'unicorn', fresh:true, newSpace:true}, page:'unicorn', over:'joinedToast',
@@ -977,7 +1007,7 @@ function render(){
 }
 function overlay(kind){
   if (!kind) return '';
-  return {googleWaiting:googleWaiting, joinedToast:joinedToast, spaceMenu:spaceMenu, moveMenu:moveMenu, shareDialog:shareDialog, movedToast:movedToast, newDialog:newDialog, inviteDialog:inviteDialog, joinDialog:joinDialog, shareSheet:shareSheet, moveOutDialog:moveOutDialog, joinConfirm:joinConfirm, infoPop:infoPop, capture:capturePopup, mini:miniCards}[kind]();
+  return {googleWaiting:googleWaiting, microsoftWaiting:microsoftWaiting, microsoftNoAccess:microsoftNoAccess, microsoftWork:microsoftWork, joinedToast:joinedToast, spaceMenu:spaceMenu, moveMenu:moveMenu, shareDialog:shareDialog, movedToast:movedToast, newDialog:newDialog, inviteDialog:inviteDialog, joinDialog:joinDialog, shareSheet:shareSheet, moveOutDialog:moveOutDialog, joinConfirm:joinConfirm, infoPop:infoPop, capture:capturePopup, mini:miniCards}[kind]();
 }
 function dragGhost(){ return '<div class="ghost" id="ghost"><span class="tile">' + ic('list') + '</span>Trip ideas</div><div class="droptip" id="droptip">Dropped here, <b>Trip ideas</b> is shared with Sam. In this concept that is the only warning.</div>'; }
 function rel(el){ var r = el.getBoundingClientRect(), w = $('win').getBoundingClientRect(); return {x:r.left - w.left, y:r.top - w.top, w:r.width, h:r.height}; }
