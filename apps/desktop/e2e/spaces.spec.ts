@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -292,7 +292,13 @@ interface SpaceHooks {
   copied?: string[];
   spacesNow?: () => Promise<void>;
   spaceCloud?: { person(address: string, name: string): void };
-  seedSpace?: (owner: string, name: string, lists: Record<string, string>) => Promise<string>;
+  microsoftSignIns?: string[];
+  seedSpace?: (
+    owner: string,
+    name: string,
+    lists: Record<string, string>,
+    microsoft?: string,
+  ) => Promise<string>;
   endSpace?: (name: string) => Promise<void>;
   unshareList?: (name: string, listName: string) => Promise<void>;
   editList?: (name: string, listName: string, text: string) => Promise<void>;
@@ -316,7 +322,7 @@ test('S3a: an account added in Settings → Accounts; New space With people shar
   await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
   const accounts = main.locator('#settings-accounts');
   await accounts.scrollIntoViewIfNeeded();
-  await accounts.locator('.settings-row', { hasText: 'Add an account' }).locator('button').click();
+  await accounts.locator('button', { hasText: 'Add Google…' }).click();
   await expect(accounts.locator('.settings-row', { hasText: 'you@gmail.com' })).toBeVisible();
 
   // New space… With people: where it lives (the account), people, then Create and invite.
@@ -572,4 +578,141 @@ test('a change another member makes arrives by itself, through Drive’s change 
   await expect(main.locator('.tasks .row .title', { hasText: 'Bring the folder' })).toBeVisible({
     timeout: 10_000,
   });
+});
+
+/** S5: Alex's space on OneDrive, shared with `you@outlook.com`: its invite link. */
+const oneDriveSpace = (name: string, list: string, id: string): Promise<string> =>
+  app.evaluate(
+    async (_electron, [space, title, text]) => {
+      const hooks = (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E;
+      hooks.spaceCloud?.person('alex@example.com', 'Alex');
+      return (
+        (await hooks.seedSpace?.(
+          'alex@example.com',
+          space ?? '',
+          { [title ?? '']: text ?? '' },
+          'you@outlook.com',
+        )) ?? ''
+      );
+    },
+    [name, list, `---\nflint: 1\nid: ${id}\nmode: tasks\n---\n- [ ] First step [id:: ${id}t]\n`],
+  );
+/** Who signs in to Microsoft next (the browser isn't opened in test runs). */
+const signIns = (next: string[]): Promise<void> =>
+  app.evaluate((_electron, list) => {
+    (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.microsoftSignIns = list;
+  }, next);
+const joinWith = async (link: string): Promise<void> => {
+  await main.keyboard.press('Control+k');
+  await expect(main.locator('.palette-field')).toBeFocused();
+  await main.keyboard.type('Join with');
+  await main.locator('.palette-item', { hasText: 'Join with an invite link…' }).click();
+  await main.locator('.space-link').fill(link);
+  await main.locator('.space-link').press('Enter');
+};
+const joiningTitle = () => main.locator('.space-joining .space-dialog-title');
+
+test('S5: joining on OneDrive: Microsoft’s sign-in waits and can be cancelled; a work account gets the approval link; an account without access another try; Join is asked before anything is made (SPACE-06, D-190 Q17)', async () => {
+  const link = await oneDriveSpace('Unicorn', 'Launch', 'lau1');
+  expect(link).toContain('m=');
+  await signIns(['wait']);
+  await joinWith(link);
+  const dialog = main.locator('.space-joining');
+  await expect(joiningTitle()).toHaveText('Joining Unicorn');
+  await expect(dialog.locator('.space-joining-step')).toHaveText('Waiting for Microsoft…');
+  await dialog.locator('button', { hasText: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await signIns(['needs-admin', 'other@outlook.com', 'you@outlook.com']);
+  // Each step comes in with motion (D-89).
+  await main.evaluate(() => {
+    const page = window as unknown as { joinSteps: string[] };
+    page.joinSteps = [];
+    document.addEventListener('animationstart', (event) => {
+      const target = event.target as HTMLElement;
+      if (target.closest('.space-joining')) page.joinSteps.push(target.className);
+    });
+  });
+  await joinWith(link);
+  await expect(joiningTitle()).toHaveText('Your organisation has to approve Flint');
+  await expect(dialog.locator('.space-admin-link')).toContainText('adminconsent');
+  await dialog.locator('button', { hasText: 'Copy link' }).click();
+  await expect(main.locator('.toast', { hasText: 'Approval link copied' })).toBeVisible();
+  expect((await opened()).at(-1)).toContain('adminconsent');
+
+  await dialog.locator('button', { hasText: 'Try another account' }).click();
+  await expect(joiningTitle()).toHaveText('This account can’t open Unicorn');
+  await expect(dialog.locator('.space-dialog-sub')).toContainText('other@outlook.com');
+
+  await dialog.locator('button', { hasText: 'Try another account' }).click();
+  await expect(joiningTitle()).toHaveText('Join Unicorn?');
+  await expect(dialog.locator('.space-dialog-sub')).toHaveText(
+    'Microsoft OneDrive · Alex’s OneDrive · you@outlook.com',
+  );
+  await expect(dialog.locator('.space-dialog-text')).toContainText(
+    'Alex shared it with you: 1 list',
+  );
+  await expect(dialog.locator('.space-well')).toContainText('Alex and you can both add');
+  const steps = await main.evaluate(() => (window as unknown as { joinSteps: string[] }).joinSteps);
+  expect(steps).toContain('space-dialog-titles');
+  expect(steps).toContain('space-admin-link');
+  // Nothing is made here before Join.
+  await expect(switcherName()).not.toHaveText('Unicorn');
+  expect(await readdir(join(flint, 'Spaces'))).not.toContain('Unicorn');
+  await dialog.locator('.primary-button', { hasText: 'Join' }).click();
+  await expect(main.locator('.toast', { hasText: 'Joined Unicorn' })).toContainText('with Alex');
+  await expect(switcherName()).toHaveText('Unicorn');
+  await expect(main.locator('.space-body .nav', { hasText: 'Launch' })).toBeVisible();
+});
+
+test('S5: with an account that can open it, the link goes straight to the question; Cancel joins nothing (SPACE-06)', async () => {
+  const link = await oneDriveSpace('Garden club', 'Beds', 'bed1');
+  const before = (await opened()).length;
+  await joinWith(link);
+  await expect(joiningTitle()).toHaveText('Join Garden club?');
+  expect((await opened()).slice(before)).toEqual([]);
+  await main.locator('.space-joining button', { hasText: 'Cancel' }).click();
+  await expect(main.locator('.space-joining')).toHaveCount(0);
+  await expect(switcherName()).toHaveText('Unicorn');
+});
+
+test('S5: Settings names both providers’ accounts; a Microsoft one from Ctrl+K waits, can be cancelled, or needs approval; New space lives in OneDrive (SPACE-05, SPACE-10)', async () => {
+  await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
+  const accounts = main.locator('#settings-accounts');
+  await expect(
+    accounts.locator('.settings-row', { hasText: 'Microsoft · you@outlook.com' }),
+  ).toContainText('Unicorn');
+  await expect(
+    main
+      .locator('#settings-spaces .settings-row', { hasText: 'Unicorn' })
+      .locator('.settings-note'),
+  ).toContainText('With Alex · Microsoft OneDrive, in another member’s OneDrive (you@outlook.com)');
+  await signIns(['wait', 'needs-admin']);
+  await accounts.locator('button', { hasText: 'Add Microsoft…' }).click();
+  await expect(accounts.locator('.space-account-note')).toContainText('Waiting for Microsoft…');
+  await accounts.locator('button', { hasText: 'Cancel' }).click();
+  await expect(accounts.locator('button', { hasText: 'Add Microsoft…' })).toBeVisible();
+  await main.keyboard.press('Control+k');
+  await main.keyboard.type('Add a Microsoft');
+  await main.locator('.palette-item', { hasText: 'Add a Microsoft account…' }).click();
+  await expect(joiningTitle()).toHaveText('Your organisation has to approve Flint');
+  await main.locator('.space-joining button', { hasText: 'Close' }).click();
+  await expect(main.locator('.space-joining')).toHaveCount(0);
+
+  await main.keyboard.press('Control+k');
+  await main.keyboard.type('New space');
+  await main.locator('.palette-item', { hasText: 'New space…' }).first().click();
+  await main.locator('#space-name').fill('Band');
+  await main.locator('.space-kinds .sync-option', { hasText: 'With people' }).click();
+  await main.locator('.space-new .sync-option', { hasText: 'you@outlook.com' }).click();
+  await expect(main.locator('.space-new')).toContainText('two files in your Microsoft OneDrive');
+  await expect(main.locator('.space-new')).toContainText('They need a Microsoft account');
+  await main.locator('#space-people').fill('alex@example.com');
+  await main.locator('#space-people').press('Enter');
+  await main.locator('.space-new .primary-button', { hasText: 'Create and invite' }).click();
+  const sheet = main.locator('.space-sheet');
+  await expect(sheet.locator('.space-dialog-title')).toContainText('Band is shared with');
+  await expect(sheet.locator('.space-message')).toContainText('m=');
+  await main.keyboard.press('Escape');
+  await expect(switcherName()).toHaveText('Band');
 });

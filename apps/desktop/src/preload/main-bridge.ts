@@ -35,7 +35,9 @@ import {
   type AccountView,
   type NewSpaceRequest,
   type SpaceInviteView,
+  type AddAccountOutcome,
   type SpaceJoinedView,
+  type SpaceJoiningView,
   type SpaceOfferView,
   type SpaceView,
   type RestoredItem,
@@ -566,24 +568,24 @@ export const main = {
   accounts(): Promise<readonly AccountView[]> {
     return invoke(Channels.mainAccounts) as Promise<readonly AccountView[]>;
   },
-  addAccount(): Promise<{ ok: true; email: string } | { ok: false; problem: string } | null> {
-    return invoke(Channels.mainAddAccount) as Promise<
-      { ok: true; email: string } | { ok: false; problem: string } | null
-    >;
+  addAccount(provider: 'google' | 'microsoft'): Promise<AddAccountOutcome | null> {
+    return invoke(Channels.mainAddAccount, provider) as Promise<AddAccountOutcome | null>;
   },
-  removeAccount(email: string): Promise<boolean | null> {
-    return invoke(Channels.mainRemoveAccount, email) as Promise<boolean | null>;
+  addAccountCancel(): Promise<void> {
+    return invoke(Channels.mainAddAccountCancel) as Promise<void>;
+  },
+  removeAccount(key: string): Promise<boolean | null> {
+    return invoke(Channels.mainRemoveAccount, key) as Promise<boolean | null>;
   },
   /** S3b (SPACE-06): joining a space. */
-  /** `browser`: Google's picker is open; `checking`: Google is done, the space is being made here. */
-  onSpaceJoining(
-    listener: (joining: { name: string; step: 'browser' | 'checking' }) => void,
-  ): void {
-    ipcRenderer.on(
-      Channels.mainSpaceJoining,
-      (_event, joining: { name: string; step?: 'browser' | 'checking' }) =>
-        listener({ name: joining.name, step: joining.step ?? 'browser' }),
+  onSpaceJoining(listener: (joining: SpaceJoiningView) => void): void {
+    ipcRenderer.on(Channels.mainSpaceJoining, (_event, joining: SpaceJoiningView) =>
+      listener(joining),
     );
+  },
+  /** S5: the window's answer to the question, or to an account that didn't work. */
+  spaceJoinAnswer(answer: 'join' | 'again' | 'copy'): Promise<void> {
+    return invoke(Channels.mainSpaceJoinAnswer, answer) as Promise<void>;
   },
   onSpaceJoined(listener: (joined: SpaceJoinedView) => void): void {
     ipcRenderer.on(Channels.mainSpaceJoined, (_event, joined: SpaceJoinedView) => listener(joined));

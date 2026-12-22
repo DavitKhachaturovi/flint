@@ -13,7 +13,15 @@ import {
   useState,
   type ReactElement,
 } from 'react';
-import type { AccountView, NewSpaceRequest, SpaceInviteView, SpaceView } from '../../shared/ipc.js';
+import type {
+  AccountView,
+  NewSpaceRequest,
+  SpaceInviteView,
+  SpaceJoiningView,
+  SpaceView,
+} from '../../shared/ipc.js';
+import { driveWhere, PROVIDERS, providerOf, type Provider } from '../../shared/providers.js';
+import { syncCounts as countsText, fileSize } from '../../shared/sync.js';
 import {
   AgentIcon,
   CloudIcon,
@@ -23,6 +31,7 @@ import {
   MailIcon,
   PcIcon,
   PeopleIcon,
+  PinIcon,
 } from './icons.js';
 import { SpaceTile } from './Spaces.js';
 import { SyncDialog, useDismiss } from './Sync.js';
@@ -93,37 +102,93 @@ function PeopleField(props: {
   );
 }
 
-/** The accounts as option cards ("Where it lives"), or Add an account… when there is none. */
+/** Adding an account from a dialog or Settings (SPACE-10): the sign-in waiting in the browser. */
+export interface AddingAccount {
+  readonly provider: Provider | null;
+  readonly add: (provider: Provider) => void;
+  readonly cancel: () => void;
+}
+
+/** What a sign-in waiting in the browser says; Microsoft's asks for more than Flint uses. */
+export function signInNote(provider: Provider): string {
+  return provider === 'google'
+    ? 'Waiting for Google… Finish signing in in your browser.'
+    : 'Waiting for Microsoft… It asks whether Flint may open and change your OneDrive files: it has no narrower permission that lets people share. Flint only uses its own “Flint spaces” folder and the spaces you join.';
+}
+
+/** The accounts as option cards ("Where it lives"), then adding one with either provider. */
 function AccountChoice(props: {
   readonly accounts: readonly AccountView[];
   readonly account: string | null;
-  readonly onPick: (email: string) => void;
-  readonly onAdd: () => void;
+  readonly onPick: (key: string) => void;
+  readonly adding: AddingAccount;
 }): ReactElement {
+  const { adding } = props;
   return (
     <div className="sync-options" role="radiogroup" aria-label="Where it lives">
       {props.accounts.map((each) => (
         <button
-          key={each.email}
+          key={each.key}
           type="button"
           role="radio"
-          aria-checked={props.account === each.email}
-          className={props.account === each.email ? 'sync-option on' : 'sync-option'}
-          onClick={() => props.onPick(each.email)}
+          aria-checked={props.account === each.key}
+          className={props.account === each.key ? 'sync-option on' : 'sync-option'}
+          onClick={() => props.onPick(each.key)}
         >
           <span className="sync-option-name">
-            <span className={props.account === each.email ? 'radio on' : 'radio'} />
-            Google Drive
+            <span className={props.account === each.key ? 'radio on' : 'radio'} />
+            {providerOf(each).drive}
           </span>
           <span className="space-account">{each.email}</span>
         </button>
       ))}
-      <button type="button" className="sync-option space-add-account" onClick={props.onAdd}>
-        <span className="sync-option-name">Add an account…</span>
-        <span className="sync-caption">Sign in to Google in your browser</span>
-      </button>
+      {(['google', 'microsoft'] as const).map((provider) => {
+        const waiting = adding.provider === provider;
+        const another = props.accounts.some((each) => each.provider === provider);
+        const { drive, account } = PROVIDERS[provider];
+        return (
+          <button
+            key={provider}
+            type="button"
+            className="sync-option space-add-account"
+            onClick={() => (waiting ? adding.cancel() : adding.add(provider))}
+          >
+            <span className="sync-option-name">
+              {another ? `Another ${account} account…` : `Add ${drive}…`}
+            </span>
+            {(waiting || !another) && (
+              <span className="sync-caption space-account-note" key={waiting ? 'waiting' : 'idle'}>
+                {waiting
+                  ? `Waiting for ${account} in your browser. Click to cancel.`
+                  : `Sign in to ${account} in your browser`}
+              </span>
+            )}
+          </button>
+        );
+      })}
+      {adding.provider !== null && (
+        <span className="sync-caption space-account-note space-sign-in-note">
+          {signInNote(adding.provider)}
+        </span>
+      )}
     </div>
   );
+}
+
+/** The account a dialog starts with, and the one just added (it is chosen when it arrives). */
+function useAccountChoice(
+  accounts: readonly AccountView[],
+  first: string | null = accounts[0]?.key ?? null,
+): [string | null, (key: string) => void] {
+  const [account, setAccount] = useState<string | null>(first);
+  const known = useRef(new Set(accounts.map((each) => each.key)));
+  useEffect(() => {
+    const added = accounts.find((each) => !known.current.has(each.key));
+    // The list arriving after the dialog opened is no account just added: its first is chosen.
+    if (added) setAccount((now) => (now === null ? (accounts[0]?.key ?? null) : added.key));
+    known.current = new Set(accounts.map((each) => each.key));
+  }, [accounts]);
+  return [account, setAccount];
 }
 
 type Kind = NewSpaceRequest['kind'];
@@ -150,22 +215,19 @@ const KINDS: readonly { kind: Kind; name: string; note: string; icon: ReactEleme
  */
 export function NewSpaceDialog(props: {
   readonly accounts: readonly AccountView[];
-  readonly onAddAccount: () => Promise<void>;
+  readonly adding: AddingAccount;
   readonly onCreate: (request: NewSpaceRequest) => Promise<string | null>;
   readonly onClose: () => void;
 }): ReactElement {
   const [name, setName] = useState('');
   const [kind, setKind] = useState<Kind>('local');
-  const [account, setAccount] = useState<string | null>(props.accounts[0]?.email ?? null);
+  const [account, setAccount] = useAccountChoice(props.accounts);
   const [people, setPeople] = useState<string[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => field.current?.focus(), []);
-  // An account added meanwhile (Add an account…) is chosen.
-  useEffect(() => {
-    if (account === null && props.accounts[0]) setAccount(props.accounts[0].email);
-  }, [props.accounts, account]);
+  const provider = providerOf(props.accounts.find((each) => each.key === account));
   const title = name.trim() || 'this space';
   const ready =
     name.trim() !== '' &&
@@ -242,7 +304,7 @@ export function NewSpaceDialog(props: {
                   accounts={props.accounts}
                   account={account}
                   onPick={setAccount}
-                  onAdd={() => void props.onAddAccount()}
+                  adding={props.adding}
                 />
               </div>
             )}
@@ -268,8 +330,8 @@ export function NewSpaceDialog(props: {
                 <div className="space-fact">
                   <FolderIcon />
                   <span>
-                    Flint makes {title}’s two files in your Google Drive. Your other devices signed
-                    in to it offer {title} in Settings → Spaces.
+                    Flint makes {title}’s two files in your {provider.drive}. Your other devices
+                    signed in to it offer {title} in Settings → Spaces.
                   </span>
                 </div>
               )}
@@ -278,9 +340,10 @@ export function NewSpaceDialog(props: {
                   <div className="space-fact">
                     <FolderIcon />
                     <span>
-                      Flint makes {title}’s two files in your Google Drive and shares them
-                      {people.length > 0 ? ` with ${names(people)}` : ''}, without Google’s e-mail.
-                      Then you send the invite link: in Gmail, or copied for anywhere.
+                      Flint makes {title}’s two files in your {provider.drive} and shares them
+                      {people.length > 0 ? ` with ${names(people)}` : ''}, without{' '}
+                      {provider.account}’s e-mail. Then you send the invite link: in Gmail, or
+                      copied for anywhere.
                     </span>
                   </div>
                   <div className="space-fact">
@@ -297,7 +360,7 @@ export function NewSpaceDialog(props: {
             <div className="sync-dialog-foot">
               {kind === 'people' && (
                 <span className="sync-caption">
-                  They need a Google account for those addresses.
+                  They need a {provider.account} account for those addresses.
                 </span>
               )}
               <div className="sync-dialog-buttons">
@@ -330,7 +393,7 @@ export function InviteDialog(props: {
   /** Share again (D-190 Q14): the space's old people, filled in. */
   readonly people?: readonly string[];
   readonly accounts: readonly AccountView[];
-  readonly onAddAccount: () => Promise<void>;
+  readonly adding: AddingAccount;
   readonly onInvite: (
     people: readonly string[],
     note: string,
@@ -342,16 +405,13 @@ export function InviteDialog(props: {
   const local = space.kind === 'local';
   const [people, setPeople] = useState<string[]>(() => [...(props.people ?? [])]);
   const [note, setNote] = useState('');
-  const [account, setAccount] = useState<string | null>(
-    space.account ?? props.accounts[0]?.email ?? null,
-  );
+  const [account, setAccount] = useAccountChoice(props.accounts);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (account === null && props.accounts[0]) setAccount(props.accounts[0].email);
-  }, [props.accounts, account]);
+  const provider = local
+    ? providerOf(props.accounts.find((each) => each.key === account))
+    : providerOf(space);
   const ready = people.length > 0 && !busy && (!local || account !== null);
-  const where = space.owned === false ? 'in another member’s Drive' : 'in your Drive';
   return (
     <SyncDialog
       label={`Invite people to ${space.name}`}
@@ -375,8 +435,8 @@ export function InviteDialog(props: {
                 <span className="space-dialog-title">Invite people to {space.name}</span>
                 <span className="space-dialog-sub">
                   {local
-                    ? 'Shares it: its files go to your Google Drive'
-                    : `Google Drive · its files are ${where}`}
+                    ? `Shares it: its files go to your ${provider.drive}`
+                    : `${provider.drive} · its files are ${driveWhere(space)}`}
                 </span>
               </div>
             </div>
@@ -387,7 +447,7 @@ export function InviteDialog(props: {
                   accounts={props.accounts}
                   account={account}
                   onPick={setAccount}
-                  onAdd={() => void props.onAddAccount()}
+                  adding={props.adding}
                 />
               </div>
             )}
@@ -415,7 +475,9 @@ export function InviteDialog(props: {
                       <span>{person.address === space.account ? 'You' : person.name}</span>
                       <span className="space-member-address">{person.address}</span>
                       {person.owner && (
-                        <span className="space-member-note">its files are in this Drive</span>
+                        <span className="space-member-note">
+                          its files are in this {providerOf(space).short}
+                        </span>
                       )}
                     </div>
                   ))}
@@ -426,16 +488,16 @@ export function InviteDialog(props: {
               <div className="space-fact">
                 <LinkIcon size={15} />
                 <span>
-                  Flint shares {space.name}’s files without Google’s own e-mail. Then you send the
-                  invite link yourself: a ready e-mail in Gmail, or copied for anywhere. Flint sends
-                  no e-mail.
+                  Flint shares {space.name}’s files without {provider.account}’s own e-mail. Then
+                  you send the invite link yourself: a ready e-mail in Gmail, or copied for
+                  anywhere. Flint sends no e-mail.
                 </span>
               </div>
               <div className="space-fact">
                 <PeopleIcon size={15} />
                 <span>
-                  They need a Google account for those addresses. Pins and reminders stay each
-                  person’s own.
+                  They need a {provider.account} account for those addresses. Pins and reminders
+                  stay each person’s own.
                 </span>
               </div>
             </div>
@@ -499,8 +561,9 @@ export function ShareSheet(props: {
           </div>
           {invite.noAccount.length > 0 && (
             <span className="space-field-problem">
-              {names(invite.noAccount)} {invite.noAccount.length === 1 ? 'has' : 'have'} no Google
-              account. Everyone in a Google Drive space needs one.
+              {names(invite.noAccount)} {invite.noAccount.length === 1 ? 'has' : 'have'} no{' '}
+              {providerOf(space).account} account. Everyone in a {providerOf(space).drive} space
+              needs one.
             </span>
           )}
           {invite.shared.length > 0 && (
@@ -646,9 +709,7 @@ export function SpaceCard(props: {
         <div className="space-dialog-titles">
           <span className="space-card-name">{space.name}</span>
           <span className="space-dialog-sub">
-            {space.ended
-              ? 'On this PC'
-              : `Google Drive · ${space.owned === false ? 'in another member’s Drive' : 'in your Drive'}`}
+            {space.ended ? 'On this PC' : `${providerOf(space).drive} · ${driveWhere(space)}`}
           </span>
         </div>
       </div>
@@ -690,17 +751,15 @@ export function SpaceCard(props: {
 export function SyncSpaceDialog(props: {
   readonly space: SpaceView;
   readonly accounts: readonly AccountView[];
-  readonly onAddAccount: () => Promise<void>;
+  readonly adding: AddingAccount;
   readonly onSync: (account: string) => Promise<string | null>;
   readonly onClose: () => void;
 }): ReactElement {
   const { space } = props;
-  const [account, setAccount] = useState<string | null>(props.accounts[0]?.email ?? null);
+  const [account, setAccount] = useAccountChoice(props.accounts);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (account === null && props.accounts[0]) setAccount(props.accounts[0].email);
-  }, [props.accounts, account]);
+  const provider = providerOf(props.accounts.find((each) => each.key === account));
   return (
     <SyncDialog
       label={`Sync ${space.name} to your devices`}
@@ -722,7 +781,7 @@ export function SyncSpaceDialog(props: {
               <SpaceTile space={space} size="xl" />
               <div className="space-dialog-titles">
                 <span className="space-dialog-title">Sync {space.name} to your devices</span>
-                <span className="space-dialog-sub">Only you · Google Drive</span>
+                <span className="space-dialog-sub">Only you · {provider.drive}</span>
               </div>
             </div>
             <span className="space-field-label">Where it lives</span>
@@ -730,15 +789,15 @@ export function SyncSpaceDialog(props: {
               accounts={props.accounts}
               account={account}
               onPick={setAccount}
-              onAdd={() => void props.onAddAccount()}
+              adding={props.adding}
             />
             <div className="space-well">
               <div className="space-fact">
                 <FolderIcon />
                 <span>
-                  Flint makes {space.name}’s two files in that Google Drive and syncs its lists and
-                  notes there. Your other devices signed in to it offer {space.name} in Settings →
-                  Spaces.
+                  Flint makes {space.name}’s two files in that {provider.drive} and syncs its lists
+                  and notes there. Your other devices signed in to it offer {space.name} in Settings
+                  → Spaces.
                 </span>
               </div>
             </div>
@@ -770,18 +829,34 @@ export function SyncSpaceDialog(props: {
  * browser showing only the space; Select there joins. The name is the link's until Flint can check.
  */
 export function JoiningDialog(props: {
-  readonly name: string;
-  /** `checking`: Google is done; Flint checks the space's file and makes it here. */
-  readonly step?: 'browser' | 'checking';
+  readonly joining: SpaceJoiningView;
   readonly onShow: () => void;
+  readonly onAnswer: (answer: 'join' | 'again' | 'copy') => void;
   readonly onCancel: () => void;
 }): ReactElement {
+  const { joining } = props;
+  const microsoft = joining.provider === 'microsoft';
+  const provider = microsoft ? 'Microsoft OneDrive' : 'Google Drive';
+  const [title, sub] =
+    joining.step === 'question'
+      ? [
+          `Join ${joining.title}?`,
+          `${provider}${joining.by === null ? '' : ` · ${joining.by}’s OneDrive`} · ${joining.account}`,
+        ]
+      : joining.step === 'no-access'
+        ? [
+            `This account can’t open ${joining.name}`,
+            `${provider} · signed in as ${joining.account}`,
+          ]
+        : joining.step === 'needs-admin'
+          ? ['Your organisation has to approve Flint', `${provider} · a work or school account`]
+          : [
+              `Joining ${joining.name}`,
+              `${provider} · as the link says; Flint checks it once it can open it`,
+            ];
+  const name = joining.step === 'question' ? joining.title : joining.name;
   return (
-    <SyncDialog
-      label={`Joining ${props.name}`}
-      className="space-dialog space-joining"
-      onClose={props.onCancel}
-    >
+    <SyncDialog label={title} className="space-dialog space-joining" onClose={props.onCancel}>
       {(close) => (
         <>
           <span className="space-section-label space-from-link">
@@ -789,58 +864,233 @@ export function JoiningDialog(props: {
             From the invite link
           </span>
           <div className="space-dialog-head">
-            <SpaceTile space={{ name: props.name, kind: 'people' }} size="xl" />
-            <div className="space-dialog-titles">
-              <span className="space-dialog-title">Joining {props.name}</span>
-              <span className="space-dialog-sub">
-                Google Drive · as the link says; Flint checks it once it can open it
-              </span>
+            <SpaceTile space={{ name, kind: 'people' }} size="xl" />
+            <div className="space-dialog-titles" key={title}>
+              <span className="space-dialog-title">{title}</span>
+              <span className="space-dialog-sub">{sub}</span>
             </div>
           </div>
-          {props.step === 'checking' ? (
-            <div className="space-well" key="checking">
-              <div className="space-fact">
-                <CloudIcon size={15} mark="arrow" />
-                <span>
-                  Google is done. Flint checks {props.name}’s file and makes the space here; its
-                  lists follow in a moment, and this closes by itself.
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="space-well" key="browser">
-              <div className="space-fact">
-                <CloudIcon size={15} mark="arrow" />
-                <span>
-                  Google’s picker is open in your browser, showing only this space. Select both
-                  files there, then click Select, and Flint joins: Google lets Flint open a file
-                  someone shared with you only after you pick it.
-                </span>
-              </div>
-              <div className="space-fact">
-                <PeopleIcon size={15} />
-                <span>No Google account in Flint yet? The same step connects it.</span>
-              </div>
-            </div>
-          )}
+          <JoiningBody key={joining.step} joining={joining} />
           <div className="sync-dialog-foot">
-            <span className="sync-caption space-joining-step" key={props.step ?? 'browser'}>
-              {props.step === 'checking' ? 'Checking the space…' : 'Waiting for Google…'}
+            <span className="sync-caption space-joining-step" key={joining.step}>
+              {joining.step === 'checking'
+                ? 'Checking the space…'
+                : joining.step === 'browser'
+                  ? `Waiting for ${microsoft ? 'Microsoft' : 'Google'}…`
+                  : ''}
             </span>
             <div className="sync-dialog-buttons">
-              {props.step !== 'checking' && (
+              {joining.step === 'browser' && (
                 <button type="button" className="quiet-button" onClick={props.onShow}>
                   Show the browser
                 </button>
               )}
-              <button type="button" className="secondary-button" onClick={close}>
-                Cancel
+              <button
+                type="button"
+                className={
+                  joining.step === 'browser' || joining.step === 'checking'
+                    ? 'secondary-button'
+                    : 'quiet-button'
+                }
+                onClick={close}
+              >
+                {joining.step === 'needs-admin' ? 'Close' : 'Cancel'}
+              </button>
+              {(joining.step === 'no-access' || joining.step === 'needs-admin') && (
+                <button
+                  type="button"
+                  className={joining.step === 'no-access' ? 'primary-button' : 'secondary-button'}
+                  onClick={() => props.onAnswer('again')}
+                >
+                  Try another account
+                </button>
+              )}
+              {joining.step === 'needs-admin' && (
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => props.onAnswer('copy')}
+                >
+                  Copy link
+                </button>
+              )}
+              {joining.step === 'question' && (
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => props.onAnswer('join')}
+                >
+                  Join
+                </button>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </SyncDialog>
+  );
+}
+
+/**
+ * A work or school account added in Settings or New space whose administrator has to approve Flint
+ * (D-190 Q17; mockup 18's "Join · work account", without an invite).
+ */
+export function ApprovalDialog(props: {
+  readonly link: string;
+  readonly onCopy: () => void;
+  readonly onAgain: () => void;
+  readonly onClose: () => void;
+}): ReactElement {
+  return (
+    <SyncDialog
+      label="Your organisation has to approve Flint"
+      className="space-dialog space-joining"
+      onClose={props.onClose}
+    >
+      {(close) => (
+        <>
+          <div className="space-dialog-titles">
+            <span className="space-dialog-title">Your organisation has to approve Flint</span>
+            <span className="space-dialog-sub">Microsoft OneDrive · a work or school account</span>
+          </div>
+          <Approval link={props.link} after="Once they have approved it, add the account again." />
+          <div className="sync-dialog-foot">
+            <div className="sync-dialog-buttons">
+              <button type="button" className="quiet-button" onClick={close}>
+                Close
+              </button>
+              <button type="button" className="secondary-button" onClick={props.onAgain}>
+                Try another account
+              </button>
+              <button type="button" className="primary-button" onClick={props.onCopy}>
+                Copy link
               </button>
             </div>
           </div>
         </>
       )}
     </SyncDialog>
+  );
+}
+
+/** Microsoft's approval link and what happens once the administrator used it. */
+function Approval(props: {
+  readonly link: string;
+  readonly after: string;
+  readonly personal?: string;
+}): ReactElement {
+  return (
+    <>
+      <p className="space-dialog-text">
+        Only an administrator can let Flint use this account. Send them this link; it opens
+        Microsoft’s own approval page.
+      </p>
+      <div className="space-admin-link">{props.link}</div>
+      <div className="space-well">
+        <div className="space-fact">
+          <LinkIcon size={15} />
+          <span>{props.after}</span>
+        </div>
+        <div className="space-fact">
+          <PeopleIcon size={15} />
+          <span>{props.personal ?? 'A personal Microsoft account works without this.'}</span>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** What the Joining window says at each step (mockup 18: Join · Google, · OneDrive and its three). */
+function JoiningBody({ joining }: { readonly joining: SpaceJoiningView }): ReactElement {
+  const { name, step } = joining;
+  const fact = (icon: ReactElement, text: ReactElement | string): ReactElement => (
+    <div className="space-fact">
+      {icon}
+      <span>{text}</span>
+    </div>
+  );
+  if (step === 'checking')
+    return (
+      <div className="space-well">
+        {fact(
+          <CloudIcon size={15} mark="arrow" />,
+          joining.provider === 'google'
+            ? `Google is done. Flint checks ${name}’s file and makes the space here; its lists follow in a moment, and this closes by itself.`
+            : `Flint is opening ${name}’s file to check it.`,
+        )}
+      </div>
+    );
+  if (step === 'question') {
+    const { by, title } = joining;
+    const others = [...(by === null ? [] : [by]), ...joining.with];
+    const all =
+      others.length === 0
+        ? 'Everyone in it can'
+        : `${others.join(', ')} and you can ${others.length === 1 ? 'both' : 'all'}`;
+    return (
+      <>
+        <p className="space-dialog-text">
+          {by ?? 'Someone'} shared it with {names([...joining.with, 'you'])}:{' '}
+          <b>{countsText(joining.lists, joining.notes, joining.groups, true)}</b>,{' '}
+          {fileSize(joining.size)}.
+        </p>
+        <div className="space-well">
+          {fact(
+            <FolderIcon />,
+            `It’s kept in your Flint folder, in Spaces\\${title}, as plain markdown.`,
+          )}
+          {fact(<PeopleIcon size={15} />, `${all} add, change and delete.`)}
+          {fact(<PinIcon size={15} />, 'Your pins and reminders in it stay yours.')}
+        </div>
+      </>
+    );
+  }
+  if (step === 'no-access')
+    return (
+      <>
+        <p className="space-dialog-text">
+          The invite was probably sent to another of your addresses, or you were removed from the
+          space since.
+        </p>
+        <div className="space-well">
+          {fact(
+            <PeopleIcon size={15} />,
+            `Sign in with the address the invite came to, or ask the person who invited you to add ${joining.account}.`,
+          )}
+        </div>
+      </>
+    );
+  if (step === 'needs-admin')
+    return (
+      <Approval
+        link={joining.link}
+        after="Once they have approved it, click the invite link again."
+        personal="A personal Microsoft account works without this, if the invite is sent to it."
+      />
+    );
+  return joining.provider === 'google' ? (
+    <div className="space-well">
+      {fact(
+        <CloudIcon size={15} mark="arrow" />,
+        'Google’s picker is open in your browser, showing only this space. Select both files there, then click Select, and Flint joins: Google lets Flint open a file someone shared with you only after you pick it.',
+      )}
+      {fact(<PeopleIcon size={15} />, 'No Google account in Flint yet? The same step connects it.')}
+    </div>
+  ) : (
+    <div className="space-well">
+      {fact(
+        <PeopleIcon size={15} />,
+        <>
+          Microsoft’s sign-in is open in your browser.{' '}
+          <b>Choose the account the invite was sent to</b>; Flint then shows you the space before
+          you join.
+        </>,
+      )}
+      {fact(
+        <FolderIcon />,
+        'Microsoft asks whether Flint may open and change your OneDrive files: it has no narrower permission that lets people share. Flint only uses its own “Flint spaces” folder and the spaces you join.',
+      )}
+    </div>
   );
 }
 
@@ -928,6 +1178,7 @@ export function leaveLabel(space: SpaceView): string {
 /** What Leave asks (SPACE-08, D-190 Q13), by who it touches. */
 function leaveAsk(space: SpaceView): { readonly title: string; readonly text: string } {
   const others = othersIn(space);
+  const { short, trash } = providerOf(space);
   const owner = (space.people ?? []).find((person) => person.owner);
   if (space.kind === 'local')
     return {
@@ -939,16 +1190,16 @@ function leaveAsk(space: SpaceView): { readonly title: string; readonly text: st
   if (space.owned !== false && others.length > 0)
     return {
       title: `Leave and end ${space.name} for everyone?`,
-      text: `Its files in your Drive go to Drive’s trash. ${names(others)} keep their copies on their PCs; ${space.name} stops syncing for them.`,
+      text: `Its files in your ${short} go to ${trash}. ${names(others)} keep their copies on their PCs; ${space.name} stops syncing for them.`,
     };
   if (space.owned !== false)
     return {
       title: `Leave ${space.name}?`,
-      text: `Its files in your Drive go to Drive’s trash. Your other devices keep their copies; ${space.name} stops syncing there.`,
+      text: `Its files in your ${short} go to ${trash}. Your other devices keep their copies; ${space.name} stops syncing there.`,
     };
   return {
     title: `Leave ${space.name}?`,
-    text: `${space.name} stops syncing here. ${others.length > 0 ? names(others) : 'The others'} keep it as it is; its files stay in ${owner && owner.address !== space.account ? `${owner.name}’s` : 'its owner’s'} Drive.`,
+    text: `${space.name} stops syncing here. ${others.length > 0 ? names(others) : 'The others'} keep it as it is; its files stay in ${owner && owner.address !== space.account ? `${owner.name}’s` : 'its owner’s'} ${short}.`,
   };
 }
 
@@ -1046,7 +1297,7 @@ export function SpaceSettingsDialog(props: {
       ? space.ended
         ? 'On this PC · no longer syncs'
         : 'On this PC'
-      : `Google Drive · ${space.owned === false ? 'in another member’s Drive' : 'in your Drive'}`;
+      : `${providerOf(space).drive} · ${driveWhere(space)}`;
   return (
     <SyncDialog label={`${space.name} settings`} className="space-dialog" onClose={props.onClose}>
       {(close) => (
@@ -1090,7 +1341,9 @@ export function SpaceSettingsDialog(props: {
                         </button>
                       )}
                       {person.owner && (
-                        <span className="space-member-note">its files are in this Drive</span>
+                        <span className="space-member-note">
+                          its files are in this {providerOf(space).short}
+                        </span>
                       )}
                     </div>
                   );
@@ -1158,7 +1411,7 @@ export function EndedNotice(props: {
   const others = othersIn(space);
   const title =
     space.ended.by === null
-      ? `${space.name}’s files are gone from your Google Drive`
+      ? `${space.name}’s files are gone from your ${providerOf(space).drive}`
       : `${space.ended.by} stopped sharing ${space.name} with you`;
   return (
     <div className="space-ended" role="status">
@@ -1170,12 +1423,12 @@ export function EndedNotice(props: {
           nothing in it was deleted. Until you choose, it stays here as its own space, on this PC
           only.{' '}
           {others.length > 0
-            ? `Share it again from your Google Drive and ${names(others)} are filled in: each who joins merges with their own copy, nothing doubles.`
-            : 'Share it again from your Google Drive to sync it again.'}
+            ? `Share it again from your ${providerOf(space).drive} and ${names(others)} are filled in: each who joins merges with their own copy, nothing doubles.`
+            : `Share it again from your ${providerOf(space).drive} to sync it again.`}
         </span>
         <div className="space-ended-actions">
           <button type="button" className="primary-button" onClick={props.onShareAgain}>
-            Share again from my Google Drive
+            Share again from my {providerOf(space).drive}
           </button>
           <button type="button" className="secondary-button" onClick={props.onPersonal}>
             Move its lists to Personal

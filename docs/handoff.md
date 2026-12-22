@@ -30,15 +30,15 @@ The plan is in `docs/06` §8 (R-S4 and S5) and D-190 Q17. In short:
   - The UI: the provider choice in New space and Settings → Accounts; mockup 18 already draws OneDrive's states ("Join · OneDrive" and the Settings rows). **The app has no OneDrive UI yet**; mockup 18's states are the design.
 - Grill Davit (one question at a time, CLAUDE.md) on anything the docs don't settle before building; draw missing states in the mockup first if any.
 
-**Wired below the screens (22 Dec 2026):** an account is a provider and an address, told apart by `accountKey` (`spaces/accounts.ts`; a Google account's key is its address, as before); the hub, the service and `index.ts` choose the store by it; Microsoft's replaced refresh token is saved at each renewal; the network guard lets sync's session reach Microsoft only while a Microsoft account is connected; problems name the right provider. **Nothing in the app connects a Microsoft account yet.**
+**Wired below the screens (22 Dec 2026):** an account is a provider and an address, told apart by `accountKey` (`spaces/accounts.ts`; a Google account's key is its address, as before); the hub, the service and `index.ts` choose the store by it; Microsoft's replaced refresh token is saved at each renewal; the network guard lets sync's session reach Microsoft only while a Microsoft account is connected; problems name the right provider. 
+
+**The screens are built (23 Dec 2026):** adding a Microsoft account (Settings → Accounts, New space, Ctrl+K), joining on OneDrive (`spaces/onedrive-join.ts`, mockup 18's `joinmswait`, `joinnoaccess`, `joinwork`, `joinok`), New space, Invite and Sync to your devices on OneDrive, the provider named everywhere (`shared/providers.ts`). Tested on fakes only (`e2e/spaces.spec.ts`, S5).
 
 **What is left:**
 
-1. **Connecting:** `signInMicrosoft` behind Settings → Accounts and New space (`mainAddAccount` takes a provider; `microsoftAllowed` also while a sign-in is under way; `NeedsAdmin`'s link shown). `mainRemoveAccount` takes the account's key, not its address.
-2. **Joining:** `startJoin` for a `microsoft` request: no picker; the connected account that can open the files, else the sign-in; then the Join dialog with what the space holds (mockup 18, Join · OneDrive).
-3. **The change feed:** Graph's delta for the account's own drive; for a space in someone else's, the shared file's own delta (0.6 s in R-S4; the whole drive showed nothing).
-4. **Wording:** the problems in `hub.ts` and `service.ts` say Google in every case.
-5. **Then the screens** (mockup 18: New space's "Where it lives", Join · OneDrive, the Settings rows). **Drawn and approved by Davit (23 Dec 2026), being built:** `joinmswait`, `joinnoaccess`, `joinwork` (Proposed). Not known yet: whether a work account can open a shared space with `Files.ReadWrite` alone once its administrator has approved Flint (Microsoft lists that as enough for personal accounts).
+1. **The try on real OneDrive with Davit's two Microsoft accounts:** make a space, invite, join, change on both sides, remove, leave; also the three hands-on points in `docs/06` §8 (S5).
+2. **The change feed:** Graph's delta for the account's own drive; for a space in someone else's, the shared file's own delta (0.6 s in R-S4; the whole drive showed nothing). Until then a OneDrive space notices others' changes only at the regular sync rounds.
+3. **Not known yet:** whether a work account can open a shared space with `Files.ReadWrite` alone once its administrator has approved Flint (Microsoft lists that as enough for personal accounts); the approval screen says the invite works after it.
 
 ## 3. Open items to raise with Davit
 

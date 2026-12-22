@@ -155,12 +155,25 @@ export interface E2EHooks {
    */
   syncDrive?: import('@flint/core/sync').FakeDrive;
   syncNow?: () => Promise<void>;
+  /**
+   * S5: who signs in to Microsoft next in test runs, in order (`needs-admin`: a work account to be
+   * approved; `wait`: a sign-in that stays open until it is cancelled).
+   */
+  microsoftSignIns?: string[];
   /** S3a: the spaces' provider in test runs (a fake in this process, no network), all accounts. */
   spaceCloud?: import('@flint/core/spaces').FakeSpaceStore;
   /** Runs every space's sync now and resolves when they are done. */
   spacesNow?: () => Promise<void>;
-  /** S3b: another member's space on the fake provider, shared with `you@gmail.com`: its invite link. */
-  seedSpace?: (owner: string, name: string, lists: Record<string, string>) => Promise<string>;
+  /**
+   * S3b: another member's space on the fake provider, shared with `you@gmail.com`: its invite link.
+   * S5: with `microsoft`, a OneDrive space shared with that address instead.
+   */
+  seedSpace?: (
+    owner: string,
+    name: string,
+    lists: Record<string, string>,
+    microsoft?: string,
+  ) => Promise<string>;
   /** S3c: a seeded space's owner ends it (its two files to their Drive's trash). */
   endSpace?: (name: string) => Promise<void>;
   /** D-190 Q15: a seeded space's owner takes one of its lists out. */

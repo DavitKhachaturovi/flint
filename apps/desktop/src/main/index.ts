@@ -45,6 +45,9 @@ import {
   type ClaudeState,
   type AccountView,
   type SpaceInviteView,
+  type AddAccountOutcome,
+  type SpaceJoinedView,
+  type SpaceJoiningView,
   type SpaceView,
 } from '../shared/ipc.js';
 import { isOpenableLink } from '../shared/inline-markdown.js';
@@ -200,18 +203,28 @@ import {
   writeSpaceArchive,
   writeSpaceFile,
   type GoogleJoin,
+  type MicrosoftJoin,
 } from '@flint/core/spaces';
 import { AccountStore } from './spaces/accounts.js';
 import { googleSpaceStore } from './spaces/google-store.js';
 import { oneDriveSpaceStore } from './spaces/onedrive-store.js';
 import { accountKey, readAccountKey } from './spaces/accounts.js';
 import { OneDrive } from './sync/onedrive.js';
-import { isMicrosoftRequest, refreshMicrosoft } from './sync/microsoft.js';
-import { AuthExpired, type Tokens } from './sync/oauth.js';
+import {
+  NeedsAdmin,
+  adminLink,
+  isMicrosoftRequest,
+  refreshMicrosoft,
+  signInMicrosoft,
+  type MicrosoftTokens,
+} from './sync/microsoft.js';
+import { AuthExpired, SignInCancelled, type SignIn, type Tokens } from './sync/oauth.js';
+import { joinOneDrive, type OneDriveJoinAnswer } from './spaces/onedrive-join.js';
 import { linkedSpaces } from './spaces/space-data.js';
 import {
   SpaceHub,
   isNewSpaceRequest,
+  type CreateOutcome,
   type InviteOutcome,
   type SpaceDetails,
   type SpaceOffer,
@@ -1427,7 +1440,10 @@ async function start(): Promise<void> {
     if (!owns(event.sender) || !spaceHub) return [];
     const offers = await spaceWork(() => spaceHub?.offers());
     lastOffers = offers ?? [];
-    return lastOffers.map(({ space, name, account }) => ({ space, name, account }));
+    return lastOffers.map(({ space, name, account }) => {
+      const { provider, address } = readAccountKey(account);
+      return { space, name, account: address, provider };
+    });
   });
   ipcMain.handle(Channels.mainSpaceAddOffer, async (event, space: unknown) => {
     if (!owns(event.sender) || !spaceHub || typeof space !== 'string') return null;
@@ -1468,21 +1484,44 @@ async function start(): Promise<void> {
   ipcMain.handle(Channels.mainAccounts, async (event) =>
     owns(event.sender) ? accountViews() : [],
   );
-  ipcMain.handle(Channels.mainAddAccount, async (event) => {
-    if (!owns(event.sender) || !spaceAccounts) return null;
-    try {
-      const signed = await syncConnection.signIn().result;
-      await spaceAccounts.add(signed);
-      await refreshAccounts();
-      return { ok: true, email: signed.email };
-    } catch (error) {
-      log(`spaces: adding an account failed: ${String(error)}`);
-      return { ok: false, problem: 'The sign-in didn’t finish' };
-    }
+  // One sign-in at a time: another one asked for ends the one still waiting in the browser.
+  let addingAccount: { cancel: () => void } | null = null;
+  ipcMain.handle(
+    Channels.mainAddAccount,
+    async (event, provider: unknown): Promise<AddAccountOutcome | null> => {
+      if (!owns(event.sender) || !spaceAccounts) return null;
+      addingAccount?.cancel();
+      let mine: { cancel: () => void } | null = null;
+      try {
+        if (provider === 'microsoft') {
+          const pending = microsoftSignIn();
+          mine = addingAccount = pending;
+          const tokens = await pending.result;
+          await connectMicrosoft(tokens);
+          return { ok: true, email: tokens.address };
+        }
+        const pending = syncConnection.signIn();
+        mine = addingAccount = pending;
+        const signed = await pending.result;
+        await spaceAccounts.add(signed);
+        await refreshAccounts();
+        return { ok: true, email: signed.email };
+      } catch (error) {
+        if (error instanceof SignInCancelled) return { ok: false, problem: null };
+        if (error instanceof NeedsAdmin) return { ok: false, problem: null, approval: error.link };
+        log(`spaces: adding an account failed: ${String(error)}`);
+        return { ok: false, problem: 'The sign-in didn’t finish' };
+      } finally {
+        if (addingAccount === mine) addingAccount = null;
+      }
+    },
+  );
+  ipcMain.handle(Channels.mainAddAccountCancel, (event) => {
+    if (owns(event.sender)) addingAccount?.cancel();
   });
-  ipcMain.handle(Channels.mainRemoveAccount, async (event, email: unknown) => {
-    if (!owns(event.sender) || !spaceAccounts || typeof email !== 'string') return null;
-    await spaceAccounts.remove(email);
+  ipcMain.handle(Channels.mainRemoveAccount, async (event, key: unknown) => {
+    if (!owns(event.sender) || !spaceAccounts || typeof key !== 'string') return null;
+    await spaceAccounts.remove(key);
     await refreshAccounts();
     return true;
   });
@@ -2721,7 +2760,7 @@ async function start(): Promise<void> {
     const connected = (provider: 'google' | 'microsoft'): boolean =>
       [...accountTokens.keys()].some((key) => readAccountKey(key).provider === provider);
     syncNetworkAllowed = () => sync.networkAllowed() || spacesBusy > 0 || connected('google');
-    microsoftAllowed = () => connected('microsoft');
+    microsoftAllowed = () => connected('microsoft') || microsoftSigning > 0;
     workspace.onChange(() => sync.changed());
     powerMonitor.on('resume', () => sync.wake());
     app.on('before-quit', () => void sync.close());
@@ -2804,6 +2843,47 @@ async function start(): Promise<void> {
     oneDrives.set(key, entry);
     return entry.drive;
   };
+  /** S5: Microsoft's sign-in (test runs: it answers at once, reaching nothing). */
+  let microsoftSigning = 0;
+  const microsoftSignIn = (): SignIn<MicrosoftTokens> => {
+    // Test runs: the next answer a test gave, else the account every OneDrive test signs in with.
+    if (syncHooks) {
+      openExternal('https://login.microsoftonline.com/');
+      const next = syncHooks.microsoftSignIns?.shift() ?? 'you@outlook.com';
+      if (next === 'wait') {
+        let stop: () => void = () => undefined;
+        const result = new Promise<MicrosoftTokens>((_resolve, reject) => {
+          stop = () => reject(new SignInCancelled());
+        });
+        return { result, cancel: () => stop() };
+      }
+      return {
+        result:
+          next === 'needs-admin'
+            ? Promise.reject(new NeedsAdmin())
+            : Promise.resolve({
+                address: next,
+                personal: true,
+                refreshToken: `test-${next}`,
+                accessToken: 'test',
+                expires: Date.now() + 3_600_000,
+              }),
+        cancel: () => undefined,
+      };
+    }
+    microsoftSigning++;
+    const pending = signInMicrosoft(openExternal, (url, init) => syncSession.fetch(url, init));
+    void pending.result.catch(() => undefined).finally(() => microsoftSigning--);
+    return pending;
+  };
+  const connectMicrosoft = async (tokens: MicrosoftTokens): Promise<void> => {
+    await spaceAccounts?.add({
+      email: tokens.address,
+      refreshToken: tokens.refreshToken,
+      provider: 'microsoft',
+    });
+    await refreshAccounts();
+  };
   /** Personal sync's account (the change feed's other changes there are its). */
   let personalAccount: string | null = null;
   const refreshAccounts = async (): Promise<void> => {
@@ -2824,7 +2904,8 @@ async function start(): Promise<void> {
       accounts: () => Promise.resolve([...accountTokens.keys()]),
       storeFor: (account) => {
         const key = account.toLowerCase();
-        if (spaceCloud) return accountTokens.has(key) ? spaceCloud.as(key) : null;
+        if (spaceCloud)
+          return accountTokens.has(key) ? spaceCloud.as(readAccountKey(key).address) : null;
         const token = accountTokens.get(key);
         if (token === undefined) return null;
         const folderName = BUILD === 'installed' ? 'Flint spaces' : 'Flint spaces (development)';
@@ -2863,7 +2944,7 @@ async function start(): Promise<void> {
         const out = new Map<string, FeedSource>();
         for (const [account, token] of accountTokens)
           // OneDrive's own feed comes next (S5): until then its spaces sync at the regular rounds.
-          if (spaceCloud) out.set(account, spaceCloud.feed(account));
+          if (spaceCloud) out.set(account, spaceCloud.feed(readAccountKey(account).address));
           else if (readAccountKey(account).provider === 'google')
             out.set(account, driveOf(account, token));
         return out;
@@ -2934,7 +3015,7 @@ async function start(): Promise<void> {
         spaceCloud.writeNow(fileId, writeSpaceArchive({ lists, meta }, spaceCodec));
         return Promise.resolve();
       };
-      syncHooks.seedSpace = async (owner, name, lists) => {
+      syncHooks.seedSpace = async (owner, name, lists, microsoft) => {
         const store = spaceCloud.as(owner);
         const id = `s-seed${Math.random().toString(36).slice(2, 8)}`;
         const files = await store.create(
@@ -2953,10 +3034,10 @@ async function start(): Promise<void> {
             spaceCodec,
           ),
         );
-        await store.share([text.id, files.id], 'you@gmail.com');
+        await store.share([text.id, files.id], microsoft ?? 'you@gmail.com');
         seeded.set(name, { owner, files: [text.id, files.id] });
         return joinPageLink({
-          provider: 'google',
+          provider: microsoft === undefined ? 'google' : 'microsoft',
           spaceFile: text.id,
           filesFile: files.id,
           name,
@@ -3043,6 +3124,7 @@ async function start(): Promise<void> {
     const personal = (await syncStore.readAccount())?.email.toLowerCase();
     const spaces = await spaceViews();
     return ((await spaceAccounts?.list()) ?? []).map((account) => ({
+      key: accountKey(account.provider, account.email),
       email: account.email,
       provider: account.provider ?? 'google',
       personal: account.provider === undefined && account.email.toLowerCase() === personal,
@@ -3510,6 +3592,90 @@ async function start(): Promise<void> {
   };
   /** SPACE-06 (S3b): the join under way (one at a time), and how to cancel its sign-in. */
   let joining: { readonly cancel: () => void } | null = null;
+  const showJoining = (view: SpaceJoiningView): void => {
+    if (!mainWindow.isDestroyed()) mainWindow.webContents.send(Channels.mainSpaceJoining, view);
+  };
+  /** A join's end, told to the window: joined, why not, or (null) stopped by the user. */
+  const joinDone = async (name: string, outcome: CreateOutcome | null): Promise<void> => {
+    joining = null;
+    let view: SpaceJoinedView;
+    if (!outcome?.ok) view = { ok: false, problem: outcome?.problem ?? null };
+    else {
+      const space = (await spaceViews()).find((each) => each.id === outcome.space);
+      view = {
+        ok: true,
+        space: outcome.space,
+        name: space?.name ?? name,
+        with: (space?.people ?? [])
+          .filter((person) => person.address.toLowerCase() !== space?.account?.toLowerCase())
+          .map((person) => person.name),
+      };
+    }
+    if (!mainWindow.isDestroyed()) mainWindow.webContents.send(Channels.mainSpaceJoined, view);
+  };
+  /** The Joining window's answer to a step with buttons (OneDrive). */
+  let joinAnswer: ((answer: OneDriveJoinAnswer) => void) | null = null;
+  /** Join on OneDrive (S5): the flow is `onedrive-join.ts`; here are its windows and accounts. */
+  const startOneDriveJoin = (request: MicrosoftJoin): void => {
+    if (!spaceHub || joining) return;
+    const hub = spaceHub;
+    showMain();
+    let signing: SignIn<MicrosoftTokens> | null = null;
+    let cancelled = false;
+    joining = {
+      cancel: () => {
+        cancelled = true;
+        signing?.cancel();
+        joinAnswer?.('cancel');
+      },
+    };
+    const files = { spaceFile: request.spaceFile, filesFile: request.filesFile };
+    void joinOneDrive(
+      {
+        accounts: () =>
+          Promise.resolve(
+            [...accountTokens.keys()].filter((key) => readAccountKey(key).provider === 'microsoft'),
+          ),
+        signIn: microsoftSignIn,
+        connect: connectMicrosoft,
+        look: (_request, account) => hub.look({ ...files, account }),
+        join: (_request, account) => hub.join({ ...files, account }),
+        show: (step) => {
+          const head = { name: request.name, provider: 'microsoft' as const };
+          if (step.step !== 'question') return showJoining({ ...head, ...step });
+          const { name: title, by, with: others, lists, notes, groups, size } = step.look;
+          const { account } = step;
+          showJoining({
+            ...head,
+            step: 'question',
+            account,
+            title,
+            by,
+            with: others,
+            lists,
+            notes,
+            groups,
+            size,
+          });
+        },
+        answer: () =>
+          new Promise((resolve) => {
+            joinAnswer = (answer) => {
+              joinAnswer = null;
+              resolve(answer);
+            };
+          }),
+        cancelled: () => cancelled,
+        signing: (pending) => (signing = pending),
+      },
+      request,
+    )
+      .then((outcome) => joinDone(request.name, outcome))
+      .catch((error: unknown) => {
+        log(`spaces: joining failed: ${String(error)}`);
+        return joinDone(request.name, { ok: false, problem: 'The sign-in didn’t finish' });
+      });
+  };
   /**
    * Join (SPACE-06, D-189 Q6): Flint comes to the front saying what it is joining, Google's picker
    * opens in the browser showing only the space's two files, and Select there joins: the account
@@ -3519,7 +3685,7 @@ async function start(): Promise<void> {
     if (!spaceHub || joining) return;
     const hub = spaceHub;
     showMain();
-    mainWindow.webContents.send(Channels.mainSpaceJoining, { name: request.name, step: 'browser' });
+    showJoining({ name: request.name, provider: 'google', step: 'browser' });
     const pending = syncConnection.pickSpace([request.spaceFile, request.filesFile]);
     let cancelled = false;
     joining = {
@@ -3528,20 +3694,12 @@ async function start(): Promise<void> {
         pending.cancel();
       },
     };
-    const done = (outcome: object): void => {
-      joining = null;
-      if (!mainWindow.isDestroyed()) mainWindow.webContents.send(Channels.mainSpaceJoined, outcome);
-    };
     spacesBusy++;
     void pending.result
       .then(async (signed) => {
         // Google is done: the dialog says Flint is checking and making the space (the preview:
         // it sat on "Waiting for Google" for seconds after the browser had finished).
-        if (!cancelled && !mainWindow.isDestroyed())
-          mainWindow.webContents.send(Channels.mainSpaceJoining, {
-            name: request.name,
-            step: 'checking',
-          });
+        if (!cancelled) showJoining({ name: request.name, provider: 'google', step: 'checking' });
         if (!signed.picked.includes(request.spaceFile))
           return {
             ok: false as const,
@@ -3555,22 +3713,13 @@ async function start(): Promise<void> {
           account: signed.email,
         });
       })
-      .then(async (outcome) => {
-        if (!outcome.ok) return done(outcome);
-        const space = (await spaceViews()).find((each) => each.id === outcome.space);
-        done({
-          ok: true,
-          space: outcome.space,
-          name: space?.name ?? request.name,
-          with: (space?.people ?? [])
-            .filter((person) => person.address.toLowerCase() !== space?.account?.toLowerCase())
-            .map((person) => person.name),
-        });
-      })
+      .then((outcome) => joinDone(request.name, outcome))
       .catch((error: unknown) => {
-        if (cancelled) return done({ ok: false, problem: null });
-        log(`spaces: joining failed: ${String(error)}`);
-        done({ ok: false, problem: 'The sign-in didn’t finish' });
+        if (!cancelled) log(`spaces: joining failed: ${String(error)}`);
+        return joinDone(
+          request.name,
+          cancelled ? null : { ok: false, problem: 'The sign-in didn’t finish' },
+        );
       })
       .finally(() => {
         spacesBusy = Math.max(0, spacesBusy - 1);
@@ -3578,6 +3727,15 @@ async function start(): Promise<void> {
   };
   ipcMain.handle(Channels.mainSpaceJoinCancel, (event) => {
     if (owns(event.sender)) joining?.cancel();
+  });
+  ipcMain.handle(Channels.mainSpaceJoinAnswer, (event, answer: unknown) => {
+    if (!owns(event.sender)) return;
+    if (answer === 'join' || answer === 'again') joinAnswer?.(answer);
+    // Microsoft's approval page, for the administrator (never the clipboard in test runs, D-93).
+    else if (answer === 'copy') {
+      if (syncHooks) syncHooks.opened.push(`copied ${adminLink()}`);
+      else void clipboard.writeText(adminLink());
+    }
   });
   ipcMain.handle(Channels.mainSpaceJoinShow, (event) => {
     if (owns(event.sender) && joining && lastOpened) openExternal(lastOpened);
@@ -3587,9 +3745,10 @@ async function start(): Promise<void> {
     if (!owns(event.sender) || typeof text !== 'string') return null;
     const request = parseJoinPageLink(text.trim());
     if (!request) return { ok: false, problem: 'That isn’t a Flint invite link' };
-    // S5: OneDrive spaces are being built.
-    if (request.provider !== 'google')
-      return { ok: false, problem: 'This version of Flint can’t join OneDrive spaces yet' };
+    if (request.provider === 'microsoft') {
+      startOneDriveJoin(request);
+      return { ok: true };
+    }
     if (!googleAvailable() && !syncHooks)
       return { ok: false, problem: 'This build can’t reach Google' };
     startJoin(request);
@@ -3609,7 +3768,11 @@ async function start(): Promise<void> {
     if (!join && !invite && !access) return false;
     // SPACE-06 (S3b): a join link joins in every build that can reach Google (the fake one in test
     // runs); the R-S1/R-S2 checks stay development-only.
-    if (join?.provider === 'google' && (googleAvailable() || syncHooks)) {
+    if (join?.provider === 'microsoft') {
+      startOneDriveJoin(join);
+      return true;
+    }
+    if (join && (googleAvailable() || syncHooks)) {
       startJoin(join);
       return true;
     }

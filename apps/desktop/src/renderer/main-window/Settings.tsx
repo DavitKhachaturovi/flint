@@ -36,7 +36,8 @@ import {
 import { syncedAgo, type SyncMode, type SyncStatusView } from '../../shared/sync.js';
 import { CloudIcon } from './icons.js';
 import { SpaceTile } from './Spaces.js';
-import { othersIn, names } from './SpaceShare.js';
+import { driveWhere, providerOf, type Provider } from '../../shared/providers.js';
+import { othersIn, names, signInNote } from './SpaceShare.js';
 import { clipboardChanged } from './ClipboardSection.js';
 import {
   compileLinkPatterns,
@@ -156,13 +157,13 @@ function spaceNote(space: SpaceView): string {
     return 'Only you. Settings → Sync chooses what reaches your devices.';
   if (space.ended)
     return space.ended.by === null
-      ? 'No longer syncs · its files are gone from Google Drive'
+      ? `No longer syncs · its files are gone from ${providerOf(space).drive}`
       : `No longer shared with you · ${space.ended.by} stopped sharing it`;
   if (space.kind === 'local') return 'Only you · on this PC. Invite people to share it.';
-  const where = space.owned === false ? 'in another member’s Drive' : 'in your Drive';
+  const where = `${providerOf(space).drive}, ${driveWhere(space)}`;
   const account = space.account ? ` (${space.account})` : '';
-  if (space.kind === 'devices') return `Your devices · Google Drive, ${where}${account}`;
-  return `With ${names(othersIn(space))} · Google Drive, ${where}${account}`;
+  if (space.kind === 'devices') return `Your devices · ${where}${account}`;
+  return `With ${names(othersIn(space))} · ${where}${account}`;
 }
 
 function Row(props: RowProps): ReactElement | null {
@@ -279,8 +280,11 @@ export function SettingsScreen(props: {
   readonly onLeaveSpace: (space: SpaceView) => void;
   readonly onJoinLink: () => void;
   readonly onAddOffer: (space: string) => void;
-  readonly onAddAccount: () => void;
-  readonly onRemoveAccount: (email: string) => void;
+  readonly onAddAccount: (provider: Provider) => void;
+  /** The provider whose sign-in is open in the browser, and stopping it. */
+  readonly addingAccount: Provider | null;
+  readonly onCancelAccount: () => void;
+  readonly onRemoveAccount: (key: string) => void;
   /** SYNC-01, D-161: Google Drive sync (Settings → Sync). */
   readonly sync: SyncStatusView;
   /** "3 lists, 1 note, 1 group" and the chosen items' names. */
@@ -981,7 +985,7 @@ export function SettingsScreen(props: {
             name={offer.name}
             extra={<span className="settings-note">On your other devices</span>}
             lead={<SpaceTile space={{ name: offer.name, kind: 'devices' }} size="menu" />}
-            note={`Your devices · Google Drive (${offer.account}) · not on this PC yet`}
+            note={`Your devices · ${providerOf(offer).drive} (${offer.account}) · not on this PC yet`}
           >
             <button
               type="button"
@@ -1010,9 +1014,9 @@ export function SettingsScreen(props: {
       <Section id="accounts" filter={filter}>
         {props.accounts.map((account) => (
           <Row
-            key={account.email}
+            key={account.key}
             filter={filter}
-            name={`Google · ${account.email}`}
+            name={`${providerOf(account).account} · ${account.email}`}
             note={
               [account.personal ? 'Personal sync' : '', ...account.spaces]
                 .filter(Boolean)
@@ -1023,7 +1027,7 @@ export function SettingsScreen(props: {
               <button
                 type="button"
                 className="quiet-button"
-                onClick={() => props.onRemoveAccount(account.email)}
+                onClick={() => props.onRemoveAccount(account.key)}
               >
                 Disconnect
               </button>
@@ -1033,12 +1037,37 @@ export function SettingsScreen(props: {
         <Row
           filter={filter}
           name="Add an account"
-          words="google sign in"
-          note="A space lives with one account; everyone in it needs an account there."
+          words="google microsoft onedrive drive sign in"
+          note={
+            <span className="space-account-note" key={props.addingAccount ?? 'none'}>
+              {props.addingAccount === null
+                ? 'A space lives with one account; everyone in it needs an account there.'
+                : signInNote(props.addingAccount)}
+            </span>
+          }
         >
-          <button type="button" className="secondary-button" onClick={props.onAddAccount}>
-            Add…
-          </button>
+          {props.addingAccount === null ? (
+            <>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => props.onAddAccount('google')}
+              >
+                Add Google…
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => props.onAddAccount('microsoft')}
+              >
+                Add Microsoft…
+              </button>
+            </>
+          ) : (
+            <button type="button" className="secondary-button" onClick={props.onCancelAccount}>
+              Cancel
+            </button>
+          )}
         </Row>
       </Section>
 

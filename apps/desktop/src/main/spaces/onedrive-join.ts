@@ -38,6 +38,8 @@ export interface OneDriveJoinDeps {
   readonly show: (step: OneDriveJoinStep) => void;
   /** The window's answer to a step with buttons. */
   readonly answer: () => Promise<OneDriveJoinAnswer>;
+  /** Cancel was pressed: nothing more is asked, opened or shown (a join already under way ends). */
+  readonly cancelled: () => boolean;
   /** The sign-in under way, for Cancel (null once it ended). */
   readonly signing: (pending: SignIn<MicrosoftTokens> | null) => void;
 }
@@ -54,6 +56,7 @@ export async function joinOneDrive(
     account: string,
     look: Extract<SpaceLook, { readonly ok: true }>,
   ): Promise<CreateOutcome> => {
+    if (deps.cancelled()) return CANCELLED;
     deps.show({ step: 'question', account: readAccountKey(account).address, look });
     if ((await deps.answer()) !== 'join') return CANCELLED;
     deps.show({ step: 'checking' });
@@ -66,12 +69,14 @@ export async function joinOneDrive(
   if (connected.length > 0) deps.show({ step: 'checking' });
   for (const account of connected) {
     const look = await deps.look(request, account);
+    if (deps.cancelled()) return null;
     if (look.ok) return done(await ask(account, look));
     // Anything but "not for this account" (offline, a file that can't be read) is no reason to
     // sign in again; an account signed out is asked for by the sign-in below.
     if (look.reason === 'other') return { ok: false, problem: look.problem };
   }
   for (;;) {
+    if (deps.cancelled()) return null;
     deps.show({ step: 'browser' });
     let tokens: MicrosoftTokens;
     const pending = deps.signIn();
@@ -91,6 +96,7 @@ export async function joinOneDrive(
     await deps.connect(tokens);
     const account = accountKey('microsoft', tokens.address);
     const look = await deps.look(request, account);
+    if (deps.cancelled()) return null;
     if (look.ok) return done(await ask(account, look));
     if (look.reason === 'other') return { ok: false, problem: look.problem };
     deps.show({ step: 'no-access', account: tokens.address });

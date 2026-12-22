@@ -42,7 +42,10 @@ async function run(given: {
   signIns?: (string | Error)[];
   looks: Record<string, SpaceLook>;
   answers?: OneDriveJoinAnswer[];
+  /** Cancel is pressed while the space is being looked at. */
+  cancelInLook?: boolean;
 }) {
+  let cancelled = false;
   const steps: OneDriveJoinStep[] = [];
   const connected: string[] = [];
   const joined: string[] = [];
@@ -60,8 +63,11 @@ async function run(given: {
         };
       },
       connect: (each) => Promise.resolve(void connected.push(each.address)),
-      look: (_request, account) =>
-        Promise.resolve(given.looks[account.replace('microsoft:', '')] ?? no('no-access')),
+      look: (_request, account) => {
+        cancelled = given.cancelInLook === true;
+        return Promise.resolve(given.looks[account.replace('microsoft:', '')] ?? no('no-access'));
+      },
+      cancelled: () => cancelled,
       join: (_request, account) => {
         joined.push(account);
         return Promise.resolve({ ok: true, space: 's-1' });
@@ -149,6 +155,14 @@ describe('joining on OneDrive', () => {
     expect(broken.outcome).toEqual({ ok: false, problem: 'other' });
     expect(broken.names).toEqual(['checking']);
     await expect(run({ signIns: [new Error('boom')], looks: {} })).rejects.toThrow('boom');
+  });
+
+  it('Cancel while the space is looked at: no question and no browser afterwards', async () => {
+    const accounts = ['you@example.com'];
+    const could = await run({ accounts, looks: { 'you@example.com': open }, cancelInLook: true });
+    expect([could.outcome, could.names]).toEqual([null, ['checking']]);
+    const couldNot = await run({ accounts, looks: {}, cancelInLook: true });
+    expect([couldNot.outcome, couldNot.names]).toEqual([null, ['checking']]);
   });
 
   it('a connected account that is signed out: its sign-in is asked for again', async () => {

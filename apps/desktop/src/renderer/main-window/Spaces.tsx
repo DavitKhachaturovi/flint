@@ -6,6 +6,7 @@
  */
 import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import type { SpaceView } from '../../shared/ipc.js';
+import { providerOf } from '../../shared/providers.js';
 import { spaceLetter } from '../ui/SpaceLetter.js';
 import { CheckIcon, ChevronDownIcon, PersonIcon, PlusIcon } from './icons.js';
 import { useDismiss } from './Sync.js';
@@ -36,13 +37,13 @@ function spaceSub(space: SpaceView): string {
   if (space.kind === 'personal') return 'Only you · your devices';
   if (space.kind === 'local') return 'Only you · on this PC';
   const attention = space.sync?.phase === 'attention' ? ' · needs attention' : '';
-  if (space.kind === 'devices') return `Only you · Google Drive${attention}`;
+  if (space.kind === 'devices') return `Only you · ${providerOf(space).drive}${attention}`;
   const me = space.account?.toLowerCase();
   const others = (space.people ?? []).filter((each) => each.address.toLowerCase() !== me);
   const who = others.map((each) => each.name);
   const list =
     who.length < 2 ? who.join('') : `${who.slice(0, -1).join(', ')} and ${who.at(-1) ?? ''}`;
-  return `With ${list} · Google Drive${attention}`;
+  return `With ${list} · ${providerOf(space).drive}${attention}`;
 }
 
 /**

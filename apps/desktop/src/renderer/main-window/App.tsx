@@ -89,7 +89,10 @@ import {
 import { CloudIcon, FocusIcon, MoreIcon, SettingsIcon as GearIcon } from './icons.js';
 import { FOCUS_ID, type FocusAction } from '../../shared/focus.js';
 import { NewSpaceDialog, PERSONAL_SPACE, SpaceHead, SpaceMenu } from './Spaces.js';
+import type { Provider } from '../../shared/providers.js';
 import {
+  type AddingAccount,
+  ApprovalDialog,
   DetachedContext,
   detachedLists,
   detachedText,
@@ -109,7 +112,13 @@ import {
 import { flyToSwitcher, land } from './space-flight.js';
 import { attachTarget, setAttachTarget } from '../attach-target.js';
 import { createPortal } from 'react-dom';
-import type { AccountView, SpaceInviteView, SpaceOfferView, SpaceView } from '../../shared/ipc.js';
+import type {
+  AccountView,
+  SpaceInviteView,
+  SpaceJoiningView,
+  SpaceOfferView,
+  SpaceView,
+} from '../../shared/ipc.js';
 import {
   FocusActiveLine,
   FocusCount,
@@ -514,8 +523,7 @@ export function App(): ReactElement {
   } | null>(null);
   const [leaveSpace, setLeaveSpace] = useState<string | null>(null);
   // S3b (SPACE-06): the join under way (its link's name), and Join with an invite link.
-  const [joiningName, setJoiningName] = useState<string | null>(null);
-  const [joiningStep, setJoiningStep] = useState<'browser' | 'checking'>('browser');
+  const [joining, setJoining] = useState<SpaceJoiningView | null>(null);
   const [joinLink, setJoinLink] = useState(false);
   const [shareSheet, setShareSheet] = useState<{
     readonly space: SpaceView;
@@ -531,12 +539,9 @@ export function App(): ReactElement {
   };
   // S3a: a space, its people or its sync state changed in main: the spaces are read again.
   useEffect(() => {
-    window.flintMain.onSpaceJoining(({ name, step }) => {
-      setJoiningName(name);
-      setJoiningStep(step);
-    });
+    window.flintMain.onSpaceJoining(setJoining);
     window.flintMain.onSpaceJoined((joined) => {
-      setJoiningName(null);
+      setJoining(null);
       if (!joined.ok) {
         if (joined.problem) showToastRef.current(joined.problem, false);
         return;
@@ -556,10 +561,26 @@ export function App(): ReactElement {
       void window.flintMain.accounts().then(setAccounts);
     });
   }, []);
-  const addAccount = async (): Promise<void> => {
-    const added = await window.flintMain.addAccount();
-    if (added && !added.ok) showToast(added.problem, false);
+  const [addingAccount, setAddingAccount] = useState<Provider | null>(null);
+  const addingTurn = useRef(0);
+  /** Microsoft's approval page, for a work account whose administrator has to allow Flint. */
+  const [approval, setApproval] = useState<string | null>(null);
+  const addAccount = async (provider: Provider): Promise<void> => {
+    const turn = ++addingTurn.current;
+    setAddingAccount(provider);
+    const added = await window.flintMain.addAccount(provider);
+    // Another sign-in may have replaced this one meanwhile: its waiting stays.
+    if (addingTurn.current === turn) setAddingAccount(null);
+    if (added && !added.ok) {
+      if (added.approval !== undefined) setApproval(added.approval);
+      else if (added.problem !== null) showToast(added.problem, false);
+    }
     loadAccounts();
+  };
+  const adding: AddingAccount = {
+    provider: addingAccount,
+    add: (provider) => void addAccount(provider),
+    cancel: () => void window.flintMain.addAccountCancel(),
   };
   /** SPACE-08 (D-190 Q13): Leave (or Remove): your copy's lists to Personal, or out of this PC. */
   const leaveTo = async (left: SpaceView, keep: 'personal' | 'remove'): Promise<string | null> => {
@@ -579,11 +600,16 @@ export function App(): ReactElement {
    */
   const shareAgain = async (ended: SpaceView): Promise<void> => {
     let known = await window.flintMain.accounts();
-    const pick = (): string | undefined =>
-      known.find((each) => each.email.toLowerCase() === ended.account?.toLowerCase())?.email ??
-      known[0]?.email;
+    // Its people have accounts with the provider it lived with, so it is shared from there again.
+    const provider = ended.provider ?? 'google';
+    const pick = (): string | undefined => {
+      const there = known.filter((each) => each.provider === provider);
+      return (
+        there.find((each) => each.email.toLowerCase() === ended.account?.toLowerCase()) ?? there[0]
+      )?.key;
+    };
     if (pick() === undefined) {
-      await addAccount();
+      await addAccount(provider);
       known = await window.flintMain.accounts();
     }
     const account = pick();
@@ -5132,6 +5158,19 @@ export function App(): ReactElement {
         keywords: 'space join shared invite paste',
         run: () => setJoinLink(true),
       },
+      // SPACE-10 (S5): connecting an account a space can live with.
+      {
+        id: 'account:google',
+        label: 'Add a Google account…',
+        keywords: 'space account sign in drive',
+        run: () => adding.add('google'),
+      },
+      {
+        id: 'account:microsoft',
+        label: 'Add a Microsoft account…',
+        keywords: 'space account sign in onedrive',
+        run: () => adding.add('microsoft'),
+      },
       // S3a (D-106): Invite people to the space in the sidebar.
       ...(() => {
         const here = spaces.find((each) => each.id === space);
@@ -6555,9 +6594,11 @@ export function App(): ReactElement {
                           loadOffers();
                         });
                       }}
-                      onAddAccount={() => void addAccount()}
-                      onRemoveAccount={(email) => {
-                        void window.flintMain.removeAccount(email).then(() => loadAccounts());
+                      onAddAccount={adding.add}
+                      addingAccount={adding.provider}
+                      onCancelAccount={adding.cancel}
+                      onRemoveAccount={(key) => {
+                        void window.flintMain.removeAccount(key).then(() => loadAccounts());
                       }}
                       sync={sync}
                       syncSummary={syncSummary(sync, lists, false)}
@@ -7374,7 +7415,7 @@ export function App(): ReactElement {
           {newSpace && (
             <NewSpaceDialog
               accounts={accounts}
-              onAddAccount={addAccount}
+              adding={adding}
               onClose={() => setNewSpace(false)}
               onCreate={async (request) => {
                 const made = await window.flintMain.newSpace(request);
@@ -7395,7 +7436,7 @@ export function App(): ReactElement {
               space={inviteTo}
               {...(invitePeople && { people: invitePeople })}
               accounts={accounts}
-              onAddAccount={addAccount}
+              adding={adding}
               onClose={() => {
                 setInviteTo(null);
                 setInvitePeople(undefined);
@@ -7410,18 +7451,39 @@ export function App(): ReactElement {
                 if (!invite) return 'Flint could not invite them';
                 if (!invite.ok) return invite.problem;
                 await refresh();
-                setShareSheet({ space: inviteTo, invite });
+                // As it is now: sharing a space on this PC gave it its provider.
+                const now = (await window.flintMain.spaces())?.find(
+                  (each) => each.id === inviteTo.id,
+                );
+                setShareSheet({ space: now ?? inviteTo, invite });
                 return null;
               }}
             />
           )}
-          {joiningName !== null && (
+          {approval !== null && (
+            <ApprovalDialog
+              link={approval}
+              onClose={() => setApproval(null)}
+              onAgain={() => {
+                setApproval(null);
+                adding.add('microsoft');
+              }}
+              onCopy={() => {
+                void window.flintMain.spaceJoinAnswer('copy');
+                showToast('Approval link copied', false);
+              }}
+            />
+          )}
+          {joining !== null && (
             <JoiningDialog
-              name={joiningName}
-              step={joiningStep}
+              joining={joining}
+              onAnswer={(answer) => {
+                void window.flintMain.spaceJoinAnswer(answer);
+                if (answer === 'copy') showToastRef.current('Approval link copied', false);
+              }}
               onShow={() => void window.flintMain.spaceJoinShow()}
               onCancel={() => {
-                setJoiningName(null);
+                setJoining(null);
                 void window.flintMain.spaceJoinCancel();
               }}
             />
@@ -7490,7 +7552,7 @@ export function App(): ReactElement {
             <SyncSpaceDialog
               space={syncTo}
               accounts={accounts}
-              onAddAccount={addAccount}
+              adding={adding}
               onClose={() => setSyncTo(null)}
               onSync={async (account) => {
                 const synced = await window.flintMain.spaceSync(syncTo.id, account);

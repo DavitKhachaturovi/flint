@@ -9753,7 +9753,17 @@ body[data-tour-step='5'] .main .row .pin-hover {
 }
 .space-add-account {
   flex: 0 0 auto;
-  min-width: 170px;
+  width: 170px;
+}
+/* A sign-in waiting in the browser: its line comes in where the old one was. */
+.space-account-note {
+  animation: extra-in var(--fl-dur-state) ease;
+}
+.space-sign-in-note {
+  flex: 1 0 100%;
+}
+.space-dialog .sync-options {
+  flex-wrap: wrap;
 }
 /* A part that follows the choice above it (where it lives, people) folds in (D-89). */
 .space-fold {
@@ -10145,10 +10155,36 @@ body[data-tour-step='5'] .main .row .pin-hover {
 }
 
 /* The spaces preview: the Joining dialog's step, said as it changes. */
+.space-joining .space-joining-step {
+  margin-right: auto;
+}
+/* S5: each step of a OneDrive join comes in as the last one goes. */
+.space-joining .space-dialog-titles,
+.space-joining .space-dialog-text,
+.space-admin-link {
+  animation: extra-in var(--fl-dur-state) ease;
+}
+.space-admin-link {
+  overflow: hidden;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--fl-ground-well);
+  box-shadow: inset 0 0 0 1px var(--fl-edge-divider);
+  font-family: var(--fl-font-mono);
+  font-size: 11.5px;
+  color: var(--fl-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
 .space-joining-step {
   animation: extra-in var(--fl-dur-state) ease;
 }
 @media (prefers-reduced-motion: reduce) {
+  .space-account-note,
+  .space-joining .space-dialog-titles,
+  .space-joining .space-dialog-text,
+  .space-admin-link,
   .space-joining-step {
     animation: none;
   }

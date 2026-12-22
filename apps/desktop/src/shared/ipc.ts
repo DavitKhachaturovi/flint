@@ -62,12 +62,14 @@ export const Channels = {
   /** S3a (SPACE-10): the accounts spaces can live with; add one (the browser sign-in), disconnect. */
   mainAccounts: 'main:accounts',
   mainAddAccount: 'main:add-account',
+  mainAddAccountCancel: 'main:add-account-cancel',
   mainRemoveAccount: 'main:remove-account',
   /** S3b (SPACE-06): joining: main → window (Joining…, Joined), window → main (cancel, show, a link). */
   mainSpaceJoining: 'main:space-joining',
   mainSpaceJoined: 'main:space-joined',
   mainSpaceJoinCancel: 'main:space-join-cancel',
   mainSpaceJoinShow: 'main:space-join-show',
+  mainSpaceJoinAnswer: 'main:space-join-answer',
   mainSpaceJoinLink: 'main:space-join-link',
   mainSpaceClipboardLink: 'main:space-clipboard-link',
   /** S3c (SPACE-08, D-190 Q13, Q14): Leave (your copy to Personal or Trash), Remove, Share again. */
@@ -487,7 +489,9 @@ export interface SpaceSyncView {
 export interface SpaceOfferView {
   readonly space: string;
   readonly name: string;
+  /** The account's address. */
   readonly account: string;
+  readonly provider: 'google' | 'microsoft';
 }
 
 /** D-190 Q18: an invite made: who it was shared with, who has no account, the message to send. */
@@ -503,6 +507,8 @@ export type SpaceInviteView =
 
 /** SPACE-10: an account spaces can live with. */
 export interface AccountView {
+  /** What names it everywhere: one address can be a Google and a Microsoft account (S5). */
+  readonly key: string;
   readonly email: string;
   readonly provider: 'google' | 'microsoft';
   /** Personal sync's account (disconnected from Settings → Sync). */
@@ -510,6 +516,34 @@ export interface AccountView {
   /** The spaces that sync with it, by name. */
   readonly spaces: readonly string[];
 }
+
+/** SPACE-10: adding an account: added, why not (null: cancelled), or an administrator must approve. */
+export type AddAccountOutcome =
+  | { readonly ok: true; readonly email: string }
+  | { readonly ok: false; readonly problem: string | null; readonly approval?: string };
+
+/** SPACE-06: a join under way, as the Joining window shows it (S5: the last three on OneDrive). */
+export type SpaceJoiningView = {
+  /** The space's name as the link says it. */
+  readonly name: string;
+  readonly provider: 'google' | 'microsoft';
+} & (
+  | { readonly step: 'browser' | 'checking' }
+  | { readonly step: 'no-access'; readonly account: string }
+  | { readonly step: 'needs-admin'; readonly link: string }
+  | {
+      readonly step: 'question';
+      readonly account: string;
+      /** The space's own name, read from its file. */
+      readonly title: string;
+      readonly by: string | null;
+      readonly with: readonly string[];
+      readonly lists: number;
+      readonly notes: number;
+      readonly groups: number;
+      readonly size: number;
+    }
+);
 
 /** S3b (SPACE-06): a join finished: joined (the space, its name, its people) or not (why; null: cancelled). */
 export type SpaceJoinedView =
