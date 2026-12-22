@@ -2,34 +2,19 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 1. The 1.9.0 release: done (22 Dec 2026)
+## 1. 1.9.1: waiting for Davit's test on two PCs
 
-**Released:** `main` at `7d505bc`, tag `v1.9.0` on it, the release run passed and GitHub Releases has the installer. What follows is kept as the record of how it went and what to do if a release run's audit stops again.
+1.9.1 is a data-safety release (writes at the same moment, personal sync and spaces): `docs/release-notes.md`, D-190 Q9, 04 §7 and §9. **The release commit is `08d98de`** (CI green, run 51138359150; the preview installer was built from it). `next` has gone on with S5 since; nothing after `08d98de` belongs to 1.9.1.
 
-1.9.0 is **spaces with Google**: spaces On this PC, Your devices and With people, sharing through Google Drive, joining by invite link, Space settings (Remove, Leave, agents' permission), moving a list out of a shared space, sync within seconds (Drive's change feed, also for personal sync), and the note merge's option B. Release notes: `docs/release-notes.md`; What's new: `docs/whats-new.md`.
+When Davit says it is good:
 
-What happened:
+1. With his OK, fast-forward `main` to exactly that commit: `git push origin 08d98de:refs/heads/main` (check `git merge-base --is-ancestor origin/main 08d98de`).
+2. **Davit** tags it: `git tag -a v1.9.1 08d98de -m "Flint 1.9.1"`, then `git push origin v1.9.1`.
+3. Check the release run and `gh release view v1.9.1`; update `docs/06`'s **State** line.
 
-1. The version was bumped (`7ae0313`), a Vite security fix made `5bcafa4` the release commit, CI passed, `main` was fast-forwarded to it, and Davit tagged `v1.9.0` on it.
-2. The release run (`release.yml`) stopped at its own `npm audit`: a **high advisory in `plist`** (GHSA-rwwr-mcmf-whxp) was published hours after CI had passed. **Nothing was published.**
-3. Davit chose a **time-limited exception** (build tooling only, like tar): `scripts/audit.mjs` excuses it until 31 Jan 2027 (D-30). That commit is on `next` together with this page.
+If he finds a problem: fix it on `next`, and since S5 is there too, the release is cut from a branch at `08d98de` with only the fix (ask Davit), or S5's unfinished parts ship unreachable (they are not wired).
 
-To finish:
-
-1. Wait for CI on `next`'s newest commit (the plist exception) to pass: `gh run list --branch next --workflow CI --limit 1`.
-2. With Davit's OK, fast-forward `main` to it: `git push origin <commit>:refs/heads/main` (only a fast-forward; check with `git merge-base --is-ancestor origin/main <commit>`).
-3. **Davit** moves the tag (tags are his, never pushed by Claude):
-   ```
-   git tag -d v1.9.0
-   git push origin :refs/tags/v1.9.0
-   git tag -a v1.9.0 <commit> -m "Flint 1.9.0"
-   git push origin v1.9.0
-   ```
-4. Check the release run passed and the release exists: `gh run list --workflow release.yml --limit 1`, `gh release view v1.9.0` (assets: `Flint-Setup-1.9.0.exe`, its `.blockmap`, `latest.yml`).
-5. Update `docs/06`'s **State** line: 1.9.0 released (date, commit).
-6. The local installer for Davit is built with `npm run dist`'s four steps (npm isn't in `node_modules`; run from `apps/desktop`): `node ../cli/scripts/build-sea.mjs`, `node ../../node_modules/electron-vite/bin/electron-vite.js build`, `node ../../node_modules/electron-builder/cli.js --win nsis --x64 --publish never`, `node scripts/check-fuses.mjs`. If the release commit changes again, rebuild `dist-installer/Flint-Setup-1.9.0.exe` from it.
-
-New advisories can appear between CI and the tag (twice this release). If the release run's audit fails again: read the advisory, check who uses the package (`npm ls <package>`), fix it by `overrides` when a fixed version at least 7 days old fits, otherwise ask Davit about a time-limited exception (D-30).
+A release run's own audit can stop on an advisory published since CI passed (it did for 1.9.0): read it, see who uses the package (`npm ls`), fix by `overrides` when a version at least 7 days old fits, else ask Davit about a time-limited exception (D-30). A fresh worktree needs `npm ci`, `npm run install-electron` (in `apps/desktop`) and a copy of `apps/desktop/.env.local` before it can build.
 
 ## 2. Next: S5, OneDrive
 
@@ -44,6 +29,14 @@ The plan is in `docs/06` §8 (R-S4 and S5) and D-190 Q17. In short:
   - Joining: the join link's `m=` parameter (the sharing link, already reserved in `packages/core/src/spaces/join-link.ts`), the join page `site/join/`.
   - The UI: the provider choice in New space and Settings → Accounts; mockup 18 already draws OneDrive's states ("Join · OneDrive" and the Settings rows). **The app has no OneDrive UI yet**; mockup 18's states are the design.
 - Grill Davit (one question at a time, CLAUDE.md) on anything the docs don't settle before building; draw missing states in the mockup first if any.
+
+**The next step, wiring (not started):**
+
+1. **An account is a provider and an address** (one address can be both a Google and a Microsoft account; Davit's is). `SpaceLink` has `provider` already. `AccountStore` keeps `provider` with each account (missing: Google; Microsoft's in files of their own name) and saves the refresh token Microsoft replaces at each renewal. `SpaceHubOptions.accounts` and `storeFor`, the service's `remoteChanged` / `spaceFileIds` / `accountGap` and the offers take both; `link.account` stays the address, as people are compared by it.
+2. **`index.ts`:** a OneDrive client per account (`oneDriveSpaceStore`), the network guard (`isMicrosoftRequest` while a Microsoft account is connected or signing in, only from sync's session), `joinPageLink` with the link's provider.
+3. **The change feed:** Graph's delta for the account's own drive; for a space in someone else's, the shared file's own delta (0.6 s in R-S4; the whole drive showed nothing).
+4. **Wording:** the problems in `hub.ts` and `service.ts` say Google in every case.
+5. **Then the screens** (mockup 18: New space's "Where it lives", Join · OneDrive, the Settings rows). **Not drawn yet, to draw and show Davit first:** waiting for Microsoft's sign-in, an account that has no access to the space, a work account whose administrator has to approve Flint (Q17).
 
 ## 3. Open items to raise with Davit
 
