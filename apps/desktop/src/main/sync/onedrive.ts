@@ -41,6 +41,13 @@ export interface ItemFacts {
   readonly description: string;
 }
 
+/** One item of a change feed's answer. */
+export interface ItemChange {
+  readonly id: string;
+  readonly eTag: string | null;
+  readonly deleted: boolean;
+}
+
 export interface ItemVersion {
   /** `14.0`: the number the eTag had (`"{…},14"`, R-S4). */
   readonly id: string;
@@ -326,6 +333,40 @@ export class OneDrive {
       await this.send<GraphItem>(this.path(ref), 'PATCH', { description }),
       ref.drive,
     );
+  }
+
+  /** Where to ask for the changes from now on: the account's own drive (null) or one file. */
+  async startChanges(ref: DriveRef | null): Promise<string> {
+    const at = ref === null ? '/me/drive/root' : this.path(ref);
+    return (await this.changesSince(`${at}/delta?token=latest`)).next;
+  }
+
+  /**
+   * What changed since `from` (a link's path): each item's latest state, possibly more than once
+   * (the last counts). A link too old answers 410: the feed starts afresh.
+   */
+  async changesSince(
+    from: string,
+  ): Promise<{ readonly items: readonly ItemChange[]; readonly next: string }> {
+    const items: ItemChange[] = [];
+    for (let path = from; ;) {
+      const page: {
+        value?: (GraphItem & { deleted?: object })[];
+        '@odata.nextLink'?: string;
+        '@odata.deltaLink'?: string;
+      } = await this.json(path);
+      for (const item of page.value ?? [])
+        items.push({
+          id: item.id,
+          eTag: item.eTag ?? null,
+          deleted: item.deleted !== undefined,
+        });
+      const link = page['@odata.nextLink'] ?? page['@odata.deltaLink'];
+      // Never the account's token to another address than Graph's.
+      if (!link?.startsWith(`${GRAPH}/`)) throw new DriveError('other', 'no link to go on from');
+      path = link.slice(GRAPH.length);
+      if (page['@odata.nextLink'] === undefined) return { items, next: path };
+    }
   }
 
   /** Write access for an address, with no e-mail of Microsoft's (D-190 Q18: the inviter sends it). */

@@ -4,7 +4,8 @@
  * then does a sync round run (spaces and personal sync alike). Asked at a pace main decides
  * (about every 3 s while Flint is in front, 30 s behind other windows, 3 min while the PC is idle)
  * and at once when Flint comes to the front. A first call only takes the starting point: the
- * rounds at start-up cover what changed before it.
+ * rounds at start-up cover what changed before it. Google's and Microsoft's accounts have a feed
+ * each, so one provider being slow doesn't hold up the other.
  */
 
 export interface FeedSource {
@@ -30,6 +31,9 @@ export interface ChangeFeedOptions {
   readonly timers?: FeedTimers;
 }
 
+/** The most calls a feed that keeps failing sits out (3 min at the pace in front). */
+const MOST_SKIPPED = 60;
+
 const realTimers: FeedTimers = {
   setTimeout: (run, ms) => {
     const handle = setTimeout(run, ms);
@@ -46,6 +50,11 @@ export class ChangeFeed {
   private readonly tokens = new Map<string, string>();
   /** Accounts whose feed broke off: told once it is back. */
   private readonly broken = new Set<string>();
+  /**
+   * Feeds that start but then don't answer, again and again (being offline is no such case): each
+   * is asked less and less often, so its account isn't synced whole every few seconds.
+   */
+  private readonly failing = new Map<string, { times: number; skip: number }>();
   private timer: unknown = null;
   private polling: Promise<void> | null = null;
   private again = false;
@@ -94,8 +103,17 @@ export class ChangeFeed {
     const sources = this.options.sources();
     // An account disconnected: its token goes (connected again, it starts afresh).
     for (const account of [...this.tokens.keys()])
-      if (!sources.has(account)) this.tokens.delete(account);
+      if (!sources.has(account)) {
+        this.tokens.delete(account);
+        this.failing.delete(account);
+      }
     for (const [account, source] of sources) {
+      const failing = this.failing.get(account);
+      if (failing && failing.skip > 0) {
+        failing.skip--;
+        continue;
+      }
+      let asked = false;
       try {
         const token = this.tokens.get(account);
         if (token === undefined) {
@@ -103,7 +121,9 @@ export class ChangeFeed {
           if (this.broken.delete(account)) this.options.onGap(account);
           continue;
         }
+        asked = true;
         const changed = await source.changes(token);
+        this.failing.delete(account);
         this.tokens.set(account, changed.token);
         if (changed.fileIds.length > 0) this.options.onChanges(account, new Set(changed.fileIds));
       } catch (error) {
@@ -112,6 +132,10 @@ export class ChangeFeed {
         this.options.log(`change feed (${account}): ${String(error)}`);
         this.tokens.delete(account);
         this.broken.add(account);
+        if (asked) {
+          const times = (failing?.times ?? 0) + 1;
+          this.failing.set(account, { times, skip: Math.min(2 ** (times - 1) - 1, MOST_SKIPPED) });
+        }
       }
     }
   }

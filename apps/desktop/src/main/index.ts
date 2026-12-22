@@ -92,6 +92,7 @@ import type { AgentsAction, AgentsActionOutcome, AgentsSettingsView } from '../s
 import type { AgentSpace } from './agents/api.js';
 import { AgentService } from './agents/service.js';
 import { ChangeFeed, type FeedSource } from './sync/change-feed.js';
+import { oneDriveFeed } from './sync/onedrive-feed.js';
 import type { GoogleDrive } from './sync/google-drive.js';
 import { agentSpacesOf } from './agents/spaces.js';
 import {
@@ -204,6 +205,7 @@ import {
   writeSpaceFile,
   type GoogleJoin,
   type MicrosoftJoin,
+  type SpaceProvider,
 } from '@flint/core/spaces';
 import { AccountStore } from './spaces/accounts.js';
 import { googleSpaceStore } from './spaces/google-store.js';
@@ -2939,40 +2941,50 @@ async function start(): Promise<void> {
     // The spaces preview (11 Dec 2026): Drive's change feed, one call per account, at a pace that
     // follows Flint: about every 3 s in front, 30 s behind other windows, 3 min while the PC is
     // idle; at once when a Flint window comes to the front. A change starts the rounds it needs.
-    const feed = new ChangeFeed({
-      sources: () => {
-        const out = new Map<string, FeedSource>();
-        for (const [account, token] of accountTokens)
-          // OneDrive's own feed comes next (S5): until then its spaces sync at the regular rounds.
-          if (spaceCloud) out.set(account, spaceCloud.feed(readAccountKey(account).address));
-          else if (readAccountKey(account).provider === 'google')
-            out.set(account, driveOf(account, token));
-        return out;
-      },
-      pace: () =>
-        syncHooks
-          ? 500
-          : BrowserWindow.getFocusedWindow()
-            ? 3_000
-            : powerMonitor.getSystemIdleTime() >= 300
-              ? 180_000
-              : 30_000,
-      onChanges: (account, fileIds) => {
-        hub.service.remoteChanged(account, fileIds);
-        if (sync && account === personalAccount) {
-          const spaces = hub.service.spaceFileIds(account);
-          if ([...fileIds].some((id) => !spaces.has(id))) sync.remoteChanged();
-        }
-      },
-      onGap: (account) => {
-        hub.service.accountGap(account);
-        if (sync && account === personalAccount) sync.remoteChanged();
-      },
-      log,
+    // A feed per provider: one that is slow or busy never holds up the other's (S5).
+    const sourceOf = (account: string, token: string): FeedSource =>
+      spaceCloud
+        ? spaceCloud.feed(readAccountKey(account).address)
+        : readAccountKey(account).provider === 'microsoft'
+          ? oneDriveFeed(oneDriveOf(account, token), () => hub.service.spaceFileIds(account))
+          : driveOf(account, token);
+    const feedOf = (provider: SpaceProvider): ChangeFeed =>
+      new ChangeFeed({
+        sources: () =>
+          new Map(
+            [...accountTokens]
+              .filter(([account]) => readAccountKey(account).provider === provider)
+              .map(([account, token]) => [account, sourceOf(account, token)]),
+          ),
+        pace: () =>
+          syncHooks
+            ? 500
+            : BrowserWindow.getFocusedWindow()
+              ? 3_000
+              : powerMonitor.getSystemIdleTime() >= 300
+                ? 180_000
+                : 30_000,
+        onChanges: (account, fileIds) => {
+          hub.service.remoteChanged(account, fileIds);
+          if (sync && account === personalAccount) {
+            const spaces = hub.service.spaceFileIds(account);
+            if ([...fileIds].some((id) => !spaces.has(id))) sync.remoteChanged();
+          }
+        },
+        onGap: (account) => {
+          hub.service.accountGap(account);
+          if (sync && account === personalAccount) sync.remoteChanged();
+        },
+        log,
+      });
+    const feeds = [feedOf('google'), feedOf('microsoft')];
+    for (const feed of feeds) feed.start();
+    app.on('browser-window-focus', () => {
+      for (const feed of feeds) void feed.now();
     });
-    feed.start();
-    app.on('browser-window-focus', () => void feed.now());
-    app.on('before-quit', () => feed.stop());
+    app.on('before-quit', () => {
+      for (const feed of feeds) feed.stop();
+    });
     if (syncHooks && spaceCloud) {
       syncHooks.spaceCloud = spaceCloud;
       const seeded = new Map<string, { owner: string; files: string[] }>();

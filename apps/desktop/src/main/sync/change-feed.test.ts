@@ -135,4 +135,42 @@ describe('the change feed', () => {
     feed.stop();
     expect(timers.waiting()).toEqual([]);
   });
+
+  it('a feed that starts but never answers is asked less and less often; one answer puts it back', async () => {
+    let calls = 0;
+    let refuse = true;
+    const gaps: string[] = [];
+    const feed = new ChangeFeed({
+      sources: () =>
+        new Map([
+          [
+            'alex@example.com',
+            {
+              changesStart: () => Promise.resolve('0'),
+              changes: () => {
+                calls++;
+                return refuse
+                  ? Promise.reject(new Error('refused'))
+                  : Promise.resolve({ fileIds: [], token: '0' });
+              },
+            },
+          ],
+        ]),
+      pace: () => 3_000,
+      onChanges: () => undefined,
+      onGap: (account) => gaps.push(account),
+      log: () => undefined,
+      timers: handTimers(),
+    });
+    feed.start();
+    for (let each = 0; each < 200; each++) await feed.now();
+    expect(calls).toBeLessThan(12);
+    expect(gaps.length).toBeLessThan(12);
+    refuse = false;
+    for (let each = 0; each < 70; each++) await feed.now();
+    const before = calls;
+    for (let each = 0; each < 5; each++) await feed.now();
+    expect(calls - before).toBe(5);
+    feed.stop();
+  });
 });

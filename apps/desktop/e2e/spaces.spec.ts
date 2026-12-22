@@ -665,6 +665,22 @@ test('S5: joining on OneDrive: Microsoft’s sign-in waits and can be cancelled;
   await expect(main.locator('.space-body .nav', { hasText: 'Launch' })).toBeVisible();
 });
 
+test('S5: a change Alex makes in the OneDrive space arrives by itself (SPACE-08)', async () => {
+  await main.locator('.space-body .nav', { hasText: 'Launch' }).click();
+  await expect(main.locator('.tasks .row .title', { hasText: 'First step' })).toBeVisible();
+  await app.evaluate(async () => {
+    const hooks = (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E;
+    await hooks.editList?.(
+      'Unicorn',
+      'Launch',
+      '---\nflint: 1\nid: lau1\nmode: tasks\n---\n- [ ] First step [id:: lau1t]\n- [ ] Second step [id:: lau2t]\n',
+    );
+  });
+  await expect(main.locator('.tasks .row .title', { hasText: 'Second step' })).toBeVisible({
+    timeout: 10_000,
+  });
+});
+
 test('S5: with an account that can open it, the link goes straight to the question; Cancel joins nothing (SPACE-06)', async () => {
   const link = await oneDriveSpace('Garden club', 'Beds', 'bed1');
   const before = (await opened()).length;
