@@ -150,6 +150,7 @@ export class SyncService {
       state: this.state,
       folderName: this.options.folderName,
       app: this.options.app,
+      save: () => this.save(),
     });
   }
 

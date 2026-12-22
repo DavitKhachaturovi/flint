@@ -23,6 +23,15 @@ export interface RemoteFile {
   readonly device: string | null;
 }
 
+/** One stored version of a file in Drive (D-190 Q9: the check after a write), oldest first in a list. */
+export interface RemoteVersion {
+  /** Names this version for `readVersion`. */
+  readonly id: string;
+  /** Its content's revision, as `RemoteFile.revision` (two versions with one content share it). */
+  readonly revision: string;
+  readonly modifiedTime: number;
+}
+
 export interface RemoteFolder {
   readonly id: string;
   /** Where it is now, for Settings: `My Drive › Flint`. */
@@ -79,6 +88,10 @@ export interface Drive {
     content: Uint8Array | null,
     options: { readonly name?: string; readonly device: string; readonly expect?: string },
   ): Promise<RemoteFile>;
+  /** The file's stored versions, oldest first (Google keeps them 30 days). */
+  versions(file: RemoteFile): Promise<readonly RemoteVersion[]>;
+  /** One stored version's content. */
+  readVersion(file: RemoteFile, version: string): Promise<Uint8Array>;
   /** Moves a file to Drive's trash (Google keeps it 30 days). */
   trash(file: RemoteFile): Promise<void>;
 }

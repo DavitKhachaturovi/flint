@@ -4,12 +4,21 @@
  * and note, offline edits, deletes, stopping with and without removal from Drive, linked files,
  * groups, a full Drive and a trashed folder.
  */
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { FakeDrive } from './fake-drive.js';
 import { SyncEngine } from './engine.js';
 import { conflictTime } from './conflict.js';
-import { emptyState, type SyncMode } from './state.js';
-import type { AgentFlag, BaseStore, LocalGroup, LocalItem, LocalSide, TaskTimes } from './drive.js';
+import { emptyState, readState, type SyncMode, type SyncState } from './state.js';
+import type {
+  AgentFlag,
+  BaseStore,
+  Drive,
+  LocalGroup,
+  LocalItem,
+  LocalSide,
+  TaskTimes,
+} from './drive.js';
 import { encodeUtf8 } from './utf8.js';
 
 class Pc implements LocalSide {
@@ -31,9 +40,17 @@ class Pc implements LocalSide {
     return this.away.has(id);
   }
 
-  constructor(device: string, drive: FakeDrive, mode: SyncMode = 'everything') {
+  /** The state as last saved to disk (what a restart finds). */
+  saved = '';
+
+  constructor(
+    device: string,
+    drive: FakeDrive,
+    mode: SyncMode = 'everything',
+    state: SyncState = emptyState(),
+    view: Drive = drive.as(),
+  ) {
     this.device = device;
-    const state = emptyState();
     state.mode = mode;
     const bases: BaseStore = {
       get: async (id) => this.bases.get(id) ?? null,
@@ -41,13 +58,22 @@ class Pc implements LocalSide {
       delete: async (id) => void this.bases.delete(id),
     };
     this.engine = new SyncEngine({
-      drive: drive.as(),
+      drive: view,
       local: this,
       bases,
       state,
       folderName: 'Flint',
       app: { name: 'Flint', version: '1.9.0' },
+      save: async () => void (this.saved = JSON.stringify(state)),
     });
+  }
+
+  /** This PC started again: its files and bases, and the state as last saved. */
+  restarted(drive: FakeDrive): Pc {
+    const pc = new Pc(this.device, drive, 'everything', readState(this.saved));
+    for (const [id, list] of this.lists) pc.lists.set(id, { ...list });
+    for (const [id, text] of this.bases) pc.bases.set(id, text);
+    return pc;
   }
 
   sync() {
@@ -516,6 +542,182 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       expect(pc.text('groc')).toContain('Stamps');
     }
   });
+
+  /** `first` writes; while its write is on its way, `second` runs a whole sync of its own. */
+  const race = (drive: FakeDrive, first: Pc, second: Pc): void => {
+    drive.gap = async (_file, device) => {
+      if (device !== first.device) return;
+      drive.gap = null;
+      await second.sync();
+    };
+  };
+
+  it('two PCs writing a list and a note at the same moment: both edits stay (D-190 Q9)', async () => {
+    for (const id of ['groc', 'trip']) {
+      const { drive, laptop: a, work: b } = await twoPcs();
+      const line = (name: string): string =>
+        id === 'groc' ? `- [ ] ${name} [id:: ${name}]\n` : `\n${name}\n`;
+      a.edit(id, (text) => text + line('fromA'));
+      b.edit(id, (text) => text + line('fromB'));
+      race(drive, a, b);
+      await a.sync();
+      expect(drive.gap).toBeNull();
+      for (const pc of [b, a, b]) await pc.sync();
+      for (const pc of [a, b]) {
+        expect(pc.text(id)).toContain('fromA');
+        expect(pc.text(id)).toContain('fromB');
+        expect(pc.trashedTasks).toEqual([]);
+      }
+      expect(a.text(id)).toBe(b.text(id));
+    }
+  });
+
+  it('groups changed on two PCs at the same moment both stay (D-190 Q9)', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    a.groupList = [{ id: 'g-a', name: 'From A', lists: ['groc'] }];
+    b.groupList = [{ id: 'g-b', name: 'From B', lists: ['trip'] }];
+    race(drive, a, b);
+    await a.sync();
+    for (const pc of [b, a, b]) await pc.sync();
+    for (const pc of [a, b])
+      expect(pc.groupList.map((group) => group.name).sort()).toEqual(['From A', 'From B']);
+  });
+
+  it('the connection drops right after a write: the next run still finds what it replaced', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    a.edit('groc', (text) => `${text}- [ ] fromA [id:: fromA]\n`);
+    b.edit('groc', (text) => `${text}- [ ] fromB [id:: fromB]\n`);
+    race(drive, a, b);
+    drive.landed = async (_file, device) => {
+      if (device !== a.device) return;
+      drive.landed = null;
+      drive.offline = true;
+    };
+    expect((await a.sync()).status).toBe('offline');
+    drive.offline = false;
+    for (const pc of [a, b, a]) await pc.sync();
+    for (const pc of [a, b]) {
+      expect(pc.text('groc')).toContain('fromA');
+      expect(pc.text('groc')).toContain('fromB');
+    }
+  });
+
+  it('Flint closes right after a write: started again, it finds what the write replaced', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    a.edit('groc', (text) => `${text}- [ ] fromA [id:: fromA]\n`);
+    b.edit('groc', (text) => `${text}- [ ] fromB [id:: fromB]\n`);
+    race(drive, a, b);
+    let again: Pc | null = null;
+    drive.landed = async (_file, device) => {
+      if (device !== a.device) return;
+      drive.landed = null;
+      again = a.restarted(drive);
+      throw new Error('closed');
+    };
+    await a.sync();
+    const restarted = again as unknown as Pc;
+    for (const pc of [restarted, b, restarted]) await pc.sync();
+    for (const pc of [restarted, b]) {
+      expect(pc.text('groc')).toContain('fromA');
+      expect(pc.text('groc')).toContain('fromB');
+    }
+    expect(restarted.engine.state.writes).toEqual({});
+    expect(restarted.engine.state.replaced).toEqual({});
+  });
+
+  it('the other PC syncs before the repair: its edit comes back', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    a.edit('groc', (text) => `${text}- [ ] fromA [id:: fromA]\n`);
+    b.edit('groc', (text) => `${text}- [ ] fromB [id:: fromB]\n`);
+    race(drive, a, b);
+    drive.landed = async (_file, device) => {
+      if (device !== a.device) return;
+      drive.landed = null;
+      // B reads A's version, which lacks its own line, before A has looked.
+      await b.sync();
+    };
+    await a.sync();
+    for (const pc of [b, a, b]) await pc.sync();
+    for (const pc of [a, b]) {
+      expect(pc.text('groc')).toContain('fromA');
+      expect(pc.text('groc')).toContain('fromB');
+    }
+  });
+
+  it('a write with nothing in between asks Drive for one thing more: the versions', async () => {
+    const { drive, laptop } = await twoPcs();
+    await laptop.sync();
+    laptop.edit('trip', (text) => `${text}More\n`);
+    drive.calls.length = 0;
+    await laptop.sync();
+    const calls = drive.calls.filter((call) => call !== 'folder' && call !== 'list');
+    expect(calls.slice(0, 2)).toEqual(['update', 'versions']);
+    expect(calls).not.toContain('readVersion');
+  });
+
+  it('fuzzed: PCs syncing at once, in any order of requests: no line is lost (D-190 Q9)', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.scheduler(),
+        fc.array(fc.array(fc.constantFrom('groc', 'trip'), { minLength: 1, maxLength: 2 }), {
+          minLength: 2,
+          maxLength: 3,
+        }),
+        async (s, edits) => {
+          const drive = new FakeDrive();
+          const view = (): Drive => {
+            const real = drive.as();
+            const step = (): Promise<unknown> => s.schedule(Promise.resolve());
+            return {
+              folder: async (...args) => (await step(), real.folder(...args)),
+              list: async (...args) => (await step(), real.list(...args)),
+              read: async (...args) => (await step(), real.read(...args)),
+              create: async (...args) => (await step(), real.create(...args)),
+              update: async (...args) => (await step(), real.update(...args)),
+              versions: async (...args) => (await step(), real.versions(...args)),
+              readVersion: async (...args) => (await step(), real.readVersion(...args)),
+              trash: async (...args) => (await step(), real.trash(...args)),
+            };
+          };
+          const pcs = edits.map(
+            (_, index) => new Pc(`PC-${index}`, drive, 'everything', emptyState(), view()),
+          );
+          pcs[0]?.add('groc', 'Groceries', groceries);
+          pcs[0]?.add('trip', 'Trip ideas', trip);
+          for (const pc of pcs) await s.waitFor(pc.sync());
+          // Drive's gap: another PC's requests may run between a write's check and its landing.
+          drive.gap = async () => void (await s.schedule(Promise.resolve()));
+          drive.landed = drive.gap;
+          const added: [string, string][] = [];
+          await s.waitFor(
+            Promise.all(
+              pcs.map(async (pc, who) => {
+                for (const [n, id] of (edits[who] ?? []).entries()) {
+                  const word = `pc${who}x${n}`;
+                  added.push([id, word]);
+                  pc.edit(id, (text) =>
+                    id === 'groc' ? `${text}- [ ] ${word} [id:: ${word}]\n` : `${text}\n${word}\n`,
+                  );
+                  await pc.sync();
+                }
+              }),
+            ),
+          );
+          for (let round = 0; round < 3; round++) for (const pc of pcs) await s.waitFor(pc.sync());
+          const words = added.filter(([id]) => id === 'groc').map(([, word]) => word);
+          for (const pc of pcs) {
+            for (const [id, word] of added) expect(pc.text(id)).toContain(word);
+            // Every task once, under the ID it was given.
+            const ids = [...(pc.text('groc') ?? '').matchAll(/\[id:: (\w+)\]/g)].map((m) => m[1]);
+            expect(ids.sort()).toEqual(['aaaaaa', 'bbbbbb', ...words].sort());
+            expect(pc.text('groc')).toBe(pcs[0]?.text('groc'));
+            expect(pc.text('trip')).toBe(pcs[0]?.text('trip'));
+          }
+        },
+      ),
+      { numRuns: Number(process.env['FLINT_FUZZ_RUNS'] ?? 300) },
+    );
+  }, 120_000);
 
   it('task times travel: the newer wins, a future clock is clamped (Q4)', async () => {
     const { drive, laptop, work } = await twoPcs();

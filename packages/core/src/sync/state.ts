@@ -3,6 +3,8 @@
  * JSON; a missing or unreadable file is a new connection.
  */
 
+import type { Replaced, WriteMark } from './replaced.js';
+
 export type SyncMode = 'everything' | 'chosen';
 
 export interface SyncedItem {
@@ -53,6 +55,10 @@ export interface SyncState {
   /** Lists whose attachments didn't all reach Drive yet (Drive was full): tried again. */
   pending: string[];
   lastSync: number | null;
+  /** D-190 Q9: writes whose check isn't done, by list ID or `meta:<file>`. */
+  writes: Record<string, WriteMark>;
+  /** D-190 Q9: other PCs' versions this PC's writes replaced, still to be merged back, likewise. */
+  replaced: Record<string, Replaced>;
 }
 
 export function emptyState(): SyncState {
@@ -71,6 +77,8 @@ export function emptyState(): SyncState {
     removals: [],
     pending: [],
     lastSync: null,
+    writes: {},
+    replaced: {},
   };
 }
 
@@ -100,6 +108,8 @@ export function readState(text: string | null): SyncState {
     state.notices = list(value.notices);
     state.removals = list(value.removals);
     state.pending = list(value.pending);
+    state.writes = record(value.writes);
+    state.replaced = record(value.replaced);
     state.lastSync = typeof value.lastSync === 'number' ? value.lastSync : null;
   } catch {
     // An unreadable state file is a new connection (docs/04 §7).

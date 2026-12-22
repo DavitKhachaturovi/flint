@@ -3,7 +3,13 @@
  * engine against it, and test runs of the app use it in place of Google (no network at all).
  * Several PCs can share one, with their own clocks; problems can be injected.
  */
-import { DriveError, type Drive, type RemoteFile, type RemoteFolder } from './drive.js';
+import {
+  DriveError,
+  type Drive,
+  type RemoteFile,
+  type RemoteFolder,
+  type RemoteVersion,
+} from './drive.js';
 import { decodeUtf8 } from './utf8.js';
 
 interface Stored {
@@ -11,6 +17,8 @@ interface Stored {
   content: Uint8Array;
   folder: string;
   trashed: boolean;
+  /** Every content it had, oldest first. */
+  versions: (RemoteVersion & { readonly content: Uint8Array })[];
 }
 
 function checksum(content: Uint8Array): string {
@@ -38,6 +46,13 @@ export class FakeDrive {
   signedOut = false;
   /** Called before every write; a test can change Drive in between (a race with another PC). */
   beforeWrite: ((file: RemoteFile) => void) | null = null;
+  /**
+   * Called between a write's revision check and its landing (Drive has no conditional write): what
+   * another PC writes here is replaced by the write under way (D-190 Q9).
+   */
+  gap: ((file: RemoteFile, device: string) => Promise<void>) | null = null;
+  /** Called once a write landed, before it is answered. */
+  landed: ((file: RemoteFile, device: string) => Promise<void>) | null = null;
   /** Requests made, for tests that count them. */
   readonly calls: string[] = [];
 
@@ -65,7 +80,16 @@ export class FakeDrive {
       read: (file) => this.later(() => this.read(file)),
       create: (folderId, kind, name, flintId, content, device) =>
         this.later(() => this.create(folderId, kind, name, flintId, content, device)),
-      update: (file, content, options) => this.later(() => this.update(file, content, options)),
+      update: async (file, content, options) => {
+        await Promise.resolve();
+        this.checkUpdate(file, options.expect);
+        if (content) await this.gap?.(file, options.device);
+        const written = this.land(file, content, options);
+        if (content) await this.landed?.(written, options.device);
+        return written;
+      },
+      versions: (file) => this.later(() => this.versions(file)),
+      readVersion: (file, version) => this.later(() => this.readVersion(file, version)),
       trash: (file) => this.later(() => this.trash(file)),
     };
   }
@@ -130,8 +154,41 @@ export class FakeDrive {
       device,
     };
     this.beforeWrite?.(file);
-    this.files.set(file.id, { file, content: content.slice(), folder: folderId, trashed: false });
+    this.files.set(file.id, {
+      file,
+      content: content.slice(),
+      folder: folderId,
+      trashed: false,
+      versions: [this.version(file, content)],
+    });
     return file;
+  }
+
+  private version(file: RemoteFile, content: Uint8Array): Stored['versions'][number] {
+    return {
+      id: this.next('version-'),
+      revision: file.revision,
+      modifiedTime: file.modifiedTime,
+      content: content.slice(),
+    };
+  }
+
+  versions(file: RemoteFile): RemoteVersion[] {
+    this.check('versions');
+    const stored = this.files.get(file.id);
+    if (!stored || stored.trashed) throw new DriveError('other', `no file ${file.id}`);
+    return stored.versions.map(({ id, revision, modifiedTime }) => ({
+      id,
+      revision,
+      modifiedTime,
+    }));
+  }
+
+  readVersion(file: RemoteFile, version: string): Uint8Array {
+    this.check('readVersion');
+    const found = this.files.get(file.id)?.versions.find((each) => each.id === version);
+    if (!found) throw new DriveError('other', `Drive answered 404: no version ${version}`);
+    return found.content.slice();
   }
 
   update(
@@ -139,14 +196,26 @@ export class FakeDrive {
     content: Uint8Array | null,
     options: { readonly name?: string; readonly device: string; readonly expect?: string },
   ): RemoteFile {
+    this.checkUpdate(file, options.expect);
+    return this.land(file, content, options);
+  }
+
+  private checkUpdate(file: RemoteFile, expect: string | undefined): void {
     this.check('update');
     const stored = this.files.get(file.id);
     if (!stored || stored.trashed) throw new DriveError('other', `no file ${file.id}`);
     this.beforeWrite?.(stored.file);
-    const current = this.files.get(file.id) as Stored;
-    if (options.expect !== undefined && current.file.revision !== options.expect) {
+    if (expect !== undefined && this.files.get(file.id)?.file.revision !== expect)
       throw new DriveError('changed');
-    }
+  }
+
+  private land(
+    file: RemoteFile,
+    content: Uint8Array | null,
+    options: { readonly name?: string; readonly device: string },
+  ): RemoteFile {
+    const current = this.files.get(file.id);
+    if (!current || current.trashed) throw new DriveError('other', `no file ${file.id}`);
     const next = content ?? current.content;
     if (content && this.used() - current.content.length + content.length > this.quota) {
       throw new DriveError('quota');
@@ -159,7 +228,12 @@ export class FakeDrive {
       modifiedTime: content ? this.clock : current.file.modifiedTime,
       device: content ? options.device : current.file.device,
     };
-    this.files.set(file.id, { ...current, file: updated, content: next.slice() });
+    this.files.set(file.id, {
+      ...current,
+      file: updated,
+      content: next.slice(),
+      versions: content ? [...current.versions, this.version(updated, next)] : current.versions,
+    });
     return updated;
   }
 

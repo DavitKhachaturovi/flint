@@ -6,7 +6,13 @@
  * session (`fetch`), with the access token from `token()`.
  */
 import { FILES_MIME_TYPE, MINE_MIME_TYPE, SPACE_MIME_TYPE } from '@flint/core/spaces';
-import { DriveError, type Drive, type RemoteFile, type RemoteFolder } from '@flint/core/sync';
+import {
+  DriveError,
+  type Drive,
+  type RemoteFile,
+  type RemoteFolder,
+  type RemoteVersion,
+} from '@flint/core/sync';
 import { DRIVE_API, DRIVE_UPLOAD } from './google.js';
 import type { Fetch } from './oauth.js';
 
@@ -647,25 +653,39 @@ export class GoogleDrive implements Drive {
     return out;
   }
 
+  /** SYNC-01's check after a write (D-190 Q9): the file's versions, each with its content's MD5. */
+  async versions(file: RemoteFile): Promise<readonly RemoteVersion[]> {
+    return (await this.revisions(file.id)).map(({ id, md5, modifiedTime }) => ({
+      id,
+      revision: md5 ?? id,
+      modifiedTime,
+    }));
+  }
+
+  readVersion(file: RemoteFile, version: string): Promise<Uint8Array> {
+    return this.readRevision(file.id, version);
+  }
+
   /** A file's stored revisions, oldest first (Drive keeps a binary file's for 30 days). */
   async revisions(
     fileId: string,
-  ): Promise<{ readonly id: string; readonly modifiedTime: number }[]> {
-    const out: { id: string; modifiedTime: number }[] = [];
+  ): Promise<{ readonly id: string; readonly md5?: string; readonly modifiedTime: number }[]> {
+    const out: { id: string; md5?: string; modifiedTime: number }[] = [];
     let page: string | undefined;
     do {
       const params = new URLSearchParams({
-        fields: 'nextPageToken,revisions(id,modifiedTime)',
-        pageSize: '200',
+        fields: 'nextPageToken,revisions(id,md5Checksum,modifiedTime)',
+        pageSize: '1000',
         ...(page ? { pageToken: page } : {}),
       });
       const body = await this.json<{
-        revisions?: { id: string; modifiedTime?: string }[];
+        revisions?: { id: string; md5Checksum?: string; modifiedTime?: string }[];
         nextPageToken?: string;
       }>(`${DRIVE_API}/files/${encodeURIComponent(fileId)}/revisions?${params.toString()}`);
       for (const revision of body.revisions ?? [])
         out.push({
           id: revision.id,
+          ...(revision.md5Checksum !== undefined && { md5: revision.md5Checksum }),
           modifiedTime: revision.modifiedTime ? Date.parse(revision.modifiedTime) : 0,
         });
       page = body.nextPageToken;
