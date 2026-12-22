@@ -422,7 +422,8 @@ export class SyncEngine {
       }
       const version = versions[own];
       if (!version) {
-        // A later write of ours is listed and this one isn't: it never landed.
+        // A later write of ours is listed and this one isn't: it never landed (a list that is behind
+        // says nothing of that).
         // The first look after a run that stopped: the file itself may show that it landed, whatever
         // the list says. What it replaced is still looked for.
         if (!newest && !written && mark.tries === undefined) {
@@ -440,7 +441,7 @@ export class SyncEngine {
           }
         }
         const tries = (mark.tries ?? 0) + (behind ? BEHIND_TRY : 1);
-        if (!newest && tries < LOOK_TRIES) left.unshift({ ...mark, tries });
+        if ((!newest || behind) && tries < LOOK_TRIES) left.unshift({ ...mark, tries });
         continue;
       }
       replaced.unshift(

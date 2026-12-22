@@ -1099,6 +1099,26 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     }
   });
 
+  it('a write that replaced another, cut off, then a second one cut off, the list behind: both edits stay', async () => {
+    for (const looks of [1, 2, 3, 4]) {
+      // A's write landed on B's, and the network went before its check.
+      const { drive, a, b } = await waiting();
+      behind(drive, looks);
+      addTask(a, 'later');
+      drive.landed = async (_file, device) => {
+        if (device !== a.device) return;
+        drive.landed = null;
+        drive.offline = true;
+      };
+      expect((await a.sync()).status).toBe('offline');
+      drive.offline = false;
+      for (let round = 0; round < 6; round++) for (const pc of [a, b]) await pc.sync();
+      for (const pc of [a, b])
+        for (const id of ['fromA', 'fromB', 'later'])
+          expect(pc.text('groc'), `${looks} looks`).toContain(id);
+    }
+  });
+
   it('a task moved while the other PC edits it, Drive’s list behind: moved, with the edit', async () => {
     for (const looks of [1, 2, 3]) {
       const { drive, laptop: a, work: b } = await twoPcs();
