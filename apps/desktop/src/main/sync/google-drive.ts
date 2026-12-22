@@ -120,6 +120,7 @@ export class GoogleDrive implements Drive {
       size: Number(file.size ?? 0),
       modifiedTime: file.modifiedTime ? Date.parse(file.modifiedTime) : 0,
       device: properties['device'] ?? null,
+      ...(file.headRevisionId !== undefined && { version: file.headRevisionId }),
     };
   }
 

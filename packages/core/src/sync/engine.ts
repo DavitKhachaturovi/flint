@@ -151,6 +151,9 @@ const REPAIR_RUNS = 4;
 /** How often a write is looked for among the versions, and a waiting version asked for. */
 const LOOK_TRIES = 5;
 
+/** What a look counts while Drive's list is behind the file (it lacks the version it holds). */
+const BEHIND_TRY = 0.05;
+
 /** Unchecked writes kept per file. */
 const WRITES_MAX = 8;
 
@@ -168,8 +171,8 @@ interface OwnVersion {
   readonly modifiedTime: number;
   /** Null when it needn't be read (the plain case). */
   readonly content: Uint8Array | null;
-  /** Whether it came after the version with this revision (the one it was made over included). */
-  readonly after: (revision: string) => boolean;
+  /** The run that wrote it stopped before it was looked for: this is the first look. */
+  readonly first: boolean;
 }
 
 export interface EngineOptions {
@@ -324,6 +327,7 @@ export class SyncEngine {
     const mark: WriteMark = {
       fileId: file.id,
       from: file.revision,
+      ...(file.version !== undefined && { over: file.version }),
       fromTime: file.modifiedTime,
       hash: sha256(content),
     };
@@ -341,8 +345,11 @@ export class SyncEngine {
       if (error instanceof DriveError && error.problem === 'changed') this.settled(key, mark);
       throw error;
     }
-    const own = await this.settle(key, file, written.revision);
-    return own ? { ...written, revision: own.revision, modifiedTime: own.modifiedTime } : written;
+    const own = await this.settle(key, file, written);
+    // Not listed yet: the answer may name another PC's version, so the next run reads the file again.
+    return own
+      ? { ...written, revision: own.revision, modifiedTime: own.modifiedTime }
+      : { ...written, revision: '' };
   }
 
   /** A write needs no check any more. */
@@ -357,7 +364,11 @@ export class SyncEngine {
    * replaced. Answers the newest one found; null when none is among the versions. One not found
    * stays to be looked for by the next runs (Drive's list may lag), `LOOK_TRIES` times.
    */
-  private async settle(key: string, file: RemoteFile, named?: string): Promise<OwnVersion | null> {
+  private async settle(
+    key: string,
+    file: RemoteFile,
+    written?: RemoteFile,
+  ): Promise<OwnVersion | null> {
     const marks = (this.state.writes[key] ?? []).filter((each) => each.fileId === file.id);
     if (marks.length === 0) {
       delete this.state.writes[key];
@@ -374,6 +385,9 @@ export class SyncEngine {
     };
     const versions = (await ask(() => this.drive.versions(file))) ?? [];
     const last = versions.length - 1;
+    const holds = (written ?? file).version;
+    const behind =
+      holds !== undefined && versions.length > 0 && !versions.some((each) => each.id === holds);
     const left: WriteMark[] = [];
     const replaced: SideBySide[] = [];
     let newest: OwnVersion | null = null;
@@ -383,16 +397,20 @@ export class SyncEngine {
     for (const mark of [...marks].reverse()) {
       let own = -1;
       let content: Uint8Array | null = null;
+      const over = writtenOver(versions, mark);
       // The last version, the one Drive named, right after the one written over: nothing between.
       const plain =
-        named !== undefined &&
+        written !== undefined &&
+        !behind &&
         mark === marks.at(-1) &&
-        versions[last]?.revision === named &&
+        versions[last]?.revision === written.revision &&
         versions[last - 1]?.revision === mark.from;
       if (plain) own = last;
       else {
-        const first = writtenOver(versions, mark);
-        for (let at = until; first >= 0 && at > first; at--) {
+        // While the list is behind, nothing is decided: another PC's version with the very same
+        // content would pass for this one (looked for anyway once it stays behind for long).
+        const wait = behind && (mark.tries ?? 0) < 1;
+        for (let at = wait ? -1 : until; over >= 0 && at > over; at--) {
           const id = versions[at]?.id ?? '';
           content = await ask(() => this.drive.readVersion(file, id));
           if (!content || sha256(content) !== mark.hash) continue;
@@ -403,22 +421,20 @@ export class SyncEngine {
       const found = versions[own];
       if (!found) {
         // A later write of ours is listed and this one isn't: it never landed.
-        const tries = (mark.tries ?? 0) + 1;
+        const tries = (mark.tries ?? 0) + (behind ? BEHIND_TRY : 1);
         if (!newest && tries < LOOK_TRIES) left.unshift({ ...mark, tries });
         continue;
       }
-      replaced.unshift(...madeAtOnce(versions, mark.from, own));
+      replaced.unshift(
+        ...madeAtOnce(versions, plain ? own - 1 : over, own, mark.tries !== undefined),
+      );
       newest ??= {
         revision: found.revision,
         modifiedTime: found.modifiedTime,
         content,
-        after: (revision) =>
-          revision === mark.from ||
-          versions.map((each) => each.revision).lastIndexOf(revision) < own,
+        first: mark.tries === undefined,
       };
-      let over = own - 1;
-      while (over >= 0 && versions[over]?.revision !== mark.from) over--;
-      until = over;
+      until = plain ? own - 1 : over;
     }
     if (replaced.length > 0) {
       const before = this.state.replaced[key];
@@ -477,8 +493,8 @@ export class SyncEngine {
       const read = await this.textsOf(file, version);
       if (typeof read === 'string') continue;
       const theirs = this.caughtUp(listId, read, now);
-      if (version.revision === file.revision) {
-        text = theirs;
+      if (version.landed) {
+        if (version.revision === file.revision) text = theirs;
         continue;
       }
       if ([text, theirs].some((each) => isNewerFormat(parseDocument(each)))) continue;
@@ -748,8 +764,9 @@ export class SyncEngine {
       }
       const own = await this.settle(key, file);
       const item = state.items[key];
-      // Not when the list has moved on since that write (found late).
-      if (own?.content && item?.fileId === file.id && own.after(item.revision)) {
+      // What is here was made from that write. Found later than at the first look, the list has
+      // moved on since: its base then says what is known, and the file is read as any other.
+      if (own?.content && own.first && item?.fileId === file.id) {
         await bases.set(key, decoder.decode(own.content));
         state.items[key] = { ...item, revision: own.revision };
       }
@@ -771,7 +788,9 @@ export class SyncEngine {
         const parse = (text: string): unknown => json<unknown>(encoder.encode(text), null);
         const [had, start, theirs] = [parse(read.had), parse(read.start), parse(read.theirs)];
         if (had === null || theirs === null) continue;
-        Object.assign(value, mergeJson(had, value, mergeJson(start, had, theirs)));
+        const caughtUp = mergeJson(start, had, theirs);
+        if (!version.landed) Object.assign(value, mergeJson(had, value, caughtUp));
+        else if (version.revision === file.revision) Object.assign(value, caughtUp);
       }
     };
     await mergeBack('groups.json', groupsFile);
@@ -944,10 +963,14 @@ export class SyncEngine {
         // one that landed on this PC's write and may not have seen it: merged as such.
         const next = (waiting?.versions ?? [])
           .filter(this.askable)
-          .find((each) => !remoteChanged || each.revision === file.revision);
+          .find((each) => (each.landed ? each.revision === file.revision : !remoteChanged));
+        // One that landed on this PC's write, the file holding a later one by now: read as any other.
+        for (const each of waiting?.versions ?? [])
+          if (each.landed && each.revision !== file.revision) this.taken(id, each.id);
         if (next && waiting?.fileId === file.id && base !== null) {
           const read = await this.textsOf(file, next);
-          if (read === 'gone') this.taken(id, next.id);
+          const moved = typeof read !== 'string' && next.landed && read.had !== base;
+          if (read === 'gone' || moved) this.taken(id, next.id);
           else if (read !== 'later') {
             const theirs = this.caughtUp(id, read, now);
             const newerFormat = [mine, theirs, read.had].some(

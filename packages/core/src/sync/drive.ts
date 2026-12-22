@@ -21,6 +21,8 @@ export interface RemoteFile {
   readonly modifiedTime: number;
   /** The PC that wrote it last (`appProperties.device`), when known. */
   readonly device: string | null;
+  /** Which stored version it is (`RemoteVersion.id`), when Drive says so. */
+  readonly version?: string;
 }
 
 /** One stored version of a file in Drive (D-190 Q9: the check after a write), oldest first in a list. */

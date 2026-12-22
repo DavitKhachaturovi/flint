@@ -1059,6 +1059,54 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     }
   });
 
+  it('Drive’s list behind, another PC’s very same text in it: not taken for this PC’s write', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    const raw = drive.as();
+    const write = async (text: string, pc: Pc): Promise<void> => {
+      const file = drive.fileNamed('Trip ideas');
+      if (file) await raw.update(file, encodeUtf8(text), { device: pc.device });
+    };
+    const before = a.text('trip') ?? '';
+    const tents = `${before}\nTents\n`;
+    a.edit('trip', () => tents);
+    // Between A's check and its write: B wrote the very same text, then a line of its own.
+    drive.gap = async () => {
+      drive.gap = null;
+      await write(tents, b);
+      await write(`${before}\nStove\n`, b);
+    };
+    // The list lacks A's write at its first look.
+    const versions = drive.versions.bind(drive);
+    let looks = 0;
+    drive.versions = (file) => versions(file).slice(0, looks++ === 0 ? -1 : undefined);
+    for (const pc of [a, b, a, b]) await pc.sync();
+    for (const pc of [a, b])
+      for (const line of ['Tents', 'Stove']) expect(pc.text('trip')).toContain(line);
+  });
+
+  it('a write not listed at first, the other PC writing the very same later: nothing is undone', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    const before = a.text('trip') ?? '';
+    a.edit('trip', (text) => `${text}\nTents\n`);
+    // B's older text lands on A's write (its own repair of a moment ago), and Drive's list lags.
+    drive.landed = async (file) => {
+      drive.landed = null;
+      drive.clock += 10;
+      await drive.as().update(file, encodeUtf8(before), { device: b.device });
+    };
+    const versions = drive.versions.bind(drive);
+    drive.versions = (file) => versions(file).slice(0, -2);
+    await a.sync();
+    drive.versions = versions;
+    drive.clock += 10;
+    // B puts A's line back, as its repair would.
+    const file = drive.fileNamed('Trip ideas');
+    if (!file) throw new Error('no file');
+    await drive.as().update(file, encodeUtf8(`${before}\nTents\n`), { device: b.device });
+    for (const pc of [a, b, a, b]) await pc.sync();
+    for (const pc of [a, b]) expect(pc.text('trip')).toContain('Tents');
+  });
+
   it('a task that went up unanswered and was deleted by the other PC stays deleted', async () => {
     const { drive, laptop: a, work: b } = await twoPcs();
     addTask(a, 'first');
@@ -1114,8 +1162,13 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
           minLength: 2,
           maxLength: 3,
         }),
-        async (s, edits) => {
+        // Drive's clock standing still or moving, and its version list lagging now and then.
+        fc.boolean(),
+        fc.array(fc.boolean(), { maxLength: 10 }),
+        async (s, edits, moving, lags) => {
           const drive = new FakeDrive();
+          const versions = drive.versions.bind(drive);
+          drive.versions = (file) => versions(file).slice(0, lags.shift() ? -1 : undefined);
           const view = (): Drive => {
             const real = drive.as();
             const step = (): Promise<unknown> => s.schedule(Promise.resolve());
@@ -1137,8 +1190,11 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
           pcs[0]?.add('trip', 'Trip ideas', trip);
           for (const pc of pcs) await s.waitFor(pc.sync());
           // Drive's gap: another PC's requests may run between a write's check and its landing.
-          drive.gap = async () => void (await s.schedule(Promise.resolve()));
-          drive.landed = drive.gap;
+          drive.gap = async () => {
+            await s.schedule(Promise.resolve());
+            if (moving) drive.clock += 10;
+          };
+          drive.landed = async () => void (await s.schedule(Promise.resolve()));
           const added: [string, string][] = [];
           await s.waitFor(
             Promise.all(
@@ -1154,7 +1210,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
               }),
             ),
           );
-          for (let round = 0; round < 3; round++) for (const pc of pcs) await s.waitFor(pc.sync());
+          for (let round = 0; round < 8; round++) for (const pc of pcs) await s.waitFor(pc.sync());
           const words = added.filter(([id]) => id === 'groc').map(([, word]) => word);
           for (const pc of pcs) {
             for (const [id, word] of added) expect(pc.text(id)).toContain(word);
@@ -1166,7 +1222,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
           }
         },
       ),
-      { numRuns: Number(process.env['FLINT_FUZZ_RUNS'] ?? 300) },
+      { numRuns: Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 600) / 2) },
     );
   }, 120_000);
 

@@ -12,7 +12,9 @@ export interface WriteMark {
   readonly fileId: string;
   /** The revision it was made over. */
   readonly from: string;
-  /** When that one was written, by Drive's clock (a content can come back later). */
+  /** That very version, when Drive named it (a content can be there twice). */
+  readonly over?: string;
+  /** When that one was written, by Drive's clock. */
   readonly fromTime?: number;
   /** SHA-256 of what was written: a write is found by its content, never by the answer to it. */
   readonly hash: string;
@@ -38,6 +40,11 @@ export interface SideBySide {
   readonly had: string;
   /** The version all writes of that moment started from (`startedFrom`). */
   readonly start: string;
+  /**
+   * It landed on this PC's write (`had`): merged with that write as the base, so only while the file
+   * holds it and what is here still comes from that write.
+   */
+  readonly landed?: true;
 }
 
 /** Writes closer together than this may not have seen each other (by the provider's clock). */
@@ -60,13 +67,16 @@ export function startedFrom(
 }
 
 /**
- * The version a write was made over: the last one with that revision no later than it was then (the
- * same content may have been there before, and may come back). -1: no longer stored.
+ * The version a write was made over: the very one Drive named, or else the last with that revision no
+ * later than it was then (the same content may have been there before, and may come back). -1: no
+ * longer stored.
  */
 export function writtenOver(
   versions: readonly RemoteVersion[],
-  mark: Pick<WriteMark, 'from' | 'fromTime'>,
+  mark: Pick<WriteMark, 'from' | 'fromTime' | 'over'>,
 ): number {
+  const named = versions.findIndex((each) => each.id === mark.over);
+  if (named >= 0) return named;
   let last = -1;
   let then = -1;
   versions.forEach((each, index) => {
@@ -79,27 +89,35 @@ export function writtenOver(
 
 /**
  * The versions made at the same moment as this PC's own (at `own`): those between the one it wrote
- * over (`from`) and it, and the newest one after it when the first after it came right away.
+ * over (at `over`) and it, and the newest one after it when the first after it came right away.
+ * `late`: found only after the list moved on; then its own, replaced right away, is one of them.
  */
 export function madeAtOnce(
   versions: readonly RemoteVersion[],
-  from: string,
+  over: number,
   own: number,
+  late = false,
 ): SideBySide[] {
   const mine = versions[own];
+  if (over < 0 || over >= own || !mine) return [];
+  // Drive checks the content, not the version: the same content put back meanwhile was written over.
   let at = own - 1;
-  while (at >= 0 && versions[at]?.revision !== from) at--;
+  while (at > over && versions[at]?.revision !== versions[over]?.revision) at--;
   const had = versions[at];
   const start = versions[startedFrom(versions, at)];
-  if (at < 0 || !mine || !had || !start) return [];
+  if (!had || !start) return [];
   const out: SideBySide[] = versions
     .slice(at + 1, own)
-    .filter((each) => each.revision !== from && each.revision !== mine.revision)
+    .filter((each) => each.revision !== had.revision && each.revision !== mine.revision)
     .map(({ id, revision }) => ({ id, revision, had: had.id, start: start.id }));
   const next = versions[own + 1];
   const last = versions.at(-1);
   if (next && last && next.modifiedTime - mine.modifiedTime < SIDE_BY_SIDE_MS)
-    out.push({ id: last.id, revision: last.revision, had: mine.id, start: start.id });
+    out.push(
+      late
+        ? { id: mine.id, revision: mine.revision, had: had.id, start: start.id }
+        : { id: last.id, revision: last.revision, had: mine.id, start: start.id, landed: true },
+    );
   return out;
 }
 

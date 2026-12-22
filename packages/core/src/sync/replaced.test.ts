@@ -21,6 +21,8 @@ describe('writtenOver', () => {
     expect(writtenOver(versions, { from: 'a', fromTime: at(20) })).toBe(2);
     expect(writtenOver(versions, { from: 'a', fromTime: at(5) })).toBe(0);
     expect(writtenOver(versions, { from: 'a' })).toBe(4);
+    // The very version Drive named, whatever the times say.
+    expect(writtenOver(versions, { from: 'a', over: '3', fromTime: at(5) })).toBe(2);
     expect(writtenOver(versions, { from: 'gone', fromTime: at(20) })).toBe(-1);
   });
 });
@@ -28,15 +30,15 @@ describe('writtenOver', () => {
 describe('madeAtOnce', () => {
   it('names what landed between the version written over and this PC’s own', () => {
     const versions = [version('1', 'a', 0), version('2', 'theirs', 30), version('3', 'mine', 30)];
-    expect(madeAtOnce(versions, 'a', 2)).toEqual([
+    expect(madeAtOnce(versions, 0, 2)).toEqual([
       { id: '2', revision: 'theirs', had: '1', start: '1' },
     ]);
   });
 
   it('nothing between, or the version written over no longer stored: nothing', () => {
     const versions = [version('1', 'a', 0), version('2', 'mine', 30)];
-    expect(madeAtOnce(versions, 'a', 1)).toEqual([]);
-    expect(madeAtOnce(versions, 'gone', 1)).toEqual([]);
+    expect(madeAtOnce(versions, 0, 1)).toEqual([]);
+    expect(madeAtOnce(versions, -1, 1)).toEqual([]);
   });
 
   it('names one that landed on this PC’s own right away, not one made later', () => {
@@ -45,10 +47,15 @@ describe('madeAtOnce', () => {
       version('2', 'mine', 30),
       version('3', 'theirs', minutes),
     ];
-    expect(madeAtOnce(after(31), 'a', 1)).toEqual([
-      { id: '3', revision: 'theirs', had: '2', start: '1' },
+    expect(madeAtOnce(after(31), 0, 1)).toEqual([
+      { id: '3', revision: 'theirs', had: '2', start: '1', landed: true },
     ]);
-    expect(madeAtOnce(after(40), 'a', 1)).toEqual([]);
+    expect(madeAtOnce(after(40), 0, 1)).toEqual([]);
+    // Found late: this PC's own version is what may be missing now.
+    expect(madeAtOnce(after(31), 0, 1, true)).toEqual([
+      { id: '2', revision: 'mine', had: '1', start: '1' },
+    ]);
+    expect(madeAtOnce(after(40), 0, 1, true)).toEqual([]);
   });
 
   it('a content that came back later is written over where it last was', () => {
@@ -58,7 +65,8 @@ describe('madeAtOnce', () => {
       version('3', 'a', 20),
       version('4', 'mine', 30),
     ];
-    expect(madeAtOnce(versions, 'a', 3)).toEqual([]);
+    expect(madeAtOnce(versions, 2, 3)).toEqual([]);
+    expect(madeAtOnce(versions, 0, 3)).toEqual([]);
   });
 
   it('the merge base is older than every write made side by side', () => {

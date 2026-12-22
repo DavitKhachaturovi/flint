@@ -111,13 +111,19 @@ export class FakeDrive {
     return { id, path: `My Drive › ${name}` };
   }
 
+  /** A file as Drive answers it: with the version it holds (`headRevisionId`). */
+  private answer(stored: Stored): RemoteFile {
+    const version = stored.versions.at(-1)?.id;
+    return version === undefined ? stored.file : { ...stored.file, version };
+  }
+
   list(folderId: string): RemoteFile[] {
     this.check('list');
     const folder = this.folders.get(folderId);
     if (!folder || folder.trashed || folder.deleted) throw new DriveError('folder-gone');
     return [...this.files.values()]
       .filter((stored) => stored.folder === folderId && !stored.trashed)
-      .map((stored) => stored.file);
+      .map((stored) => this.answer(stored));
   }
 
   read(file: RemoteFile): Uint8Array {
@@ -161,7 +167,7 @@ export class FakeDrive {
       trashed: false,
       versions: [this.version(file, content)],
     });
-    return file;
+    return this.answer(this.files.get(file.id) as Stored);
   }
 
   private version(file: RemoteFile, content: Uint8Array): Stored['versions'][number] {
@@ -234,7 +240,7 @@ export class FakeDrive {
       content: next.slice(),
       versions: content ? [...current.versions, this.version(updated, next)] : current.versions,
     });
-    return updated;
+    return this.answer(this.files.get(file.id) as Stored);
   }
 
   trash(file: RemoteFile): void {

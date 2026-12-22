@@ -13,7 +13,7 @@ A data-safety release: writes that land at the same moment (D-190 Q9, 04 §7 and
 - **Going back to 1.9.0** works: it ignores the new entries in `state.json`.
 - **Known:** several changes at one spot of a note within the same second can nest one conflict callout in another; nothing is lost. Not measured on real Google Drive how often two writes meet.
 - **Review rounds:** four, by a separate reviewer; each finding fixed with a test. In 700 random runs with two PCs and failing requests, 1.9.0 lost an edit in 71 and a group in 53, this version none.
-- **Tests:** another PC syncing at every request of a run that stops at every other (offline, answer lost, closed); one PC whose requests fail at any moment; members' and PCs' requests in any order, with the real merges (`side-by-side.test.ts`, `engine.test.ts`, `replaced.test.ts`, `write-safely.test.ts`).
+- **Tests:** another PC syncing at every request of a run that stops at every other (offline, answer lost, closed); Drive's version list lagging and its clock standing still; one PC whose requests fail at any moment; members' and PCs' requests in any order, with the real merges (`side-by-side.test.ts`, `engine.test.ts`, `replaced.test.ts`, `write-safely.test.ts`).
 
 ## 1.9.0 (21 Dec 2026)
 
