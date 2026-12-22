@@ -24,7 +24,8 @@ import {
   writeFilesArchive,
   writeSpaceArchive,
   writeSpaceFile,
-  type GoogleJoin,
+  type JoinRequest,
+  type SpaceProvider,
   type InviteEmail,
   type SpaceDevice,
   type SpaceStore,
@@ -38,6 +39,16 @@ import type { Workspace } from '../capture/workspace.js';
 import { FolderSpace, SpaceAttachments } from './local-space.js';
 import { SpaceData, linkedSpaces, spaceDataFolder, type SpaceLink } from './space-data.js';
 import { SpaceSyncService, type SpaceStatus, type SpaceTimers } from './service.js';
+import { PROVIDER_NAMES, accountKey, readAccountKey } from './accounts.js';
+
+const keyOf = (link: Pick<SpaceLink, 'provider' | 'account'>): string =>
+  accountKey(link.provider, link.account);
+
+/** A link's provider and address for an account. */
+const linkedTo = (key: string): Pick<SpaceLink, 'provider' | 'account'> => {
+  const { provider, address } = readAccountKey(key);
+  return { provider, account: address };
+};
 
 export type SpaceKind = 'local' | 'devices' | 'people';
 
@@ -55,8 +66,10 @@ export interface SpaceDetails {
   readonly kind: SpaceKind;
   /** SPACE-08: it ended or you were removed: when, and who held its files (On this PC since). */
   readonly ended?: { readonly at: string; readonly by: string | null };
-  /** The account it syncs with; null for On this PC. */
+  /** The address of the account it syncs with; null for On this PC. */
   readonly account: string | null;
+  /** Where it lives. */
+  readonly provider?: SpaceProvider;
   /** Its files are in your Drive (you made it). */
   readonly owned: boolean;
   readonly people: readonly SpacePerson[];
@@ -100,7 +113,7 @@ export type CreateOutcome =
 export interface SpaceHubOptions {
   readonly userData: string;
   readonly workspace: () => Workspace;
-  /** The connected accounts' addresses. */
+  /** The connected accounts, by `accountKey` (as every `account` this hub is given). */
   readonly accounts: () => Promise<readonly string[]>;
   /** The provider for an account; null when it isn't connected. */
   readonly storeFor: (account: string) => SpaceStore | null;
@@ -118,18 +131,20 @@ export interface SpaceHubOptions {
   readonly now?: () => number;
 }
 
-const problemText = (error: unknown): string =>
-  error instanceof SpaceStoreError
+const problemText = (error: unknown, account: string): string => {
+  const names = PROVIDER_NAMES[readAccountKey(account).provider];
+  return error instanceof SpaceStoreError
     ? {
         offline: 'You seem to be offline',
-        auth: 'Sign in to Google again',
-        quota: 'Google Drive is full',
-        gone: 'The space’s files are gone from Google Drive',
-        changed: 'Google Drive was busy; try again',
-        'no-account': 'That address has no Google account',
-        other: 'Google Drive didn’t answer as expected',
+        auth: `Sign in to ${names.account} again`,
+        quota: `${names.drive} is full`,
+        gone: `The space’s files are gone from ${names.drive}`,
+        changed: `${names.drive} was busy; try again`,
+        'no-account': `That address has no ${names.account} account`,
+        other: `${names.drive} didn’t answer as expected`,
       }[error.problem]
     : 'Something went wrong';
+};
 
 export class SpaceHub {
   private readonly options: SpaceHubOptions;
@@ -142,7 +157,7 @@ export class SpaceHub {
       links: async () =>
         (await linkedSpaces(options.userData)).filter((link) => !link.extra?.['ended']),
       onGone: (space) => this.ended(space),
-      storeFor: (link) => options.storeFor(link.account),
+      storeFor: (link) => options.storeFor(keyOf(link)),
       local: (space) => this.folderSpace(space),
       attachments: (space) => new SpaceAttachments(() => this.folderOf(space)),
       hash: options.hash,
@@ -280,6 +295,7 @@ export class SpaceHub {
           ...this.base(space),
           kind: 'local',
           account: link.account,
+          provider: readAccountKey(keyOf(link)).provider,
           owned: true,
           people,
           ended: {
@@ -294,6 +310,7 @@ export class SpaceHub {
         ...this.base(space),
         kind: others.length > 0 ? 'people' : 'devices',
         account: link.account,
+        provider: readAccountKey(keyOf(link)).provider,
         owned: owner
           ? owner.address === link.account.toLowerCase()
           : link.extra?.['owned'] === true,
@@ -346,8 +363,7 @@ export class SpaceHub {
     readonly note?: string;
   }): Promise<CreateOutcome> {
     const store = input.kind === 'local' ? null : this.storeOf(input.account);
-    if (input.kind !== 'local' && !store)
-      return { ok: false, problem: 'Connect a Google account first' };
+    if (input.kind !== 'local' && !store) return { ok: false, problem: 'Connect an account first' };
     const made = await this.options.workspace().createSpace(input.name);
     if (!made.ok) return made;
     this.options.onChange();
@@ -379,7 +395,7 @@ export class SpaceHub {
   ): Promise<{ ok: true } | { ok: false; problem: string }> {
     const store = this.storeOf(account);
     const name = this.nameOf(space);
-    if (!store || name === null) return { ok: false, problem: 'Connect a Google account first' };
+    if (!store || name === null) return { ok: false, problem: 'Connect an account first' };
     if ((await this.data(space).readLink()) !== null) return { ok: true };
     return this.share(space, name, account, store);
   }
@@ -409,8 +425,7 @@ export class SpaceHub {
       );
       const link: SpaceLink = {
         space,
-        provider: 'google',
-        account,
+        ...linkedTo(account),
         fileId: text.id,
         filesId: files.id,
         extra: { owned: true },
@@ -418,7 +433,10 @@ export class SpaceHub {
       await this.data(space).writeLink(link);
     } catch (error) {
       this.options.log(`spaces: making ${space}'s files failed: ${String(error)}`);
-      return { ok: false, problem: `Couldn’t make ${name}’s files: ${problemText(error)}` };
+      return {
+        ok: false,
+        problem: `Couldn’t make ${name}’s files: ${problemText(error, account)}`,
+      };
     }
     await this.service.reload();
     void this.service.request(space);
@@ -435,8 +453,12 @@ export class SpaceHub {
     const link = await this.data(space).readLink();
     const name = this.nameOf(space);
     if (!link || name === null) return { ok: false, problem: 'This space doesn’t sync yet' };
-    const store = this.storeOf(link.account);
-    if (!store) return { ok: false, problem: 'Sign in to Google again' };
+    const store = this.storeOf(keyOf(link));
+    if (!store)
+      return {
+        ok: false,
+        problem: `Sign in to ${PROVIDER_NAMES[readAccountKey(keyOf(link)).provider].account} again`,
+      };
     const shared: string[] = [];
     const noAccount: string[] = [];
     try {
@@ -455,10 +477,10 @@ export class SpaceHub {
       }
     } catch (error) {
       this.options.log(`spaces: inviting to ${space} failed: ${String(error)}`);
-      return { ok: false, problem: problemText(error) };
+      return { ok: false, problem: problemText(error, keyOf(link)) };
     }
-    const request: GoogleJoin = {
-      provider: 'google',
+    const request: JoinRequest = {
+      provider: readAccountKey(keyOf(link)).provider,
       spaceFile: link.fileId,
       filesFile: link.filesId ?? link.fileId,
       name,
@@ -539,7 +561,7 @@ export class SpaceHub {
     readonly account: string;
   }): Promise<CreateOutcome & { readonly name?: string }> {
     const store = this.storeOf(request.account);
-    if (!store) return { ok: false, problem: 'Connect a Google account first' };
+    if (!store) return { ok: false, problem: 'Connect an account first' };
     let id: string;
     let name: string;
     try {
@@ -556,7 +578,7 @@ export class SpaceHub {
         problem:
           error instanceof SpaceArchiveError
             ? 'The space’s file couldn’t be read safely'
-            : problemText(error),
+            : problemText(error, request.account),
       };
     }
     const here = this.options
@@ -575,8 +597,7 @@ export class SpaceHub {
       await this.markLeft(id, false);
       await this.data(id).writeLink({
         space: id,
-        provider: 'google',
-        account: request.account,
+        ...linkedTo(request.account),
         fileId: request.spaceFile,
         filesId: request.filesFile,
       });
@@ -593,8 +614,7 @@ export class SpaceHub {
     await this.markLeft(id, false);
     await this.data(id).writeLink({
       space: id,
-      provider: 'google',
-      account: request.account,
+      ...linkedTo(request.account),
       fileId: request.spaceFile,
       filesId: request.filesFile,
     });
@@ -663,7 +683,7 @@ export class SpaceHub {
   private async owns(space: string, link: SpaceLink): Promise<boolean> {
     // The provider says who holds the files (people.json is written by everyone in the space: the
     // S3 review); people.json only when the provider can't be asked.
-    const store = this.storeOf(link.account);
+    const store = this.storeOf(keyOf(link));
     const members = await store?.members(link.fileId).catch(() => null);
     const holder = members?.find((member) => member.owner);
     if (holder) return holder.address.toLowerCase() === link.account.toLowerCase();
@@ -686,8 +706,12 @@ export class SpaceHub {
     const data = this.data(space);
     const link = await data.readLink();
     if (link && !link.extra?.['ended'] && (await this.owns(space, link))) {
-      const store = this.storeOf(link.account);
-      if (!store) return { ok: false, problem: 'Sign in to Google again' };
+      const store = this.storeOf(keyOf(link));
+      if (!store)
+        return {
+          ok: false,
+          problem: `Sign in to ${PROVIDER_NAMES[readAccountKey(keyOf(link)).provider].account} again`,
+        };
       try {
         // Your own `.flintmine` for it too: nothing of it is offered to your other devices.
         await store.trash([link.fileId, ...(link.filesId !== undefined ? [link.filesId] : [])]);
@@ -697,7 +721,7 @@ export class SpaceHub {
           });
       } catch (error) {
         this.options.log(`spaces: ending ${space} failed: ${String(error)}`);
-        return { ok: false, problem: problemText(error) };
+        return { ok: false, problem: problemText(error, keyOf(link)) };
       }
     }
     // No round runs for it any more, and one already running finishes before anything moves (it
@@ -735,7 +759,7 @@ export class SpaceHub {
     address: string,
   ): Promise<{ ok: true } | { ok: false; problem: string }> {
     const link = await this.data(space).readLink();
-    const store = link ? this.storeOf(link.account) : null;
+    const store = link ? this.storeOf(keyOf(link)) : null;
     if (!link || !store) return { ok: false, problem: 'This space doesn’t sync' };
     try {
       await store.unshare(
@@ -743,7 +767,7 @@ export class SpaceHub {
         address,
       );
     } catch (error) {
-      return { ok: false, problem: problemText(error) };
+      return { ok: false, problem: problemText(error, keyOf(link)) };
     }
     this.service.askPeopleSoon(space);
     void this.service.request(space);
@@ -763,10 +787,10 @@ export class SpaceHub {
     const name = this.nameOf(space);
     const store = this.storeOf(account);
     if (!link?.extra?.['ended'] || name === null || !store)
-      return { ok: false, problem: 'Connect a Google account first' };
+      return { ok: false, problem: 'Connect an account first' };
     const people = [
       ...currentPeople(readSpacePeople((await data.readMeta('people.json')) ?? undefined)).keys(),
-    ].filter((address) => address !== account.toLowerCase());
+    ].filter((address) => address !== readAccountKey(account).address);
     await this.service.forget(space);
     await data.removeLink();
     await data.reset();
@@ -784,8 +808,7 @@ export class SpaceHub {
     if (!made.ok) return made;
     await this.data(offer.space).writeLink({
       space: offer.space,
-      provider: 'google',
-      account: offer.account,
+      ...linkedTo(offer.account),
       fileId: offer.fileId,
       ...(offer.filesId !== undefined && { filesId: offer.filesId }),
       mineId: offer.mineId,

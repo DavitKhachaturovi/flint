@@ -179,7 +179,7 @@ import {
 } from './toast.js';
 import { announceEnvironmentChange, clipboardSequence, VirtualKey } from './win32.js';
 import { classifyPaste } from '@flint/core/shorthand';
-import { FakeDrive } from '@flint/core/sync';
+import { DriveError, FakeDrive } from '@flint/core/sync';
 import {
   googleAvailable,
   googleConnection,
@@ -203,6 +203,11 @@ import {
 } from '@flint/core/spaces';
 import { AccountStore } from './spaces/accounts.js';
 import { googleSpaceStore } from './spaces/google-store.js';
+import { oneDriveSpaceStore } from './spaces/onedrive-store.js';
+import { accountKey, readAccountKey } from './spaces/accounts.js';
+import { OneDrive } from './sync/onedrive.js';
+import { isMicrosoftRequest, refreshMicrosoft } from './sync/microsoft.js';
+import { AuthExpired, type Tokens } from './sync/oauth.js';
 import { linkedSpaces } from './spaces/space-data.js';
 import {
   SpaceHub,
@@ -404,6 +409,8 @@ function serveRenderer(): void {
  * updater's own session (electron-updater's) may reach GitHub's release hosts over HTTPS, and only
  * that session.
  */
+/** S5: whether sync's session may reach Microsoft now (set once spaces are set up). */
+let microsoftAllowed = (): boolean => false;
 /** SYNC-01: whether sync's session may reach Google now (set once sync is set up). */
 let syncNetworkAllowed: () => boolean = () => false;
 let syncSessionRef: Electron.Session | null = null;
@@ -421,7 +428,11 @@ function blockNetwork(updates: boolean): void {
       if (local || dev) return respond({});
       // SYNC-01, D-161: Google's token and Drive hosts, only from sync's own session, only while
       // Drive is connected or a sign-in is under way (05 §5).
-      if (isSyncRequest(details.url) && syncNetworkAllowed()) {
+      // S5: Microsoft's only while a Microsoft account is connected or signing in.
+      if (
+        (isSyncRequest(details.url) && syncNetworkAllowed()) ||
+        (isMicrosoftRequest(details.url) && microsoftAllowed())
+      ) {
         syncSessionRef ??= session.fromPartition(SYNC_SESSION, { cache: false });
         if (target === syncSessionRef) return respond({});
       }
@@ -2707,7 +2718,10 @@ async function start(): Promise<void> {
         });
   if (sync) {
     // Spaces with an account sync through the same session (S3a).
-    syncNetworkAllowed = () => sync.networkAllowed() || spacesBusy > 0 || accountTokens.size > 0;
+    const connected = (provider: 'google' | 'microsoft'): boolean =>
+      [...accountTokens.keys()].some((key) => readAccountKey(key).provider === provider);
+    syncNetworkAllowed = () => sync.networkAllowed() || spacesBusy > 0 || connected('google');
+    microsoftAllowed = () => connected('microsoft');
     workspace.onChange(() => sync.changed());
     powerMonitor.on('resume', () => sync.wake());
     app.on('before-quit', () => void sync.close());
@@ -2746,12 +2760,56 @@ async function start(): Promise<void> {
     accountDrives.set(account, { token, drive });
     return drive;
   };
+  /** S5: one OneDrive client per Microsoft account, renewing its sign-in. */
+  const oneDrives = new Map<string, { token: string; drive: OneDrive }>();
+  const oneDriveOf = (key: string, refreshToken: string): OneDrive => {
+    const known = oneDrives.get(key);
+    if (known?.token === refreshToken) return known.drive;
+    const entry: { token: string; drive: OneDrive } = { token: refreshToken, drive: null as never };
+    let current: Tokens | null = null;
+    let renewing: Promise<Tokens> | null = null;
+    const renew = async (): Promise<Tokens> => {
+      const tokens = await refreshMicrosoft(entry.token, (url, init) =>
+        syncSession.fetch(url, init),
+      );
+      // Microsoft replaces the refresh token each time: kept at once, or the next start signs out.
+      if (tokens.refreshToken !== entry.token) {
+        const email = (await spaceAccounts?.get(key))?.email ?? readAccountKey(key).address;
+        await spaceAccounts?.add({
+          email,
+          refreshToken: tokens.refreshToken,
+          provider: 'microsoft',
+        });
+        entry.token = tokens.refreshToken;
+        accountTokens.set(key, tokens.refreshToken);
+      }
+      return tokens;
+    };
+    entry.drive = new OneDrive({
+      fetch: (url, init) => syncSession.fetch(url, init),
+      token: async (fresh) => {
+        if (!current || fresh || current.expires - Date.now() < 60_000) {
+          // One renewal at a time: two at once would each replace the other's token.
+          renewing ??= renew().finally(() => (renewing = null));
+          try {
+            current = await renewing;
+          } catch (error) {
+            if (error instanceof AuthExpired) throw new DriveError('auth');
+            throw new DriveError('offline', String(error));
+          }
+        }
+        return current.accessToken;
+      },
+    });
+    oneDrives.set(key, entry);
+    return entry.drive;
+  };
   /** Personal sync's account (the change feed's other changes there are its). */
   let personalAccount: string | null = null;
   const refreshAccounts = async (): Promise<void> => {
     const list = (await spaceAccounts?.list()) ?? [];
     accountTokens = new Map(
-      list.map((account) => [account.email.toLowerCase(), account.refreshToken]),
+      list.map((account) => [accountKey(account.provider, account.email), account.refreshToken]),
     );
     personalAccount = (await syncStore.readAccount())?.email.toLowerCase() ?? null;
     mainWindowSend(Channels.mainSpacesChanged);
@@ -2768,13 +2826,11 @@ async function start(): Promise<void> {
         const key = account.toLowerCase();
         if (spaceCloud) return accountTokens.has(key) ? spaceCloud.as(key) : null;
         const token = accountTokens.get(key);
-        return token === undefined
-          ? null
-          : googleSpaceStore({
-              drive: driveOf(key, token),
-              folderName: BUILD === 'installed' ? 'Flint spaces' : 'Flint spaces (development)',
-              device: deviceName(),
-            });
+        if (token === undefined) return null;
+        const folderName = BUILD === 'installed' ? 'Flint spaces' : 'Flint spaces (development)';
+        return readAccountKey(key).provider === 'microsoft'
+          ? oneDriveSpaceStore({ drive: oneDriveOf(key, token), folderName })
+          : googleSpaceStore({ drive: driveOf(key, token), folderName, device: deviceName() });
       },
       codec: spaceCodec,
       hash: spaceHash,
@@ -2806,7 +2862,10 @@ async function start(): Promise<void> {
       sources: () => {
         const out = new Map<string, FeedSource>();
         for (const [account, token] of accountTokens)
-          out.set(account, spaceCloud ? spaceCloud.feed(account) : driveOf(account, token));
+          // OneDrive's own feed comes next (S5): until then its spaces sync at the regular rounds.
+          if (spaceCloud) out.set(account, spaceCloud.feed(account));
+          else if (readAccountKey(account).provider === 'google')
+            out.set(account, driveOf(account, token));
         return out;
       },
       pace: () =>
@@ -2947,6 +3006,7 @@ async function start(): Promise<void> {
         name: space.name,
         kind: 'local',
         ...(found.account !== null && { account: found.account }),
+        ...(found.provider && { provider: found.provider }),
         people: found.people,
         ended: found.ended,
         ...(found.detached && { detached: found.detached }),
@@ -2957,6 +3017,7 @@ async function start(): Promise<void> {
       name: space.name,
       kind: found.kind,
       ...(found.account !== null && { account: found.account }),
+      ...(found.provider && { provider: found.provider }),
       owned: found.owned,
       people: found.people,
       ...(found.detached && { detached: found.detached }),
@@ -2983,9 +3044,15 @@ async function start(): Promise<void> {
     const spaces = await spaceViews();
     return ((await spaceAccounts?.list()) ?? []).map((account) => ({
       email: account.email,
-      personal: account.email.toLowerCase() === personal,
+      provider: account.provider ?? 'google',
+      personal: account.provider === undefined && account.email.toLowerCase() === personal,
       spaces: spaces
-        .filter((space) => space.account?.toLowerCase() === account.email.toLowerCase())
+        .filter(
+          (space) =>
+            space.account !== undefined &&
+            accountKey(space.provider, space.account) ===
+              accountKey(account.provider, account.email),
+        )
         .map((space) => space.name),
     }));
   };

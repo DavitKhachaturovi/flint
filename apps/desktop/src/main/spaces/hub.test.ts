@@ -1,10 +1,11 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FakeSpaceStore } from '@flint/core/spaces';
+import { parseJoinPageLink, FakeSpaceStore } from '@flint/core/spaces';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workspace } from '../capture/workspace.js';
 import { prepareFlintFolder } from '../storage/flint-folder.js';
+import { readAccountKey } from './accounts.js';
 import { SpaceHub } from './hub.js';
 import { spaceCodec, spaceHash } from './platform.js';
 import { SpaceData, linkedSpaces, spaceDataFolder } from './space-data.js';
@@ -44,7 +45,7 @@ async function pc(name: string, account: string | null, cloud: FakeSpaceStore) {
     userData,
     workspace: () => workspace,
     accounts: () => Promise.resolve(account ? [account] : []),
-    storeFor: (address) => (address === account ? cloud.as(address) : null),
+    storeFor: (key) => (key === account ? cloud.as(readAccountKey(key).address) : null),
     codec: spaceCodec,
     hash: spaceHash,
     device: { device: name, app: 'Flint', version: '1.8.0' },
@@ -121,12 +122,43 @@ describe('making spaces (S3a, D-190 Q14)', () => {
     expect(details?.people.map((person) => person.name)).toEqual(['Alex', 'Sam']);
   });
 
+  it('a space on OneDrive: made, invited to with an m link, joined; each account by its address (S5)', async () => {
+    const cloud = new FakeSpaceStore();
+    const alex = await pc('ALEX-PC', 'microsoft:alex@example.com', cloud);
+    const sam = await pc('SAM-PC', 'microsoft:sam@example.com', cloud);
+    const made = await alex.hub.createSpace({
+      name: 'Home',
+      kind: 'people',
+      account: 'microsoft:alex@example.com',
+      people: ['sam@example.com'],
+    });
+    if (!made.ok || !made.invite?.ok) throw new Error('not made');
+    expect(made.invite.link).toContain('/join#m=');
+    expect(made.invite.email.body).toContain('Microsoft account');
+    const request = parseJoinPageLink(made.invite.link);
+    if (!request) throw new Error('no request');
+    const joined = await sam.hub.join({ ...request, account: 'microsoft:sam@example.com' });
+    expect(joined.ok).toBe(true);
+    await alex.sync();
+    for (const each of [alex, sam])
+      expect((await each.hub.details())[0]).toMatchObject({
+        provider: 'microsoft',
+        kind: 'people',
+      });
+    const [mine] = await alex.hub.details();
+    expect(mine).toMatchObject({ account: 'alex@example.com', owned: true });
+    expect(mine?.people.map((person) => person.address).sort()).toEqual([
+      'alex@example.com',
+      'sam@example.com',
+    ]);
+  });
+
   it('a synced kind with no account connected is refused before anything is made', async () => {
     const cloud = new FakeSpaceStore();
     const alex = await pc('ALEX-PC', null, cloud);
     expect(
       await alex.hub.createSpace({ name: 'Home', kind: 'devices', account: 'alex@example.com' }),
-    ).toEqual({ ok: false, problem: 'Connect a Google account first' });
+    ).toEqual({ ok: false, problem: 'Connect an account first' });
     expect(alex.workspace.spaces().map((space) => space.name)).toEqual(['Personal']);
   });
 });

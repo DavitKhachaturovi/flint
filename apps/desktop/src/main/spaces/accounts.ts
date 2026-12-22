@@ -3,15 +3,55 @@
  * Personal sync's account stays where it is (`sync\account.bin`: moving it could sign you out,
  * Proposed) and is listed first; every other account is its own file in app data's `accounts\`,
  * encrypted as personal sync's is (Electron's safeStorage). Never in the Flint folder.
+ *
+ * An account is a provider and an address (S5): one address can be a Google and a Microsoft account.
+ * `accountKey` names it everywhere accounts are told apart; a Google account's key is its address,
+ * as it was when there were no others.
  */
 import { mkdir, readdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writeFileAtomic } from '../storage/atomic.js';
+import type { SpaceProvider } from '@flint/core/spaces';
 import type { Account, Cipher } from '../sync/store.js';
 
-/** An address as a file name (never a path out of the folder). */
-const fileOf = (email: string): string =>
-  `${encodeURIComponent(email.trim().toLowerCase()).replace(/\./g, '%2E')}.bin`;
+/** A connected account; without `provider` (personal sync's, and before S5) it is Google's. */
+export interface SpaceAccount extends Account {
+  readonly provider?: SpaceProvider;
+}
+
+const MICROSOFT = 'microsoft:';
+
+/** What a provider is called where Flint names it. */
+export const PROVIDER_NAMES: Readonly<
+  Record<SpaceProvider, { readonly drive: string; readonly account: string }>
+> = {
+  google: { drive: 'Google Drive', account: 'Google' },
+  microsoft: { drive: 'OneDrive', account: 'Microsoft' },
+};
+
+export function accountKey(provider: string | undefined, address: string): string {
+  const plain = address.trim().toLowerCase();
+  return provider === 'microsoft' ? `${MICROSOFT}${plain}` : plain;
+}
+
+export function readAccountKey(key: string): {
+  readonly provider: SpaceProvider;
+  readonly address: string;
+} {
+  const plain = key.trim().toLowerCase();
+  return plain.startsWith(MICROSOFT)
+    ? { provider: 'microsoft', address: plain.slice(MICROSOFT.length) }
+    : { provider: 'google', address: plain };
+}
+
+const keyOf = (account: SpaceAccount): string => accountKey(account.provider, account.email);
+
+/** An account as a file name (never a path out of the folder; `=` can't come from an address). */
+const fileOf = (key: string): string => {
+  const { provider, address } = readAccountKey(key);
+  const name = encodeURIComponent(address).replace(/\./g, '%2E');
+  return `${provider === 'microsoft' ? 'microsoft=' : ''}${name}.bin`;
+};
 
 export class AccountStore {
   private readonly folder: string;
@@ -24,11 +64,15 @@ export class AccountStore {
     this.personal = personal;
   }
 
-  private async read(path: string): Promise<Account | null> {
+  private async read(path: string): Promise<SpaceAccount | null> {
     try {
-      const value = JSON.parse(this.cipher.decrypt(await readFile(path))) as Partial<Account>;
+      const value = JSON.parse(this.cipher.decrypt(await readFile(path))) as Partial<SpaceAccount>;
       return typeof value.email === 'string' && typeof value.refreshToken === 'string'
-        ? { email: value.email, refreshToken: value.refreshToken }
+        ? {
+            email: value.email,
+            refreshToken: value.refreshToken,
+            ...(value.provider === 'microsoft' && { provider: value.provider }),
+          }
         : null;
     } catch {
       return null;
@@ -36,40 +80,41 @@ export class AccountStore {
   }
 
   /** Every connected account: personal sync's first, then the others by address. */
-  async list(): Promise<Account[]> {
+  async list(): Promise<SpaceAccount[]> {
     const personal = await this.personal();
-    const out: Account[] = personal ? [personal] : [];
+    const out: SpaceAccount[] = personal ? [personal] : [];
     const names = await readdir(this.folder).catch(() => [] as string[]);
-    const others: Account[] = [];
+    const others: SpaceAccount[] = [];
     for (const name of names.filter((each) => each.endsWith('.bin')).sort()) {
       const account = await this.read(join(this.folder, name));
-      if (account && !out.some((each) => same(each.email, account.email))) others.push(account);
+      if (account && !out.some((each) => keyOf(each) === keyOf(account))) others.push(account);
     }
     return [...out, ...others.sort((a, b) => a.email.localeCompare(b.email))];
   }
 
-  async get(email: string): Promise<Account | null> {
-    return (await this.list()).find((account) => same(account.email, email)) ?? null;
+  async get(key: string): Promise<SpaceAccount | null> {
+    return (
+      (await this.list()).find((account) => keyOf(account) === key.trim().toLowerCase()) ?? null
+    );
   }
 
-  /** A newly connected account (personal sync's own needs no file here). */
-  async add(account: Account): Promise<void> {
+  /**
+   * A newly connected account, or one whose refresh token was replaced (Microsoft's is at every
+   * renewal). Personal sync's own needs no file here.
+   */
+  async add(account: SpaceAccount): Promise<void> {
     const personal = await this.personal();
-    if (personal && same(personal.email, account.email)) return;
+    if (personal && keyOf(personal) === keyOf(account)) return;
     await mkdir(this.folder, { recursive: true });
     await writeFileAtomic(
-      join(this.folder, fileOf(account.email)),
+      join(this.folder, fileOf(keyOf(account))),
       this.cipher.encrypt(JSON.stringify(account)),
       { tempDirectory: join(this.folder, 'tmp') },
     );
   }
 
   /** Disconnect: the account's file goes (personal sync's is Settings → Sync's to disconnect). */
-  async remove(email: string): Promise<void> {
-    await unlink(join(this.folder, fileOf(email))).catch(() => undefined);
+  async remove(key: string): Promise<void> {
+    await unlink(join(this.folder, fileOf(key))).catch(() => undefined);
   }
-}
-
-function same(a: string, b: string): boolean {
-  return a.trim().toLowerCase() === b.trim().toLowerCase();
 }

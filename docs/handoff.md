@@ -30,10 +30,12 @@ The plan is in `docs/06` §8 (R-S4 and S5) and D-190 Q17. In short:
   - The UI: the provider choice in New space and Settings → Accounts; mockup 18 already draws OneDrive's states ("Join · OneDrive" and the Settings rows). **The app has no OneDrive UI yet**; mockup 18's states are the design.
 - Grill Davit (one question at a time, CLAUDE.md) on anything the docs don't settle before building; draw missing states in the mockup first if any.
 
-**The next step, wiring (not started):**
+**Wired below the screens (22 Dec 2026):** an account is a provider and an address, told apart by `accountKey` (`spaces/accounts.ts`; a Google account's key is its address, as before); the hub, the service and `index.ts` choose the store by it; Microsoft's replaced refresh token is saved at each renewal; the network guard lets sync's session reach Microsoft only while a Microsoft account is connected; problems name the right provider. **Nothing in the app connects a Microsoft account yet.**
 
-1. **An account is a provider and an address** (one address can be both a Google and a Microsoft account; Davit's is). `SpaceLink` has `provider` already. `AccountStore` keeps `provider` with each account (missing: Google; Microsoft's in files of their own name) and saves the refresh token Microsoft replaces at each renewal. `SpaceHubOptions.accounts` and `storeFor`, the service's `remoteChanged` / `spaceFileIds` / `accountGap` and the offers take both; `link.account` stays the address, as people are compared by it.
-2. **`index.ts`:** a OneDrive client per account (`oneDriveSpaceStore`), the network guard (`isMicrosoftRequest` while a Microsoft account is connected or signing in, only from sync's session), `joinPageLink` with the link's provider.
+**What is left:**
+
+1. **Connecting:** `signInMicrosoft` behind Settings → Accounts and New space (`mainAddAccount` takes a provider; `microsoftAllowed` also while a sign-in is under way; `NeedsAdmin`'s link shown). `mainRemoveAccount` takes the account's key, not its address.
+2. **Joining:** `startJoin` for a `microsoft` request: no picker; the connected account that can open the files, else the sign-in; then the Join dialog with what the space holds (mockup 18, Join · OneDrive).
 3. **The change feed:** Graph's delta for the account's own drive; for a space in someone else's, the shared file's own delta (0.6 s in R-S4; the whole drive showed nothing).
 4. **Wording:** the problems in `hub.ts` and `service.ts` say Google in every case.
 5. **Then the screens** (mockup 18: New space's "Where it lives", Join · OneDrive, the Settings rows). **Not drawn yet, to draw and show Davit first:** waiting for Microsoft's sign-in, an account that has no access to the space, a work account whose administrator has to approve Flint (Q17).

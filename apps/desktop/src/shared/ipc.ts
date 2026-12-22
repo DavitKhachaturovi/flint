@@ -440,8 +440,9 @@ export interface SpaceView {
   readonly name: string;
   /** SPACE-01 (D-190 Q14): Personal, On this PC, Your devices, or With people. */
   readonly kind: 'personal' | 'local' | 'devices' | 'people';
-  /** The account it syncs with (Your devices, With people). */
+  /** The account it syncs with (Your devices, With people), and whose it is. */
   readonly account?: string;
+  readonly provider?: 'google' | 'microsoft';
   /** Its files are in your Drive (you made it). */
   readonly owned?: boolean;
   /** Everyone in it, you included, the owner first (With people). */
@@ -503,6 +504,7 @@ export type SpaceInviteView =
 /** SPACE-10: an account spaces can live with. */
 export interface AccountView {
   readonly email: string;
+  readonly provider: 'google' | 'microsoft';
   /** Personal sync's account (disconnected from Settings → Sync). */
   readonly personal: boolean;
   /** The spaces that sync with it, by name. */

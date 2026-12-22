@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Account } from '../sync/store.js';
-import { AccountStore } from './accounts.js';
+import { AccountStore, accountKey, readAccountKey } from './accounts.js';
 
 /** SPACE-10: several accounts; personal sync's stays where it is and is listed first. */
 let folder: string;
@@ -40,6 +40,26 @@ describe('the accounts spaces live with (SPACE-10)', () => {
     await store.remove('work@example.com');
     personal = null;
     expect(await store.list()).toEqual([]);
+  });
+
+  it('one address with Google and with Microsoft is two accounts (S5)', async () => {
+    const both = 'You@example.com';
+    const store = new AccountStore(join(folder, 'accounts'), cipher, () =>
+      Promise.resolve({ email: both, refreshToken: 'google' }),
+    );
+    await store.add({ email: both, refreshToken: 'microsoft-1', provider: 'microsoft' });
+    expect(await store.list()).toHaveLength(2);
+    const key = accountKey('microsoft', both);
+    expect(readAccountKey(key)).toEqual({ provider: 'microsoft', address: 'you@example.com' });
+    // A Google account's key is its address, as before there were others.
+    expect(accountKey('google', both)).toBe('you@example.com');
+    expect(accountKey(undefined, both)).toBe('you@example.com');
+    // Microsoft replaces the refresh token at each renewal: the same account, its new token.
+    await store.add({ email: both, refreshToken: 'microsoft-2', provider: 'microsoft' });
+    expect((await store.get(key))?.refreshToken).toBe('microsoft-2');
+    expect((await store.get(both))?.refreshToken).toBe('google');
+    await store.remove(key);
+    expect((await store.list()).map((account) => account.refreshToken)).toEqual(['google']);
   });
 
   it('an address can’t make a file name outside the folder', async () => {

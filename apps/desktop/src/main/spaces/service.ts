@@ -36,6 +36,7 @@ import type { ListsMergeContext } from '@flint/core/sync';
 import { AFTER_CHANGE_MS, EVERY_MS } from '../sync/service.js';
 import { SpaceFolderError } from './local-space.js';
 import type { SpaceLink } from './space-data.js';
+import { PROVIDER_NAMES, accountKey, readAccountKey } from './accounts.js';
 
 export type SpacePhase = 'syncing' | 'synced' | 'offline' | 'attention';
 
@@ -142,6 +143,8 @@ const STALLED_ROUNDS = 3;
 function verdict(
   error: unknown,
   name: string,
+  /** Where the space lives (`Google Drive`, `OneDrive`). */
+  drive: string,
 ): { phase: SpacePhase; problem: string | null; retry: boolean; again?: boolean } {
   if (error instanceof SpaceVersionError)
     // Nothing read into or written from this space until Flint is updated; the regular rounds
@@ -154,11 +157,11 @@ function verdict(
       case 'auth':
         return { phase: 'attention', problem: 'Sign in again', retry: false };
       case 'quota':
-        return { phase: 'attention', problem: 'Google Drive is full', retry: false };
+        return { phase: 'attention', problem: `${drive} is full`, retry: false };
       case 'gone':
         return {
           phase: 'attention',
-          problem: `${name}'s file is gone from Google Drive, or no longer shared with you`,
+          problem: `${name}'s file is gone from ${drive}, or no longer shared with you`,
           retry: false,
         };
       case 'changed':
@@ -205,6 +208,8 @@ function verdict(
         { phase: 'syncing', problem: null, retry: false, again: true };
   return { phase: 'attention', problem: 'Sync failed', retry: true };
 }
+
+const keyOf = (link: SpaceLink): string => accountKey(link.provider, link.account);
 
 export class SpaceSyncService {
   private readonly options: SpaceSyncOptions;
@@ -299,7 +304,7 @@ export class SpaceSyncService {
    */
   remoteChanged(account: string, fileIds: ReadonlySet<string>): void {
     for (const [space, runner] of this.runners) {
-      if (runner.link.account.toLowerCase() !== account.toLowerCase()) continue;
+      if (keyOf(runner.link) !== account) continue;
       const { fileId, mineId, filesId } = runner.link;
       const other =
         (mineId !== undefined && fileIds.has(mineId)) ||
@@ -313,7 +318,7 @@ export class SpaceSyncService {
   spaceFileIds(account: string): Set<string> {
     const out = new Set<string>();
     for (const runner of this.runners.values()) {
-      if (runner.link.account.toLowerCase() !== account.toLowerCase()) continue;
+      if (keyOf(runner.link) !== account) continue;
       const { fileId, mineId, filesId } = runner.link;
       for (const id of [fileId, mineId, filesId]) if (id !== undefined) out.add(id);
     }
@@ -323,7 +328,7 @@ export class SpaceSyncService {
   /** The feed lost track of this account for a while: its spaces sync whole. */
   accountGap(account: string): void {
     for (const [space, runner] of this.runners)
-      if (runner.link.account.toLowerCase() === account.toLowerCase()) {
+      if (keyOf(runner.link) === account) {
         runner.fullNext = true;
         void this.request(space);
       }
@@ -527,7 +532,11 @@ export class SpaceSyncService {
       ))
     )
       await this.options.onGone?.(space);
-    const result = verdict(error, name);
+    const result = verdict(
+      error,
+      name,
+      PROVIDER_NAMES[readAccountKey(keyOf(runner.link)).provider].drive,
+    );
     // A file here that stays unreadable: said after a few rounds, still retried.
     runner.stalled = result.again ? runner.stalled + 1 : 0;
     if (
