@@ -3,7 +3,10 @@
  * accounts before the space store for it is built (S5). Run it, open the address it prints in the
  * browser profile with the personal accounts, and sign in twice: the owner, then the member.
  *
- *   node scripts/onedrive-check.mjs [--out <results.json>]
+ *   node scripts/onedrive-check.mjs [--gap] [--out <results.json>]
+ *
+ * `--gap`: only the write gap, closer: many races between the two accounts, and whether a write that
+ * was accepted and then replaced can still be read back from the file's versions.
  *
  * It makes one folder of its own in the owner's OneDrive, works only on the files in it, shares them
  * with the member (no e-mail is sent) and moves the folder to the recycle bin at the end. Tokens
@@ -228,6 +231,156 @@ async function race(first, second, base, tagName) {
   ];
 }
 
+// ── The write gap (--gap) ──────────────────────────────────────────────────────────────────────
+
+const GAP_FILES = 5;
+const GAP_ROUNDS = 14;
+
+/** An ID's shape, without the ID: `h` a hex digit, `a` another letter or digit. */
+const shape = (id) =>
+  String(id)
+    .replace(/[0-9a-f]/gi, 'h')
+    .replace(/[g-z]/gi, (letter) => (letter === 'h' ? 'h' : 'a'))
+    .replace(/(.)\1{2,}/g, (run, one) => `${one}{${run.length}}`);
+
+/** Every version still stored, newest first: its ID and content (the newest is the file itself). */
+async function history(who, base, most) {
+  const listed = (await must(graph(who, 'GET', `${base}/versions`), 'listing')).value ?? [];
+  return Promise.all(
+    listed.slice(0, most).map(async (version, index) => {
+      if (index === 0) return { id: version.id, content: await readText(who, base) };
+      const path = `${base}/versions/${encodeURIComponent(version.id)}/content`;
+      const answer = await graph(who, 'GET', path, { raw: true });
+      return {
+        id: version.id,
+        content: answer.status < 300 ? Buffer.from(answer.body).toString() : `(${answer.status})`,
+      };
+    }),
+  );
+}
+
+async function gapCheck(owner, member, drive, folder) {
+  const invite = (base) =>
+    must(
+      graph(owner, 'POST', `${base}/invite`, {
+        body: {
+          recipients: [{ email: member.address }],
+          requireSignIn: true,
+          sendInvitation: false,
+          roles: ['write'],
+        },
+      }),
+      'inviting',
+    );
+  const bases = [];
+  for (let index = 0; index < GAP_FILES; index++) {
+    const file = await must(
+      put(owner, `/me/drive/items/${folder.id}:/Race ${index + 1}.flintspace:`, text('start')),
+      'making a file',
+    );
+    bases.push(`/drives/${drive.id}/items/${file.id}`);
+    if (index === 0)
+      note('The IDs a join link would carry', 'INFO', `${shape(drive.id)} and ${shape(file.id)}`);
+  }
+  await Promise.all(bases.map(invite));
+
+  await ask('A version’s ID follows the eTag or the cTag', async () => {
+    const base = bases[0];
+    const seen = [];
+    const look = async (what) => {
+      const now = await must(graph(owner, 'GET', base), 'reading');
+      const versions = (await must(graph(owner, 'GET', `${base}/versions`), 'listing')).value;
+      const number = (tag) => /,(\d+)"?$/.exec(tag)?.[1] ?? short(tag);
+      seen.push(
+        `${what}: version ${versions?.[0]?.id} of ${versions?.length}, eTag ${number(now.eTag)}, cTag ${number(now.cTag)}`,
+      );
+    };
+    await look('new');
+    await must(put(owner, base, text('second')), 'writing');
+    await look('written');
+    await must(graph(owner, 'PATCH', base, { body: { description: 'mark' } }), 'marking');
+    await look('marked');
+    await must(put(member, base, text('third')), 'writing');
+    await look('written by the member');
+    return ['INFO', seen.join('; ')];
+  });
+
+  const doubles = [];
+  let rounds = 0;
+  const statuses = {};
+  await ask('Accepted writes that were replaced are still among the versions', async () => {
+    await Promise.all(
+      bases.map(async (base, index) => {
+        for (let round = 0; round < GAP_ROUNDS; round++) {
+          const before = await must(graph(owner, 'GET', base), 'reading');
+          const contents = ['owner', 'member'].map(
+            (name) => `${name} ${index}.${round} ${randomBytes(4).toString('hex')}`,
+          );
+          const answers = await Promise.all([
+            put(owner, base, text(contents[0]), before.eTag),
+            put(member, base, text(contents[1]), before.eTag),
+          ]);
+          rounds++;
+          for (const answer of answers) statuses[said(answer)] = (statuses[said(answer)] ?? 0) + 1;
+          if (!answers.every((answer) => answer.status < 300)) continue;
+          const versions = await history(owner, base, 5);
+          const found = contents.map((content) => versions.findIndex((v) => v.content === content));
+          doubles.push({ found, tags: answers.map((answer) => answer.body.eTag), versions });
+        }
+      }),
+    );
+    const kept = doubles.filter((each) => each.found.every((at) => at >= 0)).length;
+    return [
+      doubles.length === 0 ? 'UNSEEN' : kept === doubles.length ? 'YES' : 'NO',
+      `${rounds} races, both accepted in ${doubles.length}, both contents readable afterwards in ${kept} (${Object.entries(
+        statuses,
+      )
+        .map(([status, count]) => `${status} ×${count}`)
+        .join(', ')})`,
+    ];
+  });
+  for (const { found, tags, versions } of doubles.slice(0, 6))
+    note(
+      'A race with both accepted',
+      'INFO',
+      `owner at ${found[0]}, member at ${found[1]} (0 is the file now); tags ${tags.map((tag) => String(tag).split(',').pop().replace('"', '')).join(' and ')}; versions ${versions.map((v) => `${v.id} "${v.content.slice(0, 11)}"`).join(', ')}`,
+    );
+
+  for (const [what, path] of [
+    ["the owner's whole drive", `/drives/${drive.id}/root/delta`],
+    ['one shared file', `${bases[0]}/delta`],
+  ])
+    await ask(`The member's change feed for ${what} shows a write of the owner`, async () => {
+      const start = await must(graph(member, 'GET', `${path}?token=latest`), 'starting the feed');
+      await must(put(owner, bases[0], text(`feed ${Date.now()}`)), 'writing');
+      const from = Date.now();
+      const id = bases[0].split('/').pop();
+      while (Date.now() - from < 20_000) {
+        const changes = await must(graph(member, 'GET', start['@odata.deltaLink']), 'the feed');
+        const items = changes.value ?? [];
+        if (items.some((each) => each.id === id))
+          return [
+            'YES',
+            `after ${((Date.now() - from) / 1000).toFixed(1)} s, ${items.length} item(s) in the answer`,
+          ];
+        await wait(1000);
+      }
+      return ['NO', 'not within 20 s'];
+    });
+  await ask('The member sees the description, and addresses sit in the permission', async () => {
+    const item = await must(graph(member, 'GET', bases[0]), 'reading');
+    const people = await must(graph(member, 'GET', `${bases[0]}/permissions`), 'listing');
+    const user = people.value?.[0]?.grantedToV2?.siteUser ?? {};
+    return [item.description === 'mark' ? 'YES' : 'NO', `siteUser has ${Object.keys(user)}`];
+  });
+  await ask('The owner’s recycle bin closes the file to the member', async () => {
+    const last = bases[bases.length - 1];
+    await graph(owner, 'DELETE', last);
+    const answer = await graph(member, 'GET', last);
+    return [answer.status >= 400 ? 'YES' : 'NO', said(answer)];
+  });
+}
+
 // ── The check ──────────────────────────────────────────────────────────────────────────────────
 
 async function run() {
@@ -271,6 +424,11 @@ async function run() {
   );
 
   try {
+    if (process.argv.includes('--gap')) {
+      console.log('\nThe write gap');
+      await gapCheck(owner, member, drive, folder);
+      return;
+    }
     const make = (name, type) =>
       must(
         graph(owner, 'PUT', `/me/drive/items/${folder.id}:/${name}:/content`, {
