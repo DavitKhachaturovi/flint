@@ -1,11 +1,28 @@
 /** D-190 Q9 for personal sync: which versions a write replaced, and merging bookkeeping files. */
 import { describe, expect, it } from 'vitest';
-import { SIDE_BY_SIDE_MS, mergeJson, madeAtOnce, startedFrom } from './replaced.js';
+import { SIDE_BY_SIDE_MS, mergeJson, madeAtOnce, startedFrom, writtenOver } from './replaced.js';
 
 const version = (id: string, revision: string, minutes: number) => ({
   id,
   revision,
   modifiedTime: Date.UTC(2026, 2, 10, 9, minutes),
+});
+
+describe('writtenOver', () => {
+  it('a content that was there before and came back since: the one of that time', () => {
+    const versions = [
+      version('1', 'a', 0),
+      version('2', 'b', 10),
+      version('3', 'a', 20),
+      version('4', 'mine', 30),
+      version('5', 'a', 40),
+    ];
+    const at = (minutes: number) => Date.UTC(2026, 2, 10, 9, minutes);
+    expect(writtenOver(versions, { from: 'a', fromTime: at(20) })).toBe(2);
+    expect(writtenOver(versions, { from: 'a', fromTime: at(5) })).toBe(0);
+    expect(writtenOver(versions, { from: 'a' })).toBe(4);
+    expect(writtenOver(versions, { from: 'gone', fromTime: at(20) })).toBe(-1);
+  });
 });
 
 describe('madeAtOnce', () => {

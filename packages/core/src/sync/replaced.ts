@@ -12,6 +12,8 @@ export interface WriteMark {
   readonly fileId: string;
   /** The revision it was made over. */
   readonly from: string;
+  /** When that one was written, by Drive's clock (a content can come back later). */
+  readonly fromTime?: number;
   /** SHA-256 of what was written: a write is found by its content, never by the answer to it. */
   readonly hash: string;
   /** How often it was looked for among the versions (Drive's list may lag, or fail). */
@@ -55,6 +57,24 @@ export function startedFrom(
   let index = from;
   while (index > 0 && (versions[index]?.modifiedTime ?? 0) > first - SIDE_BY_SIDE_MS) index--;
   return index;
+}
+
+/**
+ * The version a write was made over: the last one with that revision no later than it was then (the
+ * same content may have been there before, and may come back). -1: no longer stored.
+ */
+export function writtenOver(
+  versions: readonly RemoteVersion[],
+  mark: Pick<WriteMark, 'from' | 'fromTime'>,
+): number {
+  let last = -1;
+  let then = -1;
+  versions.forEach((each, index) => {
+    if (each.revision !== mark.from) return;
+    last = index;
+    if (mark.fromTime === undefined || each.modifiedTime <= mark.fromTime) then = index;
+  });
+  return then >= 0 ? then : last;
 }
 
 /**

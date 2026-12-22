@@ -37,6 +37,9 @@ class Pc implements LocalSide {
   /** SPACE-07: lists living in another space on this PC. */
   readonly away = new Set<string>();
 
+  /** A list being typed in. */
+  busy: (id: string) => boolean = () => false;
+
   elsewhere(id: string): boolean {
     return this.away.has(id);
   }
@@ -747,6 +750,32 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     }
   });
 
+  it('that move while the other list is being typed in: it waits, then the same', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    a.add('work', 'Work', `${head('work')}- [ ] Report [id:: rrrrrr]\n`);
+    await a.sync();
+    await b.sync();
+    a.edit('groc', (text) => text.replace('- [ ] Oat milk [id:: aaaaaa]\n', ''));
+    a.edit('work', (text) => `${text}- [ ] Oat milk [id:: aaaaaa]\n`);
+    b.edit('groc', (text) => text.replace('Oat milk', 'Oat milk, two'));
+    race(drive, a, b);
+    let typing = false;
+    a.busy = (id) => typing && id === 'work';
+    drive.landed = async (file) => void (typing ||= file.name === 'Work');
+    await a.sync();
+    const typed = a.text('work');
+    await a.sync();
+    expect(a.text('work')).toBe(typed);
+    typing = false;
+    drive.landed = null;
+    for (const pc of [a, b, a, b]) await pc.sync();
+    for (const pc of [a, b]) {
+      expect(pc.text('groc')).not.toContain('aaaaaa');
+      expect(pc.text('work')?.match(/aaaaaa/g)).toHaveLength(1);
+      expect(pc.text('work')).toContain('Oat milk, two');
+    }
+  });
+
   /** A's write replaced B's, and A lost the network before looking. */
   const waiting = async () => {
     const { drive, laptop: a, work: b } = await twoPcs();
@@ -873,6 +902,166 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     await b.sync();
     await a.sync();
     expect(drive.calls.filter((call) => call === 'update')).toEqual([]);
+  });
+
+  it('one PC, a failed upload, then something done and undone: it stays undone', async () => {
+    const steps: [(pc: Pc) => void, (pc: Pc) => void][] = [
+      [
+        (pc) => addTask(pc, 'later'),
+        (pc) => pc.edit('groc', (text) => text.replace('- [ ] later [id:: later]\n', '')),
+      ],
+      [
+        (pc) => pc.edit('groc', (text) => text.replace('- [ ] Dry', '- [x] Dry')),
+        (pc) => pc.edit('groc', (text) => text.replace('- [x] Dry', '- [ ] Dry')),
+      ],
+    ];
+    for (const [change, undo] of steps) {
+      const { drive, laptop: a, work: b } = await twoPcs();
+      addTask(a, 'first');
+      a.intercept(async (call) => {
+        if (drive.calls.length > 0 && drive.offline) throw new DriveError('offline');
+        return call();
+      });
+      // The connection drops as the upload is sent.
+      const real = drive.gap;
+      drive.gap = async () => {
+        drive.gap = real;
+        throw new DriveError('offline');
+      };
+      expect((await a.sync()).status).toBe('offline');
+      const wanted = a.text('groc');
+      change(a);
+      await a.sync();
+      undo(a);
+      for (const pc of [a, b, a, b, a]) await pc.sync();
+      for (const pc of [a, b]) expect(pc.text('groc')).toBe(wanted);
+      expect(a.engine.state.writes).toEqual({});
+      expect(a.engine.state.replaced).toEqual({});
+    }
+  });
+
+  it('fuzzed: one PC whose requests fail at any moment: Drive ends with what was typed', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(
+          fc.record({
+            edit: fc.constantFrom('add', 'remove', 'tick', 'none'),
+            fail: fc.option(
+              fc.record({ at: fc.integer({ min: 1, max: 8 }), after: fc.boolean() }),
+              { nil: null },
+            ),
+          }),
+          { minLength: 2, maxLength: 8 },
+        ),
+        async (steps) => {
+          const { drive, laptop: a, work: b } = await twoPcs();
+          let count = 0;
+          let fail: { at: number; after: boolean } | null = null;
+          a.intercept(async (call) => {
+            const now = ++count === fail?.at ? fail : null;
+            if (now && !now.after) throw new DriveError('offline');
+            const answer = await call();
+            if (now) throw new DriveError('offline');
+            return answer;
+          });
+          for (const [index, step] of steps.entries()) {
+            if (step.edit === 'add') addTask(a, `t${index}`);
+            if (step.edit === 'remove')
+              a.edit('groc', (text) => text.replace(/- \[.\] t\d+ \[id:: t\d+\]\n/, ''));
+            if (step.edit === 'tick')
+              a.edit('groc', (text) =>
+                text.includes('- [x] Oat')
+                  ? text.replace('- [x] Oat', '- [ ] Oat')
+                  : text.replace('- [ ] Oat', '- [x] Oat'),
+              );
+            const typed = a.text('groc');
+            count = 0;
+            fail = step.fail;
+            await a.sync();
+            expect(a.text('groc')).toBe(typed);
+          }
+          fail = null;
+          const typed = a.text('groc');
+          for (let round = 0; round < 6; round++) await a.sync();
+          await b.sync();
+          expect(a.text('groc')).toBe(typed);
+          expect(b.text('groc')).toBe(typed);
+          expect(a.engine.state.writes).toEqual({});
+          drive.calls.length = 0;
+          await a.sync();
+          expect(drive.calls).toEqual(['folder', 'list']);
+        },
+      ),
+      { numRuns: Number(process.env['FLINT_FUZZ_RUNS'] ?? 300) },
+    );
+  }, 120_000);
+
+  it('a repair for a list deleted, stopped or moved here may stop anywhere: the edit isn’t lost', async () => {
+    for (const how of ['deleted', 'stopped', 'moved'] as const)
+      for (const stop of ['offline', 'lost answer', 'closed'] as const)
+        for (let end = 1; end <= 20; end++) {
+          const { drive, a, b } = await waiting();
+          if (how === 'deleted') a.lists.delete('groc');
+          else {
+            if (how === 'stopped') a.engine.stop(['groc'], false, () => []);
+            else a.away.add('groc');
+            delete a.engine.state.items['groc'];
+          }
+          a.edit('trip', (text) => `${text}\nTents\n`);
+          let count = 0;
+          let closed: Pc | null = null;
+          a.intercept(async (call) => {
+            count++;
+            if (closed) throw new Error('closed');
+            if (count === end && stop === 'offline') throw new DriveError('offline');
+            const answer = await call();
+            if (count === end && stop === 'lost answer') throw new DriveError('offline');
+            if (count === end && stop === 'closed') {
+              closed = a.restarted(drive);
+              for (const id of a.away) closed.away.add(id);
+              throw new Error('closed');
+            }
+            return answer;
+          });
+          for (let round = 0; round < 3; round++) await ((closed as Pc | null) ?? a).sync();
+          for (let round = 0; round < 2; round++) {
+            await b.sync();
+            await ((closed as Pc | null) ?? a).sync();
+          }
+          const where = `${how}, ${stop} at ${end}`;
+          expect(b.text('groc'), where).toContain('fromB');
+          expect(drive.contents().get('Groceries'), where).toContain('fromB');
+        }
+  }, 60_000);
+
+  it('bookkeeping Drive won’t give isn’t asked for on every run', async () => {
+    const { drive, laptop: a } = await twoPcs();
+    await a.sync();
+    const file = drive
+      .list(a.engine.state.folderId ?? '')
+      .find((each) => each.name === 'items.json');
+    a.engine.state.replaced['meta:items.json'] = {
+      fileId: file?.id ?? '',
+      versions: [{ id: 'v', revision: 'r', had: 'v', start: 'v' }],
+    };
+    drive.readVersion = () => {
+      throw new DriveError('other', 'Drive answered 403: no');
+    };
+    for (let run = 0; run < 6; run++) await a.sync();
+    drive.calls.length = 0;
+    await a.sync();
+    expect(drive.calls).toEqual(['folder', 'list']);
+  });
+
+  it('a state from another build is read without stopping sync', async () => {
+    const state = readState(
+      JSON.stringify({
+        writes: { groc: { fileId: 'f', from: 'r', hash: 'h' } },
+        replaced: { x: 1 },
+      }),
+    );
+    expect(state.writes).toEqual({});
+    expect(state.replaced).toEqual({});
   });
 
   it('fuzzed: PCs syncing at once, in any order of requests: no line is lost (D-190 Q9)', async () => {

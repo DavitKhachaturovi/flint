@@ -108,8 +108,15 @@ export function readState(text: string | null): SyncState {
     state.notices = list(value.notices);
     state.removals = list(value.removals);
     state.pending = list(value.pending);
-    state.writes = record(value.writes);
-    state.replaced = record(value.replaced);
+    // Anything not in this form (another build's) is left out, never a reason to stop syncing.
+    state.writes = Object.fromEntries(
+      Object.entries(record<unknown>(value.writes)).filter(([, marks]) => Array.isArray(marks)),
+    ) as SyncState['writes'];
+    state.replaced = Object.fromEntries(
+      Object.entries(record<{ versions?: unknown } | null>(value.replaced)).filter(([, entry]) =>
+        Array.isArray(entry?.versions),
+      ),
+    ) as SyncState['replaced'];
     state.lastSync = typeof value.lastSync === 'number' ? value.lastSync : null;
   } catch {
     // An unreadable state file is a new connection (docs/04 §7).
