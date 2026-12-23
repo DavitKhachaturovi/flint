@@ -584,7 +584,7 @@ export const main = {
     );
   },
   /** S5: the window's answer to the question, or to an account that didn't work. */
-  spaceJoinAnswer(answer: 'join' | 'again' | 'copy'): Promise<void> {
+  spaceJoinAnswer(answer: 'join' | 'again' | 'copy' | 'retry'): Promise<void> {
     return invoke(Channels.mainSpaceJoinAnswer, answer) as Promise<void>;
   },
   onSpaceJoined(listener: (joined: SpaceJoinedView) => void): void {

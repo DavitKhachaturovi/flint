@@ -55,9 +55,12 @@ async function call<T>(run: () => Promise<T>): Promise<T> {
     if (error instanceof GraphError && error.status === 404)
       throw new SpaceStoreError('gone', error.message);
     if (error instanceof DriveError)
-      throw new SpaceStoreError(
-        error.problem === 'folder-gone' ? 'gone' : error.problem,
-        error.message,
+      throw Object.assign(
+        new SpaceStoreError(
+          error.problem === 'folder-gone' ? 'gone' : error.problem,
+          error.message,
+        ),
+        { cause: error },
       );
     throw error;
   }

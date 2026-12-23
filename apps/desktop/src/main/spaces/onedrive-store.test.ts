@@ -346,9 +346,15 @@ describe('oneDriveSpaceStore', () => {
   });
 
   it('an address with no Microsoft account, a file in the recycle bin, a reference that is none', async () => {
-    const { alex, sam, id } = await shared();
+    const { graph, alex, sam, id } = await shared();
     await expect(alex.share([id], 'nobody@example.com')).rejects.toMatchObject({
       problem: 'no-account',
+    });
+    // Refused for another reason: not "gone" (a space that syncs would end); its status is kept.
+    graph.first.push(new Response('{"error":{"code":"invalidRequest"}}', { status: 400 }));
+    await expect(sam.info(id)).rejects.toMatchObject({
+      problem: 'other',
+      cause: { status: 400, code: 'invalidRequest' },
     });
     await alex.trash([id]);
     await expect(sam.read(id)).rejects.toMatchObject({ problem: 'gone' });

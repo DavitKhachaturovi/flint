@@ -95,19 +95,30 @@ export function googleConnection(fetch: Fetch, open: (url: string) => void): Syn
 }
 
 /** Test runs: one fake Drive in this process, a sign-in that answers at once (FLINT_E2E). */
-export function testConnection(fake: FakeDrive, open: (url: string) => void): SyncConnection {
+export function testConnection(
+  fake: FakeDrive,
+  open: (url: string) => void,
+  /** Whether the network guard would let Google's sign-in through now. */
+  allowed: () => boolean = () => true,
+): SyncConnection {
+  /** An answer as the real sign-in gives it: only when its request isn't blocked. */
+  const answered = async <T>(value: T): Promise<T> => {
+    await Promise.resolve();
+    if (!allowed()) throw new Error('net::ERR_BLOCKED_BY_CLIENT');
+    return value;
+  };
   return {
     available: true,
     signIn() {
       return {
-        result: Promise.resolve({ email: 'you@gmail.com', refreshToken: 'test-token' }),
+        result: answered({ email: 'you@gmail.com', refreshToken: 'test-token' }),
         cancel: () => undefined,
       };
     },
     // Test runs: the picker answers at once, both files picked.
     pickSpace(fileIds) {
       return {
-        result: Promise.resolve({
+        result: answered({
           email: 'you@gmail.com',
           refreshToken: 'test-token',
           picked: [...fileIds],

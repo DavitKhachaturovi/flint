@@ -291,7 +291,7 @@ interface SpaceHooks {
   opened: string[];
   copied?: string[];
   spacesNow?: () => Promise<void>;
-  spaceCloud?: { person(address: string, name: string): void };
+  spaceCloud?: { person(address: string, name: string): void; offline: boolean };
   microsoftSignIns?: string[];
   seedSpace?: (
     owner: string,
@@ -425,7 +425,7 @@ test('S3b: Join with an invite link from Ctrl+K: a bad link is refused; Sam’s 
   await expect(field).toBeFocused();
   await field.fill('https://example.com/not-a-link');
   await field.press('Enter');
-  await expect(main.locator('.space-field-problem')).toHaveText('That isn’t a Flint invite link');
+  await expect(main.locator('.space-problem')).toHaveText('That isn’t a Flint invite link');
   await field.fill(link);
   await field.press('Enter');
   const joined = main.locator('.toast', { hasText: 'Joined Book club' });
@@ -718,11 +718,21 @@ test('S5: Settings names both providers’ accounts; a Microsoft one from Ctrl+K
   await main.keyboard.press('Control+k');
   await main.keyboard.type('New space');
   await main.locator('.palette-item', { hasText: 'New space…' }).first().click();
+  // Create says what is missing, one thing at a time, and goes there.
+  const create = main.locator('.space-new .primary-button');
+  await create.click();
+  await expect(main.locator('.space-new .space-problem')).toHaveText('Give the space a name first');
+  await expect(main.locator('#space-name')).toBeFocused();
   await main.locator('#space-name').fill('Band');
   await main.locator('.space-kinds .sync-option', { hasText: 'With people' }).click();
   await main.locator('.space-new .sync-option', { hasText: 'you@outlook.com' }).click();
   await expect(main.locator('.space-new')).toContainText('two files in your Microsoft OneDrive');
   await expect(main.locator('.space-new')).toContainText('They need a Microsoft account');
+  await create.click();
+  await expect(main.locator('.space-new .space-problem')).toHaveText(
+    'Add at least one person’s e-mail address',
+  );
+  await expect(main.locator('#space-people')).toBeFocused();
   await main.locator('#space-people').fill('alex@example.com');
   await main.locator('#space-people').press('Enter');
   await main.locator('.space-new .primary-button', { hasText: 'Create and invite' }).click();
@@ -731,4 +741,58 @@ test('S5: Settings names both providers’ accounts; a Microsoft one from Ctrl+K
   await expect(sheet.locator('.space-message')).toContainText('m=');
   await main.keyboard.press('Escape');
   await expect(switcherName()).toHaveText('Band');
+});
+
+test('S5: a sign-in or a join that fails says so where it was asked for, until it is tried again', async () => {
+  await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
+  const accounts = main.locator('#settings-accounts');
+  await signIns(['fails', 'you@outlook.com']);
+  await accounts.locator('button', { hasText: 'Add Microsoft…' }).click();
+  await expect(accounts.locator('.space-problem')).toContainText('Microsoft wasn’t connected');
+  await accounts.locator('button', { hasText: 'Add Microsoft…' }).click();
+  await expect(accounts.locator('.space-problem')).toHaveCount(0);
+
+  const link = await oneDriveSpace('Picnic', 'Food', 'foo1');
+  const offline = (on: boolean): Promise<void> =>
+    app.evaluate((_electron, value) => {
+      const hooks = (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E;
+      if (hooks.spaceCloud) hooks.spaceCloud.offline = value;
+    }, on);
+  await offline(true);
+  await joinWith(link);
+  await expect(joiningTitle()).toHaveText('Couldn’t join Picnic');
+  await expect(main.locator('.space-joining .space-problem')).toHaveText('You seem to be offline');
+  await offline(false);
+  await main.locator('.space-joining button', { hasText: 'Try again' }).click();
+  await expect(joiningTitle()).toHaveText('Join Picnic?');
+  await main.locator('.space-joining button', { hasText: 'Cancel' }).click();
+  await expect(main.locator('.space-joining')).toHaveCount(0);
+});
+
+test('S5: one address with Google and with Microsoft: both connected, each space with its own (SPACE-10)', async () => {
+  await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
+  const accounts = main.locator('#settings-accounts');
+  const google = accounts.locator('.settings-row', { hasText: 'Google · you@gmail.com' });
+  const microsoft = accounts.locator('.settings-row', { hasText: 'Microsoft · you@gmail.com' });
+  await signIns(['you@gmail.com']);
+  await accounts.locator('button', { hasText: 'Add Microsoft…' }).click();
+  await expect(microsoft).toBeVisible();
+  // The Google one with that address again: still both.
+  await accounts.locator('button', { hasText: 'Add Google…' }).click();
+  await expect(google).toBeVisible();
+  await expect(microsoft).toBeVisible();
+  await main.keyboard.press('Control+k');
+  await main.keyboard.type('New space');
+  await main.locator('.palette-item', { hasText: 'New space…' }).first().click();
+  await main.locator('#space-name').fill('Archive');
+  await main.locator('.space-kinds .sync-option', { hasText: 'Your devices' }).click();
+  await main
+    .locator('.space-new .sync-option', { hasText: 'Microsoft OneDrive' })
+    .filter({ hasText: 'you@gmail.com' })
+    .click();
+  await main.locator('.space-new .primary-button', { hasText: 'Create' }).click();
+  await expect(switcherName()).toHaveText('Archive');
+  await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
+  await expect(microsoft).toContainText('Archive');
+  await expect(google).not.toContainText('Archive');
 });

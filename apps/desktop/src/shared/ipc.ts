@@ -529,6 +529,8 @@ export type SpaceJoiningView = {
   readonly provider: 'google' | 'microsoft';
 } & (
   | { readonly step: 'browser' | 'checking' }
+  /** It didn't work: why, until closed or tried again (a toast is gone before it is read). */
+  | { readonly step: 'failed'; readonly problem: string }
   | { readonly step: 'no-access'; readonly account: string }
   | { readonly step: 'needs-admin'; readonly link: string }
   | {

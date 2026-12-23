@@ -159,7 +159,7 @@ export interface E2EHooks {
   watchedAccounts?: () => readonly string[];
   /**
    * S5: who signs in to Microsoft next in test runs, in order (`needs-admin`: a work account to be
-   * approved; `wait`: a sign-in that stays open until it is cancelled).
+   * approved; `wait`: a sign-in that stays open until it is cancelled; `fails`).
    */
   microsoftSignIns?: string[];
   /** S3a: the spaces' provider in test runs (a fake in this process, no network), all accounts. */

@@ -89,7 +89,7 @@ import {
 import { CloudIcon, FocusIcon, MoreIcon, SettingsIcon as GearIcon } from './icons.js';
 import { FOCUS_ID, type FocusAction } from '../../shared/focus.js';
 import { NewSpaceDialog, PERSONAL_SPACE, SpaceHead, SpaceMenu } from './Spaces.js';
-import type { Provider } from '../../shared/providers.js';
+import { PROVIDERS, type Provider } from '../../shared/providers.js';
 import {
   type AddingAccount,
   ApprovalDialog,
@@ -541,11 +541,17 @@ export function App(): ReactElement {
   useEffect(() => {
     window.flintMain.onSpaceJoining(setJoining);
     window.flintMain.onSpaceJoined((joined) => {
-      setJoining(null);
       if (!joined.ok) {
-        if (joined.problem) showToastRef.current(joined.problem, false);
+        const { problem } = joined;
+        // Said in its window until it is closed; null: the user stopped it.
+        setJoining((now) =>
+          now === null || problem === null
+            ? null
+            : { name: now.name, provider: now.provider, step: 'failed', problem },
+        );
         return;
       }
+      setJoining(null);
       void refreshRef.current().then(() => switchSpaceRef.current(joined.space, true));
       const who = joined.with;
       const list =
@@ -563,17 +569,25 @@ export function App(): ReactElement {
   }, []);
   const [addingAccount, setAddingAccount] = useState<Provider | null>(null);
   const addingTurn = useRef(0);
+  const [accountProblem, setAccountProblem] = useState<string | null>(null);
   /** Microsoft's approval page, for a work account whose administrator has to allow Flint. */
   const [approval, setApproval] = useState<string | null>(null);
   const addAccount = async (provider: Provider): Promise<void> => {
     const turn = ++addingTurn.current;
     setAddingAccount(provider);
+    setAccountProblem(null);
     const added = await window.flintMain.addAccount(provider);
     // Another sign-in may have replaced this one meanwhile: its waiting stays.
     if (addingTurn.current === turn) setAddingAccount(null);
     if (added && !added.ok) {
       if (added.approval !== undefined) setApproval(added.approval);
-      else if (added.problem !== null) showToast(added.problem, false);
+      else if (added.problem !== null) {
+        // Where it was asked for, and as a toast for a sign-in started from Ctrl+K.
+        const { account } = PROVIDERS[provider];
+        const text = `${account} wasn’t connected: ${added.problem}. Try again.`;
+        setAccountProblem(text);
+        showToast(text, false);
+      }
     }
     loadAccounts();
   };
@@ -581,6 +595,7 @@ export function App(): ReactElement {
     provider: addingAccount,
     add: (provider) => void addAccount(provider),
     cancel: () => void window.flintMain.addAccountCancel(),
+    problem: accountProblem,
   };
   /** SPACE-08 (D-190 Q13): Leave (or Remove): your copy's lists to Personal, or out of this PC. */
   const leaveTo = async (left: SpaceView, keep: 'personal' | 'remove'): Promise<string | null> => {
@@ -6596,6 +6611,7 @@ export function App(): ReactElement {
                       }}
                       onAddAccount={adding.add}
                       addingAccount={adding.provider}
+                      accountProblem={adding.problem}
                       onCancelAccount={adding.cancel}
                       onRemoveAccount={(key) => {
                         void window.flintMain.removeAccount(key).then(() => loadAccounts());

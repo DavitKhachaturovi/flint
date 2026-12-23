@@ -107,6 +107,8 @@ export interface AddingAccount {
   readonly provider: Provider | null;
   readonly add: (provider: Provider) => void;
   readonly cancel: () => void;
+  /** Why the last sign-in failed, until the next one. */
+  readonly problem: string | null;
 }
 
 /** What a sign-in waiting in the browser says; Microsoft's asks for more than Flint uses. */
@@ -171,6 +173,11 @@ function AccountChoice(props: {
           {signInNote(adding.provider)}
         </span>
       )}
+      {adding.provider === null && adding.problem !== null && (
+        <div className="space-problem space-sign-in-note" role="alert">
+          {adding.problem}
+        </div>
+      )}
     </div>
   );
 }
@@ -229,16 +236,25 @@ export function NewSpaceDialog(props: {
   useEffect(() => field.current?.focus(), []);
   const provider = providerOf(props.accounts.find((each) => each.key === account));
   const title = name.trim() || 'this space';
-  const ready =
-    name.trim() !== '' &&
-    !busy &&
-    (kind === 'local' || account !== null) &&
-    (kind !== 'people' || people.length > 0);
+  /** What is still missing, said when Create is pressed; null: ready. */
+  const missing =
+    name.trim() === ''
+      ? { text: 'Give the space a name first', field: 'space-name' }
+      : kind !== 'local' && account === null
+        ? { text: 'Choose where it lives: add an account first', field: null }
+        : kind === 'people' && people.length === 0
+          ? { text: 'Add at least one person’s e-mail address', field: 'space-people' }
+          : null;
   return (
     <SyncDialog label="New space" className="space-dialog space-new" onClose={props.onClose}>
       {(close) => {
         const create = async (): Promise<void> => {
-          if (!ready) return;
+          if (busy) return;
+          if (missing) {
+            setProblem(missing.text);
+            if (missing.field !== null) document.getElementById(missing.field)?.focus();
+            return;
+          }
           setBusy(true);
           const answer = await props.onCreate({
             name,
@@ -356,7 +372,11 @@ export function NewSpaceDialog(props: {
                 </>
               )}
             </div>
-            {problem && <span className="space-field-problem">{problem}</span>}
+            {problem && (
+              <div className="space-problem" role="alert">
+                {problem}
+              </div>
+            )}
             <div className="sync-dialog-foot">
               {kind === 'people' && (
                 <span className="sync-caption">
@@ -370,7 +390,7 @@ export function NewSpaceDialog(props: {
                 <button
                   type="button"
                   className="primary-button"
-                  disabled={!ready}
+                  disabled={busy}
                   onClick={() => void create()}
                 >
                   {kind === 'people' ? 'Create and invite' : 'Create'}
@@ -411,7 +431,12 @@ export function InviteDialog(props: {
   const provider = local
     ? providerOf(props.accounts.find((each) => each.key === account))
     : providerOf(space);
-  const ready = people.length > 0 && !busy && (!local || account !== null);
+  const missing =
+    local && account === null
+      ? 'Choose where it lives: add an account first'
+      : people.length === 0
+        ? 'Add at least one person’s e-mail address'
+        : null;
   return (
     <SyncDialog
       label={`Invite people to ${space.name}`}
@@ -420,7 +445,12 @@ export function InviteDialog(props: {
     >
       {(close) => {
         const send = async (): Promise<void> => {
-          if (!ready) return;
+          if (busy) return;
+          if (missing !== null) {
+            setProblem(missing);
+            document.getElementById('invite-people')?.focus();
+            return;
+          }
           setBusy(true);
           const answer = await props.onInvite(people, note, local ? account : null);
           setBusy(false);
@@ -501,7 +531,11 @@ export function InviteDialog(props: {
                 </span>
               </div>
             </div>
-            {problem && <span className="space-field-problem">{problem}</span>}
+            {problem && (
+              <div className="space-problem" role="alert">
+                {problem}
+              </div>
+            )}
             <div className="sync-dialog-foot">
               <div className="sync-dialog-buttons">
                 <button type="button" className="quiet-button" onClick={close}>
@@ -510,7 +544,7 @@ export function InviteDialog(props: {
                 <button
                   type="button"
                   className="primary-button"
-                  disabled={!ready}
+                  disabled={busy}
                   onClick={() => void send()}
                 >
                   Send invite
@@ -768,7 +802,11 @@ export function SyncSpaceDialog(props: {
     >
       {(close) => {
         const sync = async (): Promise<void> => {
-          if (account === null || busy) return;
+          if (busy) return;
+          if (account === null) {
+            setProblem('Choose where it lives: add an account first');
+            return;
+          }
           setBusy(true);
           const answer = await props.onSync(account);
           setBusy(false);
@@ -801,7 +839,11 @@ export function SyncSpaceDialog(props: {
                 </span>
               </div>
             </div>
-            {problem && <span className="space-field-problem">{problem}</span>}
+            {problem && (
+              <div className="space-problem" role="alert">
+                {problem}
+              </div>
+            )}
             <div className="sync-dialog-foot">
               <div className="sync-dialog-buttons">
                 <button type="button" className="quiet-button" onClick={close}>
@@ -810,7 +852,7 @@ export function SyncSpaceDialog(props: {
                 <button
                   type="button"
                   className="primary-button"
-                  disabled={account === null || busy}
+                  disabled={busy}
                   onClick={() => void sync()}
                 >
                   Sync
@@ -831,7 +873,7 @@ export function SyncSpaceDialog(props: {
 export function JoiningDialog(props: {
   readonly joining: SpaceJoiningView;
   readonly onShow: () => void;
-  readonly onAnswer: (answer: 'join' | 'again' | 'copy') => void;
+  readonly onAnswer: (answer: 'join' | 'again' | 'copy' | 'retry') => void;
   readonly onCancel: () => void;
 }): ReactElement {
   const { joining } = props;
@@ -848,12 +890,14 @@ export function JoiningDialog(props: {
             `This account can’t open ${joining.name}`,
             `${provider} · signed in as ${joining.account}`,
           ]
-        : joining.step === 'needs-admin'
-          ? ['Your organisation has to approve Flint', `${provider} · a work or school account`]
-          : [
-              `Joining ${joining.name}`,
-              `${provider} · as the link says; Flint checks it once it can open it`,
-            ];
+        : joining.step === 'failed'
+          ? [`Couldn’t join ${joining.name}`, provider]
+          : joining.step === 'needs-admin'
+            ? ['Your organisation has to approve Flint', `${provider} · a work or school account`]
+            : [
+                `Joining ${joining.name}`,
+                `${provider} · as the link says; Flint checks it once it can open it`,
+              ];
   const name = joining.step === 'question' ? joining.title : joining.name;
   return (
     <SyncDialog label={title} className="space-dialog space-joining" onClose={props.onCancel}>
@@ -894,8 +938,17 @@ export function JoiningDialog(props: {
                 }
                 onClick={close}
               >
-                {joining.step === 'needs-admin' ? 'Close' : 'Cancel'}
+                {joining.step === 'needs-admin' || joining.step === 'failed' ? 'Close' : 'Cancel'}
               </button>
+              {joining.step === 'failed' && (
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => props.onAnswer('retry')}
+                >
+                  Try again
+                </button>
+              )}
               {(joining.step === 'no-access' || joining.step === 'needs-admin') && (
                 <button
                   type="button"
@@ -1045,6 +1098,12 @@ function JoiningBody({ joining }: { readonly joining: SpaceJoiningView }): React
       </>
     );
   }
+  if (step === 'failed')
+    return (
+      <div className="space-problem" role="alert">
+        {joining.problem}
+      </div>
+    );
   if (step === 'no-access')
     return (
       <>
@@ -1142,7 +1201,11 @@ export function JoinLinkDialog(props: {
                 }
               }}
             />
-            {problem && <span className="space-field-problem">{problem}</span>}
+            {problem && (
+              <div className="space-problem" role="alert">
+                {problem}
+              </div>
+            )}
             <div className="sync-dialog-foot">
               <div className="sync-dialog-buttons">
                 <button type="button" className="quiet-button" onClick={close}>
@@ -1261,7 +1324,11 @@ export function LeaveDialog(props: {
                 </span>
               </button>
             </div>
-            {problem && <span className="space-field-problem">{problem}</span>}
+            {problem && (
+              <div className="space-problem" role="alert">
+                {problem}
+              </div>
+            )}
             <div className="sync-dialog-foot">
               <div className="sync-dialog-buttons">
                 <button type="button" className="quiet-button" onClick={close}>
@@ -1379,7 +1446,11 @@ export function SpaceSettingsDialog(props: {
               </button>
             </div>
           )}
-          {problem && <span className="space-field-problem">{problem}</span>}
+          {problem && (
+            <div className="space-problem" role="alert">
+              {problem}
+            </div>
+          )}
           <div className="sync-dialog-foot split">
             <button type="button" className="quiet-button space-leave" onClick={props.onLeave}>
               {leaveLabel(space)}

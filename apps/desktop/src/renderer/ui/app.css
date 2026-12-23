@@ -9755,6 +9755,23 @@ body[data-tour-step='5'] .main .row .pin-hover {
   flex: 0 0 auto;
   width: 170px;
 }
+/* Something didn't work: said where it was asked for, until it is tried again. */
+.space-problem {
+  display: block;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--fl-ground-well);
+  box-shadow:
+    inset 3px 0 0 0 var(--fl-text-highlight),
+    inset 0 0 0 1px var(--fl-accent);
+  color: var(--fl-text-highlight);
+  font-size: 13px;
+  line-height: 1.5;
+  animation: extra-in var(--fl-dur-state) ease;
+}
+.settings-note .space-problem {
+  margin-bottom: 6px;
+}
 /* A sign-in waiting in the browser: its line comes in where the old one was. */
 .space-account-note {
   animation: extra-in var(--fl-dur-state) ease;
@@ -10181,6 +10198,7 @@ body[data-tour-step='5'] .main .row .pin-hover {
   animation: extra-in var(--fl-dur-state) ease;
 }
 @media (prefers-reduced-motion: reduce) {
+  .space-problem,
   .space-account-note,
   .space-joining .space-dialog-titles,
   .space-joining .space-dialog-text,

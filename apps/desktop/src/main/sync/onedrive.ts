@@ -76,8 +76,11 @@ export class NoMicrosoftAccount extends Error {
 export class GraphError extends DriveError {
   readonly status: number;
   readonly code: string;
-  constructor(problem: DriveError['problem'], status: number, code: string) {
-    super(problem, `OneDrive answered ${status}${code === '' ? '' : ` ${code}`}`);
+  constructor(problem: DriveError['problem'], status: number, code: string, asked = '') {
+    super(
+      problem,
+      `OneDrive answered ${status}${code === '' ? '' : ` ${code}`}${asked === '' ? '' : ` to ${asked}`}`,
+    );
     this.name = 'GraphError';
     this.status = status;
     this.code = code;
@@ -119,6 +122,11 @@ export interface OneDriveOptions {
   readonly fetch: Fetch;
   /** A valid access token (refreshed when needed); `fresh`: the last one was refused. */
   readonly token: (fresh: boolean) => Promise<string>;
+  /**
+   * A file's content, for Electron: Graph redirects it to another host, which refuses the sign-in
+   * (`download.ts`). Without it `fetch` is used.
+   */
+  readonly download?: (url: string, headers: Readonly<Record<string, string>>) => Promise<Response>;
   readonly wait?: (ms: number) => Promise<void>;
 }
 
@@ -136,21 +144,25 @@ export class OneDrive {
   }
 
   /** One request, retried on 401 (once, a fresh token) and while Graph is busy (as long as it asks). */
-  private async request(path: string, init: RequestInit = {}): Promise<Response> {
+  private async request(path: string, init: RequestInit = {}, content = false): Promise<Response> {
     const wait =
       this.options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+    // "GET /drives/…/items/…/content": which request it was, for the log, without the IDs.
+    const asked = `${init.method ?? 'GET'} ${(path.split('?')[0] ?? '').replace(/(drives|items|permissions|root:)\/[^/]+/g, '$1/…')}`;
     let fresh = false;
     for (let attempt = 1; ; attempt++) {
       const token = await this.options.token(fresh);
       let response: Response;
       try {
-        response = await this.options.fetch(`${GRAPH}${path}`, {
-          ...init,
-          headers: {
-            ...(init.headers as Record<string, string> | undefined),
-            Authorization: `Bearer ${token}`,
-          },
-        });
+        const headers = {
+          ...(init.headers as Record<string, string> | undefined),
+          Authorization: `Bearer ${token}`,
+        };
+        const { fetch, download } = this.options;
+        response =
+          content && download
+            ? await download(`${GRAPH}${path}`, headers)
+            : await fetch(`${GRAPH}${path}`, { ...init, headers });
       } catch (error) {
         throw new DriveError('offline', error instanceof Error ? error.message : String(error));
       }
@@ -170,13 +182,13 @@ export class OneDrive {
         await wait(Math.min(asked > 0 ? asked : 1000 * 2 ** attempt, LONGEST_WAIT_MS));
         continue;
       }
-      if (status === 401) throw new GraphError('auth', status, code);
+      if (status === 401) throw new GraphError('auth', status, code, asked);
       if (status === 507 || code === 'quotaLimitReached')
-        throw new GraphError('quota', status, code);
+        throw new GraphError('quota', status, code, asked);
       // A losing race answers either (R-S4); `nameAlreadyExists` is a 409 of another kind.
       if (status === 412 || (status === 409 && code === 'resourceModified'))
-        throw new GraphError('changed', status, code);
-      throw new GraphError(busy ? 'offline' : 'other', status, code);
+        throw new GraphError('changed', status, code, asked);
+      throw new GraphError(busy ? 'offline' : 'other', status, code, asked);
     }
   }
 
@@ -219,7 +231,7 @@ export class OneDrive {
   }
 
   async read(ref: DriveRef): Promise<Uint8Array> {
-    const response = await this.request(`${this.path(ref)}/content`);
+    const response = await this.request(`${this.path(ref)}/content`, {}, true);
     return new Uint8Array(await response.arrayBuffer());
   }
 
@@ -259,6 +271,8 @@ export class OneDrive {
   async readVersion(ref: DriveRef, version: string): Promise<Uint8Array> {
     const response = await this.request(
       `${this.path(ref)}/versions/${encodeURIComponent(version)}/content`,
+      {},
+      true,
     );
     return new Uint8Array(await response.arrayBuffer());
   }

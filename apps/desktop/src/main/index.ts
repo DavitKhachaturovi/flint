@@ -92,6 +92,7 @@ import type { AgentsAction, AgentsActionOutcome, AgentsSettingsView } from '../s
 import type { AgentSpace } from './agents/api.js';
 import { AgentService } from './agents/service.js';
 import { ChangeFeed, type FeedSource } from './sync/change-feed.js';
+import { fetchWithoutPassingAuth } from './sync/download.js';
 import { oneDriveFeed } from './sync/onedrive-feed.js';
 import type { GoogleDrive } from './sync/google-drive.js';
 import { agentSpacesOf } from './agents/spaces.js';
@@ -1502,9 +1503,11 @@ async function start(): Promise<void> {
           await connectMicrosoft(tokens);
           return { ok: true, email: tokens.address };
         }
+        // The first Google account: nothing else lets the sign-in's requests through yet.
+        spacesBusy++;
         const pending = syncConnection.signIn();
         mine = addingAccount = pending;
-        const signed = await pending.result;
+        const signed = await pending.result.finally(() => spacesBusy--);
         await spaceAccounts.add(signed);
         await refreshAccounts();
         return { ok: true, email: signed.email };
@@ -2703,7 +2706,7 @@ async function start(): Promise<void> {
     else void shell.openExternal(url);
   };
   const syncConnection = syncFake
-    ? testConnection(syncFake, openExternal)
+    ? testConnection(syncFake, openExternal, () => syncNetworkAllowed())
     : googleConnection((url, init) => syncSession.fetch(url, init), openExternal);
   const syncStore = new SyncStore(join(app.getPath('userData'), 'sync'), {
     encrypt: (text) =>
@@ -2837,6 +2840,7 @@ async function start(): Promise<void> {
     };
     entry.drive = new OneDrive({
       fetch: (url, init) => syncSession.fetch(url, init),
+      download: (url, headers) => fetchWithoutPassingAuth(syncSession, url, headers),
       token: async (fresh) => {
         if (!current || fresh || current.expires - Date.now() < 60_000) {
           // One renewal at a time: two at once would each replace the other's token.
@@ -2861,6 +2865,8 @@ async function start(): Promise<void> {
     if (syncHooks) {
       openExternal('https://login.microsoftonline.com/');
       const next = syncHooks.microsoftSignIns?.shift() ?? 'you@outlook.com';
+      if (next === 'fails')
+        return { result: Promise.reject(new Error('Sign-in failed')), cancel: () => undefined };
       if (next === 'wait') {
         let stop: () => void = () => undefined;
         const result = new Promise<MicrosoftTokens>((_resolve, reject) => {
@@ -3636,11 +3642,14 @@ async function start(): Promise<void> {
     }
     if (!mainWindow.isDestroyed()) mainWindow.webContents.send(Channels.mainSpaceJoined, view);
   };
+  /** The last join again (its window's Try again). */
+  let retryJoin: (() => void) | null = null;
   /** The Joining window's answer to a step with buttons (OneDrive). */
   let joinAnswer: ((answer: OneDriveJoinAnswer) => void) | null = null;
   /** Join on OneDrive (S5): the flow is `onedrive-join.ts`; here are its windows and accounts. */
   const startOneDriveJoin = (request: MicrosoftJoin): void => {
     if (!spaceHub || joining) return;
+    retryJoin = () => startOneDriveJoin(request);
     const hub = spaceHub;
     showMain();
     let signing: SignIn<MicrosoftTokens> | null = null;
@@ -3706,6 +3715,7 @@ async function start(): Promise<void> {
    */
   const startJoin = (request: GoogleJoin): void => {
     if (!spaceHub || joining) return;
+    retryJoin = () => startJoin(request);
     const hub = spaceHub;
     showMain();
     showJoining({ name: request.name, provider: 'google', step: 'browser' });
@@ -3754,6 +3764,7 @@ async function start(): Promise<void> {
   ipcMain.handle(Channels.mainSpaceJoinAnswer, (event, answer: unknown) => {
     if (!owns(event.sender)) return;
     if (answer === 'join' || answer === 'again') joinAnswer?.(answer);
+    else if (answer === 'retry') retryJoin?.();
     // Microsoft's approval page, for the administrator (never the clipboard in test runs, D-93).
     else if (answer === 'copy') {
       if (syncHooks) syncHooks.opened.push(`copied ${adminLink()}`);

@@ -40,6 +40,7 @@ import type { Workspace } from '../capture/workspace.js';
 import { FolderSpace, SpaceAttachments } from './local-space.js';
 import { SpaceData, linkedSpaces, spaceDataFolder, type SpaceLink } from './space-data.js';
 import { SpaceSyncService, type SpaceStatus, type SpaceTimers } from './service.js';
+import { GraphError } from '../sync/onedrive.js';
 import { PROVIDER_NAMES, accountKey, readAccountKey } from './accounts.js';
 
 const keyOf = (link: Pick<SpaceLink, 'provider' | 'account'>): string =>
@@ -168,6 +169,12 @@ const problemText = (error: unknown, account: string): string => {
       }[error.problem]
     : 'Something went wrong';
 };
+
+/** OneDrive's answers to an account that can never open the file. */
+const refusedAccount = (error: unknown): boolean =>
+  error instanceof SpaceStoreError &&
+  error.cause instanceof GraphError &&
+  (error.cause.status === 400 || error.cause.status === 403);
 
 export class SpaceHub {
   private readonly options: SpaceHubOptions;
@@ -606,7 +613,15 @@ export class SpaceHub {
       this.options.log(`spaces: looking at an invited space: ${String(error)}`);
       return {
         ok: false,
-        reason: problem === 'gone' ? 'no-access' : problem === 'auth' ? 'signed-out' : 'other',
+        // A work account asking for a file in a personal OneDrive gets 400, not 404 (found in
+        // Davit's test, 23 Dec 2026); 403: shared, but not with this account. Only here: a space
+        // that syncs is never taken for gone because of either.
+        reason:
+          problem === 'gone' || refusedAccount(error)
+            ? 'no-access'
+            : problem === 'auth'
+              ? 'signed-out'
+              : 'other',
         problem:
           error instanceof SpaceArchiveError
             ? 'The space’s file couldn’t be read safely'

@@ -1,10 +1,11 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseJoinPageLink, FakeSpaceStore } from '@flint/core/spaces';
+import { parseJoinPageLink, FakeSpaceStore, SpaceStoreError } from '@flint/core/spaces';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workspace } from '../capture/workspace.js';
 import { prepareFlintFolder } from '../storage/flint-folder.js';
+import { GraphError } from '../sync/onedrive.js';
 import { readAccountKey } from './accounts.js';
 import { SpaceHub } from './hub.js';
 import { spaceCodec, spaceHash } from './platform.js';
@@ -120,6 +121,35 @@ describe('making spaces (S3a, D-190 Q14)', () => {
     const [details] = await alex.hub.details();
     expect(details).toMatchObject({ name: 'Trip crew', kind: 'people', owned: true });
     expect(details?.people.map((person) => person.name)).toEqual(['Alex', 'Sam']);
+  });
+
+  it('the look before joining: an account that can’t open it is told from a provider that didn’t answer (S5)', async () => {
+    const cloud = new FakeSpaceStore();
+    const sam = await pc('SAM-PC', 'microsoft:sam@example.com', cloud);
+    const answers = async (error: Error): Promise<string> => {
+      const store = cloud.as('sam@example.com');
+      vi.spyOn(cloud, 'as').mockReturnValueOnce(
+        new Proxy(store, {
+          get: (target, key) =>
+            key === 'read' ? () => Promise.reject(error) : (Reflect.get(target, key) as unknown),
+        }),
+      );
+      const look = await sam.hub.look({
+        spaceFile: 'space-file-1',
+        filesFile: 'files-file-1',
+        account: 'microsoft:sam@example.com',
+      });
+      return look.ok ? 'ok' : look.reason;
+    };
+    const refused = (status: number, code: string): Error =>
+      Object.assign(new SpaceStoreError('other'), { cause: new GraphError('other', status, code) });
+    // A work account asking for a file in a personal OneDrive (found in Davit's test).
+    expect(await answers(refused(400, 'invalidRequest'))).toBe('no-access');
+    expect(await answers(refused(403, 'accessDenied'))).toBe('no-access');
+    expect(await answers(new SpaceStoreError('gone'))).toBe('no-access');
+    expect(await answers(refused(500, 'generalException'))).toBe('other');
+    expect(await answers(new SpaceStoreError('offline'))).toBe('other');
+    expect(await answers(new SpaceStoreError('auth'))).toBe('signed-out');
   });
 
   it('a space on OneDrive: made, invited to with an m link, joined; each account by its address (S5)', async () => {

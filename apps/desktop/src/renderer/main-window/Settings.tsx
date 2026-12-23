@@ -283,6 +283,8 @@ export function SettingsScreen(props: {
   readonly onAddAccount: (provider: Provider) => void;
   /** The provider whose sign-in is open in the browser, and stopping it. */
   readonly addingAccount: Provider | null;
+  /** Why the last sign-in failed, until the next one. */
+  readonly accountProblem: string | null;
   readonly onCancelAccount: () => void;
   readonly onRemoveAccount: (key: string) => void;
   /** SYNC-01, D-161: Google Drive sync (Settings → Sync). */
@@ -1039,7 +1041,15 @@ export function SettingsScreen(props: {
           name="Add an account"
           words="google microsoft onedrive drive sign in"
           note={
-            <span className="space-account-note" key={props.addingAccount ?? 'none'}>
+            <span
+              className="space-account-note"
+              key={props.addingAccount ?? props.accountProblem ?? 'none'}
+            >
+              {props.addingAccount === null && props.accountProblem !== null && (
+                <span className="space-problem" role="alert">
+                  {props.accountProblem}
+                </span>
+              )}
               {props.addingAccount === null
                 ? 'A space lives with one account; everyone in it needs an account there.'
                 : signInNote(props.addingAccount)}
