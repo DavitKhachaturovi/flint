@@ -2780,7 +2780,12 @@ async function start(): Promise<void> {
     app.on('before-quit', () => void sync.close());
     if (syncHooks && syncFake) {
       syncHooks.syncDrive = syncFake;
-      syncHooks.syncNow = () => sync.request();
+      // Twice: a run already under way may have started before what the test just did; the one
+      // queued behind it (or a new one) has it.
+      syncHooks.syncNow = async () => {
+        await sync.request();
+        await sync.request();
+      };
     }
     void sync.start().catch((error: unknown) => log(`sync not started: ${String(error)}`));
   }
