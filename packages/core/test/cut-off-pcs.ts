@@ -254,7 +254,12 @@ export async function cutOffPcs(
       if (people.below(2) === 0) await pc.sync({ how: 'locked', list });
       // Typed in what was written of that sync already.
       if (people.below(2) === 0) people.act(lists(pc));
-      pc.leave(list, people.below(2) === 0 ? 'deleted' : 'away');
+      const second = [...TASKS, 'n1'][people.below(6)] ?? list;
+      const gone = [...new Set([list, second])];
+      for (const id of gone) pc.leave(id, people.below(2) === 0 ? 'deleted' : 'away');
+      const back = (): void => {
+        for (const id of gone) people.leftInTrash(pc.back(id));
+      };
       const when = people.below(4);
       const at = 1 + people.below(12);
       if (when === 0) {
@@ -263,14 +268,14 @@ export async function cutOffPcs(
         // (Not inside a write: only the file system sees that moment.)
         pc.before = (step) => {
           if (step.startsWith('write') || ++steps !== at) return Promise.resolve();
-          people.leftInTrash(pc.back(list));
+          back();
           return Promise.resolve();
         };
       }
       if (when < 3) await pc.sync(when === 1 ? { how: 'closed', at } : null);
       pc.before = null;
       if (people.below(2) === 0) await pc.sync({ how: 'offline', at: 1 });
-      people.leftInTrash(pc.back(list));
+      back();
       if (people.below(2) === 0) people.act(lists(pc));
       continue;
     }

@@ -364,6 +364,27 @@ it('a task on its way between two lists written, one typed in since, when a thir
       }
 });
 
+it('a second list leaves with the first, the one a task came from: the edit stays where it is now', async () => {
+  for (const how of ['away', 'deleted'] as const)
+    for (const at of [null, 'write k1', 'write k2'])
+      for (const later of at === null ? [false] : [false, true]) {
+        const [a, b] = await pair({ ...lists, n1: noteOf('n1', 'one') });
+        move(a);
+        a.edit('n1', (text) => `${text}from A\n`);
+        await a.sync();
+        b.edit('k1', (text) => text.replace(report, edited));
+        await b.sync({ how: 'locked', list: 'n1' });
+        b.leave('n1', 'away');
+        // Before the way back starts, or once Flint was closed in the middle of it.
+        if (!later) b.leave('k1', how);
+        if (at !== null) await b.sync({ how: 'closed', at });
+        if (later) b.leave('k1', how);
+        await settle(b, a);
+        for (const pc of [a, b])
+          expect(pc.text('k2'), `${how}, closed at ${at}, ${later}`).toContain('due Friday');
+      }
+});
+
 it('a list left after what was typed was merged into what waits: the lists written go back all the way', async () => {
   const [a, b] = await pair(lists);
   move(a);

@@ -721,8 +721,12 @@ export class SyncEngine {
       for (const { listId } of state.landing) texts.set(listId, await local.read(listId));
       const undone = this.undone(state.landing, texts);
       state.landing = state.landing.flatMap((each): Landing[] => {
-        const [before, text] = [texts.get(each.listId) ?? null, undone.get(each.listId)];
-        return text === undefined ? [] : [{ ...each, before, text, written: false, back: true }];
+        const before = texts.get(each.listId) ?? null;
+        // One written that left too is noted as well: what it had can't go back to it.
+        const text =
+          undone.get(each.listId) ??
+          (before === null && written(each) ? (each.undo ?? each.before) : null);
+        return text === null ? [] : [{ ...each, before, text, written: false, back: true }];
       });
       await this.save().catch(() => undefined);
       if (!(await this.goBack(wait))) return false;
@@ -766,15 +770,46 @@ export class SyncEngine {
       .filter((each) => ![each.before, each.text, null].includes(at(each)))
       .map((each) => ({ ...each, text: each.before ?? '', undo: each.text }));
     const merged = this.undone(typed, texts);
+    const going = new Map<string, { name: string; now: string; wanted: string }>();
     for (const { listId, name, before, text } of state.landing) {
       const now = texts.get(listId) ?? null;
-      const wanted = now === before ? text : (merged.get(listId) ?? now);
-      if (wanted === null || wanted === now) continue;
-      if (local.busy?.(listId) || (await local.read(listId)) !== now) {
+      if (now === null) continue;
+      going.set(listId, { name, now, wanted: now === before ? text : (merged.get(listId) ?? now) });
+    }
+    /** For each task a list loses by going back: the lists that have it then. */
+    const homes = new Map<string, string[][]>();
+    for (const [listId, { now, wanted }] of going) {
+      const stays = taskIds(wanted);
+      const lost = [...taskIds(now)].filter((task) => !stays.has(task));
+      homes.set(
+        listId,
+        lost.map((task) =>
+          state.landing.filter(({ text }) => taskIds(text).has(task)).map((each) => each.listId),
+        ),
+      );
+    }
+    // A task whose own list left stays where it is now: that list doesn't go back.
+    const stuck = (): string | undefined =>
+      [...going.keys()].find((listId) =>
+        homes.get(listId)?.some((ids) => ids.length > 0 && !ids.some((id) => going.has(id))),
+      );
+    for (let listId = stuck(); listId !== undefined; listId = stuck()) going.delete(listId);
+    while (going.size > 0) {
+      // Lists that get a task back first: stopped in between, it is there twice, never nowhere.
+      const [first] = going.keys();
+      const listId =
+        [...going.keys()].find((id) =>
+          homes.get(id)?.every((ids) => !ids.some((home) => going.has(home))),
+        ) ?? first;
+      const list = listId === undefined ? undefined : going.get(listId);
+      if (listId === undefined || !list) break;
+      going.delete(listId);
+      if (list.wanted === list.now) continue;
+      if (local.busy?.(listId) || (await local.read(listId)) !== list.now) {
         wait(`${listId}: being typed in`);
         return false;
       }
-      await local.write(listId, wanted, name);
+      await local.write(listId, list.wanted, list.name);
     }
     state.landing = [];
     return true;
