@@ -19,6 +19,7 @@ import type {
 } from '@flint/core/spaces';
 import { SPACE_META, readPendingWrite } from '@flint/core/spaces';
 import { writeFileAtomic } from '../storage/atomic.js';
+import { accountKey, readAccountKey } from './accounts.js';
 import type { SpaceMetaStore } from './local-space.js';
 
 /** A space ID safe as a folder name (space.json's own rule is stricter still). */
@@ -73,7 +74,7 @@ function readLink(space: string, text: string | null): SpaceLink | null {
   return {
     space,
     provider,
-    account,
+    account: readAccountKey(account).address,
     fileId,
     ...(typeof mineId === 'string' && { mineId }),
     ...(typeof filesId === 'string' && { filesId }),
@@ -167,9 +168,12 @@ export class SpaceData implements SpaceBase, SpaceMetaStore, MineState, FilesSta
   writeLink(link: SpaceLink): Promise<void> {
     const { space: _space, extra, mineId, filesId, ...fields } = link;
     void _space;
+    // With its provider: Flint before S5 looks an account up by this text alone, and would ask
+    // Google Drive for a OneDrive space's file, get 404 and end the space.
+    const account = accountKey(link.provider, link.account);
     return this.save(
       join(this.folder, 'state.json'),
-      `${JSON.stringify({ flint: 1, ...fields, ...(mineId !== undefined && { mineId }), ...(filesId !== undefined && { filesId }), ...extra }, null, 2)}\n`,
+      `${JSON.stringify({ flint: 1, ...fields, account, ...(mineId !== undefined && { mineId }), ...(filesId !== undefined && { filesId }), ...extra }, null, 2)}\n`,
     );
   }
 

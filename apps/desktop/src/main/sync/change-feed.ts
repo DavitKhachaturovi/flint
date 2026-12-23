@@ -55,6 +55,8 @@ export class ChangeFeed {
    * is asked less and less often, so its account isn't synced whole every few seconds.
    */
   private readonly failing = new Map<string, { times: number; skip: number }>();
+  /** What was last logged about an account: the same again isn't. */
+  private readonly said = new Map<string, string>();
   private timer: unknown = null;
   private polling: Promise<void> | null = null;
   private again = false;
@@ -73,6 +75,13 @@ export class ChangeFeed {
   stop(): void {
     this.stopped = true;
     this.timers.clearTimeout(this.timer);
+  }
+
+  /** An account was connected or signed in again: asked at once, whatever failed before. */
+  fresh(): Promise<void> {
+    this.failing.clear();
+    this.said.clear();
+    return this.now();
   }
 
   /** Asks every account now (Flint came to the front); one call at a time, one more queued. */
@@ -124,15 +133,20 @@ export class ChangeFeed {
         asked = true;
         const changed = await source.changes(token);
         this.failing.delete(account);
+        this.said.delete(account);
         this.tokens.set(account, changed.token);
         if (changed.fileIds.length > 0) this.options.onChanges(account, new Set(changed.fileIds));
       } catch (error) {
         // Offline or refused: the next call starts afresh, and the account syncs whole once it
         // answers again (what changed meanwhile isn't lost).
-        this.options.log(`change feed (${account}): ${String(error)}`);
+        const text = `change feed (${account}): ${String(error)}`;
+        if (this.said.get(account) !== text) this.options.log(text);
+        this.said.set(account, text);
         this.tokens.delete(account);
         this.broken.add(account);
-        if (asked) {
+        // Signed out: only signing in again helps, and that asks at once (`fresh`).
+        const signedOut = (error as { problem?: unknown } | null)?.problem === 'auth';
+        if (asked || signedOut) {
           const times = (failing?.times ?? 0) + 1;
           this.failing.set(account, { times, skip: Math.min(2 ** (times - 1) - 1, MOST_SKIPPED) });
         }

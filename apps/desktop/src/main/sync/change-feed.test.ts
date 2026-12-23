@@ -1,3 +1,4 @@
+import { DriveError } from '@flint/core/sync';
 import { describe, expect, it } from 'vitest';
 import { ChangeFeed, type FeedSource, type FeedTimers } from './change-feed.js';
 
@@ -134,6 +135,42 @@ describe('the change feed', () => {
     expect(seen).toEqual([]);
     feed.stop();
     expect(timers.waiting()).toEqual([]);
+  });
+
+  it('an account that is signed out is asked rarely and logged once, until it is signed in again', async () => {
+    let calls = 0;
+    let signedOut = true;
+    const logged: string[] = [];
+    const feed = new ChangeFeed({
+      sources: () =>
+        new Map([
+          [
+            'alex@example.com',
+            {
+              changesStart: () => {
+                calls++;
+                return signedOut ? Promise.reject(new DriveError('auth')) : Promise.resolve('0');
+              },
+              changes: () => Promise.resolve({ fileIds: [], token: '0' }),
+            },
+          ],
+        ]),
+      pace: () => 3_000,
+      onChanges: () => undefined,
+      onGap: () => undefined,
+      log: (message) => logged.push(message),
+      timers: handTimers(),
+    });
+    feed.start();
+    for (let each = 0; each < 200; each++) await feed.now();
+    expect(calls).toBeLessThan(12);
+    expect(logged).toHaveLength(1);
+    // Signed in again: asked at once.
+    signedOut = false;
+    const before = calls;
+    await feed.fresh();
+    expect(calls).toBe(before + 1);
+    feed.stop();
   });
 
   it('a feed that starts but never answers is asked less and less often; one answer puts it back', async () => {

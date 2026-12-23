@@ -123,6 +123,26 @@ describe('making spaces (S3a, D-190 Q14)', () => {
     expect(details?.people.map((person) => person.name)).toEqual(['Alex', 'Sam']);
   });
 
+  it('a OneDrive space is never looked for with a Google account of the same address, also by an older Flint', async () => {
+    const cloud = new FakeSpaceStore();
+    const alex = await pc('ALEX-PC', 'microsoft:alex@example.com', cloud);
+    const made = await alex.hub.createSpace({
+      name: 'Unicorn',
+      kind: 'devices',
+      account: 'microsoft:alex@example.com',
+    });
+    if (!made.ok) throw new Error('not made');
+    // 1.9 asks for the store by this account as it stands: none, so the space only waits for a
+    // sign-in. By its address alone it asked Google Drive, got 404 and ended the space.
+    const stored = JSON.parse(
+      await readFile(join(spaceDataFolder(alex.userData, made.space), 'state.json'), 'utf8'),
+    ) as { account: string };
+    expect(stored.account).toBe('microsoft:alex@example.com');
+    expect(await linkedSpaces(alex.userData)).toMatchObject([
+      { provider: 'microsoft', account: 'alex@example.com' },
+    ]);
+  });
+
   it('the look before joining: an account that can’t open it is told from a provider that didn’t answer (S5)', async () => {
     const cloud = new FakeSpaceStore();
     const sam = await pc('SAM-PC', 'microsoft:sam@example.com', cloud);

@@ -42,6 +42,8 @@ The plan is in `docs/06` §8 (R-S4 and S5) and D-190 Q17. In short:
 
 ## 3. Open items to raise with Davit
 
+- **Electron deprecates `safeStorage`'s synchronous calls** (`encryptString`, `decryptString`, `isEncryptionAvailable`; a warning in the terminal): move to the asynchronous ones before the Electron version that removes them.
+
 - **Note merging, from Davit’s test on two copies (23 Dec 2026), to decide:** (1) lines both sides added at one place are put in alphabetical order (`bothInserted`, so every device agrees), which reads as lines reordered; (2) one line in common in what both added turns the whole of it into a callout; (3) a line added right under one the other side is editing is a callout, though they are different lines. Proposed: what is already in Drive first, then what comes after it (the sort only for writes made side by side); shared lines matched one by one; (3) combined. Risky (the merge): tests first, fuzz, a review round.
 - **Disconnect and Google (23 Dec 2026), to decide:** since `onAccount` (`7deb361`) the revoke request is blocked when no other Google account is connected (`blocked network request` in the log). Reports say revoking one token ends the user’s sign-in on every PC with Flint (not in Google’s own documentation as far as found), so forgetting the sign-in on this PC only may be the better behaviour; 02 and the privacy page say it revokes.
 

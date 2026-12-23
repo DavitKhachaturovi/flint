@@ -2757,8 +2757,6 @@ async function start(): Promise<void> {
             await refreshAccounts().catch((error: unknown) =>
               log(`accounts not read again: ${String(error)}`),
             );
-            // At once: what changes elsewhere from here on is seen.
-            askFeeds();
           },
           // Back from the browser: Flint in front again, on Settings → Sync (not in test runs,
           // which never take the focus).
@@ -2915,6 +2913,8 @@ async function start(): Promise<void> {
     );
     personalAccount = (await syncStore.readAccount())?.email.toLowerCase() ?? null;
     mainWindowSend(Channels.mainSpacesChanged);
+    // At once: what changes elsewhere from here on is seen, also with an account signed in again.
+    askFeeds();
   };
   const mainWindowSend = (channel: string): void => {
     if (!mainWindow.isDestroyed()) mainWindow.webContents.send(channel);
@@ -3000,9 +3000,11 @@ async function start(): Promise<void> {
     const feeds = [feedOf('google'), feedOf('microsoft')];
     for (const feed of feeds) feed.start();
     askFeeds = () => {
-      for (const feed of feeds) void feed.now();
+      for (const feed of feeds) void feed.fresh();
     };
-    app.on('browser-window-focus', () => askFeeds());
+    app.on('browser-window-focus', () => {
+      for (const feed of feeds) void feed.now();
+    });
     app.on('before-quit', () => {
       for (const feed of feeds) feed.stop();
     });

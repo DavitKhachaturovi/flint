@@ -50,8 +50,14 @@ const keyOf = (account: SpaceAccount): string => accountKey(account.provider, ac
 const fileOf = (key: string): string => {
   const { provider, address } = readAccountKey(key);
   const name = encodeURIComponent(address).replace(/\./g, '%2E');
-  return `${provider === 'microsoft' ? 'microsoft=' : ''}${name}.bin`;
+  // Not `.bin`: Flint before S5 takes each of those for a Google account and would send Google
+  // Microsoft's sign-in (found in Davit's test, going back to 1.9.1).
+  return provider === 'microsoft' ? `microsoft=${name}.account` : `${name}.bin`;
 };
+
+/** The name the first test versions of S5 gave it: read, and gone at the next write. */
+const firstNameOf = (key: string): string | null =>
+  readAccountKey(key).provider === 'microsoft' ? fileOf(key).replace(/\.account$/, '.bin') : null;
 
 export class AccountStore {
   private readonly folder: string;
@@ -85,7 +91,7 @@ export class AccountStore {
     const out: SpaceAccount[] = personal ? [personal] : [];
     const names = await readdir(this.folder).catch(() => [] as string[]);
     const others: SpaceAccount[] = [];
-    for (const name of names.filter((each) => each.endsWith('.bin')).sort()) {
+    for (const name of names.filter((each) => /\.(?:bin|account)$/.test(each)).sort()) {
       const account = await this.read(join(this.folder, name));
       if (account && !out.some((each) => keyOf(each) === keyOf(account))) others.push(account);
     }
@@ -111,10 +117,17 @@ export class AccountStore {
       this.cipher.encrypt(JSON.stringify(account)),
       { tempDirectory: join(this.folder, 'tmp') },
     );
+    await this.dropFirstName(keyOf(account));
+  }
+
+  private async dropFirstName(key: string): Promise<void> {
+    const name = firstNameOf(key);
+    if (name !== null) await unlink(join(this.folder, name)).catch(() => undefined);
   }
 
   /** Disconnect: the account's file goes (personal sync's is Settings → Sync's to disconnect). */
   async remove(key: string): Promise<void> {
     await unlink(join(this.folder, fileOf(key))).catch(() => undefined);
+    await this.dropFirstName(key);
   }
 }
