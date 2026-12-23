@@ -157,6 +157,8 @@ export interface E2EHooks {
   syncNow?: () => Promise<void>;
   /** The accounts whose changes elsewhere are asked for (the change feeds'). */
   watchedAccounts?: () => readonly string[];
+  /** Accounts (their keys) whose sign-in no longer works. */
+  signedOut?: string[];
   /**
    * S5: who signs in to Microsoft next in test runs, in order (`needs-admin`: a work account to be
    * approved; `wait`: a sign-in that stays open until it is cancelled; `fails`).

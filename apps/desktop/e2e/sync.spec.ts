@@ -16,7 +16,7 @@ import {
  * Connecting and What should sync?, a list synced from its right-click menu, another PC's edits
  * arriving (a task added, the same note line changed: the conflict card), stopping with and
  * without "Also remove from Drive", an item removed from Drive elsewhere, a list deleted on another
- * PC, a linked file on this PC and on another, offline, the palette, Disconnect. Another PC is
+ * PC, a linked file on this PC and on another, offline, the palette, Stop syncing, Disconnect. Another PC is
  * Drive written to directly, as its sync would. Its own Flint on the suite's fixed clock (D-107).
  */
 test.describe.configure({ mode: 'serial' });
@@ -47,6 +47,7 @@ interface Hooks {
   opened: string[];
   syncNow?: () => Promise<void>;
   watchedAccounts?: () => readonly string[];
+  signedOut?: string[];
 }
 
 const hooks = (): Promise<Hooks> =>
@@ -195,23 +196,22 @@ test.afterAll(async () => {
   await rm(dataDirectory, { recursive: true, force: true });
 });
 
-test('before connecting, the status button opens Settings → Sync with Connect Google Drive', async () => {
+test('before connecting, the status button opens Settings → Sync & accounts, which starts from syncing your own lists', async () => {
   await expect(statusButton()).toHaveAttribute('aria-label', 'Sync with Google Drive');
   await statusButton().click();
   const section = main.locator('#settings-sync');
   await expect(section).toBeVisible();
-  await expect(section).toContainText('Sync with Google Drive');
+  await expect(section).toContainText('Sync your own lists');
   await expect(section).toContainText(
-    'Keep chosen lists and notes in step across your devices, through your own Drive.',
+    'The same lists and notes on all your devices, through your Google Drive. Only you see them.',
   );
-  await expect(section.getByRole('button', { name: 'Connect Google Drive' })).toBeVisible();
+  await expect(section).toContainText('Share lists with people');
+  await expect(section).toContainText('No accounts yet');
+  await expect(section.getByRole('button', { name: 'Start syncing…' })).toBeVisible();
 });
 
 test('connecting asks What should sync?, Only what I choose preselected', async () => {
-  await main
-    .locator('#settings-sync')
-    .getByRole('button', { name: 'Connect Google Drive' })
-    .click();
+  await main.locator('#settings-sync').getByRole('button', { name: 'Start syncing…' }).click();
   await expect(dialog()).toBeVisible();
   await expect(dialog()).toContainText('Connected to Google Drive');
   await expect(dialog()).toContainText('you@gmail.com · folder My Drive › Flint (development)');
@@ -219,11 +219,14 @@ test('connecting asks What should sync?, Only what I choose preselected', async 
     'aria-checked',
     'true',
   );
-  await expect(dialog()).toContainText('You can change this any time in Settings → Sync.');
+  await expect(dialog()).toContainText(
+    'You can change this any time in Settings → Sync & accounts.',
+  );
   await dialog().getByRole('button', { name: 'Continue' }).click();
   await expect(dialog()).toHaveCount(0);
   const section = main.locator('#settings-sync');
-  await expect(section).toContainText('Connected as you@gmail.com');
+  await expect(section).toContainText('On, with Google · you@gmail.com.');
+  await expect(section.locator('.sync-account-row')).toContainText('Syncs your own lists.');
   await expect(section.getByRole('radio', { name: 'Chosen items' })).toHaveAttribute(
     'aria-checked',
     'true',
@@ -525,9 +528,7 @@ test('SYNC-02: a Drive folder that needs a newer Flint pauses sync with Update F
   );
   await expect(popover.getByRole('button', { name: 'Update Flint' })).toBeVisible();
   await main.keyboard.press('Escape');
-  await expect(main.locator('#settings-sync')).toContainText(
-    'needs attention · Update Flint to keep syncing',
-  );
+  await expect(main.locator('#settings-sync')).toContainText('Update Flint to keep syncing');
   // Back at a version this Flint reads (as after updating): the change arrives.
   await setMeta('compat.json', ['sync'], 1);
   await syncNow();
@@ -587,21 +588,104 @@ test('SPACE-07 (D-190): a synced list moved into a space stops syncing here; Dri
   expect(await readFile(join(flint, 'Spaces', 'Home', 'Packing.md'), 'utf8')).toContain('Passport');
 });
 
-test('Disconnect keeps everything here and in Drive', async () => {
+const own = () => main.locator('#settings-sync .sync-own');
+const account = () => main.locator('#settings-sync .sync-account-row');
+const openSettings = () => main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
+
+test('an account that is signed out says so in its row; Sign in again goes to the same address (SPACE-10)', async () => {
+  await openSettings();
+  const signedOut = (keys: string[]): Promise<void> =>
+    app.evaluate((_electron, list) => {
+      (globalThis as unknown as { __flintE2E: Hooks }).__flintE2E.signedOut = list;
+    }, keys);
+  await signedOut(['you@gmail.com']);
+  await expect(account().locator('.space-problem')).toHaveText(
+    'Not syncing: Google asks you to sign in again. Your changes wait on this PC.',
+    { timeout: 10_000 },
+  );
+  await signedOut([]);
+  await account().getByRole('button', { name: 'Sign in again' }).click();
+  await expect(account().locator('.space-problem')).toHaveCount(0);
+  await expect(account().getByRole('button', { name: 'Sign in again' })).toHaveCount(0);
+  await expect(own()).toContainText('On, with Google · you@gmail.com.');
+  expect((await hooks()).opened).toContain('sign in again: you@gmail.com');
+});
+
+test('Stop syncing keeps the account, and every list here and in Drive; starting again needs no sign-in', async () => {
   const before = await drive();
-  await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
-  await main.locator('#settings-sync').getByRole('button', { name: 'Disconnect' }).click();
-  await expect(dialog()).toContainText('Disconnect Google Drive?');
-  await dialog().getByRole('button', { name: 'Disconnect' }).click();
-  await expect(
-    main.locator('#settings-sync').getByRole('button', { name: 'Connect Google Drive' }),
-  ).toBeVisible();
+  await openSettings();
+  // Each state comes in with motion (D-89).
+  await main.evaluate(() => {
+    const page = window as unknown as { moved: string[] };
+    page.moved = [];
+    document.addEventListener('animationstart', (event) => {
+      const target = event.target as HTMLElement;
+      if (target.closest('#settings-sync')) page.moved.push(target.className);
+    });
+  });
+  await own().getByRole('button', { name: 'Stop syncing…' }).click();
+  await expect(dialog()).toContainText('Stop syncing your own lists on this PC?');
+  await expect(dialog()).toContainText('stays connected');
+  await main.keyboard.press('Escape');
+  await expect(dialog()).toHaveCount(0);
+  await expect(own().getByRole('button', { name: 'Stop syncing…' })).toBeFocused();
+  await own().getByRole('button', { name: 'Stop syncing…' }).click();
+  await dialog().getByRole('button', { name: 'Stop syncing', exact: true }).click();
+  await expect(own()).toContainText('Uses you@gmail.com, already connected.');
+  await expect(account()).not.toContainText('your own lists');
+  expect(
+    await main.evaluate(() => (window as unknown as { moved: string[] }).moved.length),
+  ).toBeGreaterThan(0);
   expect(await drive()).toEqual(before);
   expect(await file('Groceries.md')).toContain('Light bulbs');
-  // Google hears of it (the network guard still lets that one request through), and is no longer
-  // asked about the account.
-  await expect.poll(async () => (await hooks()).opened).toContain('google: access ended');
+
+  await own().getByRole('button', { name: 'Start syncing…' }).click();
+  await expect(dialog()).toContainText('you@gmail.com');
+  await dialog()
+    .getByRole('radio', { name: /Everything/ })
+    .click();
+  await dialog().getByRole('button', { name: 'Start syncing', exact: true }).click();
+  await expect(own()).toContainText('On, with Google · you@gmail.com.');
+  await syncNow();
+  // Nothing was read as deleted on the way.
+  expect(Object.keys(await drive())).toEqual(expect.arrayContaining(Object.keys(before)));
+  expect(await file('Groceries.md')).toContain('Light bulbs');
+});
+
+test('Disconnect, on this PC only: it says what stops here, and keeps everything here and in Drive', async () => {
+  const before = await drive();
+  await openSettings();
+  await account().getByRole('button', { name: 'Disconnect…' }).click();
+  await expect(dialog()).toContainText('Disconnect Google on this PC?');
+  await expect(dialog().locator('.sync-stops')).toContainText('Your own lists');
+  await expect(dialog()).toContainText('Your other devices stay signed in');
+  await dialog().getByRole('button', { name: 'Disconnect on this PC' }).click();
+  await expect(account()).toHaveCount(0);
+  await expect(own().getByRole('button', { name: 'Start syncing…' })).toBeVisible();
+  await expect(main.locator('#settings-sync')).toContainText('No accounts yet');
+  expect(await drive()).toEqual(before);
+  expect(await file('Groceries.md')).toContain('Light bulbs');
+  // Google is no longer asked about the account.
   await expect.poll(watched).toEqual([]);
+});
+
+test('Ctrl+K has each action of the section (D-106)', async () => {
+  const offers = async (typed: string, label: string): Promise<void> => {
+    await main.keyboard.press('Control+k');
+    await expect(main.locator('.palette-field')).toBeFocused();
+    await main.keyboard.type(typed);
+    await expect(main.locator('.palette-item', { hasText: label }).first()).toBeVisible();
+    await main.keyboard.press('Escape');
+    await expect(main.locator('.palette-field')).toHaveCount(0);
+  };
+  await offers('start syncing', 'Start syncing your own lists…');
+  await offers('new shared', 'New shared space…');
+  await offers('add a google', 'Add a Google account…');
+  await openSettings();
+  await main.locator('#settings-sync').getByRole('button', { name: 'Add Google…' }).click();
+  // Connected again, its space goes on by itself.
+  await expect(account()).toContainText('Syncs the space Cabin.');
+  await offers('disconnect', 'Disconnect Google · you@gmail.com…');
 });
 
 test('no request leaves Flint (APP-09)', async () => {

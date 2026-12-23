@@ -111,6 +111,11 @@ export class AccountStore {
   async add(account: SpaceAccount): Promise<void> {
     const personal = await this.personal();
     if (personal && keyOf(personal) === keyOf(account)) return;
+    await this.keep(account);
+  }
+
+  /** Written here whatever personal sync has: it is about to let go of it (`stop-syncing`). */
+  async keep(account: SpaceAccount): Promise<void> {
     await mkdir(this.folder, { recursive: true });
     await writeFileAtomic(
       join(this.folder, fileOf(keyOf(account))),
@@ -125,7 +130,7 @@ export class AccountStore {
     if (name !== null) await unlink(join(this.folder, name)).catch(() => undefined);
   }
 
-  /** Disconnect: the account's file goes (personal sync's is Settings → Sync's to disconnect). */
+  /** The account's file goes (personal sync's own copy is `SyncService`'s to forget). */
   async remove(key: string): Promise<void> {
     await unlink(join(this.folder, fileOf(key))).catch(() => undefined);
     await this.dropFirstName(key);

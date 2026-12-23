@@ -221,7 +221,13 @@ import {
   signInMicrosoft,
   type MicrosoftTokens,
 } from './sync/microsoft.js';
-import { AuthExpired, SignInCancelled, type SignIn, type Tokens } from './sync/oauth.js';
+import {
+  AuthExpired,
+  SignInCancelled,
+  signInProblem,
+  type SignIn,
+  type Tokens,
+} from './sync/oauth.js';
 import { joinOneDrive, type OneDriveJoinAnswer } from './spaces/onedrive-join.js';
 import { linkedSpaces } from './spaces/space-data.js';
 import {
@@ -1491,13 +1497,14 @@ async function start(): Promise<void> {
   let addingAccount: { cancel: () => void } | null = null;
   ipcMain.handle(
     Channels.mainAddAccount,
-    async (event, provider: unknown): Promise<AddAccountOutcome | null> => {
+    async (event, provider: unknown, address: unknown): Promise<AddAccountOutcome | null> => {
       if (!owns(event.sender) || !spaceAccounts) return null;
+      const hint = typeof address === 'string' ? address : undefined;
       addingAccount?.cancel();
       let mine: { cancel: () => void } | null = null;
       try {
         if (provider === 'microsoft') {
-          const pending = microsoftSignIn();
+          const pending = microsoftSignIn(hint);
           mine = addingAccount = pending;
           const tokens = await pending.result;
           await connectMicrosoft(tokens);
@@ -1505,17 +1512,16 @@ async function start(): Promise<void> {
         }
         // The first Google account: nothing else lets the sign-in's requests through yet.
         spacesBusy++;
-        const pending = syncConnection.signIn();
+        const pending = syncConnection.signIn(hint);
         mine = addingAccount = pending;
         const signed = await pending.result.finally(() => spacesBusy--);
-        await spaceAccounts.add(signed);
-        await refreshAccounts();
+        await connectGoogle(signed);
         return { ok: true, email: signed.email };
       } catch (error) {
         if (error instanceof SignInCancelled) return { ok: false, problem: null };
         if (error instanceof NeedsAdmin) return { ok: false, problem: null, approval: error.link };
         log(`spaces: adding an account failed: ${String(error)}`);
-        return { ok: false, problem: 'The sign-in didn’t finish' };
+        return { ok: false, problem: signInProblem(error) };
       } finally {
         if (addingAccount === mine) addingAccount = null;
       }
@@ -1526,7 +1532,10 @@ async function start(): Promise<void> {
   });
   ipcMain.handle(Channels.mainRemoveAccount, async (event, key: unknown) => {
     if (!owns(event.sender) || !spaceAccounts || typeof key !== 'string') return null;
-    await spaceAccounts.remove(key);
+    const { provider, address } = readAccountKey(key);
+    // The account your own lists sync with too: they stop here, and it goes with them.
+    if (sync && provider === 'google' && sync.syncsWith(address)) await sync.disconnect();
+    else await spaceAccounts.remove(key);
     await refreshAccounts();
     return true;
   });
@@ -2753,6 +2762,21 @@ async function start(): Promise<void> {
             if (!mainWindow.isDestroyed())
               mainWindow.webContents.send(Channels.mainSyncChanged, view);
           },
+          accounts: {
+            get: async (key) =>
+              readAccountKey(key).provider === 'google'
+                ? ((await spaceAccounts?.get(key)) ?? null)
+                : null,
+            keep: async (account) => {
+              await spaceAccounts?.keep({
+                email: account.email,
+                refreshToken: account.refreshToken,
+              });
+            },
+            remove: async (key) => {
+              await spaceAccounts?.remove(key);
+            },
+          },
           onAccount: async () => {
             await refreshAccounts().catch((error: unknown) =>
               log(`accounts not read again: ${String(error)}`),
@@ -2863,10 +2887,11 @@ async function start(): Promise<void> {
   };
   /** S5: Microsoft's sign-in (test runs: it answers at once, reaching nothing). */
   let microsoftSigning = 0;
-  const microsoftSignIn = (): SignIn<MicrosoftTokens> => {
+  const microsoftSignIn = (hint?: string): SignIn<MicrosoftTokens> => {
     // Test runs: the next answer a test gave, else the account every OneDrive test signs in with.
     if (syncHooks) {
       openExternal('https://login.microsoftonline.com/');
+      if (hint !== undefined) openExternal(`sign in again: ${hint}`);
       const next = syncHooks.microsoftSignIns?.shift() ?? 'you@outlook.com';
       if (next === 'fails')
         return { result: Promise.reject(new Error('Sign-in failed')), cancel: () => undefined };
@@ -2892,9 +2917,18 @@ async function start(): Promise<void> {
       };
     }
     microsoftSigning++;
-    const pending = signInMicrosoft(openExternal, (url, init) => syncSession.fetch(url, init));
+    const pending = signInMicrosoft(
+      openExternal,
+      (url, init) => syncSession.fetch(url, init),
+      hint,
+    );
     void pending.result.catch(() => undefined).finally(() => microsoftSigning--);
     return pending;
+  };
+  /** A Google sign-in's answer: the account your own lists sync with, signed in again, or another. */
+  const connectGoogle = async (account: { email: string; refreshToken: string }): Promise<void> => {
+    if (!(await sync?.signedInAgain(account))) await spaceAccounts?.add(account);
+    await refreshAccounts();
   };
   const connectMicrosoft = async (tokens: MicrosoftTokens): Promise<void> => {
     await spaceAccounts?.add({
@@ -2906,11 +2940,14 @@ async function start(): Promise<void> {
   };
   /** Personal sync's account (the change feed's other changes there are its). */
   let personalAccount: string | null = null;
+  /** Accounts whose sign-in no longer works, as the change feeds found it (Settings says so). */
+  const signedOut = new Set<string>();
   const refreshAccounts = async (): Promise<void> => {
     const list = (await spaceAccounts?.list()) ?? [];
     accountTokens = new Map(
       list.map((account) => [accountKey(account.provider, account.email), account.refreshToken]),
     );
+    for (const key of [...signedOut]) if (!accountTokens.has(key)) signedOut.delete(key);
     personalAccount = (await syncStore.readAccount())?.email.toLowerCase() ?? null;
     mainWindowSend(Channels.mainSpacesChanged);
     // At once: what changes elsewhere from here on is seen, also with an account signed in again.
@@ -2961,10 +2998,17 @@ async function start(): Promise<void> {
     // The spaces preview (11 Dec 2026): Drive's change feed, one call per account, at a pace that
     // follows Flint: about every 3 s in front, 30 s behind other windows, 3 min while the PC is
     // idle; at once when a Flint window comes to the front. A change starts the rounds it needs.
+    /** Test runs: an account whose sign-in no longer works. */
+    const signedOutFeed: FeedSource = {
+      changesStart: () => Promise.reject(new DriveError('auth')),
+      changes: () => Promise.reject(new DriveError('auth')),
+    };
     // A feed per provider: one that is slow or busy never holds up the other's (S5).
     const sourceOf = (account: string, token: string): FeedSource =>
       spaceCloud
-        ? spaceCloud.feed(readAccountKey(account).address)
+        ? syncHooks?.signedOut?.includes(account)
+          ? signedOutFeed
+          : spaceCloud.feed(readAccountKey(account).address)
         : readAccountKey(account).provider === 'microsoft'
           ? oneDriveFeed(oneDriveOf(account, token), () => hub.service.spaceFileIds(account))
           : driveOf(account, token);
@@ -2994,6 +3038,12 @@ async function start(): Promise<void> {
         onGap: (account) => {
           hub.service.accountGap(account);
           if (sync && account === personalAccount) sync.remoteChanged();
+        },
+        onSignedOut: (account, out) => {
+          if (signedOut.has(account) === out) return;
+          if (out) signedOut.add(account);
+          else signedOut.delete(account);
+          mainWindowSend(Channels.mainSpacesChanged);
         },
         log,
       });
@@ -3164,6 +3214,11 @@ async function start(): Promise<void> {
       email: account.email,
       provider: account.provider ?? 'google',
       personal: account.provider === undefined && account.email.toLowerCase() === personal,
+      signedOut:
+        signedOut.has(accountKey(account.provider, account.email)) ||
+        (account.provider === undefined &&
+          account.email.toLowerCase() === personal &&
+          sync?.status().problem?.kind === 'auth'),
       spaces: spaces
         .filter(
           (space) =>
@@ -3628,6 +3683,8 @@ async function start(): Promise<void> {
   };
   /** SPACE-06 (S3b): the join under way (one at a time), and how to cancel its sign-in. */
   let joining: { readonly cancel: () => void } | null = null;
+  /** "The sign-in didn’t finish." */
+  const sentence = (text: string): string => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}.`;
   const showJoining = (view: SpaceJoiningView): void => {
     if (!mainWindow.isDestroyed()) mainWindow.webContents.send(Channels.mainSpaceJoining, view);
   };
@@ -3712,7 +3769,10 @@ async function start(): Promise<void> {
       .then((outcome) => joinDone(request.name, outcome))
       .catch((error: unknown) => {
         log(`spaces: joining failed: ${String(error)}`);
-        return joinDone(request.name, { ok: false, problem: 'The sign-in didn’t finish' });
+        return joinDone(request.name, {
+          ok: false,
+          problem: sentence(signInProblem(error)),
+        });
       });
   };
   /**
@@ -3745,7 +3805,7 @@ async function start(): Promise<void> {
             ok: false as const,
             problem: 'Select the space’s files in Google’s picker (both, then Select)',
           };
-        await spaceAccounts?.add({ email: signed.email, refreshToken: signed.refreshToken });
+        await connectGoogle({ email: signed.email, refreshToken: signed.refreshToken });
         await refreshAccounts();
         return hub.join({
           spaceFile: request.spaceFile,
@@ -3758,7 +3818,7 @@ async function start(): Promise<void> {
         if (!cancelled) log(`spaces: joining failed: ${String(error)}`);
         return joinDone(
           request.name,
-          cancelled ? null : { ok: false, problem: 'The sign-in didn’t finish' },
+          cancelled ? null : { ok: false, problem: sentence(signInProblem(error)) },
         );
       })
       .finally(() => {

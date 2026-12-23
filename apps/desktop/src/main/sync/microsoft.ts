@@ -115,7 +115,7 @@ function whoIs(idToken: string | undefined): { address: string; personal: boolea
   }
 }
 
-/** Microsoft's sign-in in the default browser; `hint`: the address an invite was sent to. */
+/** Microsoft's sign-in in the default browser; `hint`: the address to sign in with again. */
 export function signInMicrosoft(
   open: (url: string) => void,
   fetch: Fetch,
@@ -135,9 +135,8 @@ export function signInMicrosoft(
         code_challenge: challenge,
         code_challenge_method: 'S256',
         state,
-        // Which account is always asked: a browser is often signed in to another one.
-        prompt: 'select_account',
-        ...(hint !== undefined && { login_hint: hint }),
+        // Which account is asked, unless it is known: a browser is often signed in to another one.
+        ...(hint === undefined ? { prompt: 'select_account' } : { login_hint: hint }),
       }).toString()}`,
     exchange: async (code, verifier, redirect) => {
       const response = await ask(fetch, {

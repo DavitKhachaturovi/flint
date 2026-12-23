@@ -112,9 +112,15 @@ export interface SyncEverythingPreview {
 }
 
 export type SyncAction =
-  | { readonly kind: 'connect' }
+  /**
+   * Start syncing your own lists. `account`: a connected Google account's key (`AccountView.key`),
+   * used without a new sign-in; without it Google's sign-in opens in the browser. `mode`: what syncs,
+   * when it was asked already (without it the phase is `setup` until `mode` answers).
+   */
+  | { readonly kind: 'connect'; readonly account?: string; readonly mode?: SyncMode }
   | { readonly kind: 'cancel-connect' }
-  | { readonly kind: 'disconnect' }
+  /** Your own lists stop syncing on this PC; the account stays connected (its spaces go on). */
+  | { readonly kind: 'stop-syncing' }
   | { readonly kind: 'sync-now' }
   | { readonly kind: 'mode'; readonly mode: SyncMode }
   /** Choose…: the chosen lists, notes and groups (on this PC and from Drive). */
@@ -171,7 +177,7 @@ export function fileSize(bytes: number): string {
 const ACTIONS = new Set([
   'connect',
   'cancel-connect',
-  'disconnect',
+  'stop-syncing',
   'sync-now',
   'mode',
   'choose',
@@ -189,7 +195,13 @@ export function isSyncAction(value: unknown): value is SyncAction {
   if (typeof value !== 'object' || value === null) return false;
   const action = value as Record<string, unknown>;
   if (typeof action['kind'] !== 'string' || !ACTIONS.has(action['kind'])) return false;
+  const mode = action['mode'];
   switch (action['kind']) {
+    case 'connect':
+      return (
+        (action['account'] === undefined || typeof action['account'] === 'string') &&
+        (mode === undefined || mode === 'everything' || mode === 'chosen')
+      );
     case 'mode':
       return action['mode'] === 'everything' || action['mode'] === 'chosen';
     case 'choose':

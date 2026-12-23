@@ -69,7 +69,6 @@ import { NoteEditor } from './NoteEditor.js';
 import { NoteTitle } from './NoteTitle.js';
 import {
   ChooseDialog,
-  ProblemRow,
   SetupDialog,
   StopDialog,
   SyncButton,
@@ -114,6 +113,7 @@ import { attachTarget, setAttachTarget } from '../attach-target.js';
 import { createPortal } from 'react-dom';
 import type {
   AccountView,
+  NewSpaceRequest,
   SpaceInviteView,
   SpaceJoiningView,
   SpaceOfferView,
@@ -131,7 +131,20 @@ import {
 } from './Focus.js';
 import { setConflictDevice } from '@flint/editor';
 import { setLinkedSync } from '../media/media.js';
-import { syncedAgo, type SyncEverythingPreview, type SyncStatusView } from '../../shared/sync.js';
+import {
+  syncedAgo,
+  type SyncAction,
+  type SyncEverythingPreview,
+  type SyncStatusView,
+} from '../../shared/sync.js';
+import { DisconnectDialog, StartDialog, StopOwnDialog } from './SyncAccounts.js';
+import {
+  accountLabel,
+  isPaused,
+  ownLists,
+  personalNote,
+  spacesWith,
+} from './sync-accounts-text.js';
 import { Triage, type TriageMemory } from './Triage.js';
 import {
   ContextPanel,
@@ -507,7 +520,8 @@ export function App(): ReactElement {
   );
   /** SPACE-03: the space menu, open under the switcher; New space's dialog; the tile's pop. */
   const [spaceMenu, setSpaceMenu] = useState<DOMRect | null>(null);
-  const [newSpace, setNewSpace] = useState(false);
+  /** SPACE-05: New space open, and who it starts as being for. */
+  const [newSpace, setNewSpace] = useState<NewSpaceRequest['kind'] | null>(null);
   // S3a: accounts for New space and Invite; the Invite dialog, the share sheet, the space's card.
   const [accounts, setAccounts] = useState<readonly AccountView[]>([]);
   const [inviteTo, setInviteTo] = useState<SpaceView | null>(null);
@@ -563,39 +577,56 @@ export function App(): ReactElement {
     });
     window.flintMain.onSpacesChanged(() => {
       void refreshRef.current();
-      // Settings → Accounts names the spaces each account syncs.
+      // Settings → Sync & accounts names the spaces each account syncs.
       void window.flintMain.accounts().then(setAccounts);
     });
   }, []);
-  const [addingAccount, setAddingAccount] = useState<Provider | null>(null);
+  /** A sign-in open in the browser: for a new account, or (`account`) one signed in again. */
+  const [addingAccount, setAddingAccount] = useState<{
+    readonly provider: Provider;
+    readonly account: string | null;
+  } | null>(null);
   const addingTurn = useRef(0);
-  const [accountProblem, setAccountProblem] = useState<string | null>(null);
+  const [accountFailed, setAccountFailed] = useState<AddingAccount['failed']>(null);
   /** Microsoft's approval page, for a work account whose administrator has to allow Flint. */
-  const [approval, setApproval] = useState<string | null>(null);
-  const addAccount = async (provider: Provider): Promise<void> => {
+  const [approval, setApproval] = useState<{
+    readonly link: string;
+    readonly toast: boolean;
+  } | null>(null);
+  /**
+   * SPACE-10: a sign-in in the browser. Its failure is said where it was asked for (Settings, a
+   * dialog); `toast`: nothing on screen shows it (Ctrl+K with Settings closed), so a toast does.
+   */
+  const addAccount = async (
+    provider: Provider,
+    { account = null, toast = false }: { account?: string | null; toast?: boolean } = {},
+  ): Promise<void> => {
     const turn = ++addingTurn.current;
-    setAddingAccount(provider);
-    setAccountProblem(null);
-    const added = await window.flintMain.addAccount(provider);
+    setAddingAccount({ provider, account });
+    setAccountFailed(null);
+    const again = accounts.find((each) => each.key === account)?.email;
+    const added = await window.flintMain.addAccount(provider, again);
     // Another sign-in may have replaced this one meanwhile: its waiting stays.
-    if (addingTurn.current === turn) setAddingAccount(null);
+    const mine = addingTurn.current === turn;
+    if (mine) setAddingAccount(null);
     if (added && !added.ok) {
-      if (added.approval !== undefined) setApproval(added.approval);
-      else if (added.problem !== null) {
-        // Where it was asked for, and as a toast for a sign-in started from Ctrl+K.
-        const { account } = PROVIDERS[provider];
-        const text = `${account} wasn’t connected: ${added.problem}. Try again.`;
-        setAccountProblem(text);
-        showToast(text, false);
+      if (added.approval !== undefined) setApproval({ link: added.approval, toast });
+      else if (added.problem !== null && mine) {
+        const failed = { provider, account, reason: added.problem };
+        setAccountFailed(failed);
+        if (toast) showToast(signInFailed(failed), false);
       }
     }
     loadAccounts();
   };
   const adding: AddingAccount = {
-    provider: addingAccount,
+    provider: addingAccount?.provider ?? null,
+    account: addingAccount?.account ?? null,
     add: (provider) => void addAccount(provider),
     cancel: () => void window.flintMain.addAccountCancel(),
-    problem: accountProblem,
+    problem: accountFailed ? signInFailed(accountFailed) : null,
+    failed: accountFailed,
+    dismiss: () => setAccountFailed(null),
   };
   /** SPACE-08 (D-190 Q13): Leave (or Remove): your copy's lists to Personal, or out of this PC. */
   const leaveTo = async (left: SpaceView, keep: 'personal' | 'remove'): Promise<string | null> => {
@@ -624,7 +655,7 @@ export function App(): ReactElement {
       )?.key;
     };
     if (pick() === undefined) {
-      await addAccount(provider);
+      await addAccount(provider, { toast: true });
       known = await window.flintMain.accounts();
     }
     const account = pick();
@@ -659,6 +690,8 @@ export function App(): ReactElement {
     if (listId !== SETTINGS_ID) return;
     void window.flintMain.accounts().then(setAccounts);
     void window.flintMain.spaceOffers().then(setSpaceOffers);
+    // A sign-in that failed is said until Settings is left, or the next one.
+    return () => setAccountFailed(null);
   }, [listId]);
   const [view, setView] = useState<ListView | null>(null);
   // D-77: nothing is selected when a list opens; the first ↓ selects its first row.
@@ -752,6 +785,51 @@ export function App(): ReactElement {
   useEffect(() => {
     if (sync.phase === 'setup') setSyncDialog((current) => current ?? { kind: 'setup' });
   }, [sync.phase]);
+  // SPACE-10: the accounts, for Ctrl+K's commands too: at the start, and when your own lists start
+  // or stop syncing, or their account asks to be signed in again.
+  const ownSyncs = isConnected(sync);
+  const ownPaused = isPaused(sync);
+  useEffect(() => {
+    void window.flintMain.accounts().then(setAccounts);
+  }, [ownSyncs, ownPaused, sync.email]);
+  /** SYNC-01: how your own lists were last asked to start, for Try again. */
+  const lastStart = useRef<Extract<SyncAction, { kind: 'connect' }> | null>(null);
+  const connectOwn = (action: Extract<SyncAction, { kind: 'connect' }>): void => {
+    lastStart.current = action;
+    void syncAct(action);
+  };
+  /**
+   * SYNC-01 (mockup 19): Start syncing… asks which account and what, when a Google account is
+   * connected; with none, Google's sign-in opens at once and What should sync? follows it.
+   */
+  const startSyncing = async (): Promise<void> => {
+    if (sync.phase === 'setup') {
+      setSyncDialog({ kind: 'setup' });
+      return;
+    }
+    const known = await window.flintMain.accounts();
+    setAccounts(known);
+    if (known.some((account) => account.provider === 'google' && !account.signedOut))
+      setSyncDialog({ kind: 'start' });
+    else connectOwn({ kind: 'connect' });
+  };
+  const startSyncingAgain = (): void => {
+    const last = lastStart.current;
+    // The account it was to use is gone, or nothing is known of it: asked again.
+    if (last && (last.account === undefined || accounts.some(({ key }) => key === last.account)))
+      connectOwn(last);
+    else void startSyncing();
+  };
+  /** SPACE-10: an account whose sign-in is over; your own lists' keeps everything it had. */
+  const signInAgain = (account: AccountView): void => {
+    if (account.personal) void syncAct({ kind: 'connect' });
+    else void addAccount(account.provider, { account: account.key });
+  };
+  const disconnectAccount = async (account: AccountView): Promise<void> => {
+    const gone = await window.flintMain.removeAccount(account.key);
+    if (gone !== true) showToast(`Flint could not disconnect ${accountLabel(account)}`, false);
+    loadAccounts();
+  };
   // AGENT-05 to AGENT-07 (D-185): AI agents' state (Settings, the menus, the palette, headers).
   const agents = useAgents();
   /** AGENT-06: the IDs hidden from agents (lists, notes, groups). */
@@ -5164,7 +5242,16 @@ export function App(): ReactElement {
         keywords: 'spaces shared',
         run: () => {
           loadAccounts();
-          setNewSpace(true);
+          setNewSpace('local');
+        },
+      },
+      {
+        id: 'space:new-shared',
+        label: 'New shared space…',
+        keywords: 'spaces share lists with people invite',
+        run: () => {
+          loadAccounts();
+          setNewSpace('people');
         },
       },
       {
@@ -5178,14 +5265,35 @@ export function App(): ReactElement {
         id: 'account:google',
         label: 'Add a Google account…',
         keywords: 'space account sign in drive',
-        run: () => adding.add('google'),
+        run: () => void addAccount('google', { toast: listId !== SETTINGS_ID }),
       },
       {
         id: 'account:microsoft',
         label: 'Add a Microsoft account…',
         keywords: 'space account sign in onedrive',
-        run: () => adding.add('microsoft'),
+        run: () => void addAccount('microsoft', { toast: listId !== SETTINGS_ID }),
       },
+      ...accounts.flatMap((account) => [
+        ...(account.signedOut
+          ? [
+              {
+                id: `account:again:${account.key}`,
+                label: `Sign in to ${accountLabel(account)} again`,
+                keywords: 'account sync space sign in connect',
+                run: () => {
+                  openSettings('sync');
+                  signInAgain(account);
+                },
+              },
+            ]
+          : []),
+        {
+          id: `account:disconnect:${account.key}`,
+          label: `Disconnect ${accountLabel(account)}…`,
+          keywords: 'account sync space sign out remove',
+          run: () => setSyncDialog({ kind: 'disconnect', account }),
+        },
+      ]),
       // S3a (D-106): Invite people to the space in the sidebar.
       ...(() => {
         const here = spaces.find((each) => each.id === space);
@@ -5541,6 +5649,12 @@ export function App(): ReactElement {
                 keywords: 'sync google drive cloud settings account',
                 run: () => openSettings('sync'),
               },
+              {
+                id: 'sync:stop-own',
+                label: 'Stop syncing your own lists…',
+                keywords: 'sync google drive cloud turn off disconnect',
+                run: () => setSyncDialog({ kind: 'stop-own' }),
+              },
               ...(sync.mode === 'chosen'
                 ? [
                     {
@@ -5589,11 +5703,12 @@ export function App(): ReactElement {
           : [
               {
                 id: 'sync:connect',
-                label: 'Connect Google Drive',
-                keywords: 'sync google drive cloud connect sign in account',
+                label: 'Start syncing your own lists…',
+                keywords: 'sync google drive cloud connect sign in account turn on',
                 run: () => {
+                  // Where the sign-in waits, and says so if it fails.
                   openSettings('sync');
-                  void syncAct({ kind: 'connect' });
+                  void startSyncing();
                 },
               },
             ]),
@@ -6590,7 +6705,7 @@ export function App(): ReactElement {
                       accounts={accounts}
                       onNewSpace={() => {
                         loadAccounts();
-                        setNewSpace(true);
+                        setNewSpace('local');
                       }}
                       onInviteSpace={(each) => {
                         loadAccounts();
@@ -6609,19 +6724,21 @@ export function App(): ReactElement {
                           loadOffers();
                         });
                       }}
-                      onAddAccount={adding.add}
-                      addingAccount={adding.provider}
-                      accountProblem={adding.problem}
-                      onCancelAccount={adding.cancel}
-                      onRemoveAccount={(key) => {
-                        void window.flintMain.removeAccount(key).then(() => loadAccounts());
-                      }}
+                      adding={adding}
                       sync={sync}
                       syncSummary={syncSummary(sync, lists, false)}
                       syncChosen={chosenNames(sync, lists, sidebarView?.items ?? [])}
-                      syncProblem={sync.problem ? <ProblemRow problem={sync.problem} /> : null}
+                      personalNote={personalNote(sync, ownLists(sync, lists), ownSyncs)}
+                      onSyncStart={() => void startSyncing()}
+                      onSyncStartAgain={startSyncingAgain}
+                      onSyncStop={() => setSyncDialog({ kind: 'stop-own' })}
                       onSyncChoose={() => setSyncDialog({ kind: 'choose' })}
-                      onSyncDisconnect={() => setSyncDialog({ kind: 'disconnect' })}
+                      onShare={() => {
+                        loadAccounts();
+                        setNewSpace('people');
+                      }}
+                      onSignInAgain={signInAgain}
+                      onDisconnect={(account) => setSyncDialog({ kind: 'disconnect', account })}
                       agents={agents.view}
                       onAgentUndo={undoAgentChange}
                       onShortcuts={(filter) => {
@@ -7422,17 +7539,18 @@ export function App(): ReactElement {
                 onNew={() => {
                   setSpaceMenu(null);
                   loadAccounts();
-                  setNewSpace(true);
+                  setNewSpace('local');
                 }}
                 onClose={() => setSpaceMenu(null)}
               />,
               document.body,
             )}
-          {newSpace && (
+          {newSpace !== null && (
             <NewSpaceDialog
+              kind={newSpace}
               accounts={accounts}
               adding={adding}
-              onClose={() => setNewSpace(false)}
+              onClose={() => setNewSpace(null)}
               onCreate={async (request) => {
                 const made = await window.flintMain.newSpace(request);
                 if (!made) return 'Flint could not make the space';
@@ -7478,11 +7596,11 @@ export function App(): ReactElement {
           )}
           {approval !== null && (
             <ApprovalDialog
-              link={approval}
+              link={approval.link}
               onClose={() => setApproval(null)}
               onAgain={() => {
                 setApproval(null);
-                adding.add('microsoft');
+                void addAccount('microsoft', { toast: approval.toast });
               }}
               onCopy={() => {
                 void window.flintMain.spaceJoinAnswer('copy');
@@ -7637,12 +7755,33 @@ export function App(): ReactElement {
               onClose={() => setSyncDialog(null)}
             />
           )}
+          {syncDialog?.kind === 'start' && (
+            <StartDialog
+              accounts={accounts}
+              folderPath={sync.folderPath}
+              onStart={(account, mode) =>
+                connectOwn({ kind: 'connect', mode, ...(account !== null && { account }) })
+              }
+              onClose={() => setSyncDialog(null)}
+            />
+          )}
+          {syncDialog?.kind === 'stop-own' && (
+            <StopOwnDialog
+              email={sync.email}
+              spaces={accounts
+                .filter((account) => account.personal)
+                .flatMap((account) => spacesWith(account, spaces).map((each) => each.name))}
+              onStop={() => void syncAct({ kind: 'stop-syncing' })}
+              onClose={() => setSyncDialog(null)}
+            />
+          )}
           {syncDialog?.kind === 'disconnect' && (
-            <SyncQuestion
-              title="Disconnect Google Drive?"
-              text="Everything stays on this PC, and your Drive keeps its copy."
-              confirm="Disconnect"
-              onConfirm={() => void syncAct({ kind: 'disconnect' })}
+            <DisconnectDialog
+              account={syncDialog.account}
+              sync={sync}
+              lists={lists}
+              spaces={spaces}
+              onDisconnect={() => void disconnectAccount(syncDialog.account)}
               onClose={() => setSyncDialog(null)}
             />
           )}
@@ -7661,11 +7800,17 @@ export function App(): ReactElement {
   );
 }
 
+/** A sign-in that failed, as a dialog or a toast says it. */
+const signInFailed = (failed: NonNullable<AddingAccount['failed']>): string =>
+  `${PROVIDERS[failed.provider].account} wasn’t connected: ${failed.reason}. Try again.`;
+
 /** SYNC-01, D-161: which of sync's dialogs is open. */
 type SyncDialogState =
   | { readonly kind: 'setup' }
   | { readonly kind: 'choose' }
-  | { readonly kind: 'disconnect' }
+  | { readonly kind: 'start' }
+  | { readonly kind: 'stop-own' }
+  | { readonly kind: 'disconnect'; readonly account: AccountView }
   | { readonly kind: 'everything'; readonly preview: SyncEverythingPreview }
   | {
       readonly kind: 'stop';

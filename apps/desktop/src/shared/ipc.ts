@@ -511,8 +511,10 @@ export interface AccountView {
   readonly key: string;
   readonly email: string;
   readonly provider: 'google' | 'microsoft';
-  /** Personal sync's account (disconnected from Settings → Sync). */
+  /** Your own lists sync with it. */
   readonly personal: boolean;
+  /** Its sign-in no longer works: nothing syncs with it until it is signed in again. */
+  readonly signedOut: boolean;
   /** The spaces that sync with it, by name. */
   readonly spaces: readonly string[];
 }

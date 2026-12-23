@@ -7973,27 +7973,6 @@ body[data-tour-step='5'] .main .row .pin-hover {
   color: var(--fl-text-primary);
 }
 
-/* Settings → Sync: the account's letter tile, and the privacy note on the well. */
-.sync-account {
-  width: 38px;
-  height: 38px;
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 11px;
-  background: var(--fl-strong-bg);
-  color: var(--fl-strong-fg);
-  font-weight: 600;
-  font-size: 15px;
-}
-
-.sync-settings-tile {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
-}
-
 .settings-lead {
   display: flex;
   align-items: center;
@@ -8009,7 +7988,7 @@ body[data-tour-step='5'] .main .row .pin-hover {
   font-family: var(--fl-font-mono);
 }
 
-/* SYNC-02 (D-166): Settings → Sync's devices, one per line, the name in mono. */
+/* SYNC-02 (D-166): Sync & accounts' devices, one per line, the name in mono. */
 .sync-devices {
   display: flex;
   flex-direction: column;
@@ -10204,6 +10183,329 @@ body[data-tour-step='5'] .main .row .pin-hover {
   .space-joining .space-dialog-text,
   .space-admin-link,
   .space-joining-step {
+    animation: none;
+  }
+}
+
+/* ── Settings → Sync & accounts (SYNC-01, SPACE-10; mockup 19) ─────────────────────────────── */
+/* Every lead in it and in Spaces is 30 px, so the names start on one line: square for lists and
+   spaces, round for accounts. */
+.settings-tile,
+.settings-lead .stile.menu {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+#settings-sync,
+#settings-spaces {
+  container-type: inline-size;
+}
+#settings-sync .settings-name,
+#settings-spaces .settings-name {
+  color: var(--fl-text-primary);
+  font-weight: 500;
+}
+#settings-sync .settings-lead,
+#settings-spaces .settings-lead {
+  min-width: 0;
+}
+#settings-sync .settings-note,
+#settings-spaces .settings-note,
+.sync-disconnect .sync-stop-text,
+.sync-stop-own .sync-stop-text {
+  overflow-wrap: anywhere;
+}
+#settings-sync .settings-note b,
+#settings-spaces .settings-note b,
+.sync-stop-text b {
+  font-weight: 500;
+  color: var(--fl-text-primary);
+}
+.account-lead {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+}
+.account-lead .sync-dot {
+  top: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 0 2px var(--fl-ground-card);
+  animation: sync-mark-in var(--fl-dur-base) ease;
+}
+.account-mark {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--fl-ground-tile);
+  box-shadow: inset 0 0 0 1px var(--fl-edge-chip);
+  color: var(--fl-text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+/* An account not here yet: its sign-in waits, or failed. */
+.account-mark.pending {
+  border: 1.5px dashed var(--fl-checkbox-border);
+  background: none;
+  box-shadow: none;
+  color: var(--fl-text-muted);
+  animation: sync-mark-in var(--fl-dur-base) ease;
+}
+.account-mark.big {
+  width: 38px;
+  height: 38px;
+  font-size: 16px;
+}
+/* "Google · you@example.com": the provider stands out; a long address is cut off, never it. */
+.account-label {
+  display: flex;
+  min-width: 0;
+}
+.account-provider {
+  flex: 0 0 auto;
+}
+.account-address {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 400;
+  color: var(--fl-text-secondary);
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.sync-accounts .settings-row.top,
+.sync-accounts .settings-row.top .settings-lead {
+  align-items: flex-start;
+}
+.sync-accounts-label {
+  margin-top: 8px;
+  padding: 16px 0 4px;
+  border-top: 1px solid var(--fl-edge-divider);
+}
+.sync-same-address {
+  padding-bottom: 4px;
+}
+/* The first row under the label has no line of its own. */
+.sync-accounts-label + .settings-row,
+.sync-same-address + .settings-row,
+.sync-accounts-label + .present .settings-row,
+.sync-same-address + .present .settings-row {
+  border-top: 0;
+}
+/* What belongs to Sync your own lists, under its name on the well. */
+.sync-under {
+  margin: 0 0 14px 44px;
+  padding: 2px 14px;
+  border-radius: 12px;
+  background: var(--fl-ground-well);
+  box-shadow: inset 0 0 0 1px var(--fl-edge-divider);
+}
+.sync-under:empty {
+  display: none;
+}
+.sync-under .settings-row {
+  min-height: 0;
+}
+.sync-under .settings-row:first-child {
+  border-top: 0;
+}
+#settings-sync .sync-under .settings-name {
+  font-size: 13px;
+  font-weight: 400;
+}
+.sync-under .settings-note {
+  font-size: 12px;
+}
+.sync-under .secondary-button {
+  height: 28px;
+  font-size: 12.5px;
+}
+.sync-accounts .space-problem {
+  margin-top: 5px;
+  animation: none;
+}
+.sync-ready,
+.sync-waiting-why {
+  display: block;
+}
+.sync-waiting-why {
+  margin-top: 3px;
+}
+.sync-waiting {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--fl-text-primary);
+}
+.sync-pulse {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--fl-text-highlight);
+  animation: sync-pulse 1.4s ease-in-out infinite;
+}
+@keyframes sync-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+/* D-89: a row's line and buttons in another state come in where the old ones were. */
+.sync-changing {
+  animation: extra-in var(--fl-dur-state) ease;
+}
+/* D-89: an account, a problem, your own lists' settings: folding in, and away. */
+.present {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.present-inner {
+  min-width: 0;
+  min-height: 0;
+}
+.present.in {
+  animation: present-in var(--fl-dur-state) cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.present.leaving {
+  pointer-events: none;
+  animation: present-out var(--fl-dur-state) cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+}
+/* Clipped only while it folds: a button's shadow and focus ring reach past the row. */
+.present.in > .present-inner {
+  animation: present-clip var(--fl-dur-state);
+}
+.present.leaving > .present-inner {
+  overflow: hidden;
+}
+@keyframes present-in {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+@keyframes present-out {
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+@keyframes present-clip {
+  from,
+  to {
+    overflow: hidden;
+  }
+}
+/* A narrow window: the buttons go under the text they belong to. */
+@container (max-width: 560px) {
+  .settings-row:has(> .settings-control) {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .settings-row:has(> .settings-control) > .settings-lead,
+  .settings-row:has(> .settings-control) > .settings-text {
+    flex: 1 0 100%;
+  }
+  .settings-lead + .settings-control {
+    margin-left: 44px;
+  }
+  .settings-control,
+  .settings-buttons {
+    flex-wrap: wrap;
+  }
+  .sync-under {
+    margin-left: 0;
+  }
+}
+/* Its questions. */
+.sync-start .sync-options {
+  flex-wrap: wrap;
+}
+.sync-start .sync-option {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.sync-start .space-account {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sync-layer .sync-start {
+  overflow-y: auto;
+  gap: 14px;
+}
+.sync-foot-note {
+  margin-right: auto;
+}
+.sync-start .sync-dialog-buttons {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.sync-layer .sync-disconnect,
+.sync-layer .sync-stop-own {
+  width: min(520px, 100%);
+  padding: 22px;
+  gap: 14px;
+  overflow-y: auto;
+}
+.sync-question-tile {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+}
+.sync-disconnect .space-dialog-titles {
+  min-width: 0;
+}
+.sync-disconnect .space-dialog-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sync-stops {
+  flex: 0 1 auto;
+  max-height: 190px;
+  overflow-y: auto;
+}
+.sync-stops-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 0 0 auto;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fl-text-primary);
+}
+.sync-stops-row .stile {
+  margin-right: 7px;
+}
+.sync-stops-name,
+.sync-stops-more {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sync-stops-name {
+  flex: 0 1 auto;
+  max-width: 60%;
+}
+.sync-stops-more {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--fl-text-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .account-lead .sync-dot,
+  .account-mark.pending,
+  .sync-pulse,
+  .sync-changing,
+  .present.in,
+  .present.in > .present-inner,
+  .present.leaving {
     animation: none;
   }
 }

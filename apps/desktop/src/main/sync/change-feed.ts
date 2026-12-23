@@ -27,6 +27,8 @@ export interface ChangeFeedOptions {
   readonly onChanges: (account: string, fileIds: ReadonlySet<string>) => void;
   /** The feed lost track of an account for a while (offline, a refused call): sync it whole. */
   readonly onGap: (account: string) => void;
+  /** An account's sign-in no longer works, or works again. */
+  readonly onSignedOut?: (account: string, signedOut: boolean) => void;
   readonly log: (message: string) => void;
   readonly timers?: FeedTimers;
 }
@@ -127,6 +129,7 @@ export class ChangeFeed {
         const token = this.tokens.get(account);
         if (token === undefined) {
           this.tokens.set(account, await source.changesStart());
+          this.options.onSignedOut?.(account, false);
           if (this.broken.delete(account)) this.options.onGap(account);
           continue;
         }
@@ -146,6 +149,7 @@ export class ChangeFeed {
         this.broken.add(account);
         // Signed out: only signing in again helps, and that asks at once (`fresh`).
         const signedOut = (error as { problem?: unknown } | null)?.problem === 'auth';
+        if (signedOut) this.options.onSignedOut?.(account, true);
         if (asked || signedOut) {
           const times = (failing?.times ?? 0) + 1;
           this.failing.set(account, { times, skip: Math.min(2 ** (times - 1) - 1, MOST_SKIPPED) });

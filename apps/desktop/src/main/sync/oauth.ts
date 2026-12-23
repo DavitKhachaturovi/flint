@@ -7,7 +7,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { AUTH_URL, DRIVE_SCOPE, REVOKE_URL, TOKEN_URL } from './google.js';
+import { AUTH_URL, DRIVE_SCOPE, TOKEN_URL } from './google.js';
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -53,6 +53,7 @@ const PICKED_ID = /^[A-Za-z0-9_-]{10,200}$/;
 
 /** How long a sign-in waits for the browser before giving up. */
 export const SIGN_IN_TIMEOUT_MS = 2 * 60 * 1000;
+const TIMED_OUT = 'Sign-in timed out';
 
 const base64url = (bytes: Buffer): string =>
   bytes.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -163,7 +164,7 @@ export function browserSignIn<T>(options: BrowserSignIn<T>): SignIn<T> {
     });
     timer = setTimeout(() => {
       close();
-      reject(new Error('Sign-in timed out'));
+      reject(new Error(TIMED_OUT));
     }, SIGN_IN_TIMEOUT_MS);
   });
   return { result, cancel: () => cancel() };
@@ -179,6 +180,8 @@ export function signIn(
   open: (url: string) => void,
   fetch: Fetch,
   pick?: PickOptions,
+  /** The address to sign in with again, filled in on Google's page. */
+  hint?: string,
 ): SignIn {
   return browserSignIn<Tokens>({
     open,
@@ -194,8 +197,10 @@ export function signIn(
         state,
         access_type: 'offline',
         // A refresh token every time (a second connection would otherwise get none). The picker
-        // requires it too.
-        prompt: 'consent',
+        // requires it too. Which account is asked, unless it is known: a browser signed in to one
+        // would take that one without asking.
+        prompt: hint === undefined ? 'select_account consent' : 'consent',
+        ...(hint !== undefined && { login_hint: hint }),
       });
       if (pick) {
         params.set('trigger_onepick', 'true');
@@ -293,11 +298,13 @@ export async function refresh(client: Client, refreshToken: string, fetch: Fetch
   };
 }
 
-/** Disconnect: Google forgets Flint's access (best effort; offline, it stays until revoked there). */
-export async function revoke(token: string, fetch: Fetch): Promise<void> {
-  await fetch(REVOKE_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ token }).toString(),
-  }).catch(() => undefined);
+/** Why a sign-in failed, as the windows say it after "Google wasn’t connected: ". */
+export function signInProblem(error: unknown): string {
+  const text = error instanceof Error ? error.message : '';
+  if (text === TIMED_OUT)
+    return `the sign-in wasn’t finished within ${SIGN_IN_TIMEOUT_MS / 60_000} minutes`;
+  if (/access was declined$/.test(text)) return 'access was declined in the browser';
+  if (/ERR_(?:INTERNET|NETWORK|NAME|ADDRESS|CONNECTION|PROXY)/.test(text))
+    return 'you seem to be offline';
+  return 'the sign-in didn’t finish';
 }

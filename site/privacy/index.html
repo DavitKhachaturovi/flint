@@ -122,7 +122,7 @@
         </ul>
 
         <h2>Google Drive sync</h2>
-        <p>Sync is off until you choose Connect Google Drive in Settings → Sync. When it is on:</p>
+        <p>Sync is off until you turn it on in Settings. When it is on:</p>
         <ul>
           <li>
             <strong>What Flint can access:</strong> Flint asks Google only for the
@@ -146,8 +146,10 @@
             and is never sent anywhere but to Google.
           </li>
           <li>
-            <strong>Stopping:</strong> Disconnect in Settings → Sync removes the token from your PC
-            and asks Google to revoke it. You can also remove Flint's access at any time at
+            <strong>Stopping:</strong> Disconnect in Settings removes the token from your PC. Up to
+            version 1.9, Flint also asks Google to end its access, which can sign Flint out on your
+            other devices; later versions leave those signed in. To end Flint's access everywhere,
+            remove it at any time at
             <a class="link" href="https://myaccount.google.com/permissions"
               >myaccount.google.com/permissions</a
             >. Your files in Drive stay until you delete them.

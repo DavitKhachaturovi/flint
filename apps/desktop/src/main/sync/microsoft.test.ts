@@ -68,7 +68,8 @@ describe('signInMicrosoft', () => {
     const params = (asked as unknown as URL).searchParams;
     expect(params.get('client_id')).toBe(MICROSOFT_CLIENT_ID);
     expect(params.get('scope')).toBe('openid email offline_access Files.ReadWrite');
-    expect(params.get('prompt')).toBe('select_account');
+    // Signing in again: that account, without asking which.
+    expect(params.get('prompt')).toBeNull();
     expect(params.get('login_hint')).toBe('alex@example.com');
     expect(params.get('code_challenge_method')).toBe('S256');
     expect(params.get('redirect_uri')).toMatch(/^http:\/\/localhost:\d+$/);
