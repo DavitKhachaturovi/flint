@@ -82,6 +82,11 @@ export interface SyncServiceOptions {
   readonly log: (message: string) => void;
   /** Called whenever the status changes (main sends it to the windows). */
   readonly onStatus: (status: SyncStatusView) => void;
+  /**
+   * This PC's account was connected, signed in again or disconnected: spaces and the change feed
+   * use it too, from now on (they only learned of it at the next start).
+   */
+  readonly onAccount?: () => Promise<void>;
   /** The browser sign-in ended (done or failed): Flint comes back to the front. */
   readonly onSignInEnded?: () => void;
 }
@@ -515,6 +520,7 @@ export class SyncService {
       const account = await signIn.result;
       this.account = account;
       await this.options.store.writeAccount(account);
+      await this.options.onAccount?.();
       const reconnect = this.problem?.kind === 'auth' && this.state.mode !== null;
       if (!reconnect) this.state = { ...emptyState() };
       this.problem = null;
@@ -549,6 +555,7 @@ export class SyncService {
     this.devices = [];
     this.newer = [];
     await this.options.store.forget();
+    await this.options.onAccount?.();
     this.phase = 'disconnected';
     this.emit();
     if (account) await this.options.connection.revoke(account.refreshToken);

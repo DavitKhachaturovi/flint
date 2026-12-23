@@ -2,11 +2,12 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
-## 1.9.1 (22 Dec 2026)
+## 1.9.1 (23 Dec 2026)
 
 - **Safer sync between your PCs:** when two of your PCs saved the same list or note at the same moment, one of the changes could disappear. Flint now checks after every save to Google Drive and puts back anything it overwrote, even if your connection drops or you close Flint halfway.
 - **Safer shared spaces:** when several people change a space in the same second, everyone's changes stay, also when one of them goes offline right after. A task someone has just added no longer risks showing up twice.
 - **Groups stay put:** a group you had just made could vanish if another PC synced at that moment. It doesn't any more.
+- **Quick from the start:** right after you connected Google Drive, changes from your other PCs could take a few minutes to show until you restarted Flint. Now they arrive within seconds straight away.
 
 Update every PC that syncs with your Google Drive, and ask the people in your shared spaces to update too: each Flint looks after its own saves.
 

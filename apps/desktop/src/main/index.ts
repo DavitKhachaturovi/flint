@@ -2663,6 +2663,8 @@ async function start(): Promise<void> {
         ? data.toString('utf8')
         : safeStorage.decryptString(data),
   });
+  /** Asks the change feeds now (set once they run). */
+  let askFeeds: () => void = () => undefined;
   /** SPACE-06 (R-S1, R-S2): spaces steps under way; sync's session may reach Google meanwhile. */
   let spacesBusy = 0;
   const sync =
@@ -2695,6 +2697,13 @@ async function start(): Promise<void> {
           onStatus: (view) => {
             if (!mainWindow.isDestroyed())
               mainWindow.webContents.send(Channels.mainSyncChanged, view);
+          },
+          onAccount: async () => {
+            await refreshAccounts().catch((error: unknown) =>
+              log(`accounts not read again: ${String(error)}`),
+            );
+            // At once: what changes elsewhere from here on is seen.
+            askFeeds();
           },
           // Back from the browser: Flint in front again, on Settings → Sync (not in test runs,
           // which never take the focus).
@@ -2831,9 +2840,11 @@ async function start(): Promise<void> {
       log,
     });
     feed.start();
-    app.on('browser-window-focus', () => void feed.now());
+    askFeeds = () => void feed.now();
+    app.on('browser-window-focus', () => askFeeds());
     app.on('before-quit', () => feed.stop());
     if (syncHooks && spaceCloud) {
+      syncHooks.watchedAccounts = () => [...accountTokens.keys()];
       syncHooks.spaceCloud = spaceCloud;
       const seeded = new Map<string, { owner: string; files: string[] }>();
       syncHooks.endSpace = async (name) => {
