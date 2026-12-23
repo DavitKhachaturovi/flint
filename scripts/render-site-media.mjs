@@ -1,6 +1,6 @@
 // Renders the website's media (WEB-01, D-184) from the HTML screens in docs/design/site into
-// site/assets/media, with Playwright's Chromium: the hero window and the four feature pictures as
-// 2x PNGs, and the three videos of "One window" (calls, inbox, notes) as WebM (VP9) and MP4
+// site/assets/media, with Playwright's Chromium: the hero window and the two feature pictures as
+// 2x PNGs, and the five videos of "See it work" (tasks, calls, today, spaces, agents) as WebM (VP9) and MP4
 // (H.264), each with a poster (its first frame) and a still (one frame, for reduced motion).
 //
 // The site's CSP blocks iframes (frame-src 'none'), so the live screens of the design became files.
@@ -9,7 +9,7 @@
 // or stretch anything. The WebM is encoded by Playwright's own ffmpeg (VP9 only), the MP4 by the
 // browser's WebCodecs H.264 encoder and muxed here; no other tools or dependencies.
 //
-// Usage: node scripts/render-site-media.mjs [hero] [features] [calls] [inbox] [notes]
+// Usage: node scripts/render-site-media.mjs [hero] [features] [share] [calls] [tasks] [today] [spaces] [agents]
 // (all by default). FFMPEG=<path> overrides the ffmpeg search.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -26,7 +26,7 @@ const FPS = 60;
 
 const STILLS = {
   hero: [{ src: 'main.html', file: 'hero-window.png', width: 1920, height: 1080 }],
-  features: ['shorthand', 'today', 'palette', 'sync'].map((name) => ({
+  features: ['shorthand', 'palette'].map((name) => ({
     src: `feature.html#${name}`,
     file: `feature-${name}.png`,
     width: 640,
@@ -39,8 +39,10 @@ const STILLS = {
 /** `still`: the moment (ms) shown under reduced motion, a frame that tells the video's story. */
 const VIDEOS = {
   calls: { width: 1440, height: 810, still: 11700 },
-  inbox: { width: 1920, height: 1080, still: 9200 },
-  notes: { width: 1920, height: 1080, still: 13900 },
+  tasks: { width: 1920, height: 1080, still: 7600, crf: 30, bitrate: 20e6 },
+  today: { width: 1920, height: 1080, still: 7000, crf: 30, bitrate: 20e6 },
+  spaces: { width: 1920, height: 1080, still: 18600, crf: 30, bitrate: 20e6 },
+  agents: { width: 1920, height: 1080, still: 9000, crf: 30, bitrate: 20e6 },
 };
 
 const TYPES = {
@@ -241,11 +243,13 @@ const SYNC_ANIMATIONS = () => {
       animation.finish();
     } else animation.currentTime = at;
   }
+  // The newer scenes' camera (docs/design/site/kit.js), at this frame's time.
+  window.flintFrame?.();
 };
 
 /** The H.264 encoder page: frames (JPEG, base64) in, AVCC samples out. */
 const ENCODER = {
-  start({ width, height, fps }) {
+  start({ width, height, fps, bitrate }) {
     window.__enc = { samples: [], keys: [], avcC: null, error: null };
     const state = window.__enc;
     state.encoder = new VideoEncoder({
@@ -264,13 +268,13 @@ const ENCODER = {
       width,
       height,
       framerate: fps,
-      bitrate: 8e6,
+      bitrate,
       bitrateMode: 'variable',
       avc: { format: 'avc' },
       latencyMode: 'quality',
     });
   },
-  async frame({ jpeg, index, fps }) {
+  async frame({ jpeg, index, fps, whole }) {
     const state = window.__enc;
     const bytes = Uint8Array.from(atob(jpeg), (c) => c.charCodeAt(0));
     const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
@@ -278,7 +282,7 @@ const ENCODER = {
       timestamp: Math.round((index * 1e6) / fps),
       duration: Math.round(1e6 / fps),
     });
-    state.encoder.encode(frame, { keyFrame: index % (fps * 2) === 0 });
+    state.encoder.encode(frame, { keyFrame: whole || index % (fps * 2) === 0 });
     frame.close();
     bitmap.close();
     while (state.encoder.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 5));
@@ -304,7 +308,11 @@ mkdirSync(out, { recursive: true });
 
 const server = await serve();
 const base = `http://127.0.0.1:${server.address().port}/${screens}/`;
-const browser = await chromium.launch();
+// Grey text smoothing (subpixel smoothing leaves colour fringes on Flint's greys), and glyphs placed
+// where they fall rather than on whole pixels, so text doesn't shimmer while the camera moves (D-191).
+const browser = await chromium.launch({
+  args: ['--disable-lcd-text', '--font-render-hinting=none', '--enable-font-subpixel-positioning'],
+});
 
 const ready = (page) =>
   page.evaluate(async () => {
@@ -363,6 +371,7 @@ try {
       width: video.width,
       height: video.height,
       fps: FPS,
+      bitrate: video.bitrate ?? 8e6,
     });
 
     const webm = join(out, `${name}.webm`);
@@ -395,7 +404,7 @@ try {
         '-c:v',
         'libvpx-vp9',
         '-crf',
-        '26',
+        String(video.crf ?? 26),
         '-b:v',
         '0',
         '-deadline',
@@ -420,11 +429,22 @@ try {
 
     let index = 0;
     let elapsed = 0;
+    let wasMoving = false;
     for (;;) {
       await page.evaluate(SYNC_ANIMATIONS);
       const jpeg = await page.screenshot({ type: 'jpeg', quality: 100 });
       if (!ffmpeg.stdin.write(jpeg)) await new Promise((r) => ffmpeg.stdin.once('drain', r));
-      await encoderPage.evaluate(ENCODER.frame, { jpeg: jpeg.toString('base64'), index, fps: FPS });
+      // H.264 breaks into blocks while the whole picture moves, and leaves traces of what passed:
+      // whole frames often during a camera move, and one when it comes to rest (with `bitrate`).
+      const moving = await page.evaluate(() => window.flintMoving?.() ?? false);
+      const rest = wasMoving && !moving;
+      wasMoving = moving;
+      await encoderPage.evaluate(ENCODER.frame, {
+        jpeg: jpeg.toString('base64'),
+        index,
+        fps: FPS,
+        whole: rest || (moving && index % 10 === 0),
+      });
       if (index === 0)
         await page.screenshot({ path: join(out, `${name}-poster.jpg`), type: 'jpeg', quality: 88 });
       if (Math.abs(elapsed - video.still) < 1000 / FPS / 2)

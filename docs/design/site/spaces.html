@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flint · spaces and sync</title>
+<link rel="stylesheet" href="flint-ui.css">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* Two computers: yours fills the frame, then the view pulls back and Sam's laptop comes in from the right. */
+#stage{background:#060607}
+.desk{position:absolute;inset:0;background:radial-gradient(60% 46% at 26% 52%,rgba(120,128,146,.16),transparent 70%),radial-gradient(60% 46% at 76% 52%,rgba(120,128,146,.16),transparent 70%)}
+.pc{position:absolute;left:0;top:0;width:1920px;height:1080px;z-index:10;transition:left 1000ms cubic-bezier(.5,0,.15,1),top 1000ms cubic-bezier(.5,0,.15,1),width 1000ms cubic-bezier(.5,0,.15,1),height 1000ms cubic-bezier(.5,0,.15,1)}
+.pc.back{left:52px;top:226px;width:840px;height:620px}
+.scr{position:absolute;inset:0;overflow:hidden;display:flex;background:#0D0E10;transition:border-radius 700ms ease}
+.pc.back .scr{border-radius:6px}
+.bez{position:absolute;inset:0;border-radius:0;background:#26282C;transition:inset 700ms ease,border-radius 700ms ease}
+.pc.back .bez{inset:-14px -14px -20px;border-radius:18px;box-shadow:inset 0 0 0 1.5px #4A4D52,0 50px 90px -20px #000}
+.stand{position:absolute;left:50%;top:100%;width:150px;height:74px;margin:20px 0 0 -75px;background:linear-gradient(#1B1D20,#2C2E33);opacity:0;transition:opacity 400ms ease 500ms}
+.stand::after{content:"";position:absolute;left:-75px;right:-75px;bottom:-10px;height:12px;border-radius:8px 8px 3px 3px;background:#3A3D42}
+.pc.back .stand{opacity:1}
+.lap{position:absolute;left:1000px;top:226px;width:840px;height:620px;z-index:12;transition:transform 1100ms cubic-bezier(.16,.84,.3,1)}
+.lap.away{transform:translateX(1040px)}
+.lap .bez{inset:-14px -14px -14px;border-radius:20px 20px 0 0;box-shadow:inset 0 0 0 1.5px #8E9196,0 50px 90px -20px #000;background:#0A0B0D}
+.base{position:absolute;left:-46px;right:-46px;top:100%;height:26px;margin-top:14px;border-radius:3px 3px 22px 22px;background:linear-gradient(#C9CCCF,#7C7F84)}
+.base::after{content:"";position:absolute;left:50%;top:0;width:150px;height:9px;margin-left:-75px;border-radius:0 0 9px 9px;background:#8E9196}
+/* Sam's own desktop: a light wallpaper, a window that isn't full screen, a taskbar. */
+.lap .scr{border-radius:6px;background:radial-gradient(90% 120% at 15% 0%,#D9DCE1,#9AA0AB 55%,#6B7078);display:block}
+.lwin{position:absolute;left:26px;right:26px;top:18px;bottom:54px;display:flex;border-radius:10px;overflow:hidden;background:#0D0E10;box-shadow:0 0 0 1px rgba(0,0,0,.5),0 24px 50px -12px rgba(0,0,0,.6)}
+.task{position:absolute;left:0;right:0;bottom:0;height:40px;display:flex;align-items:center;justify-content:center;gap:9px;background:rgba(232,234,238,.82)}
+.task i{width:24px;height:24px;border-radius:6px;background:#A4A7AB}.task img{width:26px;height:26px}
+.task b{position:absolute;right:14px;font-size:12px;font-weight:500;color:#26282C}
+.tag{position:absolute;top:984px;z-index:20;width:840px;text-align:center;font-size:22px;font-weight:600;color:#ECEDEE;transition:opacity 400ms ease}
+.off2{opacity:0}
+.col{width:820px;max-width:100%;flex:0 1 auto;min-width:0;display:flex;flex-direction:column;gap:14px}
+.pc .main,.lap .main{transition:padding 700ms ease}
+.pc.back .main{padding:46px 28px 20px}
+.lap .main{padding:44px 24px 20px}
+.lap .side{width:216px}
+.compl{display:flex;align-items:center;gap:10px;padding:12px 16px;font-size:13.5px;color:#8E9196}
+/* The way between them: your Google Drive. */
+.link{position:absolute;left:0;top:0;z-index:15;transition:opacity 400ms ease}
+.drive{position:absolute;left:960px;top:92px;z-index:16;transform:translate(-50%,-50%);display:flex;align-items:center;gap:12px;height:54px;padding:0 20px 0 16px;border-radius:18px;background:#1B1D20;box-shadow:0 0 0 1px #3A3D42,0 20px 40px -10px #000;font-size:17px;font-weight:500;color:#ECEDEE;transition:opacity 400ms ease}
+.dot{position:absolute;left:0;top:0;z-index:17;width:14px;height:14px;border-radius:50%;background:#FFFFFF;box-shadow:0 0 18px 5px rgba(255,255,255,.55);opacity:0}
+.body-out{animation:bout 180ms ease forwards}
+@keyframes bout{to{opacity:0;transform:translateX(-12px)}}
+.body-in{animation:bin 260ms cubic-bezier(.2,.9,.3,1)}
+@keyframes bin{from{opacity:0;transform:translateX(12px)}}
+.spin{animation:pulse 900ms ease-in-out infinite}
+@keyframes pulse{50%{opacity:.4}}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script src="icons.js"></script>
+<script src="player.js"></script>
+<script src="kit.js"></script>
+<script>
+(function () {
+  var K = window.flintKit, $ = K.$, row = K.row, ic = K.ic;
+  var PERSONAL = K.nav('list', 'Backend', 9) + K.nav('list', 'Infra', 4) + K.nav('note', 'Sprint planning') + K.nav('list', 'Reading list', 2) + K.nav('list', 'Trip ideas', 4, true, 'n-trip') + K.nav('list', 'Watch list', 7);
+  var HOME = K.nav('list', 'Groceries', 4) + K.nav('list', 'Chores', 3) + K.nav('note', 'Flat repairs') + K.nav('list', 'Trip ideas', 4, true, 'n-trip');
+  var LEFT = 'M472 212 V110 Q472 92 490 92 H858', RIGHT = 'M1420 212 V110 Q1420 92 1402 92 H1062';
+  function rows(p) { return row('Book the guesthouse in the mountains', 'm', '', p + '1') + row('Check that the pass is open', '', '', p + '2') + row('Rent a car with winter tyres', '', '', p + '3') + row('Pack the drone batteries', 'l', '', p + '4'); }
+  function page(o) { return '<div class="main"><div class="col"><div style="padding:0 4px"><div class="title">Trip ideas<b> · <span id="' + o.open + '">4</span> open</b></div><div class="sub" id="' + o.sub + '" style="margin-top:6px">' + o.line + '</div></div>' + K.composer(o.comp, 'Add a task…', o.hint) + '<div class="card rows" id="' + o.rows + '">' + rows(o.p) + '</div><div class="card compl" id="' + o.compl + '" style="display:none">' + ic('chev', 11, 2.4) + 'Completed · 1</div></div></div>'; }
+  function sub(id, html) { $(id).innerHTML = html; K.draw($(id)); }
+  // Sam's own sidebar: the same space, other counts. Its IDs must not shadow yours.
+  function samSide() { return K.side({ today: 2, inbox: 9, focus: 1, lists: K.nav('list', 'Groceries', 4) + K.nav('list', 'Chores', 3) + K.nav('note', 'Flat repairs') + K.nav('list', 'Trip ideas', 4, true, 'n-trip') }).replace(/ id="([^"]+)"/g, ' id="s-$1"'); }
+  function pulse(from, to) {
+    var d = $('dot'), ease = 'cubic-bezier(.45,0,.55,1)';
+    d.style.offsetPath = 'path("' + from + '")'; d.style.offsetRotate = '0deg';
+    d.animate([{ offsetDistance: '0%', opacity: 0 }, { opacity: 1, offset: .15 }, { offsetDistance: '100%', opacity: 1 }], { duration: 480, easing: ease });
+    setTimeout(function () { K.press($('drive-in')); }, 470);
+    setTimeout(function () { d.style.offsetPath = 'path("' + to + '")'; d.animate([{ offsetDistance: '100%', opacity: 1 }, { opacity: 1, offset: .85 }, { offsetDistance: '0%', opacity: 0 }], { duration: 480, easing: ease }); }, 560);
+  }
+  function reset() {
+    $('stage').innerHTML = '<div class="desk"></div>' +
+      '<svg class="link off2" id="link" width="1920" height="1080" fill="none" stroke="#6B7078" stroke-width="2" stroke-dasharray="2 9" stroke-linecap="round"><path d="' + LEFT + '"/><path d="' + RIGHT + '"/></svg><div class="dot" id="dot"></div><div class="drive off2" id="drive"><span id="drive-in" style="display:flex">' + ic('cloudok', 24, 1.8) + '</span>Google Drive</div>' +
+      '<div class="pc" id="pc"><div class="stand"></div><div class="bez"></div><div class="scr" id="mine">' + K.side({ today: 4, inbox: 3, focus: 2, lists: PERSONAL }) + K.caps() + page({ open: 'open', sub: 'sub', comp: 'me', rows: 'rows', p: 'a', compl: 'compl', line: ic('cloudok', 15, 1.9) + 'Synced with Google Drive · 2 min ago' }) +
+        '<div class="menu off" id="menu" style="left:150px;top:438px"><div class="mi">Rename</div><div class="mi">Duplicate</div><div class="mi" id="mv">Move to space<span class="h">' + ic('chev', 11, 2.4) + '</span></div><div class="mi">Sync with Google Drive<span class="h">' + ic('check', 13, 2.6) + '</span></div><div class="mi">Convert to note</div><div class="mdiv"></div><div class="mi">Delete</div></div>' +
+        '<div class="menu off" id="submenu" style="left:392px;top:502px;width:264px"><div class="sm" id="to-home"><span class="stile l">H</span><span>Home<small>Shares it with Sam</small></span></div><div class="mdiv"></div><div class="mi">' + ic('plus') + 'New shared space…</div></div>' +
+        '<div class="dim off" id="dim"></div><div class="dialog off" id="dlg"><div style="display:flex;align-items:center;gap:12px"><span class="stile xl">H</span><div><div class="dt">Share “Trip ideas” with Sam?</div><div class="ds">Moves it into Home · Google Drive</div></div></div><div class="well"><div class="fact">' + ic('people', 15, 1.9) + 'Sam can see, change and delete its 4 tasks.</div><div class="fact">' + ic('pin', 15) + 'Your pins and reminders in it stay yours: Sam doesn’t see them.</div><div class="fact">' + ic('cloud', 15, 1.9) + 'Your other devices get it through Home from now on.</div></div><div style="display:flex;align-items:center;justify-content:flex-end;gap:8px"><span class="btn quiet">Cancel</span><span class="btn primary" id="share">Move and share</span></div></div><div class="toast off" id="toast"></div></div></div>' +
+      '<div class="lap away" id="lap"><div class="base"></div><div class="bez"></div><div class="scr"><div class="lwin">' + samSide() + K.caps() + page({ open: 'sopen', sub: 'ssub', comp: 'sam', rows: 'srows', p: 'b', compl: 'scompl', hint: false, line: ic('people', 15, 1.9) + 'Shared in Home with Alex · synced just now' }) + '</div><div class="task"><img src="../../../site/assets/flint-icon.svg" alt=""><i></i><i></i><i></i><b>14:57</b></div></div></div>' +
+      '<div class="tag off2" id="tag1" style="left:52px">Your PC</div><div class="tag off2" id="tag2" style="left:1000px">Sam’s laptop</div>' + K.extras.replace('<div class="toast off" id="toast"></div>', '');
+    $('s-space-head').innerHTML = K.spaceHead('Home').replace(/ id="([^"]+)"/g, ''); $('s-space-people').innerHTML = '<div class="people"><span class="disc">A</span>With Alex</div>';
+    K.draw($('stage')); K.film(); K.home(1000, 800); $('cursor').style.opacity = 1;
+  }
+  function counts(n) { $('open').textContent = n; $('n-trip-n').textContent = n; }
+  function samCounts(n) { $('sopen').textContent = n; $('s-n-trip-n').textContent = n; }
+
+  window.flintPlayer(19500, reset, async function (w) {
+    // Your list moves into the space you share with Sam.
+    await w(800); K.look(690, 450, 1.4, 1000); K.to($('n-trip'), 125, 24); await w(1000); $('menu').classList.remove('off'); await w(300);
+    K.to($('mv'), 130, 22); await w(600); $('mv').classList.add('on'); $('submenu').classList.remove('off'); await w(250);
+    K.to($('to-home'), 225, 34); await w(700); $('to-home').classList.add('on'); await w(280);
+    $('menu').classList.add('off'); $('submenu').classList.add('off'); $('dim').classList.remove('off'); $('dlg').classList.remove('off'); K.look(960, 390, 1.4, 800); await w(450);
+    K.to($('share')); await w(1500); K.press($('share')); await w(160); $('dim').classList.add('off'); $('dlg').classList.add('off'); K.look(null, null, 1, 1000);
+    var body = $('space-body'); body.classList.add('body-out'); await w(180);
+    $('space-head').innerHTML = K.spaceHead('Home', 'cloudsync'); K.draw($('space-head')); $('stile').classList.add('pop-tile');
+    $('space-people').innerHTML = '<div class="people in"><span class="disc">S</span>With Sam</div>';
+    body.innerHTML = HOME; K.draw(body); body.className = 'body-in';
+    sub('sub', ic('people', 15, 1.9) + 'Shared in Home with Sam · <span class="spin">sharing…</span>'); K.toast('Trip ideas is shared with Sam <span class="faint">· in Home</span>', 'Undo'); await w(1700);
+    $('toast').classList.add('off'); $('cursor').style.opacity = 0; await w(200);
+    // The view pulls back: this was your PC. Sam's laptop comes in from the right.
+    $('pc').classList.add('back'); document.querySelector('#mine .hint').style.display = 'none'; await w(450);
+    $('lap').classList.remove('away'); await w(800);
+    ['link', 'drive', 'tag1', 'tag2'].forEach(function (id) { $(id).classList.remove('off2'); });
+    sub('sub', ic('people', 15, 1.9) + 'Shared in Home with Sam · synced just now'); $('cloud').innerHTML = ic('cloudok', 16, 1.9); K.draw($('cloud')); await w(900);
+    // Sam adds a task: through Drive, onto your PC.
+    K.keys('', 'Sam adds a task'); await w(300); await K.write(w, 'sam', 'Bring the big tent', 55); await w(300);
+    K.sent('sam'); K.add($('srows'), row('Bring the big tent')); samCounts(5); await w(350); K.keys(null);
+    pulse(RIGHT, LEFT); await w(1080);
+    K.keys('', 'It shows on your PC within seconds'); K.add($('rows'), row('Bring the big tent')); counts(5); await w(1700);
+    // You finish one: Sam sees it.
+    K.keys('', 'Finish one here'); $('cursor').style.transition = 'none'; $('cursor').style.left = '760px'; $('cursor').style.top = '770px'; $('cursor').offsetWidth; $('cursor').style.transition = ''; $('cursor').style.opacity = 1;
+    K.to($('a3').querySelector('.check')); await w(800); $('a3').classList.add('ticked'); await w(420);
+    K.gone($('a3')); $('compl').style.display = ''; $('compl').classList.add('in'); counts(4); $('cursor').style.opacity = 0; await w(250); K.keys(null); pulse(LEFT, RIGHT); await w(1080);
+    K.keys('', 'And it is done for Sam too'); $('b3').classList.add('ticked'); await w(420); K.gone($('b3')); $('scompl').style.display = ''; $('scompl').classList.add('in'); samCounts(4);
+    await w(1900);
+  });
+})();
+</script>
+</body>
+</html>

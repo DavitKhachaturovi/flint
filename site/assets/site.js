@@ -1,5 +1,5 @@
 // flintnotes.app (WEB-01, D-162; redesign D-184): the intro, sections rising in, the nav's state,
-// the hero window tilting up, the glows' parallax, the capture popup typing, the "One window"
+// the hero window tilting up, the glows' parallax, the capture popup typing, the "See it work"
 // videos taking turns, the file viewer, the cards' spotlight and the fade when leaving the page.
 // The values are the design reference's (docs/design/site). No requests, no storage, nothing
 // tracked. Under reduce-motion the page is still: no intro, reveals, tilt, parallax or autoplay.
@@ -272,15 +272,16 @@ document.documentElement.classList.add('js');
     window.addEventListener('resize', onScroll);
     scrollFx();
 
-    // ── "One window": each tab plays while the section shows, then the next one opens. ──
+    // ── "See it work": each tab plays while the section shows, then the next one opens. ──
     const screens = $('#screens');
     if (screens) {
       // Lengths in ms; a video tab also waits for its video to end (the fill holds at 98.5%).
       const SCREENS = [
+        { ms: 20950, video: true },
         { ms: 13400, video: true },
-        { ms: 12400, video: true },
-        { ms: 14200, video: true },
-        { ms: 7500, video: false },
+        { ms: 18700, video: true },
+        { ms: 20000, video: true },
+        { ms: 18720, video: true },
       ];
       const layers = $$('[data-shot]', screens);
       const tabs = $$('[data-pick]', screens);
@@ -295,6 +296,12 @@ document.documentElement.classList.add('js');
       let videoDone = false;
 
       if (reduced) for (const video of videos) video.poster = video.dataset.still;
+
+      // A video loads when its turn is near (D-191), so a visit fetches only what it plays.
+      const load = (i) => {
+        const video = videoOf(i);
+        if (video && !reduced && video.preload !== 'auto') video.preload = 'auto';
+      };
 
       const play = () => {
         videoDone = false;
@@ -314,6 +321,7 @@ document.documentElement.classList.add('js');
       }
 
       const pick = (i) => {
+        load(i);
         const before = videoOf(shot);
         t0 = performance.now();
         paused = 0;
@@ -338,11 +346,11 @@ document.documentElement.classList.add('js');
         },
         { threshold: 0.25 },
       ).observe(screens);
-      // The videos load as the section comes near, not with the page.
+      // The first one loads as the section comes near, not with the page.
       const warm = new IntersectionObserver(
         ([entry]) => {
           if (!entry.isIntersecting || reduced) return;
-          for (const video of videos) video.preload = 'auto';
+          load(shot);
           warm.disconnect();
         },
         { rootMargin: '100% 0px' },
@@ -358,6 +366,7 @@ document.documentElement.classList.add('js');
         fills.forEach((fill, index) => {
           fill.style.width = `${index === shot ? (auto ? p * 100 : 100) : 0}%`;
         });
+        if (auto && visible && p > 0.5) load((shot + 1) % SCREENS.length);
         if (auto && p >= 1 && !waiting) pick((shot + 1) % SCREENS.length);
         window.requestAnimationFrame(tick);
       };

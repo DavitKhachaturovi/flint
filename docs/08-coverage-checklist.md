@@ -1252,6 +1252,7 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 8 | The screens as media: 2x PNG stills and frame-exact videos (WebM, MP4, posters, stills) from `scripts/render-site-media.mjs` | WEB-01 · Built (D-184) | D-184, `site/assets/media/` |
 | 9 | The hero's "Latest release" from the app's version and release notes, written by `scripts/site-release.mjs` in the Pages workflow | WEB-01 · Built (D-184) | 05 §6, D-184 |
 | 10 | README, home, privacy and terms cover shared spaces and AI agents as released in 1.9.1; OneDrive only as a later version | WEB-01, APP-09 · Built (D-191), approved by Davit | 02, D-191, `README.md`, `site/` |
+| 11 | The five big features with a video each, in Davit's order; the rest as cards; videos loaded when their turn is near | WEB-01 · Built (D-191), approved by Davit | 02, D-191, `site/index.html`, `docs/design/site/` |
 
 ## CC. 1.5.1: Davit's feedback on 1.5.0 (11 Nov 2026, D-163)
 
