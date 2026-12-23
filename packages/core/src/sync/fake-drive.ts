@@ -126,10 +126,11 @@ export class FakeDrive {
       .map((stored) => this.answer(stored));
   }
 
-  read(file: RemoteFile): Uint8Array {
+  read(file: Pick<RemoteFile, 'id'>): Uint8Array {
     this.check('read');
+    // One in the trash can be read until it is deleted for good (Drive's guide "Trash or delete").
     const stored = this.files.get(file.id);
-    if (!stored || stored.trashed) throw new DriveError('other', `no file ${file.id}`);
+    if (!stored) throw new DriveError('other', `Drive answered 404: no file ${file.id}`);
     return stored.content.slice();
   }
 
@@ -275,6 +276,11 @@ export class FakeDrive {
   }
 
   /** Trashes a file as the Drive website would (no record in removed.json). */
+  /** Empty trash, in Drive itself (or 30 days later). */
+  emptyTrash(): void {
+    for (const [id, stored] of this.files) if (stored.trashed) this.files.delete(id);
+  }
+
   trashInDrive(name: string): void {
     const file = this.fileNamed(name);
     const stored = file && this.files.get(file.id);

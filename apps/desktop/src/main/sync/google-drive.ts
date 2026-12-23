@@ -293,7 +293,7 @@ export class GoogleDrive implements Drive {
     return out;
   }
 
-  async read(file: RemoteFile): Promise<Uint8Array> {
+  async read(file: Pick<RemoteFile, 'id'>): Promise<Uint8Array> {
     const response = await this.request(
       `${DRIVE_API}/files/${encodeURIComponent(file.id)}?alt=media`,
     );

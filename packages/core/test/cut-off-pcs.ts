@@ -251,9 +251,6 @@ export async function cutOffPcs(
       const list = [...TASKS, 'n1'][people.below(3)] ?? 'n1';
       people.act(lists(other));
       await other.sync();
-      // A PC that lacks a change and edits the list once it is deleted uploads its older copy, which
-      // wins (in 1.9.1 too; docs/handoff.md §3): not looked for here.
-      for (const each of pcs) if (each !== pc && each !== other) await each.sync();
       const cut = people.below(3);
       if (cut === 0) await pc.sync({ how: 'locked', list });
       if (cut === 1) await pc.sync({ how: 'closed', at: 1 + people.below(30) });

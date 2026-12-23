@@ -109,7 +109,23 @@ export interface WriteJournal {
   write(pending: PendingWrite | null): Promise<void>;
 }
 
+/** The file's revisions before the one it holds now, oldest first; null: no longer stored. */
+export type Past = () => Promise<{
+  readonly count: number;
+  read(index: number): Promise<Uint8Array | null>;
+}>;
+
 export interface WriteOptions {
+  /**
+   * What the file holds now, with what was deleted in it but changed here put back as it last was
+   * (`past`), so that the change is merged with that.
+   */
+  readonly restore?: (
+    base: Uint8Array | null,
+    mine: Uint8Array,
+    theirs: Uint8Array,
+    past: Past,
+  ) => Promise<Uint8Array>;
   readonly journal?: WriteJournal;
   /** SHA-256 as hex (the platform's in the app). */
   readonly hash?: (data: Uint8Array) => string;
@@ -261,6 +277,26 @@ export async function writeSafely(
 
   /** The file as last known: what `content` was merged against. */
   let current = await store.read(fileId);
+  /** What it holds, for a merge of `mine`, changed from `from`. */
+  const holds = async (from: Uint8Array | null, mine: Uint8Array): Promise<Uint8Array> => {
+    const { ref, content } = current;
+    if (!options.restore) return content;
+    return options.restore(from, mine, content, async () => {
+      const history = new History(store, fileId, await store.revisions(fileId));
+      const at = history.find(ref.revision);
+      return {
+        count: at < 0 ? history.list.length : at,
+        read: async (index) => {
+          try {
+            return await history.read(index);
+          } catch (error) {
+            if (error instanceof SpaceStoreError && error.problem === 'gone') return null;
+            throw error;
+          }
+        },
+      };
+    });
+  };
   const pending = store.conditionalWrites ? null : ((await journal?.read()) ?? null);
   let content: Uint8Array;
   /** Whether no other device can be merging the same copies: nothing of ours was side by side. */
@@ -309,7 +345,7 @@ export async function writeSafely(
       alone = true;
       unsettled = [];
     }
-    content = merge(from, mine, current.content, current.ref.modifiedTime, {
+    content = merge(from, mine, await holds(from, mine), current.ref.modifiedTime, {
       ...(written && { known: written }),
       ...(base && from !== base && { synced: base }),
       combine: alone ? 'arrival' : 'agreed',
@@ -325,7 +361,7 @@ export async function writeSafely(
       const start = await startOf(history, from, had);
       content = await mergeReplaced(history, from, until, had, start, content, true);
     }
-  } else content = merge(base, mine, current.content, current.ref.modifiedTime);
+  } else content = merge(base, mine, await holds(base, mine), current.ref.modifiedTime);
 
   /** Once writes were made side by side: the content they all started from. */
   let start: Uint8Array | null = null;
@@ -358,7 +394,7 @@ export async function writeSafely(
             known: content,
             combine: 'agreed',
           })
-        : merge(had, content, current.content, uploaded, {
+        : merge(had, content, await holds(had, content), uploaded, {
             known: content,
             combine: alone ? 'arrival' : 'agreed',
           });

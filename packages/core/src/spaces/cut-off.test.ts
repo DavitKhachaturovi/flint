@@ -131,6 +131,79 @@ it('a locked list keeps none of the lists after it from being written, round aft
   }
 });
 
+describe('a list one member deleted, edited by another who hadn’t seen its latest change', () => {
+  const report = '- [ ] Report [id:: rep01]';
+  const edited = '- [ ] Report due Friday [id:: rep01]';
+  const start = {
+    A: taskList('A', report, eggs),
+    B: taskList('B', milk),
+    N: noteOf('N', 'one', 'two', 'three'),
+  };
+  /** Alex changes A and N, sends them, deletes both; Sam, who saw none of it, edits both. */
+  const changed = async (): Promise<[CutMember, CutMember]> => {
+    const [alex, sam] = await pair(start);
+    alex.edit('A', (text) => text.replace(eggs, ticked(eggs)));
+    alex.edit('N', (text) => text.replace('one', 'one from Alex'));
+    await alex.round();
+    for (const name of ['A', 'N']) alex.leave(name, 'deleted');
+    await alex.round();
+    sam.edit('A', (text) => text.replace(report, edited));
+    sam.edit('N', (text) => text.replace('three', 'three from Sam'));
+    return [alex, sam];
+  };
+  const both = (all: readonly CutMember[], where = ''): void => {
+    for (const each of all) {
+      expect(bodyOf(each.files.get('A')), where).toEqual([edited, ticked(eggs)]);
+      expect(bodyOf(each.files.get('N')), where).toEqual([
+        'one from Alex',
+        'two',
+        'three from Sam',
+      ]);
+    }
+  };
+
+  it('comes back with both changes, wherever that round stops', async () => {
+    const all = await changed();
+    await settleRounds(all[1], all[0]);
+    both(all);
+    for (let at = 1; at <= 16; at++)
+      for (const after of [false, true]) {
+        const [alex, sam] = await changed();
+        await sam.round({ how: 'closed', at, after });
+        await settleRounds(sam, alex);
+        both([alex, sam], `closed at ${at} ${after}`);
+      }
+  });
+
+  it('long ago, in a busy space: found without reading every version', async () => {
+    const [alex, sam] = await changed();
+    for (let n = 0; n < 60; n++) {
+      alex.edit('B', (text) => text.replace(/Milk\S*/, `Milk${n}`));
+      await alex.round();
+    }
+    const before = sam.cloud.calls.length;
+    await sam.round();
+    const reads = sam.cloud.calls.slice(before).filter((call) => call.includes('readRevision'));
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.length).toBeLessThan(16);
+    await settleRounds(alex, sam);
+    both([alex, sam]);
+  });
+
+  it('a task moved out of it right before is moved, once, with the edit', async () => {
+    const [alex, sam] = await pair(start);
+    alex.edit('B', (text) => `${text}${report}\n`);
+    alex.leave('A', 'deleted');
+    await alex.round();
+    sam.edit('A', (text) => text.replace(report, edited).replace('Eggs', 'Eggs ten'));
+    await settleRounds(sam, alex);
+    for (const each of [alex, sam]) {
+      expect(bodyOf(each.files.get('B'))).toEqual([milk, edited]);
+      expect(bodyOf(each.files.get('A'))).toEqual(['- [ ] Eggs ten [id:: egg01]']);
+    }
+  });
+});
+
 const RUNS = Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 300) / 3);
 for (const leaving of [false, true])
   it(`several lists and a note, rounds cut off at any step${leaving ? ', lists that leave and come back' : ''}: no word or tick lost, everyone the same`, async () => {

@@ -72,7 +72,8 @@ export interface Drive {
   folder(knownId: string | null, name: string): Promise<RemoteFolder>;
   /** Every file Flint created in the folder (lists, attachments, bookkeeping), not trashed. */
   list(folderId: string): Promise<RemoteFile[]>;
-  read(file: RemoteFile): Promise<Uint8Array>;
+  /** A file's content; one in Drive's trash can be read too, until it is deleted for good. */
+  read(file: Pick<RemoteFile, 'id'>): Promise<Uint8Array>;
   create(
     folderId: string,
     kind: RemoteFile['kind'],

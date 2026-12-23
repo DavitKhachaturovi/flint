@@ -510,6 +510,69 @@ it('tasks passed around between lists: each is in one of them before every write
   );
 }, 60_000);
 
+describe('a list deleted on one PC, edited on another that hadn’t seen its latest change', () => {
+  const changed = async (more: (a: CutPc) => void = () => undefined): Promise<CutPc[]> => {
+    const pcs = await synced({ ...lists, n1: noteOf('n1', 'one', 'two', 'three') }, 3);
+    const [a, b, c] = pcs as [CutPc, CutPc, CutPc];
+    a.edit('k1', (text) => text.replace(eggs, ticked(eggs)));
+    a.edit('n1', (text) => text.replace('one', 'one from A'));
+    more(a);
+    await a.sync();
+    await c.sync();
+    a.leave('k1', 'deleted');
+    a.leave('n1', 'deleted');
+    await a.sync();
+    b.edit('k1', (text) => text.replace(report, edited));
+    b.edit('n1', (text) => text.replace('three', 'three from B'));
+    return [b, c, a];
+  };
+  const both = (pcs: readonly CutPc[], where = ''): void => {
+    for (const pc of pcs) {
+      expect(bodyOf(pc.text('k1')), where).toEqual([edited, ticked(eggs)]);
+      expect(bodyOf(pc.text('n1')), where).toEqual(['one from A', 'two', 'three from B']);
+    }
+  };
+
+  it('comes back with both changes', async () => {
+    const pcs = await changed();
+    await settle(...pcs);
+    both(pcs);
+  });
+
+  it('so too when that sync is cut off anywhere, and once more', async () => {
+    for (const how of ['offline', 'closed'] as const)
+      for (let at = 1; at <= 26; at++)
+        for (const after of [false, true]) {
+          const pcs = await changed();
+          await pcs[0]?.sync({ how, at, after });
+          await pcs[0]?.sync({ how, at: 1 + (at % 9), after });
+          await settle(...pcs);
+          both(pcs, `${how} at ${at} ${after}`);
+        }
+  });
+
+  it('a task moved out of it right before is moved, once, with the edit', async () => {
+    const pcs = await synced(lists);
+    const [a, b] = pcs as [CutPc, CutPc];
+    move(a);
+    a.leave('k1', 'deleted');
+    await a.sync();
+    b.edit('k1', (text) => text.replace(report, edited).replace('Eggs', 'Eggs ten'));
+    await settle(b, a);
+    for (const pc of pcs) {
+      expect(bodyOf(pc.text('k2'))).toEqual([milk, edited]);
+      expect(bodyOf(pc.text('k1'))).toEqual(['- [ ] Eggs ten [id:: egg01]']);
+    }
+  });
+
+  it('deleted from Drive’s trash too: this PC’s copy comes back', async () => {
+    const pcs = await changed();
+    pcs[0]?.drive.emptyTrash();
+    await settle(...pcs);
+    for (const pc of pcs) expect(pc.text('k1')).toContain('due Friday');
+  });
+});
+
 it('two lists that swap tasks: both edits are in a list here, wherever it stops', async () => {
   const tea = '- [ ] Tea [id:: tea01]';
   const poured = '- [ ] Tea poured [id:: tea01]';

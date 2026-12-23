@@ -17,17 +17,11 @@ import {
 } from './drive.js';
 import { madeFrom } from './diff.js';
 import { mergeLists, type ListVersions } from './merge.js';
+import { taskIds, withoutTasks } from './tasks-of.js';
 import type { Combine } from './text-merge.js';
 import { madeAtOnce, mergeJson, writtenOver, type SideBySide, type WriteMark } from './replaced.js';
 import type { Landing, LinkedFile, SyncState, SyncedGroup } from './state.js';
-import {
-  allTasks,
-  documentLines,
-  isNewerFormat,
-  parseDocument,
-  serializeDocument,
-  type TaskNode,
-} from '../format/document.js';
+import { documentLines, isNewerFormat, parseDocument, type TaskNode } from '../format/document.js';
 import { sha256 } from '../spaces/sha256.js';
 import { decodeUtf8, encodeUtf8 } from './utf8.js';
 
@@ -232,33 +226,6 @@ function blockText(node: TaskNode): string {
   })
     .map((line) => line.text)
     .join('\n');
-}
-
-/** The IDs of a list's tasks, subtasks included. */
-function taskIds(text: string | null): Set<string> {
-  return new Set(
-    text === null ? [] : [...allTasks(parseDocument(text))].map(({ task }) => task.key),
-  );
-}
-
-/** A list without these tasks (with their subtasks). */
-function withoutTasks(text: string, ids: ReadonlySet<string>): string {
-  const document = parseDocument(text);
-  return serializeDocument({
-    ...document,
-    blocks: document.blocks
-      .filter((block) => block.kind !== 'task' || !ids.has(block.key))
-      .map((block) =>
-        block.kind === 'task'
-          ? {
-              ...block,
-              children: block.children.filter(
-                (child) => child.kind !== 'task' || !ids.has(child.key),
-              ),
-            }
-          : block,
-      ),
-  });
 }
 
 /** A merge base as noted: told apart, not kept twice. */
@@ -865,6 +832,17 @@ export class SyncEngine {
     return true;
   }
 
+  /** What a list deleted in Drive last said there; null when it is gone for good, or not for this Flint. */
+  private async lastText(fileId: string): Promise<string | null> {
+    try {
+      const text = decoder.decode(await this.drive.read({ id: fileId }));
+      return isNewerFormat(parseDocument(text)) ? null : text;
+    } catch (error) {
+      if (error instanceof DriveError && isGone(error)) return null;
+      throw error;
+    }
+  }
+
   /** These versions are in Drive's file now; one Drive refused this time waits on. */
   private returned(key: string, versions: readonly SideBySide[]): void {
     for (const version of versions)
@@ -1204,6 +1182,8 @@ export class SyncEngine {
     const mergingBack = new Map<string, string>();
     /** Lists deleted here that come back with the versions waiting for them. */
     const returning = new Map<string, readonly SideBySide[]>();
+    /** Lists deleted in Drive and edited here, and where Drive's last copy is (in its trash). */
+    const revived = new Map<string, Landing['item']>();
     const ids = new Set<string>([
       ...items.filter((item) => wanted(item.listId) && !item.skip).map((item) => item.listId),
       ...[...remote.keys()].filter(wanted),
@@ -1246,10 +1226,18 @@ export class SyncEngine {
               await bases.delete(id);
               continue;
             }
-            // Edited here after it was deleted elsewhere: it stays, and goes back up.
+            // Edited here after it was deleted elsewhere: it stays, and goes back up, with what it
+            // last said there, as this PC may not have seen that.
+            const last = base === null ? null : await this.lastText(previous.fileId);
             delete removedFile.removed[id];
-            delete state.items[id];
-            versions.push({ listId: id, base: null, mine, theirs: null });
+            if (last === null) delete state.items[id];
+            else
+              revived.set(id, {
+                fileId: previous.fileId,
+                revision: previous.revision,
+                name: previous.name,
+              });
+            versions.push({ listId: id, base: last === null ? null : base, mine, theirs: last });
             texts.set(id, { mine, theirs: null, file: null });
             continue;
           }
@@ -1378,6 +1366,26 @@ export class SyncEngine {
       }
     }
 
+    // A task in another list of Drive's was moved there before its list was deleted: what that list
+    // last said doesn't have it any more.
+    const lastOf = new Map<string, string>();
+    if (revived.size > 0) {
+      const elsewhere = new Set<string>();
+      for (const id of ids) {
+        if (revived.has(id)) continue;
+        const version = versions.find((each) => each.listId === id);
+        const text = version ? version.theirs : await bases.get(id);
+        for (const task of taskIds(text)) elsewhere.add(task);
+      }
+      for (const [index, version] of versions.entries()) {
+        if (!revived.has(version.listId) || version.theirs === null) continue;
+        const has = [...taskIds(version.theirs)].some((task) => elsewhere.has(task));
+        const theirs = has ? withoutTasks(version.theirs, elsewhere) : version.theirs;
+        versions[index] = { ...version, theirs };
+        lastOf.set(version.listId, theirs);
+      }
+    }
+
     // SYNC-02 (D-166): a list or note written by a newer Flint is never merged. When only one side
     // changed it is copied to the other byte for byte; when both did, it waits for an update.
     const copies = new Map<string, string>();
@@ -1469,8 +1477,10 @@ export class SyncEngine {
         name: state.items[listId]?.localName ?? localById.get(listId)?.name ?? file?.name ?? listId,
         before: mine,
         text,
-        theirs,
-        item: file && { fileId: file.id, revision: file.revision, name: file.name },
+        theirs: revived.has(listId) ? (lastOf.get(listId) ?? null) : theirs,
+        item: file
+          ? { fileId: file.id, revision: file.revision, name: file.name }
+          : (revived.get(listId) ?? null),
         base: baseMark(await bases.get(listId)),
       });
     }

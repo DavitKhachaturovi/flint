@@ -48,6 +48,7 @@ import {
 } from './space-archive.js';
 import { withSpaceDevice, type SpaceDevice } from './space-compat.js';
 import { readSpaceRemoved, type SpaceRemoval } from './space-removed.js';
+import { withDeletedLists } from './space-revive.js';
 import { sha256 } from './sha256.js';
 import { listIdOf, spaceMerge3 } from './space-merge.js';
 import type { SpaceStore } from './store.js';
@@ -451,6 +452,7 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
           return saveState();
         },
       },
+      restore: (from, own, theirs, past) => withDeletedLists(from, own, theirs, past, codec),
       // A replaced copy that is no space file at all has nothing to give back.
       unreadable: (error) => error instanceof ZipError || error instanceof SpaceArchiveError,
       ...(sentBefore && {
