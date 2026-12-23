@@ -44,6 +44,7 @@ describe("What's new (APP-15, D-117)", () => {
     expect(compareVersions('0.9.0', '0.8.16')).toBeGreaterThan(0);
     expect(compareVersions('0.8.16', '0.8.16')).toBe(0);
     expect(compareVersions('1.0', '1.0.0')).toBe(0);
+    expect(compareVersions('1.10.0', '1.9.1')).toBeGreaterThan(0);
   });
 
   it('shows every version since the last one seen, up to this one, newest first', () => {

@@ -2,6 +2,16 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
+## 1.10.0 (24 Dec 2026)
+
+- **Spaces on OneDrive:** a space can now live in your OneDrive as well as in Google Drive. Choose **New space…**, then **Your devices** or **With people**, and pick **Microsoft OneDrive**. Your own lists, outside spaces, still sync through Google Drive.
+- **Your spaces follow you:** a space you make for **Your devices** now appears on your other PCs by itself. That includes spaces you already have, so some may show up right after this update. Don't want one on a PC? In Settings → Spaces, choose **Leave…**, then **Remove from this PC only**.
+- **Two PCs in one note:** lines you add on both stay in order, and changes to different lines no longer end up in a conflict box. You still get one when both change the same line.
+- **Fewer lost edits:** Flint now keeps your changes in many rare cases where one could disappear: a lost connection or a closed Flint in the middle of a sync, a task moved on one PC while you edit it on another, or a list deleted on one PC and changed on another.
+- **Sync & accounts in one place:** Settings now shows what syncs, with which account, and what each account is used for. **Stop syncing** keeps your account for your spaces, and **Disconnect** only affects this PC.
+
+Update every PC that syncs with you, and ask the people in your shared spaces to update too: each Flint looks after its own changes. Spaces on OneDrive need 1.10 on every PC.
+
 ## 1.9.1 (23 Dec 2026)
 
 - **Safer sync between your PCs:** when two of your PCs saved the same list or note at the same moment, one of the changes could disappear. Flint now checks after every save to Google Drive and puts back anything it overwrote, even if your connection drops or you close Flint halfway.
