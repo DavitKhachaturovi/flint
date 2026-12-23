@@ -1,8 +1,8 @@
 /**
  * Three-way text merge (diff3) for notes, task bodies and non-task text (SYNC-01, D-161 Q5,
- * docs/04 §7). Changes to different lines combine; lines both sides added at the same place are
- * both kept, in an order every device agrees on (Davit, 11 Dec 2026: two people typing at the end
- * of a note is no conflict); where both sides changed the same lines, this PC's lines stay and the
+ * docs/04 §7). Changes to different lines combine, also when the lines touch; lines both sides added
+ * at the same place are both kept, what is on Drive first (Davit, 11 and 23 Dec 2026: two people
+ * typing at the end of a note is no conflict); where both sides changed the same lines, this PC's lines stay and the
  * other side's follow in a conflict callout (never lost, never a copy file).
  */
 import { fenceOpen, isFenceClose, type Fence } from '../format/markdown-blocks.js';
@@ -45,6 +45,87 @@ function sameLines(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /**
+ * How lines both sides added at one place come together:
+ * - `arrival` (sync): what is on Drive first and whole, then this PC's. One PC merges at a time (a
+ *   write lands only over the copy it read), so the others see its lines as one addition after
+ *   what they already have.
+ * - `agreed` (writes made side by side, D-190 Q9): several devices merge the same two copies at
+ *   once, so the order comes from the text itself, as `bothInserted` has it.
+ * - `callout` (undo of an agent's change, D-185): never combined.
+ */
+export type Combine = 'arrival' | 'agreed' | 'callout';
+
+/** How often each line is in a text. */
+function counts(lines: readonly string[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const line of lines) out.set(line, (out.get(line) ?? 0) + 1);
+  return out;
+}
+
+/**
+ * Both blocks whole, `theirs` first. Lines both began with are there once, but only where each side
+ * added just that one copy (`once`): a line one side has twice stays twice, and a blank line that
+ * sets a paragraph off is no shared start.
+ */
+function inArrival(
+  mine: readonly string[],
+  theirs: readonly string[],
+  once: (line: string) => boolean,
+): string[] {
+  let same = 0;
+  for (let at = 0; at < mine.length && mine[at] === theirs[at]; at++) {
+    const line = mine[at] as string;
+    if (line.trim() === '') continue;
+    if (!once(line)) break;
+    same = at + 1;
+  }
+  return [...theirs, ...mine.slice(same)];
+}
+
+/**
+ * A region whose changes are at different lines that touch (a line edited here, one added right
+ * under it there), or only additions at one place: every change in its place. Null when both
+ * changed the same lines, or when a code fence is among them (lines could move into or out of code).
+ */
+function inPlace(
+  ground: readonly string[],
+  mine: readonly string[],
+  theirs: readonly string[],
+  region: Region,
+  once: (line: string) => boolean,
+): string[] | null {
+  const linesOf = (hunk: SideHunk): string[] =>
+    (hunk.side === 'mine' ? mine : theirs).slice(hunk.bStart, hunk.bEnd);
+  for (const hunk of region.hunks) {
+    const touched = [...linesOf(hunk), ...ground.slice(hunk.aStart, hunk.aEnd)];
+    if (touched.some((line) => fenceOpen(line) !== null)) return null;
+    for (const other of region.hunks) {
+      if (other.side === hunk.side) continue;
+      const shared = Math.min(hunk.aEnd, other.aEnd) - Math.max(hunk.aStart, other.aStart);
+      const inside = hunk.aStart > other.aStart && hunk.aEnd < other.aEnd;
+      if (shared > 0 || inside) return null;
+    }
+  }
+  const out: string[] = [];
+  for (let at = region.start; at <= region.end;) {
+    // Added before the line at `at`; then the change of that line itself, or the line as it was.
+    const added = region.hunks.filter((hunk) => hunk.aStart === at && hunk.aEnd === at);
+    const ofSide = (side: 'mine' | 'theirs'): string[] =>
+      added.filter((hunk) => hunk.side === side).flatMap(linesOf);
+    out.push(...inArrival(ofSide('mine'), ofSide('theirs'), once));
+    const change = region.hunks.find((hunk) => hunk.aStart === at && hunk.aEnd > at);
+    if (change) {
+      out.push(...linesOf(change));
+      at = change.aEnd;
+    } else {
+      if (at < region.end) out.push(ground[at] as string);
+      at++;
+    }
+  }
+  return out;
+}
+
+/**
  * Lines both sides added at one place (nothing of the base changed there): both kept, the block
  * whose text sorts first first, so every device builds the same text whichever side it is. Null
  * (the callout, as before) where the line diff could see them otherwise (the S3 merge review):
@@ -80,8 +161,7 @@ export function mergeLines(
   mine: readonly string[],
   theirs: readonly string[],
   labels: ConflictLabels,
-  /** Lines both sides added at one place combined (sync); false keeps the callout (agent undo). */
-  combine = true,
+  combine: Combine = 'arrival',
 ): { lines: string[]; conflicts: number } {
   if (sameLines(mine, theirs)) return { lines: [...mine], conflicts: 0 };
   let ground: readonly string[];
@@ -138,6 +218,27 @@ export function mergeLines(
     }
   };
 
+  let tallies: readonly Map<string, number>[] | null = null;
+  /** Whether each side has exactly one more of this line than the base. */
+  const once = (line: string): boolean => {
+    tallies ??= [counts(ground), counts(mine), counts(theirs)];
+    const [was, here, there] = tallies.map((tally) => tally.get(line) ?? 0);
+    return here === (was ?? 0) + 1 && there === here;
+  };
+  /** The region with both sides' changes, when they combine without a callout. */
+  const combined = (
+    region: Region,
+    mineLines: readonly string[],
+    theirLines: readonly string[],
+  ): string[] | null => {
+    // Not at a first meeting: without a base, a line both changed reads as two lines added.
+    if (base === null || combine === 'callout') return null;
+    if (combine === 'arrival') return inPlace(ground, mine, theirs, region, once);
+    return region.start === region.end
+      ? bothInserted(mineLines, theirLines, ground[region.start - 1], ground[region.start])
+      : null;
+  };
+
   let position = 0;
   for (const region of regions) {
     for (const line of ground.slice(position, region.start)) emit(line);
@@ -145,25 +246,16 @@ export function mergeLines(
     const theirHunks = region.hunks.filter((hunk) => hunk.side === 'theirs');
     const mineLines = sideLines(ground, mine, mineHunks, region.start, region.end);
     const theirLines = sideLines(ground, theirs, theirHunks, region.start, region.end);
+    const together =
+      mineHunks.length > 0 && theirHunks.length > 0
+        ? combined(region, mineLines, theirLines)
+        : null;
     if (theirHunks.length === 0 || sameLines(mineLines, theirLines)) {
       for (const line of mineLines) emit(line);
     } else if (mineHunks.length === 0) {
       for (const line of theirLines) emit(line);
-    } else if (
-      combine &&
-      base !== null &&
-      region.start === region.end &&
-      bothInserted(mineLines, theirLines, ground[region.start - 1], ground[region.start]) !== null
-    ) {
-      // Both added lines here, neither changed the base's: both kept (Davit, 11 Dec 2026). Not at
-      // a first meeting: without a base, a line both changed reads as two lines added.
-      for (const line of bothInserted(
-        mineLines,
-        theirLines,
-        ground[region.start - 1],
-        ground[region.start],
-      ) ?? [])
-        emit(line);
+    } else if (together !== null) {
+      for (const line of together) emit(line);
     } else {
       conflicts++;
       for (const line of mineLines) emit(line);
@@ -241,8 +333,7 @@ export function mergeText(
   mine: string,
   theirs: string,
   labels: ConflictLabels,
-  /** See `mergeLines`: false keeps the callout for lines both added at one place. */
-  combine = true,
+  combine: Combine = 'arrival',
 ): TextMergeResult {
   if (mine === theirs) return { text: mine, conflicts: 0 };
   if (base !== null && mine === base) return { text: theirs, conflicts: 0 };

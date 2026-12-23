@@ -157,12 +157,18 @@ export function mergeLists(
         mine: split(version.mine).rest,
         theirs: split(version.theirs).rest,
       };
-      let result = mergeText(rests.base, rests.mine, rests.theirs, {
-        mine: context.mineDevice,
-        theirs: context.theirsDevice(listId),
-        when: context.when(listId),
-        ...((person) => (person ? { person } : {}))(context.theirsPerson?.(listId) ?? null),
-      });
+      let result = mergeText(
+        rests.base,
+        rests.mine,
+        rests.theirs,
+        {
+          mine: context.mineDevice,
+          theirs: context.theirsDevice(listId),
+          when: context.when(listId),
+          ...((person) => (person ? { person } : {}))(context.theirsPerson?.(listId) ?? null),
+        },
+        version.known != null ? 'agreed' : 'arrival',
+      );
       // Writes made side by side, merged back by several devices at once (D-190 Q9): a side that
       // already holds the other's changes is no conflict.
       if (result.conflicts > 0 && version.known != null && rests.base !== null) {

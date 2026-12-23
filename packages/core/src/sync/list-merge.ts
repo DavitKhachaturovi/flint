@@ -343,7 +343,13 @@ function mergeContent(
   if (!sameBody || otherTitle) {
     let merged = sameBody
       ? { lines: strip(mineBody), conflicts: 0 }
-      : mergeLines(base ? strip(bodyLines(base)) : null, strip(mineBody), strip(theirBody), labels);
+      : mergeLines(
+          base ? strip(bodyLines(base)) : null,
+          strip(mineBody),
+          strip(theirBody),
+          labels,
+          repair ? 'agreed' : 'arrival',
+        );
     if (repair && base && merged.conflicts > 0) {
       const holding = holdingSide(strip(bodyLines(base)), strip(mineBody), strip(theirBody));
       if (holding)

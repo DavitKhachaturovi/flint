@@ -107,6 +107,12 @@ export function planText(before: string, after: string, now: string): string | n
   if (now === after) return before;
   // Never over a later change (D-185): lines added at one place by the user and by the undo are
   // a clash here, not a merge (the S3 merge review).
-  const merged = mergeText(after, now, before, { mine: 'this', theirs: 'undo', when: '' }, false);
+  const merged = mergeText(
+    after,
+    now,
+    before,
+    { mine: 'this', theirs: 'undo', when: '' },
+    'callout',
+  );
   return merged.conflicts > 0 ? null : merged.text;
 }

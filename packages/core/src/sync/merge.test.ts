@@ -123,7 +123,7 @@ describe('mergeText (SYNC-01, D-161 Q5)', () => {
     expect(result.text).toBe('﻿A\r\nb\r\nC\r\n');
   });
 
-  it('two people adding lines at one place keep both, no callout, the same on both PCs (Davit, 11 Dec 2026)', () => {
+  it('two people adding lines at one place keep both, no callout, what is on Drive first (Davit, 11 and 23 Dec 2026)', () => {
     const base = 'Trip\n- Leave at 9\n';
     const alex = 'Trip\n- Leave at 9\n- Bring snacks\n';
     const sam = 'Trip\n- Leave at 9\n- Book the hut\n';
@@ -133,7 +133,10 @@ describe('mergeText (SYNC-01, D-161 Q5)', () => {
       text: 'Trip\n- Leave at 9\n- Book the hut\n- Bring snacks\n',
       conflicts: 0,
     });
-    expect(other).toEqual(one);
+    expect(other).toEqual({
+      text: 'Trip\n- Leave at 9\n- Bring snacks\n- Book the hut\n',
+      conflicts: 0,
+    });
   });
 
   it('the same lines added on both sides are kept once; lines one side added twice are never merged into one', () => {
@@ -155,12 +158,16 @@ describe('mergeText (SYNC-01, D-161 Q5)', () => {
     const alex = '# Trip\n\nIntro.\n\nAlex para.\n';
     const sam = '# Trip\n\nIntro.\n\nSam para.\n';
     const one = mergeText(base, alex, sam, labels);
-    expect(one).toEqual({ text: '# Trip\n\nIntro.\n\nAlex para.\n\nSam para.\n', conflicts: 0 });
-    expect(mergeText(base, sam, alex, labels)).toEqual(one);
+    expect(one).toEqual({ text: '# Trip\n\nIntro.\n\nSam para.\n\nAlex para.\n', conflicts: 0 });
+    expect(mergeText(base, sam, alex, labels)).toEqual({
+      text: '# Trip\n\nIntro.\n\nAlex para.\n\nSam para.\n',
+      conflicts: 0,
+    });
   });
 
-  it('additions that repeat the base’s line beside them, or hold a code fence, keep the callout (the S3 merge review)', () => {
-    // 1: Sam's block holds the base's next line: merged again later it could be doubled.
+  it('additions that repeat the base’s line beside them are kept whole, also when merged on; a code fence keeps the callout', () => {
+    // The S3 merge review's 1: Sam's block holds the base's next line. What Sam's PC then gets
+    // (its base is what it uploaded) is the same text: nothing doubles.
     const base = 'Intro\n- item\nend\n';
     const merged = mergeText(
       base,
@@ -168,7 +175,11 @@ describe('mergeText (SYNC-01, D-161 Q5)', () => {
       'Intro\nm\n- item\n- item\nend\n',
       labels,
     );
-    expect(merged.conflicts).toBe(1);
+    expect(merged).toEqual({ text: 'Intro\nm\n- item\np\n- item\nend\n', conflicts: 0 });
+    const sam = 'Intro\nm\n- item\n- item\nend\n';
+    expect(mergeText(sam, sam.replace('end', 'end\nlater'), merged.text, labels).text).toBe(
+      merged.text.replace('end', 'end\nlater'),
+    );
     // 6: a fence in one block: no reordering of lines into or out of code.
     const fenced = mergeText('text\n', 'text\n```\ncode\n```\n', 'text\nmore\n', labels);
     expect(fenced.conflicts).toBe(1);
