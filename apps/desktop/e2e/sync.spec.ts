@@ -46,6 +46,7 @@ interface Hooks {
   blockedRequests: string[];
   opened: string[];
   syncNow?: () => Promise<void>;
+  watchedAccounts?: () => readonly string[];
 }
 
 const hooks = (): Promise<Hooks> =>
@@ -56,6 +57,12 @@ const syncNow = (): Promise<void> =>
   app.evaluate(async () => {
     await (globalThis as unknown as { __flintE2E: Hooks }).__flintE2E.syncNow?.();
   });
+
+/** The accounts whose changes elsewhere are asked for every few seconds. */
+const watched = (): Promise<readonly string[]> =>
+  app.evaluate(
+    () => (globalThis as unknown as { __flintE2E: Hooks }).__flintE2E.watchedAccounts?.() ?? [],
+  );
 
 /** Drive's lists by name (what other PCs would read). */
 const drive = (): Promise<Record<string, string>> =>
@@ -226,6 +233,26 @@ test('connecting asks What should sync?, Only what I choose preselected', async 
   // Nothing chosen: nothing went to Drive.
   await syncNow();
   expect(await drive()).toEqual({});
+});
+
+test('the account just connected works at once, without a restart: its changes are asked for, and a space can live with it', async () => {
+  expect(await watched()).toEqual(['you@gmail.com']);
+  await main.keyboard.press('Control+k');
+  await main.keyboard.type('New space');
+  await main.locator('.palette-item', { hasText: 'New space…' }).first().click();
+  const made = main.locator('.space-new');
+  await made.locator('#space-name').fill('Cabin');
+  await made.locator('.sync-option', { hasText: 'Your devices' }).click();
+  await expect(made.locator('.sync-option.on', { hasText: 'Google Drive' })).toContainText(
+    'you@gmail.com',
+  );
+  await made.locator('.primary-button', { hasText: 'Create' }).click();
+  await expect(main.locator('.toast', { hasText: 'Made Cabin' })).toBeVisible();
+  await expect(made).toHaveCount(0);
+  await main.keyboard.press('Control+k');
+  await main.keyboard.type('Switch to “Personal”');
+  await main.locator('.palette-item', { hasText: 'Switch to “Personal”' }).first().click();
+  await expect(main.locator('.space-btn .space-name')).toHaveText('Personal');
 });
 
 test('right-click → Sync with Google Drive: the list goes up, with its header line (no sidebar cloud, D-163)', async () => {
@@ -571,6 +598,8 @@ test('Disconnect keeps everything here and in Drive', async () => {
   ).toBeVisible();
   expect(await drive()).toEqual(before);
   expect(await file('Groceries.md')).toContain('Light bulbs');
+  // Google is no longer asked about it.
+  expect(await watched()).toEqual([]);
 });
 
 test('no request leaves Flint (APP-09)', async () => {

@@ -6,6 +6,8 @@ For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/READM
 
 1.9.1 is a data-safety release (writes at the same moment, personal sync and spaces): `docs/release-notes.md`, D-190 Q9, 04 §7 and §9. **The release commit is `08d98de`** (CI green, run 51138359150; the preview installer was built from it). `next` has gone on with S5 since; nothing after `08d98de` belongs to 1.9.1.
 
+**Found in Davit’s test (23 Dec 2026), fixed on `next`, in 1.9.0 too:** an account connected (or signed in again) while Flint runs was unknown to spaces and the change feed until a restart: other devices’ changes waited for the 3-minute round, and a new space on it was refused. `SyncService`’s `onAccount` reads the accounts again. If it goes into 1.9.1 (Davit decides), the release commit is no longer `08d98de`: a branch from it with only this fix, CI through a pull request (`ci.yml` runs on `next` and pull requests only), then merged back into `next`.
+
 When Davit says it is good:
 
 1. With his OK, fast-forward `main` to exactly that commit: `git push origin 08d98de:refs/heads/main` (check `git merge-base --is-ancestor origin/main 08d98de`).
