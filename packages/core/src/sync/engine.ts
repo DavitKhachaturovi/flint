@@ -841,13 +841,16 @@ export class SyncEngine {
    * null when they are gone for good, refused again and again, or not for this Flint. `later`: Drive
    * refused this time, and this list waits.
    */
-  private async lastText(files: readonly unknown[]): Promise<string | null> {
+  private async lastText(listId: string, files: readonly unknown[]): Promise<string | null> {
     for (const id of new Set(files)) {
       if (typeof id !== 'string') continue;
       try {
         const text = decoder.decode(await this.drive.read({ id }));
         this.refused.delete(id);
-        return isNewerFormat(parseDocument(text)) ? null : text;
+        const document = parseDocument(text);
+        // Another list's file (a broken record) says nothing about this one.
+        if ((document.frontmatter?.id ?? listId) !== listId) continue;
+        return isNewerFormat(document) ? null : text;
       } catch (error) {
         if (!(error instanceof DriveError) || error.problem !== 'other') throw error;
         if (isGone(error)) continue;
@@ -1245,11 +1248,10 @@ export class SyncEngine {
             // Edited here after it was deleted elsewhere: it stays, and goes back up, with what it
             // last said there, as this PC may not have seen that.
             // (The file deleted last may be another one: put back meanwhile, and deleted again.)
-            const last = base === null ? null : await this.lastText([record.file, previous.fileId]);
-            if (last === 'later') {
-              setAgain(`${id}: what it last said in Drive can't be read yet`);
-              continue;
-            }
+            const last =
+              base === null ? null : await this.lastText(id, [record.file, previous.fileId]);
+            // (Not again at once: Drive's trouble may take minutes.)
+            if (last === 'later') continue;
             delete removedFile.removed[id];
             if (last === null) delete state.items[id];
             else

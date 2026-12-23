@@ -644,6 +644,22 @@ describe('a list deleted on one PC, edited on another that hadn’t seen its lat
     both(others);
   });
 
+  it('a record that names another list’s file is not believed', async () => {
+    const pcs = await changed();
+    const { drive } = pcs[0] as CutPc;
+    const other = drive.fileNamed('k2')?.id ?? '';
+    const file = drive.fileNamed('removed.json');
+    if (!file) throw new Error('no record');
+    const record = JSON.parse(new TextDecoder().decode(drive.read(file))) as {
+      removed: Record<string, { file?: string }>;
+    };
+    for (const each of Object.values(record.removed)) each.file = other;
+    const content = new TextEncoder().encode(JSON.stringify(record));
+    await drive.as().update(file, content, { device: 'elsewhere' });
+    await settle(...pcs);
+    both(pcs);
+  });
+
   it('put back by a third PC, changed and deleted again: with what it said last', async () => {
     const pcs = await synced({ ...lists, n1: noteOf('n1', 'one', 'two', 'three') }, 3);
     const [a, b, c] = pcs as [CutPc, CutPc, CutPc];

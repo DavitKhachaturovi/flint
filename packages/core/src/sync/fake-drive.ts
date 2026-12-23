@@ -275,7 +275,6 @@ export class FakeDrive {
     return undefined;
   }
 
-  /** Trashes a file as the Drive website would (no record in removed.json). */
   isTrashed(id: string): boolean {
     return this.files.get(id)?.trashed === true;
   }
@@ -285,6 +284,7 @@ export class FakeDrive {
     for (const [id, stored] of this.files) if (stored.trashed) this.files.delete(id);
   }
 
+  /** Trashes a file as the Drive website would (no record in removed.json). */
   trashInDrive(name: string): void {
     const file = this.fileNamed(name);
     const stored = file && this.files.get(file.id);
