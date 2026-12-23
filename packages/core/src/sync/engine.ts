@@ -107,7 +107,11 @@ interface ItemsFile {
 }
 interface RemovedFile {
   flint: 1;
-  removed: Record<string, { how: 'deleted' | 'unsynced'; at: number; device: string }>;
+  /** `file`: the deleted file's ID in Drive, whose last text can still be read (from its trash). */
+  removed: Record<
+    string,
+    { how: 'deleted' | 'unsynced'; at: number; device: string; file?: string }
+  >;
 }
 /** SYNC-02 (D-166, docs/04 §7): what Drive's folder needs, and who syncs with it. */
 interface CompatFile {
@@ -832,15 +836,27 @@ export class SyncEngine {
     return true;
   }
 
-  /** What a list deleted in Drive last said there; null when it is gone for good, or not for this Flint. */
-  private async lastText(fileId: string): Promise<string | null> {
-    try {
-      const text = decoder.decode(await this.drive.read({ id: fileId }));
-      return isNewerFormat(parseDocument(text)) ? null : text;
-    } catch (error) {
-      if (error instanceof DriveError && isGone(error)) return null;
-      throw error;
+  /**
+   * What a list deleted in Drive last said there, from the first of these files still in its trash;
+   * null when they are gone for good, refused again and again, or not for this Flint. `later`: Drive
+   * refused this time, and this list waits.
+   */
+  private async lastText(files: readonly unknown[]): Promise<string | null> {
+    for (const id of new Set(files)) {
+      if (typeof id !== 'string') continue;
+      try {
+        const text = decoder.decode(await this.drive.read({ id }));
+        this.refused.delete(id);
+        return isNewerFormat(parseDocument(text)) ? null : text;
+      } catch (error) {
+        if (!(error instanceof DriveError) || error.problem !== 'other') throw error;
+        if (isGone(error)) continue;
+        const times = (this.refused.get(id) ?? 0) + 1;
+        this.refused.set(id, times);
+        if (times < LOOK_TRIES) return 'later';
+      }
     }
+    return null;
   }
 
   /** These versions are in Drive's file now; one Drive refused this time waits on. */
@@ -1228,7 +1244,12 @@ export class SyncEngine {
             }
             // Edited here after it was deleted elsewhere: it stays, and goes back up, with what it
             // last said there, as this PC may not have seen that.
-            const last = base === null ? null : await this.lastText(previous.fileId);
+            // (The file deleted last may be another one: put back meanwhile, and deleted again.)
+            const last = base === null ? null : await this.lastText([record.file, previous.fileId]);
+            if (last === 'later') {
+              setAgain(`${id}: what it last said in Drive can't be read yet`);
+              continue;
+            }
             delete removedFile.removed[id];
             if (last === null) delete state.items[id];
             else
@@ -1260,7 +1281,7 @@ export class SyncEngine {
           }
           if (file.revision === previous.revision) {
             await drive.trash(file);
-            removedFile.removed[id] = { how: 'deleted', at: now, device };
+            removedFile.removed[id] = { how: 'deleted', at: now, device, file: file.id };
             delete state.items[id];
             await bases.delete(id);
             delete itemsFile.items[id];

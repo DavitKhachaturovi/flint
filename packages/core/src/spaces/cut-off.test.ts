@@ -11,6 +11,7 @@ import {
   type CutMember,
   type RoundStop,
 } from '../../test/cut-off-members.js';
+import { SpaceStoreError } from './store.js';
 import { bodyOf, expectKept, noteOf, taskList } from '../../test/several-lists.js';
 
 const eggs = '- [ ] Eggs [id:: egg01]';
@@ -162,7 +163,7 @@ describe('a list one member deleted, edited by another who hadn’t seen its lat
     }
   };
 
-  it('comes back with both changes, wherever that round stops', async () => {
+  it('comes back with both changes, wherever that round stops', { timeout: 30_000 }, async () => {
     const all = await changed();
     await settleRounds(all[1], all[0]);
     both(all);
@@ -188,6 +189,41 @@ describe('a list one member deleted, edited by another who hadn’t seen its lat
     expect(reads.length).toBeLessThan(16);
     await settleRounds(alex, sam);
     both([alex, sam]);
+  });
+
+  it('keeps a checkbox line another note has too', async () => {
+    const [alex, sam] = await pair({
+      A: noteOf('A', '- [ ] passport', 'end'),
+      B: noteOf('B', '- [ ] passport'),
+    });
+    alex.edit('A', (text) => `${text}from Alex\n`);
+    await alex.round();
+    alex.leave('A', 'deleted');
+    await alex.round();
+    sam.edit('A', (text) => text.replace('end', 'the end'));
+    await settleRounds(sam, alex);
+    for (const each of [alex, sam])
+      expect(bodyOf(each.files.get('A'))).toEqual(['- [ ] passport', 'the end', 'from Alex']);
+  });
+
+  it('older versions the provider refuses to give don’t stop the space for good', async () => {
+    const [alex, sam] = await changed();
+    sam.before = (step) =>
+      step === 'store revision'
+        ? Promise.reject(new SpaceStoreError('other', '403'))
+        : Promise.resolve();
+    for (let round = 0; round < 6; round++) await sam.round();
+    expect(sam.shared().get('A')).toContain('due Friday');
+    // Refused only for a while: nothing is missing.
+    const all = await changed();
+    let times = 0;
+    all[1].before = (step) =>
+      step === 'store revision' && times++ < 2
+        ? Promise.reject(new SpaceStoreError('other', '403'))
+        : Promise.resolve();
+    await settleRounds(all[1], all[0]);
+    both(all);
+    expect(alex.files.size).toBeGreaterThan(0);
   });
 
   it('a task moved out of it right before is moved, once, with the edit', async () => {

@@ -81,7 +81,10 @@ export class CutPc {
     const through: Drive = {
       folder: (...args) => this.step('drive folder', () => real.folder(...args)),
       list: (...args) => this.step('drive list', () => real.list(...args)),
-      read: (...args) => this.step('drive read', () => real.read(...args)),
+      read: (file) =>
+        this.step(drive.isTrashed(file.id) ? 'drive read trashed' : 'drive read', () =>
+          real.read(file),
+        ),
       create: (...args) => this.step('drive create', () => real.create(...args)),
       update: (file, ...rest) =>
         this.step(`drive update ${file.flintId}`, () => {

@@ -1,11 +1,19 @@
 /** Which tasks a list's text holds (SYNC-01, SPACE-02). */
-import { allTasks, parseDocument, serializeDocument } from '../format/document.js';
+import {
+  allTasks,
+  isProvisionalKey,
+  parseDocument,
+  serializeDocument,
+} from '../format/document.js';
 
-/** The IDs of a list's tasks, subtasks included. */
+/**
+ * The IDs of a list's tasks, subtasks included. A checkbox without an ID (in a note) has none: the
+ * same line elsewhere is another one.
+ */
 export function taskIds(text: string | null): Set<string> {
-  return new Set(
-    text === null ? [] : [...allTasks(parseDocument(text))].map(({ task }) => task.key),
-  );
+  if (text === null) return new Set();
+  const keys = [...allTasks(parseDocument(text))].map(({ task }) => task.key);
+  return new Set(keys.filter((key) => !isProvisionalKey(key)));
 }
 
 /** A list without these tasks (with their subtasks). */

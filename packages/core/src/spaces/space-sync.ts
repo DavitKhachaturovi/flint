@@ -51,7 +51,7 @@ import { readSpaceRemoved, type SpaceRemoval } from './space-removed.js';
 import { withDeletedLists } from './space-revive.js';
 import { sha256 } from './sha256.js';
 import { listIdOf, spaceMerge3 } from './space-merge.js';
-import type { SpaceStore } from './store.js';
+import { SpaceStoreError, type SpaceStore } from './store.js';
 import { windowsKeys } from './untrusted-names.js';
 import { readPendingWrite, writeSafely, type PendingWrite } from './write-safely.js';
 import { ZipError, type ZipCodec } from './zip.js';
@@ -131,7 +131,12 @@ interface RoundState {
   /** A round set lists aside under temporary names and may not have finished. */
   moving: boolean;
   pending: PendingWrite | null;
+  /** Rounds in a row that couldn't read the space's older versions, for a list deleted there. */
+  refused: number;
 }
+
+/** Rounds that may fail because the provider refuses the space's older versions. */
+const REFUSED_ROUNDS = 5;
 
 export interface SpaceRoundReport {
   /** Whether this side's changes went up. */
@@ -223,6 +228,7 @@ function writeState(state: RoundState): string {
     moving: state.moving,
     pending: state.pending,
     ...(state.stage && { stage: state.stage }),
+    ...(state.refused > 0 && { refused: state.refused }),
   });
 }
 
@@ -259,7 +265,13 @@ function differing(from: ReadonlyMap<string, Named>, to: ReadonlyMap<string, Nam
 
 function readState(text: string | null): RoundState {
   const out = new Map<string, PersonalFields>();
-  const state: RoundState = { carried: out, moving: false, pending: null, stage: null };
+  const state: RoundState = {
+    carried: out,
+    moving: false,
+    pending: null,
+    stage: null,
+    refused: 0,
+  };
   if (text === null) return state;
   let data: unknown;
   try {
@@ -272,6 +284,7 @@ function readState(text: string | null): RoundState {
   state.moving = record['moving'] === true;
   state.pending = readPendingWrite(record['pending']);
   state.stage = readStage(record['stage']);
+  if (typeof record['refused'] === 'number') state.refused = record['refused'];
   const carried = record['carried'];
   if (typeof carried !== 'object' || carried === null) return state;
   for (const [id, value] of Object.entries(carried as Record<string, unknown>)) {
@@ -452,7 +465,20 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
           return saveState();
         },
       },
-      restore: (from, own, theirs, past) => withDeletedLists(from, own, theirs, past, codec),
+      restore: async (from, own, theirs, past) => {
+        try {
+          const restored = await withDeletedLists(from, own, theirs, past, codec);
+          state.refused = 0;
+          return restored;
+        } catch (error) {
+          if (!(error instanceof SpaceStoreError) || error.problem !== 'other') throw error;
+          // Refused again and again: the list comes back as it is here, and the space goes on.
+          state.refused = state.refused + 1 < REFUSED_ROUNDS ? state.refused + 1 : 0;
+          await saveState();
+          if (state.refused > 0) throw error;
+          return theirs;
+        }
+      },
       // A replaced copy that is no space file at all has nothing to give back.
       unreadable: (error) => error instanceof ZipError || error instanceof SpaceArchiveError,
       ...(sentBefore && {

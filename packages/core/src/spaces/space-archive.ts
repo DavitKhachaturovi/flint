@@ -61,8 +61,19 @@ function listName(entry: string): string | null {
   return name;
 }
 
+/** Read already: a round looks at the same content several times. (Its bytes never change.) */
+const seen = new WeakMap<Uint8Array, SpaceArchive>();
+
 /** A `.flintspace`'s content, checked (Q11). Throws `SpaceArchiveError`. */
 export function readSpaceArchive(bytes: Uint8Array, codec: ZipCodec): SpaceArchive {
+  const known = seen.get(bytes);
+  if (known) return known;
+  const archive = unpack(bytes, codec);
+  seen.set(bytes, archive);
+  return archive;
+}
+
+function unpack(bytes: Uint8Array, codec: ZipCodec): SpaceArchive {
   let entries;
   try {
     entries = readZip(bytes, codec, SPACE_ARCHIVE_LIMITS);

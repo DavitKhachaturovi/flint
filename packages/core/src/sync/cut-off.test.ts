@@ -6,6 +6,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { cutOffPcs, settle, synced, type CutPc, type Stop } from '../../test/cut-off-pcs.js';
+import { DriveError } from './drive.js';
 import { bodyOf, expectKept, noteOf, taskList } from '../../test/several-lists.js';
 import { madeFrom } from './diff.js';
 import { readState } from './state.js';
@@ -598,6 +599,65 @@ describe('a list deleted on one PC, edited on another that hadn’t seen its lat
       expect(bodyOf(pc.text('k2'))).toEqual([milk, edited]);
       expect(bodyOf(pc.text('k1'))).toEqual(['- [ ] Eggs ten [id:: egg01]']);
     }
+  });
+
+  it('keeps a checkbox line another note has too', async () => {
+    const pcs = await synced({
+      n1: noteOf('n1', '- [ ] passport', 'end'),
+      k1: noteOf('k1', '- [ ] passport'),
+    });
+    const [a, b] = pcs as [CutPc, CutPc];
+    a.edit('n1', (text) => `${text}from A\n`);
+    await a.sync();
+    a.leave('n1', 'deleted');
+    await a.sync();
+    b.edit('n1', (text) => text.replace('end', 'the end'));
+    await settle(b, a);
+    for (const pc of pcs)
+      expect(bodyOf(pc.text('n1'))).toEqual(['- [ ] passport', 'the end', 'from A']);
+  });
+
+  it('a copy Drive refuses to give holds back that list only, and not for good', async () => {
+    const pcs = await changed();
+    const [b, , a] = pcs as [CutPc, CutPc, CutPc];
+    a.edit('k2', (text) => `${text}- [ ] Tea [id:: tea01]\n`);
+    await a.sync();
+    b.before = (step) =>
+      step === 'drive read trashed'
+        ? Promise.reject(new DriveError('other', 'Drive answered 403'))
+        : Promise.resolve();
+    await b.sync();
+    expect(b.text('k2')).toContain('Tea');
+    expect(a.drive.fileNamed('k1')).toBeUndefined();
+    for (let run = 0; run < 6; run++) await b.sync();
+    expect(a.drive.contents().get('k1')).toContain('due Friday');
+    b.before = null;
+    // Refused only for a while: nothing is missing.
+    const others = await changed();
+    let times = 0;
+    (others[0] as CutPc).before = (step) =>
+      step === 'drive read trashed' && times++ < 2
+        ? Promise.reject(new DriveError('other', 'Drive answered 403'))
+        : Promise.resolve();
+    await settle(...others);
+    both(others);
+  });
+
+  it('put back by a third PC, changed and deleted again: with what it said last', async () => {
+    const pcs = await synced({ ...lists, n1: noteOf('n1', 'one', 'two', 'three') }, 3);
+    const [a, b, c] = pcs as [CutPc, CutPc, CutPc];
+    a.leave('n1', 'deleted');
+    await a.sync();
+    a.back('n1');
+    a.edit('n1', (text) => text.replace('one', 'one from A'));
+    await a.sync();
+    await c.sync();
+    c.leave('n1', 'deleted');
+    await c.sync();
+    b.edit('n1', (text) => text.replace('three', 'three from B'));
+    await settle(b, a, c);
+    for (const pc of pcs)
+      expect(bodyOf(pc.text('n1'))).toEqual(['one from A', 'two', 'three from B']);
   });
 
   it('deleted from Drive’s trash too: this PC’s copy comes back', async () => {

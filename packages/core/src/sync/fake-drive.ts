@@ -276,6 +276,10 @@ export class FakeDrive {
   }
 
   /** Trashes a file as the Drive website would (no record in removed.json). */
+  isTrashed(id: string): boolean {
+    return this.files.get(id)?.trashed === true;
+  }
+
   /** Empty trash, in Drive itself (or 30 days later). */
   emptyTrash(): void {
     for (const [id, stored] of this.files) if (stored.trashed) this.files.delete(id);
