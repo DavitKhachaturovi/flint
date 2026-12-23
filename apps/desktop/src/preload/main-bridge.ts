@@ -536,7 +536,7 @@ export const main = {
   /** SPACE-08 (D-190 Q13): Leave a space (or remove an On this PC one): its lists to Personal, or Trash. */
   spaceLeave(
     space: string,
-    keep: 'personal' | 'remove' | 'here',
+    keep: 'personal' | 'remove' | 'here' | 'here-anyway',
   ): Promise<{ ok: true } | { ok: false; problem: string } | null> {
     return invoke(Channels.mainSpaceLeave, space, keep) as Promise<
       { ok: true } | { ok: false; problem: string } | null

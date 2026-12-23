@@ -298,6 +298,133 @@ describe('your own spaces come to your other devices by themselves (D-195)', () 
   });
 });
 
+describe('your own spaces coming by themselves never cost a list (D-195, its review)', () => {
+  const EGGS = '---\nflint: 1\nid: gro1\nmode: tasks\n---\n- [ ] Eggs [id:: eg01]\n';
+  type Pc = Awaited<ReturnType<typeof pc>>;
+  const put = async (at: Pc, space: string, name: string, text: string): Promise<void> => {
+    const path = join(at.spaceFolder(space), name);
+    await writeFile(path, text);
+    await at.workspace.syncWritten(path);
+  };
+  const text = (at: Pc, space: string, name: string): Promise<string | null> =>
+    readFile(join(at.spaceFolder(space), name), 'utf8').catch(() => null);
+  /** Home, with Groceries, on the desk and (by itself) on the laptop. */
+  const two = async (cloud: FakeSpaceStore, tag: string) => {
+    const desk = await pc(`${tag}-PC`, 'alex@example.com', cloud);
+    const made = await desk.hub.createSpace({
+      name: 'Home',
+      kind: 'devices',
+      account: 'alex@example.com',
+    });
+    if (!made.ok) throw new Error(made.problem);
+    await put(desk, made.space, 'Groceries.md', EGGS);
+    await desk.sync();
+    const laptop = await pc(`${tag}-LAPTOP`, 'alex@example.com', cloud);
+    expect(await laptop.hub.bringOwn()).toHaveLength(1);
+    await laptop.sync();
+    expect(await text(laptop, made.space, 'Groceries.md')).toBe(EGGS);
+    return { desk, laptop, space: made.space };
+  };
+
+  it('its folder gone without Leave: it comes back whole, and nothing is deleted elsewhere', async () => {
+    const { desk, laptop, space } = await two(new FakeSpaceStore(), 'GONE');
+    expect((await laptop.workspace.removeSpace(space, new Date())).ok).toBe(true);
+    expect(await laptop.hub.bringOwn()).toHaveLength(1);
+    for (const each of [laptop, desk, laptop]) await each.sync();
+    for (const each of [desk, laptop]) expect(await text(each, space, 'Groceries.md')).toBe(EGGS);
+  });
+
+  it('removed from this PC while a change can’t go up: said first, then only when asked again', async () => {
+    const cloud = new FakeSpaceStore();
+    const { desk, laptop, space } = await two(cloud, 'OFF');
+    await put(laptop, space, 'New.md', EGGS.replace('gro1', 'new1').replace('eg01', 'ne01'));
+    cloud.offline = true;
+    const refused = await laptop.hub.leave(space, 'here');
+    expect(refused).toMatchObject({ ok: false });
+    expect(laptop.workspace.spaces().map((each) => each.name)).toEqual(['Personal', 'Home']);
+    cloud.offline = false;
+    expect(await laptop.hub.leave(space, 'here')).toEqual({ ok: true });
+    await desk.sync();
+    expect(await text(desk, space, 'New.md')).toContain('Eggs');
+    // Offered again; removed though it can't go up, when that is what is wanted.
+    const [offer] = await laptop.hub.offers();
+    if (offer) await laptop.hub.addOffer(offer);
+    await laptop.sync();
+    cloud.offline = true;
+    expect(await laptop.hub.leave(space, 'here-anyway')).toEqual({ ok: true });
+  });
+
+  it('a list moved in a moment ago goes up before the space leaves this PC', async () => {
+    const { desk, laptop, space } = await two(new FakeSpaceStore(), 'HELD');
+    laptop.hub.service.hold(space, 60_000);
+    await put(laptop, space, 'New.md', EGGS.replace('gro1', 'new1').replace('eg01', 'ne01'));
+    expect(await laptop.hub.leave(space, 'here')).toEqual({ ok: true });
+    await desk.sync();
+    expect(await text(desk, space, 'New.md')).toContain('Eggs');
+  });
+
+  it('only a space whose owner is this account is yours; one that can’t be asked hides no other', async () => {
+    const cloud = new FakeSpaceStore();
+    const sam = await pc('OWN-SAM', 'sam@example.com', cloud);
+    const theirs = await sam.hub.createSpace({
+      name: 'Sam’s',
+      kind: 'people',
+      account: 'sam@example.com',
+      people: ['alex@example.com'],
+    });
+    if (!theirs.ok || !theirs.invite?.ok) throw new Error('not made');
+    const request = parseJoinPageLink(theirs.invite.link);
+    if (!request) throw new Error('no request');
+    const desk = await pc('OWN-PC', 'alex@example.com', cloud);
+    expect((await desk.hub.join({ ...request, account: 'alex@example.com' })).ok).toBe(true);
+    const mine = await desk.hub.createSpace({
+      name: 'Mine',
+      kind: 'devices',
+      account: 'alex@example.com',
+    });
+    if (!mine.ok) throw new Error(mine.problem);
+    await desk.sync();
+    const real = cloud.as.bind(cloud);
+    const members = vi.spyOn(cloud, 'as');
+    // The provider names only the owner of Sam's space.
+    members.mockImplementation((address) => {
+      const store = real(address);
+      return {
+        ...store,
+        conditionalWrites: false,
+        members: async (id) => (await store.members(id)).filter((member) => member.owner),
+      };
+    });
+    const laptop = await pc('OWN-LAPTOP', 'alex@example.com', cloud);
+    expect((await laptop.hub.bringOwn()).map((each) => each.name)).toEqual(['Mine']);
+    // Or refuses to say who is in it.
+    members.mockImplementation((address) => {
+      const store = real(address);
+      return {
+        ...store,
+        conditionalWrites: false,
+        members: async (id) => {
+          const all = await store.members(id);
+          if (all.some((member) => member.address === 'sam@example.com'))
+            throw new SpaceStoreError('other', '403');
+          return all;
+        },
+      };
+    });
+    const tablet = await pc('OWN-TABLET', 'alex@example.com', cloud);
+    expect((await tablet.hub.bringOwn()).map((each) => each.name)).toEqual(['Mine']);
+    members.mockRestore();
+  });
+
+  it('another space has its name here: it comes with a number', async () => {
+    const cloud = new FakeSpaceStore();
+    const { space } = await two(cloud, 'NAME');
+    const tablet = await pc('NAME-TABLET', 'alex@example.com', cloud);
+    expect((await tablet.hub.createSpace({ name: 'Home', kind: 'local' })).ok).toBe(true);
+    expect(await tablet.hub.bringOwn()).toEqual([{ space, name: 'Home 2' }]);
+  });
+});
+
 describe('joining (SPACE-06, S3b)', () => {
   it('Sam joins Alex’s space: made here under its ID, its lists synced down; twice says it’s here', async () => {
     const cloud = new FakeSpaceStore();

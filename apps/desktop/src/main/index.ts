@@ -1483,8 +1483,11 @@ async function start(): Promise<void> {
   // S3c (SPACE-08, D-190 Q13, Q14): Leave or remove a space, Remove from space, Share again.
   ipcMain.handle(Channels.mainSpaceLeave, async (event, space: unknown, keep: unknown) => {
     if (!owns(event.sender) || !spaceHub || typeof space !== 'string') return null;
-    if (keep !== 'personal' && keep !== 'remove' && keep !== 'here') return null;
-    return spaceWork(() => spaceHub?.leave(space, keep));
+    const how = (['personal', 'remove', 'here', 'here-anyway'] as const).find(
+      (each) => each === keep,
+    );
+    if (how === undefined) return null;
+    return spaceWork(() => spaceHub?.leave(space, how));
   });
   ipcMain.handle(
     Channels.mainSpaceRemovePerson,
@@ -3044,12 +3047,12 @@ async function start(): Promise<void> {
               : powerMonitor.getSystemIdleTime() >= 300
                 ? 180_000
                 : 30_000,
-        onChanges: (account, fileIds) => {
+        onChanges: (account, fileIds, spaces) => {
           hub.service.remoteChanged(account, fileIds);
-          const spaces = hub.service.spaceFileIds(account);
-          if (![...fileIds].some((id) => !spaces.has(id))) return;
+          const known = hub.service.spaceFileIds(account);
+          if (![...fileIds].some((id) => !known.has(id))) return;
           if (sync && account === personalAccount) sync.remoteChanged();
-          lookForOwnSoon();
+          if (spaces) lookForOwnSoon();
         },
         onGap: (account) => {
           hub.service.accountGap(account);

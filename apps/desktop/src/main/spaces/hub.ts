@@ -99,6 +99,9 @@ export interface SpaceOffer {
   readonly removed: boolean;
 }
 
+/** What Leave does with your copy; `here`: from this PC only (`-anyway`: also unsynced, D-195). */
+export type LeaveKeep = 'personal' | 'remove' | 'here' | 'here-anyway';
+
 export type InviteOutcome =
   | {
       readonly ok: true;
@@ -555,40 +558,62 @@ export class SpaceHub {
         for (const mine of await store.mines()) {
           // (Two of your accounts may both be in it: offered once.)
           if (here.has(mine.space) || out.some((offer) => offer.space === mine.space)) continue;
-          const read = await store.read(mine.fileId);
-          const file = readMineFile(decodeUtf8(read.content), mine.space, new Date(this.now()));
-          if (file.kind !== 'ok' || !file.file.about) continue;
-          const { name, fileId, filesId } = file.file.about;
-          // A space that ended (its files gone) is no offer.
-          const there = await store.info(fileId).then(
-            () => true,
-            (error: unknown) => {
-              if (error instanceof SpaceStoreError && error.problem === 'gone') return false;
+          try {
+            const offer = await this.offerOf(store, account, mine, left.has(mine.space));
+            if (offer) out.push(offer);
+          } catch (error) {
+            // One that can't be asked hides no other; the network or the sign-in stops them all.
+            if (!(error instanceof SpaceStoreError) || !['other', 'gone'].includes(error.problem))
               throw error;
-            },
-          );
-          if (!there) continue;
-          const members = await store.members(fileId);
-          const own = members.length > 0 && members.every((member) => member.owner);
-          const removed = left.has(mine.space);
-          // One you left stays away; your own, removed from this PC, can be added again.
-          if (removed && !own) continue;
-          out.push({
-            own,
-            removed,
-            space: mine.space,
-            name,
-            account,
-            fileId,
-            ...(filesId !== undefined && { filesId }),
-            mineId: mine.fileId,
-          });
+            this.options.log(`spaces: your space ${mine.space} couldn't be read: ${String(error)}`);
+          }
         }
       } catch (error) {
         this.options.log(`spaces: looking for your other devices' spaces failed: ${String(error)}`);
       }
     }
     return out;
+  }
+
+  private async offerOf(
+    store: SpaceStore,
+    account: string,
+    mine: { readonly fileId: string; readonly space: string },
+    removed: boolean,
+  ): Promise<SpaceOffer | null> {
+    const read = await store.read(mine.fileId);
+    const file = readMineFile(decodeUtf8(read.content), mine.space, new Date(this.now()));
+    if (file.kind !== 'ok' || !file.file.about) return null;
+    const { name, fileId, filesId } = file.file.about;
+    // A space that ended (its files gone) is no offer.
+    const there = await store.info(fileId).then(
+      () => true,
+      (error: unknown) => {
+        if (error instanceof SpaceStoreError && error.problem === 'gone') return false;
+        throw error;
+      },
+    );
+    if (!there) return null;
+    // Yours alone: no one else in it, and its owner is this account (a provider may name only the
+    // owner of someone else's).
+    const { address } = readAccountKey(account);
+    const members = await store.members(fileId);
+    const mineToo = store.owned
+      ? await store.owned(fileId)
+      : members.some((member) => member.owner && member.address.toLowerCase() === address);
+    const own = mineToo && members.every((member) => member.owner);
+    // One you left stays away; your own, removed from this PC, can be added again.
+    if (removed && !own) return null;
+    return {
+      own,
+      removed,
+      space: mine.space,
+      name,
+      account,
+      fileId,
+      ...(filesId !== undefined && { filesId }),
+      mineId: mine.fileId,
+    };
   }
 
   /** Looking for them: one at a time, so that nothing is added twice. */
@@ -604,7 +629,7 @@ export class SpaceHub {
       for (const offer of await this.offers()) {
         if (!offer.own || offer.removed) continue;
         const outcome = await this.addOffer(offer);
-        if (outcome.ok) added.push({ space: offer.space, name: offer.name });
+        if (outcome.ok) added.push({ space: offer.space, name: outcome.name });
         else this.options.log(`spaces: your space wasn't added here: ${outcome.problem}`);
       }
       return added;
@@ -817,13 +842,21 @@ export class SpaceHub {
    */
   async leave(
     space: string,
-    keep: 'personal' | 'remove' | 'here',
+    keep: LeaveKeep,
   ): Promise<{ ok: true } | { ok: false; problem: string }> {
     const data = this.data(space);
     const link = await data.readLink();
     // What was changed here a moment ago goes up first, as this copy is about to go.
-    if (keep === 'here' && link) await this.service.request(space);
-    if (keep !== 'here' && link && !link.extra?.['ended'] && (await this.owns(space, link))) {
+    const here = keep === 'here' || keep === 'here-anyway';
+    if (here && link) {
+      const settled = await this.service.upToDate(space);
+      if (!settled && keep === 'here')
+        return {
+          ok: false,
+          problem: `${this.nameOf(space) ?? 'The space'} may have changes your other devices don’t have yet: it couldn’t sync just now. Choose it again to remove it anyway; this PC’s copy goes to Flint’s trash folder.`,
+        };
+    }
+    if (!here && link && !link.extra?.['ended'] && (await this.owns(space, link))) {
       const store = this.storeOf(keyOf(link));
       if (!store)
         return {
@@ -921,21 +954,34 @@ export class SpaceHub {
   }
 
   /** Add to this PC (D-190 Q23): the space made here under its own ID, then synced down. */
-  async addOffer(offer: SpaceOffer): Promise<CreateOutcome> {
-    const made = await this.options.workspace().createSpace(offer.name, offer.space);
-    if (!made.ok) return made;
-    await this.data(offer.space).writeLink({
+  async addOffer(
+    offer: SpaceOffer,
+  ): Promise<(CreateOutcome & { readonly ok: false }) | { ok: true; space: string; name: string }> {
+    const data = this.data(offer.space);
+    // Nothing of an earlier time here counts, as when joining: its base beside a new, empty folder
+    // would read as every list deleted, for all your devices (its folder went without Leave).
+    await data.reset();
+    // The link first: closed before the folder is made, the space is found and added again.
+    await data.writeLink({
       space: offer.space,
       ...linkedTo(offer.account),
       fileId: offer.fileId,
       ...(offer.filesId !== undefined && { filesId: offer.filesId }),
       mineId: offer.mineId,
     });
+    const workspace = this.options.workspace();
+    let made = await workspace.createSpace(offer.name, offer.space);
+    for (let n = 2; !made.ok && made.problem === 'A space with that name exists' && n < 100; n++)
+      made = await workspace.createSpace(`${offer.name} ${n}`, offer.space);
+    if (!made.ok) {
+      await data.removeLink();
+      return made;
+    }
     await this.markLeft(offer.space, false);
     await this.service.reload();
     void this.service.request(offer.space);
     this.options.onChange();
-    return { ok: true, space: offer.space };
+    return { ok: true, space: offer.space, name: made.space.name };
   }
 }
 

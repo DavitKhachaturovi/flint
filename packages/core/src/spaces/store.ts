@@ -81,6 +81,8 @@ export interface SpaceStore {
   /** Takes access away (Remove from space); the file stays with its owner. */
   unshare(fileIds: readonly string[], address: string): Promise<void>;
   members(fileId: string): Promise<readonly SpaceMember[]>;
+  /** Whether this account holds the file, where the provider can say so better than by address. */
+  owned?(fileId: string): Promise<boolean>;
   /**
    * SPACE-09 (D-190 Q10): this account's own `.flintmine` for a space (`name`, made on first use
    * in this account's spaces folder, never shared). Found again from any of the account's devices

@@ -340,6 +340,7 @@ describe('oneDriveSpaceStore', () => {
       { name: 'sam', address: 'sam@example.com', owner: false },
       { name: 'Holder', address: 'alex@example.com', owner: true },
     ]);
+    expect([await alex.owned?.(id), await sam.owned?.(id)]).toEqual([true, false]);
     await alex.unshare([id], ' Sam@example.com ');
     await expect(sam.info(id)).rejects.toMatchObject({ problem: 'gone' });
     // Never the owner's own access.

@@ -103,7 +103,14 @@ export function oneDriveSpaceStore({ drive, folderName }: OneDriveStoreOptions):
     const known = told.get(id);
     if (known !== undefined) return known;
     let space: string | null = null;
-    const text = new TextDecoder().decode(await drive.read(facts.ref));
+    let text: string;
+    try {
+      text = new TextDecoder().decode(await drive.read(facts.ref));
+    } catch (error) {
+      // One that can't be read now hides no other; asked again next time.
+      if (error instanceof DriveError && error.problem === 'other') return null;
+      throw error;
+    }
     try {
       const said = (JSON.parse(text) as { space?: unknown } | null)?.space;
       if (typeof said === 'string' && SPACE_ID.test(said)) space = said;
@@ -183,6 +190,8 @@ export function oneDriveSpaceStore({ drive, folderName }: OneDriveStoreOptions):
           .filter((permission) => permission.address !== '')
           .map(({ name, address, owner }): SpaceMember => ({ name, address, owner })),
       ),
+    // By the drive it is in: the owner may be listed under another of the account's addresses.
+    owned: (fileId) => call(() => drive.owns(at(fileId))),
     mine: (space, name, known) =>
       call(async () => {
         if (!SPACE_ID.test(space)) throw new Error(`not a space ID: ${space}`);

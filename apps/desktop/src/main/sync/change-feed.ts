@@ -10,7 +10,12 @@
 
 export interface FeedSource {
   changesStart(): Promise<string>;
-  changes(token: string): Promise<{ readonly fileIds: readonly string[]; readonly token: string }>;
+  changes(token: string): Promise<{
+    readonly fileIds: readonly string[];
+    readonly token: string;
+    /** Whether a `.flintmine` is among them (D-195); not said: it may be. */
+    readonly spaces?: boolean;
+  }>;
 }
 
 export interface FeedTimers {
@@ -24,7 +29,7 @@ export interface ChangeFeedOptions {
   /** How long until the next call (ms). */
   readonly pace: () => number;
   /** Files changed in an account (never empty). */
-  readonly onChanges: (account: string, fileIds: ReadonlySet<string>) => void;
+  readonly onChanges: (account: string, fileIds: ReadonlySet<string>, spaces: boolean) => void;
   /** The feed lost track of an account for a while (offline, a refused call): sync it whole. */
   readonly onGap: (account: string) => void;
   /** An account's sign-in no longer works, or works again. */
@@ -142,7 +147,8 @@ export class ChangeFeed {
         this.failing.delete(account);
         this.said.delete(account);
         this.tokens.set(account, changed.token);
-        if (changed.fileIds.length > 0) this.options.onChanges(account, new Set(changed.fileIds));
+        if (changed.fileIds.length > 0)
+          this.options.onChanges(account, new Set(changed.fileIds), changed.spaces ?? true);
       } catch (error) {
         if (this.asked !== since) {
           this.tokens.delete(account);

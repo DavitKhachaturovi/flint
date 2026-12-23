@@ -1289,7 +1289,9 @@ function leaveAsk(space: SpaceView): { readonly title: string; readonly text: st
  */
 export function LeaveDialog(props: {
   readonly space: SpaceView;
-  readonly onLeave: (keep: 'personal' | 'remove' | 'here') => Promise<string | null>;
+  readonly onLeave: (
+    keep: 'personal' | 'remove' | 'here' | 'here-anyway',
+  ) => Promise<string | null>;
   readonly onClose: () => void;
 }): ReactElement {
   const { space } = props;
@@ -1299,13 +1301,16 @@ export function LeaveDialog(props: {
   const { short, trash } = providerOf(space);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<'personal' | 'remove' | 'here' | null>(null);
+  const [warned, setWarned] = useState(false);
   return (
     <SyncDialog label={ask.title} className="space-dialog" onClose={props.onClose}>
       {(close) => {
         const leave = async (keep: 'personal' | 'remove' | 'here'): Promise<void> => {
           if (busy) return;
           setBusy(keep);
-          const answer = await props.onLeave(keep);
+          // Told that it isn't synced, and chosen again: then as it is.
+          const answer = await props.onLeave(keep === 'here' && warned ? 'here-anyway' : keep);
+          if (keep === 'here') setWarned(answer !== null);
           setBusy(null);
           if (answer) setProblem(answer);
           else close();

@@ -379,6 +379,19 @@ export class SpaceSyncService {
     return runner.running;
   }
 
+  /** A round now, also for what waits for its Undo; whether everything here is up afterwards. */
+  async upToDate(space: string): Promise<boolean> {
+    const runner = this.runners.get(space);
+    if (!runner) return false;
+    runner.heldUntil = 0;
+    this.timers.clearTimeout(runner.holdTimer);
+    // One under way may have read the lists before the last change.
+    if (runner.running) await runner.running;
+    while (runner.running) await runner.running;
+    await this.request(space);
+    return runner.status.phase === 'synced';
+  }
+
   /** Resolves once no round runs or waits behind one, for any space. */
   async idle(): Promise<void> {
     for (;;) {

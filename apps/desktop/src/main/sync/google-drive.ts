@@ -157,8 +157,9 @@ export class GoogleDrive implements Drive {
   }
 
   /** The files changed since `token` (one call when nothing changed) and the token to ask next. */
-  async changes(token: string): Promise<{ fileIds: string[]; token: string }> {
+  async changes(token: string): Promise<{ fileIds: string[]; token: string; spaces: boolean }> {
     const fileIds: string[] = [];
+    let spaces = false;
     let page = token;
     for (;;) {
       const params = new URLSearchParams({
@@ -166,16 +167,19 @@ export class GoogleDrive implements Drive {
         pageSize: '1000',
         spaces: 'drive',
         includeRemoved: 'true',
-        fields: 'nextPageToken,newStartPageToken,changes(fileId)',
+        fields: 'nextPageToken,newStartPageToken,changes(fileId,file(mimeType))',
       });
       const body = await this.json<{
-        changes?: { fileId?: string }[];
+        changes?: { fileId?: string; file?: { mimeType?: string } }[];
         nextPageToken?: string;
         newStartPageToken?: string;
       }>(`${DRIVE_API}/changes?${params.toString()}`);
-      for (const change of body.changes ?? []) if (change.fileId) fileIds.push(change.fileId);
-      if (body.newStartPageToken) return { fileIds, token: body.newStartPageToken };
-      if (!body.nextPageToken) return { fileIds, token: page };
+      for (const change of body.changes ?? []) {
+        if (change.fileId) fileIds.push(change.fileId);
+        spaces ||= change.file?.mimeType === MINE_MIME_TYPE;
+      }
+      if (body.newStartPageToken) return { fileIds, token: body.newStartPageToken, spaces };
+      if (!body.nextPageToken) return { fileIds, token: page, spaces };
       page = body.nextPageToken;
     }
   }

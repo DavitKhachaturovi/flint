@@ -644,7 +644,7 @@ export function App(): ReactElement {
   /** SPACE-08 (D-190 Q13): Leave (or Remove): your copy's lists to Personal, or out of this PC. */
   const leaveTo = async (
     left: SpaceView,
-    keep: 'personal' | 'remove' | 'here',
+    keep: 'personal' | 'remove' | 'here' | 'here-anyway',
   ): Promise<string | null> => {
     const outcome = await window.flintMain.spaceLeave(left.id, keep);
     if (!outcome) return 'Flint could not leave the space';
@@ -653,7 +653,7 @@ export function App(): ReactElement {
     showToast(
       keep === 'personal'
         ? `${left.name}’s lists are in Personal`
-        : keep === 'here'
+        : keep === 'here' || keep === 'here-anyway'
           ? `Removed ${left.name} from this PC`
           : `Removed ${left.name}`,
       false,
