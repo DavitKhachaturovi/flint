@@ -99,6 +99,9 @@ export interface SpaceOffer {
   readonly removed: boolean;
 }
 
+/** A look for your other devices' spaces that takes longer than this is logged (s). */
+const SLOW_LOOK_S = 5;
+
 /** What Leave does with your copy; `here`: from this PC only (`-anyway`: also unsynced, D-195). */
 export type LeaveKeep = 'personal' | 'remove' | 'here' | 'here-anyway';
 
@@ -550,28 +553,41 @@ export class SpaceHub {
         .map((space) => space.id),
     );
     const left = await this.leftSpaces();
-    const out: SpaceOffer[] = [];
-    for (const account of await this.options.accounts()) {
+    const began = performance.now();
+    // Every account and every space at the same time: each takes several slow requests.
+    const looks = (await this.options.accounts()).map(async (account): Promise<SpaceOffer[]> => {
       const store = this.storeOf(account);
-      if (!store) continue;
+      if (!store) return [];
       try {
-        for (const mine of await store.mines()) {
-          // (Two of your accounts may both be in it: offered once.)
-          if (here.has(mine.space) || out.some((offer) => offer.space === mine.space)) continue;
-          try {
-            const offer = await this.offerOf(store, account, mine, left.has(mine.space));
-            if (offer) out.push(offer);
-          } catch (error) {
-            // One that can't be asked hides no other; the network or the sign-in stops them all.
-            if (!(error instanceof SpaceStoreError) || !['other', 'gone'].includes(error.problem))
-              throw error;
-            this.options.log(`spaces: your space ${mine.space} couldn't be read: ${String(error)}`);
-          }
-        }
+        const mines = (await store.mines()).filter((mine) => !here.has(mine.space));
+        const found = await Promise.all(
+          mines.map((mine) =>
+            this.offerOf(store, account, mine, left.has(mine.space)).catch((error: unknown) => {
+              // One that can't be asked hides no other; the network or the sign-in stops them all.
+              if (!(error instanceof SpaceStoreError) || !['other', 'gone'].includes(error.problem))
+                throw error;
+              this.options.log(
+                `spaces: your space ${mine.space} couldn't be read: ${String(error)}`,
+              );
+              return null;
+            }),
+          ),
+        );
+        return found.filter((offer) => offer !== null);
       } catch (error) {
         this.options.log(`spaces: looking for your other devices' spaces failed: ${String(error)}`);
+        return [];
       }
-    }
+    });
+    const out: SpaceOffer[] = [];
+    for (const offer of (await Promise.all(looks)).flat())
+      // (Two of your accounts may both be in it: offered once.)
+      if (!out.some((each) => each.space === offer.space)) out.push(offer);
+    const seconds = (performance.now() - began) / 1000;
+    if (seconds > SLOW_LOOK_S)
+      this.options.log(
+        `spaces: looking for your other devices' spaces took ${seconds.toFixed(1)} s (${out.length} found)`,
+      );
     return out;
   }
 
@@ -586,6 +602,11 @@ export class SpaceHub {
     if (file.kind !== 'ok' || !file.file.about) return null;
     const { name, fileId, filesId } = file.file.about;
     // A space that ended (its files gone) is no offer.
+    const asked = store.members(fileId);
+    const owned = store.owned?.(fileId);
+    // (Answered below; a failure of theirs is only news when the space is there.)
+    asked.catch(() => undefined);
+    owned?.catch(() => undefined);
     const there = await store.info(fileId).then(
       () => true,
       (error: unknown) => {
@@ -597,9 +618,9 @@ export class SpaceHub {
     // Yours alone: no one else in it, and its owner is this account (a provider may name only the
     // owner of someone else's).
     const { address } = readAccountKey(account);
-    const members = await store.members(fileId);
-    const mineToo = store.owned
-      ? await store.owned(fileId)
+    const members = await asked;
+    const mineToo = owned
+      ? await owned
       : members.some((member) => member.owner && member.address.toLowerCase() === address);
     const own = mineToo && members.every((member) => member.owner);
     // One you left stays away; your own, removed from this PC, can be added again.

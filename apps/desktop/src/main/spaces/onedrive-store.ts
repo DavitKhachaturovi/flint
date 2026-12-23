@@ -125,11 +125,10 @@ export function oneDriveSpaceStore({ drive, folderName }: OneDriveStoreOptions):
     // Only looking never makes the folder.
     const folder = await drive.findFolder(folderName);
     if (!folder) return [];
-    const out: { facts: ItemFacts; space: string }[] = [];
-    for (const facts of await drive.files(folder)) {
-      const space = await spaceOf(facts);
-      if (space !== null) out.push({ facts, space });
-    }
+    const all = await Promise.all(
+      (await drive.files(folder)).map(async (facts) => ({ facts, space: await spaceOf(facts) })),
+    );
+    const out = all.flatMap(({ facts, space }) => (space === null ? [] : [{ facts, space }]));
     return out.sort(
       ({ facts: a }, { facts: b }) =>
         a.createdTime - b.createdTime || (a.ref.item < b.ref.item ? -1 : 1),

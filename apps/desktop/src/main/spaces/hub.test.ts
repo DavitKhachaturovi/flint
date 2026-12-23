@@ -354,6 +354,37 @@ describe('your own spaces coming by themselves never cost a list (D-195, its rev
     expect(await laptop.hub.leave(space, 'here-anyway')).toEqual({ ok: true });
   });
 
+  it('many spaces are asked about at the same time, not one after another', async () => {
+    const cloud = new FakeSpaceStore();
+    const desk = await pc('MANY-PC', 'alex@example.com', cloud);
+    const names = ['Attic', 'Barn', 'Cellar', 'Den', 'Garden'];
+    for (const name of names)
+      expect(
+        (await desk.hub.createSpace({ name, kind: 'devices', account: 'alex@example.com' })).ok,
+      ).toBe(true);
+    await desk.sync();
+    const real = cloud.as.bind(cloud);
+    // Every answer waits until all five were asked: one after another it would never come.
+    let asked = 0;
+    let all: () => void = () => undefined;
+    const five = new Promise<void>((done) => (all = done));
+    const spy = vi.spyOn(cloud, 'as').mockImplementation((address) => {
+      const store = real(address);
+      return {
+        ...store,
+        conditionalWrites: false,
+        members: async (id) => {
+          if (++asked === names.length) all();
+          await five;
+          return store.members(id);
+        },
+      };
+    });
+    const laptop = await pc('MANY-LAPTOP', 'alex@example.com', cloud);
+    expect((await laptop.hub.offers()).map((offer) => offer.name).sort()).toEqual(names);
+    spy.mockRestore();
+  }, 3_000);
+
   it('looked for at any moment while it is being removed: it doesn’t come back', async () => {
     const { laptop, space } = await two(new FakeSpaceStore(), 'RACE');
     // Begun before the removal, and again the moment its folder is gone.
