@@ -628,6 +628,8 @@ export class SpaceHub {
       const added: { space: string; name: string }[] = [];
       for (const offer of await this.offers()) {
         if (!offer.own || offer.removed) continue;
+        // (Removed from this PC while this look was asking the provider.)
+        if ((await this.leftSpaces()).has(offer.space)) continue;
         const outcome = await this.addOffer(offer);
         if (outcome.ok) added.push({ space: offer.space, name: outcome.name });
         else this.options.log(`spaces: your space wasn't added here: ${outcome.problem}`);
@@ -880,6 +882,8 @@ export class SpaceHub {
     // would upload the space without the lists being moved: deleted for everyone).
     await this.service.forget(space);
     if (here) {
+      // Noted as removed before it is: a look for new spaces at that moment would add it again.
+      await this.markLeft(space, true);
       // Its folder first: held by another program (Windows refuses then), all stays as it was.
       const gone = await this.options
         .workspace()
@@ -892,6 +896,7 @@ export class SpaceHub {
           };
         });
       if (!gone.ok) {
+        await this.markLeft(space, false);
         await this.service.reload();
         return gone;
       }

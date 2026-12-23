@@ -386,10 +386,11 @@ export class SpaceSyncService {
     if (!runner) return false;
     runner.heldUntil = 0;
     this.timers.clearTimeout(runner.holdTimer);
-    // One under way may have read the lists before the last change.
+    // One under way may have read the lists before the last change; and one that was asked for
+    // meanwhile starts as soon as this one ends (a few at most: changes may go on arriving).
     if (runner.running) await runner.running;
-    while (runner.running) await runner.running;
     await this.request(space);
+    for (let more = 0; runner.running && more < 5; more++) await runner.running;
     return runner.status.phase === 'synced';
   }
 

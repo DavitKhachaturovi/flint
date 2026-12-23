@@ -354,6 +354,38 @@ describe('your own spaces coming by themselves never cost a list (D-195, its rev
     expect(await laptop.hub.leave(space, 'here-anyway')).toEqual({ ok: true });
   });
 
+  it('looked for at any moment while it is being removed: it doesn’t come back', async () => {
+    const { laptop, space } = await two(new FakeSpaceStore(), 'RACE');
+    // Begun before the removal, and again the moment its folder is gone.
+    const remove = laptop.workspace.removeSpace.bind(laptop.workspace);
+    vi.spyOn(laptop.workspace, 'removeSpace').mockImplementation(async (...args) => {
+      const outcome = await remove(...args);
+      expect(await laptop.hub.bringOwn()).toEqual([]);
+      return outcome;
+    });
+    const looks = [laptop.hub.bringOwn()];
+    const leaving = laptop.hub.leave(space, 'here');
+    for (let look = 0; look < 5; look++) {
+      looks.push(laptop.hub.bringOwn());
+      await readdir(laptop.userData);
+    }
+    expect(await leaving).toEqual({ ok: true });
+    expect((await Promise.all(looks)).flat()).toEqual([]);
+    expect(laptop.workspace.spaces().map((each) => each.name)).toEqual(['Personal']);
+  });
+
+  it('another round asked for meanwhile is waited for, not taken for unsent changes', async () => {
+    const { laptop, space } = await two(new FakeSpaceStore(), 'QUEUE');
+    const { service } = laptop.hub;
+    const sure = service.upToDate(space);
+    // As a change arriving does: one runs, and one more waits behind it.
+    for (let turn = 0; turn < 200; turn++) {
+      void service.request(space);
+      if (turn % 20 === 0) await readdir(laptop.userData);
+    }
+    expect(await sure).toBe(true);
+  });
+
   it('a space that ended goes at once: nothing of it can go up any more', async () => {
     const { desk, laptop, space } = await two(new FakeSpaceStore(), 'END');
     expect(await desk.hub.leave(space, 'remove')).toEqual({ ok: true });
