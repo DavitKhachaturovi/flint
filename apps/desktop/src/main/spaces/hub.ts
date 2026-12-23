@@ -878,13 +878,31 @@ export class SpaceHub {
     // No round runs for it any more, and one already running finishes before anything moves (it
     // would upload the space without the lists being moved: deleted for everyone).
     await this.service.forget(space);
+    if (here) {
+      // Its folder first: held by another program (Windows refuses then), all stays as it was.
+      const gone = await this.options
+        .workspace()
+        .removeSpace(space, new Date(this.now()))
+        .catch((error: unknown) => {
+          this.options.log(`spaces: ${space} stayed on this PC: ${String(error)}`);
+          return {
+            ok: false as const,
+            problem: 'Another program is using a file in this space. Close it, then try again.',
+          };
+        });
+      if (!gone.ok) {
+        await this.service.reload();
+        return gone;
+      }
+    }
     if (link) await data.removeLink();
     // Its sync state goes with it: joined again later, it starts afresh (the S3 review).
     await data.reset();
     await this.markLeft(space, true);
     await this.service.reload();
-    const outcome =
-      keep === 'personal'
+    const outcome = here
+      ? ({ ok: true } as const)
+      : keep === 'personal'
         ? await this.toPersonal(space)
         : await this.options.workspace().removeSpace(space, new Date(this.now()));
     this.options.onChange();

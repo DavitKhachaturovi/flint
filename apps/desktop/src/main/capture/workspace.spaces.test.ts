@@ -472,6 +472,23 @@ describe('the bookkeeping per space (SPACE-02, docs/04 §9)', () => {
     expect(workspace.meta.get('t2b2')?.created).toBe('2026-03-01T09:00');
   });
 
+  it('a space gone from this PC leaves no folder behind, removed in Flint or deleted in Explorer', async () => {
+    const task = `${header('eggs1')}- [ ] Eggs [id:: eg01]\n`;
+    for (const how of ['removed', 'deleted'] as const) {
+      const path = await seedSpace('Home', 's-home1', { Groceries: task });
+      const ws = await open();
+      // The task was seen for the first time just now: its bookkeeping still waits to be saved.
+      if (how === 'removed') expect(await ws.removeSpace('s-home1', now)).toEqual({ ok: true });
+      else await rm(path, { recursive: true, force: true });
+      await ws.settled();
+      expect(await readdir(join(folder, 'Spaces')), how).toEqual([]);
+      const again = await ws.createSpace('Home', 's-home1');
+      expect(again.ok && again.space.folder.endsWith('Home'), how).toBe(how === 'removed');
+      await ws.settled();
+      if (how === 'removed') await ws.removeSpace('s-home1', now);
+    }
+  });
+
   it('a list moved into a space takes its tasks’ times with it', async () => {
     const home = await seedSpace('Home', 's-home1', {});
     await writeFile(join(folder, 'Trip.md'), `${header('trp1')}- [ ] tickets [id:: t3c3]\n`);

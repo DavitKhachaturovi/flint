@@ -278,7 +278,12 @@ export class TaskMetaFile {
     clearTimeout(this.timer);
     this.timer = undefined;
     const tasks = Object.fromEntries([...this.tasks].sort(([a], [b]) => a.localeCompare(b)));
-    await mkdir(dirname(this.path), { recursive: true });
+    // Never the folder `.flint` is in: a space's that is gone would be there again, empty.
+    const there = await mkdir(dirname(this.path)).then(
+      () => true,
+      (error: unknown) => (error as { code?: unknown }).code === 'EEXIST',
+    );
+    if (!there) return;
     await writeFileAtomic(
       this.path,
       `${JSON.stringify({ ...this.extra, flint: 1, tasks }, null, 2)}\n`,

@@ -27,7 +27,7 @@ beforeEach(async () => {
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const each of cleanup.splice(0)) await each();
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const quiet: SpaceTimers = {
@@ -352,6 +352,18 @@ describe('your own spaces coming by themselves never cost a list (D-195, its rev
     await laptop.sync();
     cloud.offline = true;
     expect(await laptop.hub.leave(space, 'here-anyway')).toEqual({ ok: true });
+  });
+
+  it('its folder held by another program: it stays, and goes on syncing', async () => {
+    const { desk, laptop, space } = await two(new FakeSpaceStore(), 'LOCK');
+    const remove = vi
+      .spyOn(laptop.workspace, 'removeSpace')
+      .mockRejectedValueOnce(Object.assign(new Error('EPERM'), { code: 'EPERM' }));
+    expect(await laptop.hub.leave(space, 'here')).toMatchObject({ ok: false });
+    remove.mockRestore();
+    await put(desk, space, 'Groceries.md', EGGS.replace('Eggs', 'Ten eggs'));
+    for (const each of [desk, laptop]) await each.sync();
+    expect(await text(laptop, space, 'Groceries.md')).toContain('Ten eggs');
   });
 
   it('a list moved in a moment ago goes up before the space leaves this PC', async () => {

@@ -33,7 +33,8 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const each of services) await each.close();
   services = [];
-  await rm(root, { recursive: true, force: true });
+  // (Windows may still be finishing a file.)
+  await rm(root, { recursive: true, force: true, maxRetries: 10 });
 });
 
 /**

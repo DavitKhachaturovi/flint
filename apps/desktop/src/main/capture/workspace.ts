@@ -570,7 +570,19 @@ export class Workspace {
       const state = this.others.get(id);
       if (!state) return { ok: false, problem: 'That space isn’t on this PC' };
       const trash = await ensureTrashFolder(this.folder);
-      await renameRetrying(state.folder, join(trash, `${stamp(now)}-space ${state.name}`));
+      // Its bookkeeping still to be saved goes in first: later it would hold the folder, or miss it.
+      await this.meta.dropSpace(id);
+      try {
+        // (Removed, added and removed again within a second: a name of its own.)
+        const wanted = `${stamp(now)}-space ${state.name}`;
+        const taken = new Set(await readdir(trash));
+        let name = wanted;
+        for (let n = 2; taken.has(name); n++) name = `${wanted} ${n}`;
+        await renameRetrying(state.folder, join(trash, name));
+      } catch (error) {
+        await this.meta.addSpace(id, state.folder);
+        throw error;
+      }
       this.dropSpace(id);
       return { ok: true };
     });
