@@ -1,0 +1,258 @@
+/**
+ * PCs whose personal sync (SYNC-01) can be stopped at any step: a request, or a file, a base or the
+ * state written. What is on disk stays, as when Flint is closed.
+ */
+import { DriveError, type Drive, type LocalItem, type LocalSide } from '../src/sync/drive.js';
+import { SyncEngine, type SyncReport } from '../src/sync/engine.js';
+import { FakeDrive } from '../src/sync/fake-drive.js';
+import { readState, type SyncState } from '../src/sync/state.js';
+import { numbers, People, START, TASKS, type Outcome } from './several-lists.js';
+
+/** `offline`: that request fails; `closed`: nothing after it happens; `locked`: a list can't be written. */
+export type Stop =
+  | { readonly how: 'offline' | 'closed'; readonly at: number | string; readonly after?: boolean }
+  | { readonly how: 'locked'; readonly list: string };
+
+export class CutPc {
+  readonly device: string;
+  readonly drive: FakeDrive;
+  readonly lists = new Map<string, { name: string; text: string }>();
+  readonly bases = new Map<string, string>();
+  readonly trash: string[] = [];
+  /** `state.json` as on disk. */
+  saved: string | null = null;
+  state: SyncState;
+  /** The Flint installed: its engine and how it reads the state. */
+  flint = { SyncEngine, readState };
+  private engine: SyncEngine;
+  private stop: Stop | null = null;
+  private steps = 0;
+  private closed = false;
+  /** Called before each step: another PC may do something there. */
+  before: ((step: string) => Promise<void>) | null = null;
+  readonly busy = new Set<string>();
+  /** Lists sent to Drive. */
+  uploads = 0;
+
+  constructor(device: string, drive: FakeDrive) {
+    this.device = device;
+    this.drive = drive;
+    this.state = this.flint.readState(null);
+    this.state.mode = 'everything';
+    this.engine = this.started();
+  }
+
+  /** Flint starts again, from what is on disk. */
+  restart(flint = this.flint): void {
+    this.flint = flint;
+    this.state = flint.readState(this.saved);
+    this.state.mode = 'everything';
+    this.closed = false;
+    this.engine = this.started();
+  }
+
+  private async step<T>(name: string, call: () => T | Promise<T>): Promise<T> {
+    if (this.closed) throw new Error('closed');
+    this.steps++;
+    await this.before?.(name);
+    const { stop } = this;
+    if (stop?.how === 'locked') {
+      if (name === `write ${stop.list}`) throw new Error('EBUSY');
+      return call();
+    }
+    const here =
+      stop !== null &&
+      (stop.how === 'closed' || name.startsWith('drive')) &&
+      (typeof stop.at === 'number' ? this.steps >= stop.at : stop.at === name);
+    if (!here) return call();
+    if (stop.after) await call();
+    this.stop = null;
+    if (stop.how === 'offline') throw new DriveError('offline');
+    this.closed = true;
+    throw new Error('closed');
+  }
+
+  private started(): SyncEngine {
+    const { state, lists, bases, drive } = this;
+    const real = drive.as();
+    const through: Drive = {
+      folder: (...args) => this.step('drive folder', () => real.folder(...args)),
+      list: (...args) => this.step('drive list', () => real.list(...args)),
+      read: (...args) => this.step('drive read', () => real.read(...args)),
+      create: (...args) => this.step('drive create', () => real.create(...args)),
+      update: (file, ...rest) =>
+        this.step(`drive update ${file.flintId}`, () => {
+          if (file.kind === 'list') this.uploads++;
+          return real.update(file, ...rest);
+        }),
+      versions: (...args) => this.step('drive versions', () => real.versions(...args)),
+      readVersion: (...args) => this.step('drive readVersion', () => real.readVersion(...args)),
+      trash: (...args) => this.step('drive trash', () => real.trash(...args)),
+    };
+    const local: LocalSide = {
+      device: this.device,
+      now: () => drive.clock,
+      busy: (id) => this.busy.has(id),
+      items: () =>
+        Promise.resolve(
+          [...lists].map(([listId, { name, text }]): LocalItem => ({
+            listId,
+            name,
+            group: null,
+            skip: text === '',
+          })),
+        ),
+      read: (id) => Promise.resolve(lists.get(id)?.text ?? null),
+      write: (id, text, name) =>
+        this.step(`write ${id}`, () => {
+          const used = lists.get(id)?.name ?? name;
+          lists.set(id, { name: used, text });
+          return used;
+        }),
+      rename: (id, name) =>
+        this.step('rename', () => {
+          const list = lists.get(id);
+          if (list) list.name = name;
+          return name;
+        }),
+      trashList: (id) =>
+        this.step('trash', () => {
+          this.trash.push(lists.get(id)?.text ?? '');
+          lists.delete(id);
+        }),
+      trashTask: (_id, block) => Promise.resolve(void this.trash.push(block)),
+      groups: () => Promise.resolve([]),
+      applyGroups: () => Promise.resolve(),
+      taskTimes: () => Promise.resolve(new Map()),
+      applyTaskTimes: () => Promise.resolve(),
+      renamedTasks: () => Promise.resolve(),
+      readAttachment: () => Promise.resolve(null),
+      attachmentSize: () => Promise.resolve(null),
+      writeAttachment: () => Promise.resolve(),
+      linkedFileSize: () => Promise.resolve(null),
+    };
+    return new this.flint.SyncEngine({
+      drive: through,
+      local,
+      state,
+      bases: {
+        get: (id) => Promise.resolve(bases.get(id) ?? null),
+        set: (id, text) => this.step(`base ${id}`, () => void bases.set(id, text)),
+        delete: (id) => this.step(`base ${id}`, () => void bases.delete(id)),
+      },
+      folderName: 'Flint',
+      app: { name: 'Flint', version: '1.9.2' },
+      save: () => this.step('save', () => void (this.saved = JSON.stringify(state))),
+    });
+  }
+
+  /** A sync, stopped or not; a closed Flint has started again after it. */
+  async sync(stop: Stop | null = null): Promise<SyncReport['status']> {
+    this.stop = stop;
+    this.steps = 0;
+    const { status } = await this.engine.run();
+    this.stop = null;
+    if (this.closed) this.restart();
+    else this.saved = JSON.stringify(this.state);
+    return status;
+  }
+
+  text(id: string): string {
+    return this.lists.get(id)?.text ?? '';
+  }
+
+  set(id: string, text: string): void {
+    this.lists.set(id, { name: this.lists.get(id)?.name ?? id, text });
+  }
+
+  edit(id: string, change: (text: string) => string): void {
+    this.set(id, change(this.text(id)));
+  }
+}
+
+export async function settle(...pcs: CutPc[]): Promise<void> {
+  for (let round = 0; round < 4; round++)
+    for (const pc of pcs) {
+      pc.drive.clock += 200_000;
+      await pc.sync();
+    }
+}
+
+/** PCs that all have these lists, synced a while ago. */
+export async function synced(
+  lists: Readonly<Record<string, string>>,
+  count = 2,
+  prepare: (pc: CutPc, index: number) => void = () => undefined,
+): Promise<CutPc[]> {
+  const drive = new FakeDrive();
+  const pcs = Array.from({ length: count }, (_, index) => new CutPc(`PC-${index}`, drive));
+  pcs.forEach(prepare);
+  for (const [id, text] of Object.entries(lists)) pcs[0]?.set(id, text);
+  await settle(...pcs);
+  drive.clock += 600_000;
+  return pcs;
+}
+
+export interface Scene {
+  readonly count?: number;
+  /** Another PC also syncs in the middle of a sync. */
+  readonly races?: boolean;
+  readonly prepare?: (pc: CutPc, index: number) => void;
+  /** After a stop, before the next edit. */
+  readonly stopped?: (pc: CutPc) => void;
+}
+
+/** People edit on every PC while syncs are cut off; what became of it once all is synced. */
+export async function cutOffPcs(
+  seed: number,
+  { count = 2, races = false, prepare, stopped }: Scene = {},
+): Promise<Outcome & { readonly agree: boolean; readonly quiet: boolean }> {
+  const next = numbers(seed);
+  const people = new People(next);
+  const pcs = await synced(START, count, prepare);
+  const [first] = pcs as [CutPc];
+  const lists = (pc: CutPc) => ({
+    get: (id: string) => pc.text(id),
+    set: (id: string, text: string) => pc.set(id, text),
+  });
+  for (let turn = 2 + people.below(4); turn > 0; turn--) {
+    // Closer together than two minutes, writes are repaired as made side by side (D-190 Q9).
+    first.drive.clock += races && people.below(2) === 0 ? 20_000 : 200_000;
+    const who = people.below(count);
+    const pc = pcs[who] ?? first;
+    const other = pcs[(who + 1) % count] ?? first;
+    for (let left = people.below(4); left > 0; left--) people.act(lists(pc));
+    for (let left = people.below(3); left > 0; left--) people.act(lists(other));
+    const kind = people.below(10);
+    if (kind < 5) {
+      const at = 1 + people.below(30);
+      const list = [...TASKS, 'n1'][people.below(3)] ?? 'n1';
+      const how = (['offline', 'closed', 'locked'] as const)[people.below(3)] ?? 'closed';
+      await pc.sync(how === 'locked' ? { how, list } : { how, at, after: people.below(2) === 0 });
+      stopped?.(pc);
+      if (people.below(3) > 0) people.act(lists(pc));
+    } else if (kind < 8 && races) {
+      const at = ['drive update', 'write ', 'drive versions'][people.below(3)] ?? '';
+      pc.before = async (step) => {
+        if (!step.startsWith(at)) return;
+        pc.before = null;
+        await other.sync();
+      };
+      await pc.sync();
+      pc.before = null;
+    } else await pc.sync();
+  }
+  await settle(...pcs);
+  const uploads = (): number => pcs.reduce((sum, pc) => sum + pc.uploads, 0);
+  const before = uploads();
+  for (const pc of pcs) await pc.sync();
+  const texts = (pc: CutPc): string[] => Object.keys(START).map((id) => pc.text(id));
+  return {
+    ...people.outcome(
+      texts(first),
+      pcs.flatMap((pc) => pc.trash),
+    ),
+    agree: pcs.every((pc) => texts(pc).join('\n') === texts(first).join('\n')),
+    quiet: uploads() === before,
+  };
+}

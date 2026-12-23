@@ -52,9 +52,10 @@ export interface ListsMergeContext {
   /**
    * How the whole merge puts together what both sides added at one place: `arrival` (the default)
    * when only this device merges these two copies, `agreed` when others may merge them at the same
-   * time (writes made side by side, D-190 Q9). Every list and task of a merge has the same.
+   * time (writes made side by side, D-190 Q9), `callout` when some of it may be in this PC's text
+   * already. Every list and task of a merge has the same.
    */
-  readonly combine?: Exclude<Combine, 'callout'>;
+  readonly combine?: Combine;
   /** Whether a task ID is taken anywhere in the Flint folder (for re-IDing a collision). */
   readonly isTaken: (id: string) => boolean;
   readonly random?: () => number;
@@ -239,9 +240,10 @@ function mergeContent(
   document: FlintDocument,
   labels: ConflictLabels,
   later: 'mine' | 'theirs',
-  /** Writes made side by side, merged back by several devices at once (D-190 Q9). */
-  repair = false,
+  combine: Combine,
 ): MergedContent {
+  /** Writes made side by side, merged back by several devices at once (D-190 Q9). */
+  const repair = combine === 'agreed';
   const choose = (choice: 'mine' | 'theirs' | 'conflict'): 'mine' | 'theirs' =>
     choice === 'conflict' ? later : choice;
   const same = (a: string, b: string): boolean => a === b;
@@ -354,7 +356,7 @@ function mergeContent(
           strip(mineBody),
           strip(theirBody),
           labels,
-          repair ? 'agreed' : 'arrival',
+          combine,
         );
     if (repair && base && merged.conflicts > 0) {
       const holding = holdingSide(strip(bodyLines(base)), strip(mineBody), strip(theirBody));
@@ -399,7 +401,6 @@ export function mergeTaskLists(
   versions: readonly ListVersions[],
   context: ListsMergeContext,
 ): ListsMergeResult {
-  const repair = context.combine === 'agreed';
   const base = new Index();
   const mine = new Index();
   const theirs = new Index();
@@ -530,7 +531,15 @@ export function mergeTaskLists(
       let node: TaskNode;
       if (m && t && contentOf(m) !== contentOf(t)) {
         const document = mine.docs.get(mine.tasks.get(key)?.list ?? list) ?? skeleton;
-        const merged = mergeContent(b, m, t, document, labels, later(key), repair);
+        const merged = mergeContent(
+          b,
+          m,
+          t,
+          document,
+          labels,
+          later(key),
+          context.combine ?? 'arrival',
+        );
         count += merged.conflicts;
         const text: TextChunk[] =
           merged.body === null

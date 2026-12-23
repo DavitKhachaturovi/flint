@@ -141,7 +141,8 @@ export function mergeLists(
     if (version.mine === null && version.theirs === null) continue;
     let merged: string;
     let bodyOnly = false;
-    if (version.mine !== null && version.mine === version.theirs) {
+    // The same on both sides; but a task list may still get a task from another one.
+    if (!asTasks.has(listId) && version.mine !== null && version.mine === version.theirs) {
       texts.set(listId, version.mine);
       conflicts.set(listId, 0);
       continue;

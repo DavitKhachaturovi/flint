@@ -15,10 +15,10 @@ import {
   type AgentFlag,
   type TaskTimes,
 } from './drive.js';
-import { comesFrom } from './landing.js';
+import { madeFrom } from './diff.js';
 import { mergeLists, type ListVersions } from './merge.js';
 import { madeAtOnce, mergeJson, writtenOver, type SideBySide, type WriteMark } from './replaced.js';
-import type { LinkedFile, SyncState, SyncedGroup, SyncedItem } from './state.js';
+import type { Landing, LinkedFile, SyncState, SyncedGroup } from './state.js';
 import {
   allTasks,
   documentLines,
@@ -259,6 +259,10 @@ function withoutTasks(text: string, ids: ReadonlySet<string>): string {
       ),
   });
 }
+
+/** A merge base as noted: told apart, not kept twice. */
+const baseMark = (base: string | null): string | null =>
+  base === null ? null : sha256(encodeUtf8(base));
 
 export function sameMembers(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((entry, index) => entry === b[index]);
@@ -536,15 +540,24 @@ export class SyncEngine {
   }
 
   private mergeOne(version: ListVersions, now: number): string | undefined {
-    return mergeLists([version], {
+    return this.mergeAlone([version], now, 'agreed').get(version.listId);
+  }
+
+  /** A merge of copies that aren't what Drive's files hold now. */
+  private mergeAlone(
+    versions: readonly ListVersions[],
+    now: number,
+    combine: 'agreed' | 'callout',
+  ): ReadonlyMap<string, string> {
+    return mergeLists(versions, {
       mineDevice: this.local.device,
       theirsDevice: () => 'another PC',
       when: () => conflictTime(new Date(now)),
       touched: () => null,
       isTaken: () => false,
-      combine: 'agreed',
+      combine,
       ...(this.random ? { random: this.random } : {}),
-    }).texts.get(version.listId);
+    }).texts;
   }
 
   /**
@@ -562,46 +575,117 @@ export class SyncEngine {
   }
 
   /**
-   * Writes a merged text here. From then on the list is made from Drive's copy that was merged into
-   * it, before anything goes up: an upload cut off (offline, a full Drive, Flint closed) leaves the
-   * next run with the right base, so what arrived is never taken for typed here.
+   * Writes the merged lists of `state.landing` here, all of them, and only then makes the copies of
+   * Drive they were merged from their bases: a task moved between two lists is in both of them or in
+   * neither. Nothing goes up before that. Whatever stops it, the next run starts here and finishes
+   * it, by the exact texts noted, never by what a text looks like. False: not now (the run ends).
    */
-  private async land(
-    listId: string,
-    name: string,
-    text: string,
-    before: string | null,
-    theirs: string | null,
-    item: Omit<SyncedItem, 'localName'> | null,
-  ): Promise<string> {
+  private async land(downloaded: string[], wait: (why: string) => void): Promise<boolean> {
     const { local, bases, state } = this;
-    let localName = name;
-    if (before !== text) {
-      if (before !== null && theirs !== null && item !== null) {
-        state.landing = { listId, before, text, theirs, item: { ...item, localName } };
-        await this.save().catch(() => undefined);
+    if (state.landing.length === 0) return true;
+    const names = new Map((await local.items()).map((item) => [item.listId, item.name]));
+    const texts = new Map<string, string | null>();
+    /** A base moved already: every list was written by then. */
+    let moved = false;
+    for (const { listId, name, theirs, base } of state.landing) {
+      const was = await bases.get(listId);
+      const same = baseMark(was) === base;
+      if (!same) moved = true;
+      if (state.folderId === null || (!same && was !== theirs)) {
+        // Synced since (by an older Flint that didn't know of this), or another Drive folder.
+        state.landing = [];
+        return true;
       }
-      localName = await local.write(listId, text, name);
+      const now = await local.read(listId);
+      if (now === null && names.has(listId)) throw new Error(`${name} can't be read`);
+      texts.set(listId, now);
     }
-    if (theirs !== null && item !== null) {
-      await bases.set(listId, theirs);
-      state.items[listId] = { ...item, localName };
+    const written = ({ listId, before, text, written: done }: Landing): boolean => {
+      const now = texts.get(listId) ?? null;
+      if (moved || done || now === text) return true;
+      return now !== null && (before === null || madeFrom(now, text, before));
+    };
+    /** Neither what was here nor what was to be: changed here before it was written. */
+    const changed = (each: Landing): boolean =>
+      !written(each) && ![each.before, null].includes(texts.get(each.listId) ?? null);
+    if (state.landing.some(changed)) {
+      const newer = ({ listId, before, text }: Omit<Landing, 'base'>): boolean =>
+        [before, text, texts.get(listId) ?? null].some(
+          (each) => each !== null && isNewerFormat(parseDocument(each)),
+        );
+      const left = state.landing.find((each) => changed(each) && newer(each));
+      if (left) {
+        // SYNC-02: never merged here. No base moves, so nothing of it counts as known here.
+        state.landing = [];
+        wait(`${left.listId}: changed here meanwhile`);
+        return false;
+      }
+      // What was to be written is merged into them as any change, all lists at once.
+      const versions = state.landing
+        .filter((each) => !newer(each))
+        .map((each): ListVersions => {
+          const { listId, before, text } = each;
+          const now = texts.get(listId) ?? null;
+          const mine = now === text || now === null ? before : now;
+          const base = written(each) && now !== text ? text : before;
+          return { listId, base, mine, theirs: text, known: text };
+        });
+      // With them the others changed here: a task may have been moved to one of those since.
+      const others: Landing[] = [];
+      for (const [listId, name] of names) {
+        if (texts.has(listId)) continue;
+        const [now, was] = [await local.read(listId), await bases.get(listId)];
+        if (now === null || now === was) continue;
+        const other = { listId, name, before: now, text: now, theirs: null, item: null };
+        if (newer(other)) continue;
+        others.push({ ...other, base: baseMark(was) });
+        versions.push({ listId, base: was, mine: now, theirs: was });
+      }
+      const merged = this.mergeAlone(versions, local.now(), 'callout');
+      state.landing = [
+        ...state.landing.map((each) => ({
+          ...each,
+          written: false,
+          before: texts.get(each.listId) ?? null,
+          text: merged.get(each.listId) ?? each.text,
+        })),
+        ...others
+          .map((each) => ({ ...each, text: merged.get(each.listId) ?? each.text }))
+          .filter(({ before, text }) => before !== text),
+      ];
     }
-    state.landing = null;
-    return localName;
-  }
-
-  /** A text that was being written here when the last run stopped: its base, if it landed. */
-  private async landed(): Promise<void> {
-    const { landing } = this.state;
-    if (!landing) return;
-    const { listId, before, text, theirs, item } = landing;
-    const now = await this.local.read(listId);
-    if (now !== null && comesFrom(now, text, before)) {
-      await this.bases.set(listId, theirs);
-      this.state.items[listId] = item;
+    const over = state.landing.some(({ before, text }) => before !== null && before !== text);
+    // Not saved (a full disk): only a stop while the lists are written would be guesswork.
+    if (over) await this.save().catch(() => undefined);
+    const failed: unknown[] = [];
+    for (const [at, each] of state.landing.entries()) {
+      const { listId, name, before, text } = each;
+      if (before === text || written(each)) continue;
+      // Gone from here since, and not to come back.
+      if (!names.has(listId) && (local.elsewhere?.(listId) || state.stopped.includes(listId)))
+        continue;
+      if (local.busy?.(listId)) {
+        wait(`${listId}: being typed in`);
+        return false;
+      }
+      try {
+        const used = await local.write(listId, text, name);
+        state.landing[at] = { ...each, name: used, written: true };
+        downloaded.push(listId);
+      } catch (error) {
+        // Held by another program: the lists after it are written all the same.
+        failed.push(error);
+      }
     }
-    this.state.landing = null;
+    if (failed.length > 0) throw failed[0];
+    for (const { listId, name, theirs, item } of state.landing)
+      if (theirs !== null && item !== null) {
+        await bases.set(listId, theirs);
+        state.items[listId] = { ...item, localName: name };
+      }
+    state.landing = [];
+    if (over) await this.save().catch(() => undefined);
+    return true;
   }
 
   /** These versions are in Drive's file now; one Drive refused this time waits on. */
@@ -683,8 +767,6 @@ export class SyncEngine {
     });
     if (this.state.mode === null) return report('synced');
     try {
-      // Before Drive is asked (it may be offline): the less was typed since, the surer the answer.
-      await this.landed();
       const once = (): Promise<SyncReport> =>
         this.runOnce(
           { downloaded, uploaded, conflicts, didNotFit },
@@ -736,6 +818,8 @@ export class SyncEngine {
     report: (status: SyncStatus, extra?: Partial<SyncReport>) => SyncReport,
   ): Promise<SyncReport> {
     const { drive, local, bases, state } = this;
+    // What a run that stopped was writing here, before Drive is asked (it may be offline).
+    if (!(await this.land(out.downloaded, setAgain))) return report('synced');
     const device = local.device;
     const now = local.now();
     const folder = await drive.folder(state.folderId, this.folderName);
@@ -746,7 +830,6 @@ export class SyncEngine {
       state.groups = [];
       state.writes = {};
       state.replaced = {};
-      state.landing = null;
     }
     state.folderId = folder.id;
     state.folderPath = folder.path;
@@ -1198,24 +1281,32 @@ export class SyncEngine {
     if (merged.reIded.size > 0) await local.renamedTasks(merged.reIded);
     for (const entry of merged.trashed) await local.trashTask(entry.listId, blockText(entry.node));
 
-    // Text first (D-161 Q8): write here, then to Drive.
+    // Text first (D-161 Q8): every list here, then to Drive.
+    const landing: Landing[] = [];
+    for (const { listId } of [...versions, ...copied]) {
+      const text = copies.get(listId) ?? merged.texts.get(listId);
+      if (text === undefined) continue;
+      const { mine = null, theirs = null, file = null } = texts.get(listId) ?? {};
+      landing.push({
+        listId,
+        name: state.items[listId]?.localName ?? localById.get(listId)?.name ?? file?.name ?? listId,
+        before: mine,
+        text,
+        theirs,
+        item: file && { fileId: file.id, revision: file.revision, name: file.name },
+        base: baseMark(await bases.get(listId)),
+      });
+    }
+    state.landing = landing;
+    if (!(await this.land(out.downloaded, setAgain))) return report('synced');
     for (const version of [...versions, ...copied]) {
       const id = version.listId;
       const text = copies.get(id) ?? merged.texts.get(id);
       if (text === undefined) continue;
       const known = texts.get(id);
-      const mineItem = localById.get(id);
       const file = known?.file ?? null;
+      const localName = state.items[id]?.localName ?? localById.get(id)?.name ?? id;
       out.conflicts.set(id, merged.conflicts.get(id) ?? 0);
-      const localName = await this.land(
-        id,
-        mineItem?.name ?? file?.name ?? id,
-        text,
-        known?.mine ?? null,
-        known?.theirs ?? null,
-        file && { fileId: file.id, revision: file.revision, name: file.name },
-      );
-      if (known?.mine !== text) out.downloaded.push(id);
       let written = file;
       if (!file) {
         written = await drive.create(

@@ -56,7 +56,8 @@ function sameLines(a: readonly string[], b: readonly string[]): boolean {
  *   lines as additions to what they already have.
  * - `agreed` (writes made side by side, D-190 Q9): several devices merge the same two copies at
  *   once, so the order comes from the text itself, as `bothInserted` has it.
- * - `callout` (undo of an agent's change, D-185): never combined.
+ * - `callout` (undo of an agent's change, D-185; a change noted before a stop that may be in this
+ *   PC's text already, `SyncEngine.land`): never combined.
  */
 export type Combine = 'arrival' | 'agreed' | 'callout';
 
@@ -308,9 +309,24 @@ function tookOut(hunk: SideHunk, ground: readonly string[]): boolean {
   return written(ground.slice(hunk.aStart, hunk.aEnd)) > written(hunk.lines);
 }
 
+const wordsOf = (item: string): string[] => item.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * Whether a changed line is still the item it was: more than half of its words are there, also ones
+ * finished ("cal", "call") or corrected ("tickest", "tickets").
+ */
+function sameItem(...lines: [string, string]): boolean {
+  const [before, now] = lines.map((line) => line.replace(MARKER, '')) as [string, string];
+  const [had, has] = [wordsOf(before), wordsOf(now)];
+  const kept = had.filter((word) =>
+    has.some((other) => other.startsWith(word) || likeness(word, other) >= 0.7),
+  );
+  return had.length === 0 ? likeness(before, now) >= 0.5 : kept.length * 2 > had.length;
+}
+
 /**
  * Whether lines added right under a change would come under another line than they were added
- * under: their parent was replaced by a line that has nothing of it, or by one indented otherwise.
+ * under: their parent became another item, or one indented otherwise.
  */
 function strayed(added: SideHunk, change: SideHunk, ground: readonly string[]): boolean {
   const was = ground.slice(change.aStart, change.aEnd);
@@ -321,8 +337,7 @@ function strayed(added: SideHunk, change: SideHunk, ground: readonly string[]): 
     const parent = parentAt(was, was.length, least);
     if (parent !== parentAt(change.lines, change.lines.length, least)) return true;
     if (parent < 0) continue;
-    const [before, now] = [was[parent] as string, change.lines[parent] as string];
-    if (likeness(before.replace(MARKER, ''), now.replace(MARKER, '')) === 0) return true;
+    if (!sameItem(was[parent] as string, change.lines[parent] as string)) return true;
   }
   return false;
 }

@@ -29,15 +29,21 @@ export interface SyncedGroup {
   readonly lists: readonly string[];
 }
 
-/** Kept from before a merged text is written here until its base is (a PC may stop in between). */
+/** A merged list being written here, noted until all lists of its merge are and their bases moved. */
 export interface Landing {
   readonly listId: string;
-  /** What was here, and what is written over it. */
-  readonly before: string;
+  /** Its name here. */
+  readonly name: string;
+  /** What was here (null: nothing), and what is written over it. */
+  readonly before: string | null;
   readonly text: string;
-  /** Drive's copy merged into it, which is then its base, and its place in Drive. */
-  readonly theirs: string;
-  readonly item: SyncedItem;
+  /** Drive's copy merged into it, its base from then on, and its place in Drive (null: none yet). */
+  readonly theirs: string | null;
+  readonly item: Omit<SyncedItem, 'localName'> | null;
+  /** The hash of its base until then: with any other one, the list was synced since. */
+  readonly base: string | null;
+  /** It was written: anything else there now was typed since. */
+  readonly written?: boolean;
 }
 
 export interface SyncState {
@@ -68,8 +74,8 @@ export interface SyncState {
   lastSync: number | null;
   /** D-190 Q9: writes whose check isn't done, by list ID or `meta:<file>`. */
   writes: Record<string, readonly WriteMark[]>;
-  /** A merged text being written here: whether it landed decides what the list is made from. */
-  landing: Landing | null;
+  /** The merged lists being written here (`SyncEngine.land`). */
+  landing: Landing[];
   /** D-190 Q9: other PCs' versions this PC's writes replaced, still to be merged back, likewise. */
   replaced: Record<string, Replaced>;
 }
@@ -90,10 +96,21 @@ export function emptyState(): SyncState {
     removals: [],
     pending: [],
     lastSync: null,
-    landing: null,
+    landing: [],
     writes: {},
     replaced: {},
   };
+}
+
+function isLanding(value: unknown): value is Landing {
+  const each = (value ?? {}) as Record<string, unknown>;
+  const text = (key: string): boolean => typeof each[key] === 'string';
+  const { fileId, revision, name } = (each['item'] ?? {}) as Record<string, unknown>;
+  return (
+    ['listId', 'name', 'text'].every(text) &&
+    ['before', 'theirs', 'base'].every((key) => each[key] === null || text(key)) &&
+    (each['item'] === null || [fileId, revision, name].every((part) => typeof part === 'string'))
+  );
 }
 
 /** Reads state.json tolerantly: anything missing gets its empty value. */
@@ -123,10 +140,8 @@ export function readState(text: string | null): SyncState {
     state.removals = list(value.removals);
     state.pending = list(value.pending);
     // Anything not in this form (another build's) is left out, never a reason to stop syncing.
-    const landing = record<unknown>(value.landing);
-    const texts = [landing['listId'], landing['before'], landing['text'], landing['theirs']];
-    if (texts.every((each) => typeof each === 'string') && landing['item'])
-      state.landing = value.landing ?? null;
+    const landing: unknown[] = Array.isArray(value.landing) ? value.landing : [];
+    if (landing.every(isLanding)) state.landing = landing;
     state.writes = Object.fromEntries(
       Object.entries(record<unknown>(value.writes)).filter(([, marks]) => Array.isArray(marks)),
     ) as SyncState['writes'];

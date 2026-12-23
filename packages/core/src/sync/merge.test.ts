@@ -382,6 +382,23 @@ describe('mergeLists, task lists by ID (SYNC-01, D-161 Q2, Q4)', () => {
   });
 });
 
+describe('a task in two lists here for a moment (a sync stopped, one list locked)', () => {
+  it('edited in one, on its way to the other, which is the same on both sides: the edit is kept', () => {
+    const list = (id: string, ...lines: string[]): string =>
+      `---\nflint: 1\nid: ${id}\nmode: tasks\n---\n${lines.map((line) => `${line}\n`).join('')}`;
+    const task = '- [ ] Report [id:: rep01]';
+    const edited = '- [ ] Report due Friday [id:: rep01]';
+    const { texts } = mergeLists(
+      [
+        { listId: 'a', base: list('a', task), mine: list('a', edited), theirs: list('a') },
+        { listId: 'b', base: list('b', task), mine: list('b', task), theirs: list('b', task) },
+      ],
+      context(),
+    );
+    expect([texts.get('a'), texts.get('b')]).toEqual([list('a'), list('b', edited)]);
+  });
+});
+
 describe('a callout naming the person (SPACE-02, docs/04 §9)', () => {
   it('reads “by Nino on NINO-PC”; one without a person still reads, its person null', () => {
     const lines = [

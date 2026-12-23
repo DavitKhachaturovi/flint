@@ -106,6 +106,27 @@ describe('two PCs in one note', () => {
     expect(merge('one', 'one\n```\ncode\n```', 'one\nnew').join('\n')).toContain('[!conflict]');
   });
 
+  it('a line added under an item that became another one keeps the callout', () => {
+    const under = (was: string, now: string): string =>
+      merge(`${was}\n- end`, `${was}\n  - his number 555\n- end`, `${now}\n- end`).join('\n');
+    for (const [was, now] of [
+      ['- call Bob', '- call Ann'],
+      ['- Milk', '- Mushrooms'],
+      ['- [ ] ნინოს დარეკვა', '- [ ] ლუკას დარეკვა'],
+      ['- 🎒', '- ⛺'],
+    ] as const)
+      expect(under(was, now)).toContain('[!conflict]');
+    // Finished, corrected, added to or ticked, it is the same item.
+    for (const [was, now] of [
+      ['- cal', '- call Bob'],
+      ['- buy tickest', '- buy tickets'],
+      ['- Milk', '- Oat milk, 2 l'],
+      ['- [ ] call Bob', '- [x] call Bob'],
+      ['- ნინო', '- ნინოს დარეკვა'],
+    ] as const)
+      expect(under(was, now)).toBe(`${now}\n  - his number 555\n- end`);
+  });
+
   it('a nested line stays under its parent when the other PC adds an item there', () => {
     expect(merge('- A\n- B', '- A\n- B\n  - of B', '- A\n- B\n- C')).toEqual([
       '- A',

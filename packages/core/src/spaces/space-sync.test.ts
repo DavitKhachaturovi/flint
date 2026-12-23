@@ -1165,7 +1165,7 @@ describe('a round that stops once its text went up (SPACE-02, 23 Dec 2026)', () 
     ['only adding', additions],
     ['any edit', edits],
   ] as const)
-    it(`${name}, rounds cut off at any step: nothing lost or doubled, everyone the same`, async () => {
+    it(`${name}, rounds cut off at any step: nothing lost, twice at most after a stop, everyone the same`, async () => {
       await fc.assert(
         fc.asyncProperty(
           fc.integer({ min: 2, max: 3 }),
@@ -1207,7 +1207,8 @@ describe('a round that stops once its text went up (SPACE-02, 23 Dec 2026)', () 
             const writes = cloud.calls.filter((call) => call.includes('write')).length;
             for (const each of people) await each.round();
             expect(cloud.calls.filter((call) => call.includes('write')).length).toBe(writes);
-            typing.check(linesOf(text), countConflicts(text ?? ''));
+            const stops = script.filter(({ stop }) => stop !== null).length;
+            typing.check(linesOf(text), countConflicts(text ?? ''), stops);
           },
         ),
         { numRuns: RUNS },

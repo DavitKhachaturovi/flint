@@ -116,3 +116,21 @@ export function diffLines(a: readonly string[], b: readonly string[]): Hunk[] {
   }
   return hunks;
 }
+
+/**
+ * Whether `now` was made from `written`, not from what was there `before` it: every line of
+ * `written` is there, in order, and what it took out isn't back. Nothing of `written` can then be
+ * taken for deleted, whatever was typed since. Of any other text it isn't known.
+ */
+export function madeFrom(now: string, written: string, before: string): boolean {
+  if (now === written) return true;
+  if (now === before) return false;
+  const [here, after, first] = [now, written, before].map((text) => text.split(/\r?\n/)) as [
+    string[],
+    string[],
+    string[],
+  ];
+  const holds = (text: readonly string[], of: readonly string[]): boolean =>
+    diffLines(of, text).every((hunk) => hunk.aStart === hunk.aEnd);
+  return holds(here, after) && (holds(after, first) || !holds(here, first));
+}

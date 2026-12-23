@@ -133,11 +133,14 @@ export class Typing {
     return out;
   }
 
-  /** Nothing typed is lost, nothing is doubled, and nested lines are under what they were. */
-  check(note: readonly string[], conflicts: number): void {
+  /**
+   * Nothing typed is lost, nothing is doubled, and nested lines are under what they were. `stops`:
+   * syncs that stopped, after each of which a line that arrived may be there once more (§7, §9).
+   */
+  check(note: readonly string[], conflicts: number, stops = 0): void {
     const plain = note.filter((line) => !isQuote(line));
     // Moving one line past another may as well be the other one moved: any may be there again.
-    const most = [...this.moves.values()].reduce((sum, each) => sum + each, 1);
+    const most = [...this.moves.values()].reduce((sum, each) => sum + each, 1 + stops);
     const count = (word: string): number => plain.filter((line) => wordOf(line) === word).length;
     for (const [word, parent] of this.parents) {
       if (this.removed.has(word)) continue;
@@ -149,7 +152,8 @@ export class Typing {
       if (conflicts > 0 && (this.edited.has(word) || this.rules.size > 0)) continue;
       expect([word, count(word), count(word) <= most]).toEqual([word, count(word), true]);
       if (conflicts > 0 || parent === null) continue;
-      if (this.removed.has(parent) || this.moves.has(parent)) continue;
+      // An item moved in between may have taken it over.
+      if (this.removed.has(parent) || this.moves.size > 0) continue;
       const index = plain.findIndex((line) => wordOf(line) === word);
       expect([word, 'under', parentOf(plain, index)]).toEqual([word, 'under', parent]);
     }
@@ -157,6 +161,6 @@ export class Typing {
     const rules = plain.filter((line) => line === RULE).length;
     const typed = [...this.rules.values()];
     expect(rules).toBeGreaterThanOrEqual(Math.max(0, ...typed));
-    expect(rules).toBeLessThanOrEqual(typed.reduce((sum, each) => sum + each, 0));
+    expect(rules).toBeLessThanOrEqual(typed.reduce((sum, each) => sum + each, 0) * (1 + stops));
   }
 }

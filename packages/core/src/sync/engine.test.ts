@@ -1750,7 +1750,7 @@ describe('a sync cut off once the merged text is written here (SYNC-01, 23 Dec 2
     ['a note, any edit', edits, 'note'],
     ['a task’s body, any edit', edits, 'tasks'],
   ] as const)
-    it(`${name}, syncs cut off at any step: nothing lost or doubled, every PC the same`, async () => {
+    it(`${name}, syncs cut off at any step: nothing lost, twice at most after a stop, every PC the same`, async () => {
       await fc.assert(
         fc.asyncProperty(fc.integer({ min: 2, max: 3 }), turns(edit), async (count, script) => {
           const top = head('trip', mode) + (mode === 'tasks' ? '- [ ] Pack [id:: aaaaaa]\n' : '');
@@ -1791,8 +1791,10 @@ describe('a sync cut off once the merged text is written here (SYNC-01, 23 Dec 2
           const conflicts = text.split('[!conflict]').length - 1;
           for (const pc of pcs) expect(pc.text('trip')).toBe(text);
           expect(drive.contents().get('Trip')).toBe(text);
-          typing.check(linesOf(text), conflicts);
-          if (edit === additions) expect(conflicts).toBe(0);
+          typing.check(linesOf(text), conflicts, script.filter(({ stop }) => stop !== null).length);
+          // Closed before a list was written, and typed in since: what arrived may get its callout.
+          if (edit === additions && !script.some(({ stop }) => stop?.how === 'closed'))
+            expect(conflicts).toBe(0);
         }),
         { numRuns: RUNS },
       );

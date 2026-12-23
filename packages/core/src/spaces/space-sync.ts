@@ -35,7 +35,7 @@ import {
 } from '../format/document.js';
 import { ID_PATTERN } from '../format/fields.js';
 import { attachmentNames } from '../sync/engine.js';
-import { comesFrom } from '../sync/landing.js';
+import { madeFrom } from '../sync/diff.js';
 import type { ListsMergeContext } from '../sync/merge.js';
 import { applyPersonal, splitPersonal, type PersonalFields } from './personal.js';
 import {
@@ -358,7 +358,8 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
       if (!each && !here) now.delete(id);
       if (!each || !here) continue;
       const was = now.get(id);
-      const landed = !was || comesFrom(sharedById.get(id) ?? '', each.text, was.text);
+      // Where it isn't known, the older base: a line may be there twice, none is lost.
+      const landed = !was || madeFrom(sharedById.get(id) ?? '', each.text, was.text);
       now.set(id, {
         // Renames that stopped half-way are all done again (below).
         name: !was || (here.name === each.name && !state.moving) ? each.name : was.name,
@@ -480,6 +481,19 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
     skipped.add(id);
     if (!report.skipped.includes(name)) report.skipped.push(name);
   };
+  const failed: unknown[] = [];
+  /**
+   * Puts one list in place. One that can't be written now (held by another program) waits for the
+   * next round and never stops the lists after it; the round says so once it is done.
+   */
+  const place = async (id: string, name: string, put: () => Promise<void>): Promise<void> => {
+    try {
+      await put();
+    } catch (error) {
+      failed.push(error);
+      skip(id, name);
+    }
+  };
   /** Which list holds each file name now (by Windows' key) and where each list is. */
   const holder = new Map<string, string>();
   const where = new Map<string, string>();
@@ -508,10 +522,12 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
   // Lists the merge dropped: to Trash.
   for (const [id, here] of localById) {
     if (mergedById.has(id) || skipped.has(id) || detached.has(id)) continue;
-    await local.trash(here.name);
-    holder.delete(nameKey(here.name));
-    where.delete(id);
-    report.trashed.push(here.name);
+    await place(id, here.name, async () => {
+      await local.trash(here.name);
+      holder.delete(nameKey(here.name));
+      where.delete(id);
+      report.trashed.push(here.name);
+    });
   }
   // Renames, never onto a name another list holds.
   const pending = [...mergedById]
@@ -597,27 +613,31 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
         skip(id, target.name);
         continue;
       }
-      const document = parseDocument(here.text);
-      const gone = new Set(
-        [...allTasks(document)]
-          .map(({ task }) => task.key)
-          .filter((key) => !isProvisionalKey(key) && !mergedTasks.has(key)),
-      );
-      for (const { task, parent } of allTasks(document)) {
-        // A deleted parent takes its subtasks with it (in Trash once).
-        if (!gone.has(task.key) || (parent && gone.has(parent.key))) continue;
-        const block = taskBlock(document, task.key);
-        if (block === null) continue;
-        await local.trashTask(target.name, block);
-        report.trashedTasks.push([target.name, task.key]);
-      }
-      if (here.text !== text) {
-        if (!(await local.write(target.name, text))) {
-          skip(id, target.name);
-          continue;
+      await place(id, target.name, async () => {
+        const document = parseDocument(here.text);
+        const gone = new Set(
+          [...allTasks(document)]
+            .map(({ task }) => task.key)
+            .filter((key) => !isProvisionalKey(key) && !mergedTasks.has(key)),
+        );
+        for (const { task, parent } of allTasks(document)) {
+          // A deleted parent takes its subtasks with it (in Trash once).
+          if (!gone.has(task.key) || (parent && gone.has(parent.key))) continue;
+          const block = taskBlock(document, task.key);
+          if (block === null) continue;
+          await local.trashTask(target.name, block);
+          report.trashedTasks.push([target.name, task.key]);
         }
-        report.written.push(target.name);
-      }
+        if (here.text === text) return;
+        const wrote = await local.write(target.name, text).catch(async (error: unknown) => {
+          // It may be in place all the same.
+          if (await local.changedSince(target.name, text)) throw error;
+          return true;
+        });
+        if (wrote) report.written.push(target.name);
+        else skip(id, target.name);
+      });
+      if (skipped.has(id)) continue;
     } else if (holder.has(nameKey(target.name))) {
       skip(id, target.name);
       continue;
@@ -672,6 +692,7 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
       state.carried.set(task, fields);
   state.moving = [...where.values()].some((name) => name.startsWith(MOVING_PREFIX));
   await saveState();
+  if (failed.length > 0) throw failed[0];
   const beside = JSON.stringify({
     fields: [...mine]
       .map(([task, fields]) => [
