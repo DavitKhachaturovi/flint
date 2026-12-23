@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flint · tasks and notes</title>
+<link rel="stylesheet" href="flint-ui.css">
+<link rel="stylesheet" href="kit.css">
+<style>
+.col{position:relative;width:820px;flex:0 0 auto}
+.col>.view{position:absolute;inset:0 0 auto 0;display:flex;flex-direction:column;gap:14px}
+.panel{position:relative;width:440px;flex:0 0 auto}
+.panel>.card{position:absolute;inset:0 0 auto 0;padding:20px;display:flex;flex-direction:column;gap:16px}
+.link{color:#ECEDEE;text-decoration:underline;text-decoration-color:#4A4D52;text-underline-offset:3px}
+.sbtn{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 13px;border-radius:10px;background:#1F2124;box-shadow:inset 0 0 0 1px #2C2E33;color:#ECEDEE;font-size:13.5px}
+.sbtn.main2{background:#ECEDEE;color:#0E0F11;font-weight:500;box-shadow:0 4px 12px rgba(0,0,0,.5)}
+.tk{display:inline-flex;align-items:center;height:18px;padding:0 5px;border-radius:6px;font-family:'Geist Mono',monospace;font-size:10.5px;box-shadow:inset 0 0 0 1px currentColor;opacity:.55}
+.tcard{position:relative;display:flex;flex-direction:column;gap:12px;min-height:170px;padding:26px 28px 24px 32px;grid-area:1/1}
+.tcard .stripe{left:7px;top:26px;bottom:26px;transition:background-color 200ms ease,width 200ms ease}
+.note{display:flex;flex-direction:column;gap:13px;line-height:1.7}
+.h{font-size:19px;font-weight:600;color:#ECEDEE;margin-top:6px}
+.p{color:#C9CCCF;font-size:15.5px;min-height:26px;display:flex;align-items:center;gap:12px}
+.slash{position:absolute;z-index:20;width:300px;padding:6px;border-radius:16px;background:#1B1D20;box-shadow:0 0 0 1px #2A2C30,inset 0 1px 0 rgba(255,255,255,.07),0 34px 80px -18px rgba(0,0,0,.85);transition:opacity 120ms ease,transform 160ms ease}
+.slash.off{opacity:0;transform:translateY(-3px) scale(.98)}
+.si{display:flex;align-items:center;gap:12px;padding:6px 8px;border-radius:11px;font-size:14px;color:#B9BDC4}
+.si.on{background:#26282C;color:#ECEDEE}
+.st{width:30px;height:30px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;border-radius:9px;background:#1F2124;box-shadow:inset 0 0 0 1px #2C2E33;font-family:'Geist Mono',monospace;font-size:11px;font-weight:600}
+.si.on .st{background:#ECEDEE;box-shadow:none;color:#0E0F11}
+.sd{margin-left:auto;font-family:'Geist Mono',monospace;font-size:11px;color:#75787D}
+.ol{display:flex;align-items:center;gap:8px;padding:7px 10px;font-size:13.5px;color:#A4A7AB}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script src="icons.js"></script>
+<script src="player.js"></script>
+<script src="kit.js"></script>
+<script>
+(function () {
+  var K = window.flintKit, $ = K.$, row = K.row, ic = K.ic;
+  var LISTS = '<div class="group"><div class="gh">' + '<span style="transform:rotate(90deg);color:#8E9196">' + ic('chev', 10, 2.6) + '</span><span class="lbl" style="flex:1">Work</span><span class="cnt">2</span></div>' + K.nav('list', 'Backend', 5, false, 'n-backend') + K.nav('note', 'Sprint planning', null, false, 'n-note') + '</div>' + K.nav('list', 'Website relaunch', 6) + K.nav('list', 'Infra', 2) + K.nav('list', 'Reading list', 1);
+  var CARDS = [
+    { t: 'Broken chart legend on staging', meta: 'Captured 3 days ago' },
+    { t: 'Ask about the staging DNS timeout', meta: 'Captured yesterday' },
+    { t: 'Write the deploy notes for the team', meta: 'Captured yesterday' },
+  ];
+  var CMDS = [['H2', 'Heading 2', 'h2'], [ic('task'), 'Task list', 'check'], ['{ }', 'Code block', 'codeblock'], [ic('img2'), 'Image', 'image'], [ic('table'), 'Table', 'table']];
+  var card, live, slash;
+
+  function reset() {
+    $('stage').innerHTML = K.side({ open: 'inbox', today: 3, inbox: 4, focus: 2, lists: LISTS }) + K.caps() +
+      '<div class="main"><div class="col">' +
+        '<div class="view" id="list"><div style="padding:0 4px"><div class="title">Inbox<b> · <span id="open">4</span> open</b></div><div class="sub" style="margin-top:6px">Everything you captured, waiting to be sorted. · <span class="link" id="triage-link">Triage · <span id="tri">4</span></span></div></div>' +
+          K.composer('typed', 'Add a task…') +
+          '<div class="card rows" id="rows">' + row('Write the deploy notes for the team') + row('Ask about the staging DNS timeout') + row('Review <span class="chip" style="height:18px;margin-left:4px;font-size:11.5px;vertical-align:1px">PR 42</span>', 'm') + row('Broken chart legend on staging', '', ic('image', 14, 1.8)) + '</div></div>' +
+        '<div class="view off" id="triage"><div style="display:flex;align-items:center;gap:12px"><span class="tile" style="width:30px;height:30px">' + ic('back') + '</span><span class="title" style="color:#FFFFFF">Inbox <span style="color:#B9BDC4;font-weight:600">· Triage</span></span><span class="mono" id="tcount" style="margin-left:auto;font-size:12.5px;color:#8E9196"></span></div>' +
+          '<div style="height:3px;margin:4px 4px;border-radius:9px;background:#1F2124;overflow:hidden"><div id="prog" style="height:100%;background:#ECEDEE;transform-origin:left;transform:scaleX(0);transition:transform 320ms cubic-bezier(.2,.7,.3,1)"></div></div>' +
+          '<div id="deck" style="display:grid"></div>' +
+          '<div style="display:flex;gap:8px;position:relative"><span class="sbtn" id="b-move">' + ic('hash', 13) + 'Move <span class="tk">M</span></span><span class="sbtn" id="b-done">Done <span class="tk">Space</span></span><span class="sbtn" id="b-pri"><span style="width:4px;height:13px;border-radius:2px;background:#FFFFFF"></span>High <span class="tk">3</span></span><span class="sbtn" id="b-pin">' + ic('pin', 13) + 'Pin <span class="tk">P</span></span><span class="sbtn main2" id="b-keep" style="margin-left:auto">Keep in Inbox <span class="tk">→</span></span>' +
+            '<div class="menu off" id="picker" style="left:0;top:44px;width:260px"><div style="padding:6px 8px 8px;color:#75787D">Move to…</div><div class="sm on"><span class="tile">' + ic('list') + '</span>Backend</div><div class="sm"><span class="tile">' + ic('list') + '</span>Website relaunch</div><div class="sm"><span class="tile">' + ic('list') + '</span>Infra</div></div></div></div>' +
+        '<div class="view off note" id="note"><div class="title" style="color:#FFFFFF">Sprint planning</div><div class="sub" style="margin-top:-8px">10 March · edited just now</div><div class="h">Goals</div><div class="p">Ship the login fix to staging and agree on the rollout with the network team.</div><div id="live" class="note"></div><div class="slash off" id="slash"></div></div>' +
+      '</div><div class="panel">' +
+        '<div class="card view" id="p-next"><div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:18px;font-weight:600;color:#FFFFFF">Up next</span><span class="mono" style="font-size:12px;color:#8E9196">Tue 10 Mar</span></div>' +
+          '<div class="sec"><span class="lbl">Today</span><span class="urow"><span class="mono" style="width:44px;color:#FFFFFF">15:00</span>Fix the login redirect loop</span><span class="urow"><span class="mono" style="width:44px">17:30</span>Deploy the hotfix to staging</span></div><div class="sec"><span class="lbl">Tomorrow</span><span class="urow"><span class="mono" style="width:44px;color:#A4A7AB">10:00</span>Accessibility pass on signup</span></div></div>' +
+        '<div class="card view off" id="p-note"><span class="lbl">Outline</span><div id="outline" style="display:flex;flex-direction:column"><span class="ol" style="color:#ECEDEE;font-weight:500">Sprint planning</span><span class="ol" style="padding-left:24px">Goals</span></div></div>' +
+      '</div></div>' + K.extras;
+    K.draw($('stage')); K.film(); K.home(1400, 760); card = null; live = $('live'); slash = $('slash');
+  }
+  function deal(i) {
+    if (card) { var old = card; old.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(-30px) scale(.98)' }], { duration: 200, easing: 'ease-in', fill: 'forwards' }).onfinish = function () { old.remove(); }; }
+    var c = CARDS[i];
+    $('deck').insertAdjacentHTML('beforeend', '<div class="card tcard"><span class="stripe" style="width:0"></span><div style="font-size:23px;font-weight:600;color:#FFFFFF">' + c.t + '</div><div class="mono" style="display:flex;align-items:center;gap:10px;height:24px;font-size:12.5px;color:#75787D">' + c.meta + '<span class="chip pinned" style="display:none;height:24px">' + ic('pin', 11) + 'Pinned</span></div></div>');
+    card = K.draw($('deck').lastElementChild);
+    if (i) card.animate([{ opacity: 0, transform: 'translateX(30px)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.7,.3,1)' });
+    $('tcount').textContent = (i + 1) + ' of 5'; $('prog').style.transform = 'scaleX(' + i / 5 + ')';
+  }
+  function uncaret() { live.querySelectorAll('.caret').forEach(function (c) { c.remove(); }); }
+  function line(cls) { uncaret(); live.insertAdjacentHTML('beforeend', '<div class="' + cls + ' in"><span><span class="x"></span><span class="caret"></span></span></div>'); return live.lastElementChild; }
+  function menu(el, q) {
+    slash.innerHTML = CMDS.filter(function (c) { return c[2].indexOf(q) === 0; }).map(function (c, i) { return '<div class="si' + (i ? '' : ' on') + '"><span class="st">' + c[0] + '</span>' + c[1] + '<span class="sd">/' + c[2] + '</span></div>'; }).join('');
+    K.draw(slash);
+    var r = K.box(el), b = K.box($('note'));
+    slash.style.left = (r.left - b.left) + 'px'; slash.style.top = (r.bottom - b.top + 6) + 'px'; slash.classList.remove('off');
+  }
+  async function command(w, el, q) {
+    var x = el.querySelector('.x'); x.textContent = '/'; menu(el, ''); await w(420);
+    for (var i = 0; i < q.length; i++) { x.textContent += q[i]; menu(el, q.slice(0, i + 1)); await w(110); }
+    await w(260); slash.classList.add('off'); x.textContent = ''; await w(120);
+  }
+  function outline(html) { $('outline').insertAdjacentHTML('beforeend', '<span class="ol in" style="padding-left:24px">' + html + '</span>'); K.draw($('outline')); }
+
+  window.flintPlayer(18000, reset, async function (w) {
+    // A task is typed, with its priority.
+    await w(700); K.look(850, 400, 1.35, 1000); await w(650);
+    var text = 'Renew the staging certificate !h';
+    await K.write(w, 'typed', text, 38, '<span style="width:4px;height:12px;border-radius:2px;background:#FFFFFF"></span>High');
+    await w(350); K.keys(K.cap('Enter')); await w(200);
+    K.sent('typed');
+    K.add($('rows'), row('Renew the staging certificate', 'h'));
+    ['open', 'tri', 'n-inbox-n'].forEach(function (id) { $(id).textContent = 5; });
+    await w(500); K.keys(null);
+    // Triage: one card at a time, all by key.
+    K.to($('triage-link')); await w(750); K.press($('triage-link')); await w(120);
+    $('list').classList.add('off'); $('triage').classList.remove('off'); deal(0); K.home(1400, 900); $('cursor').style.opacity = 0;
+    await w(650); K.keys(K.cap('M'), 'move to a list'); K.press($('b-move')); $('picker').classList.remove('off'); await w(750);
+    K.keys(K.cap('Enter')); await w(180); $('picker').classList.add('off'); $('n-backend-n').textContent = 6; $('n-inbox-n').textContent = 4; deal(1); await w(700);
+    K.keys(K.cap('3'), 'high priority'); K.press($('b-pri')); var s = card.querySelector('.stripe'); s.style.width = '4px'; s.style.background = '#FFFFFF'; await w(700);
+    K.keys(K.cap('P'), 'pin to Today'); K.press($('b-pin')); card.querySelector('.pinned').style.display = ''; card.querySelector('.pinned').classList.add('chip-in'); $('n-today-n').textContent = 4; await w(750);
+    K.keys(K.cap('→'), 'keep'); K.press($('b-keep')); await w(150); deal(2); await w(600);
+    K.keys(K.cap('Space'), 'done'); K.press($('b-done')); $('n-inbox-n').textContent = 3; await w(550); K.keys(null); K.look(null, null, 1, 1000); await w(700);
+    // The same window holds notes.
+    $('cursor').style.opacity = 1; K.to($('n-note'), 90); await w(800); K.choose($('n-note'));
+    $('triage').classList.add('off'); $('p-next').classList.add('off'); $('note').classList.remove('off'); $('p-note').classList.remove('off');
+    await w(300); K.home(1400, 900); $('cursor').style.opacity = 0; K.look(850, 400, 1.35, 1000); await w(700);
+    var el = line('p'); await w(250); K.keys(K.cap('/'), 'for headings, code and checklists'); await command(w, el, 'h2');
+    el.className = 'h'; await K.type(w, el.querySelector('.x'), 'Rollout', 45); outline('Rollout'); await w(200);
+    el = line('p'); await command(w, el, 'co'); uncaret(); el.remove();
+    live.insertAdjacentHTML('beforeend', '<div class="code in" style="width:600px"><div class="bar"><span>bash</span>' + ic('copy', 12, 1.8) + '</div><pre style="font-size:13px;color:#C9CCCF"><span class="x"></span><span class="caret"></span></pre></div>');
+    K.draw(live); await K.type(w, live.lastElementChild.querySelector('.x'), 'kubectl rollout status deploy/gateway', 22); await w(200);
+    el = line('p'); await command(w, el, 'ch'); K.keys(null);
+    el.insertAdjacentHTML('afterbegin', '<span class="check"></span>'); await K.type(w, el.querySelector('.x'), 'Tell Alex when staging is green', 34);
+    await w(700); K.look(null, null, 1, 1100); await w(1900);
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flint · AI agents</title>
+<link rel="stylesheet" href="flint-ui.css">
+<link rel="stylesheet" href="kit.css">
+<style>
+#stage{background:#0A0B0D}
+.win{position:absolute;top:44px;bottom:44px;border-radius:16px;overflow:hidden;background:#0D0E10;box-shadow:0 0 0 1px #26282C,0 40px 90px -24px rgba(0,0,0,.9)}
+.chat{left:44px;width:560px;display:flex;flex-direction:column;background:#111214}
+.chat .hd{height:48px;flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:0 18px;border-bottom:1px solid #1C1E21;font-size:14px;font-weight:600;color:#ECEDEE}
+.chat .hd small{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:400;color:#8E9196}
+.chat .hd small::before{content:"";width:6px;height:6px;border-radius:50%;background:#C9CCCF}
+.log{flex:1;justify-content:flex-end;padding:18px;display:flex;flex-direction:column;gap:14px;font-size:14px;line-height:1.55;color:#D9DADC}
+.me{align-self:flex-end;max-width:420px;padding:10px 14px;border-radius:16px;background:#26282C;color:#FFFFFF}
+.tool{align-self:flex-start;display:flex;align-items:center;gap:9px;height:32px;padding:0 12px;border-radius:10px;background:#0E0F11;box-shadow:inset 0 0 0 1px #232529;font-family:'Geist Mono',monospace;font-size:12.5px;color:#A4A7AB}
+.tool img{width:16px;height:16px}
+.wait{animation:pulse 900ms ease-in-out infinite}
+@keyframes pulse{50%{opacity:.4}}
+.ask{margin:0 14px 14px;min-height:92px;padding:13px 15px;border-radius:16px;background:#1B1D20;box-shadow:0 0 0 1px #2A2C30;font-size:14px;line-height:1.5;color:#FFFFFF}
+.ask .ph{color:#6E7176}
+.app{left:632px;right:44px;display:flex}
+.app .main{padding:52px 32px 24px}
+.app .col{width:820px;display:flex;flex-direction:column;gap:14px}
+.app .caps{height:36px}
+.pal{position:absolute;left:50%;top:150px;width:640px;margin-left:-320px;z-index:51;transition:opacity 160ms ease,transform 220ms cubic-bezier(.2,.9,.3,1)}
+.pal.off{opacity:0;transform:translateY(8px) scale(.985)}
+.app .toast{left:746px}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script src="icons.js"></script>
+<script src="player.js"></script>
+<script src="kit.js"></script>
+<script>
+(function () {
+  var K = window.flintKit, $ = K.$, row = K.row, ic = K.ic;
+  var LISTS = K.nav('list', 'Backend', 3, true, 'n-back') + K.nav('list', 'Infra', 2) + K.nav('list', 'Website relaunch', 6) + K.nav('note', 'Sprint planning');
+  var ASK1 = 'Add the three bugs from the review to Backend, and remind me about the login one tomorrow at 9';
+  var ASK2 = 'Mark the import job as done';
+  var log;
+  function count(n) { $('open').textContent = n; $('n-back-n').textContent = n; }
+  function reset() {
+    $('stage').innerHTML = '<div class="win chat"><div class="hd">Claude<small>Flint connected</small></div><div class="log" id="log"></div><div class="ask"><span id="ask"></span><span class="caret"></span><span class="ph" id="ph">Ask for anything…</span></div></div>' +
+      '<div class="win app">' + K.side({ today: 3, inbox: 4, focus: 2, lists: LISTS }) + K.caps() +
+        '<div class="main"><div class="col"><div style="padding:0 4px"><div class="title">Backend<b> · <span id="open">3</span> open</b></div><div class="sub" style="margin-top:6px">' + ic('cloudok', 15, 1.9) + 'Synced with Google Drive · just now</div></div>' + K.composer('mine', 'Add a task…') + '<div class="card rows" id="rows">' + row('Fix token refresh in the gateway', 'h') + row('Add tracing to the import job', '', '', 'job') + row('Cache the feature flags per tenant', 'l') + '</div><div class="card" id="compl" style="display:none;padding:12px 16px;font-size:13.5px;color:#8E9196">Completed · 1</div></div></div>' +
+        '<div class="dim off" id="dim"></div><div class="palette pal off" id="pal"><div class="palette-head">' + ic('search', 15) + '<span class="palette-field"><span id="q"></span><span class="caret"></span></span></div><div class="palette-results"><div class="palette-label">Commands</div><div class="palette-item on" id="undo" style="min-height:46px">' + ic('undo', 15) + '<span><span class="palette-text" style="display:block"><span class="palette-hit">Undo</span> last agent change</span><span style="font-size:12px;color:#8E9196">Claude · Completed “Add tracing to the import job”</span></span><span class="keycap">Enter</span></div></div></div>' +
+        '<div class="toast off" id="toast"></div></div>' + K.extras.replace('<div class="toast off" id="toast"></div>', '');
+    K.draw($('stage')); K.film(); $('cursor').style.display = 'none'; log = $('log');
+  }
+  function say(cls, html) { log.insertAdjacentHTML('beforeend', '<div class="' + cls + ' in">' + html + '</div>'); return log.lastElementChild; }
+  async function ask(w, text, ms) { $('ph').style.display = 'none'; await K.type(w, $('ask'), text, ms); await w(350); $('ask').textContent = ''; $('ph').style.display = ''; say('me', text); await w(550); }
+  function tool(name) { return say('tool', '<img src="../../../site/assets/flint-icon.svg" alt=""><span class="wait">' + name + '</span>'); }
+  window.flintPlayer(18000, reset, async function (w) {
+    await w(900); K.look(324, 900, 1.4, 1000); await w(800);
+    await ask(w, ASK1, 24);
+    var t = tool('flint_create'); await w(500); K.look(null, null, 1, 1000); await w(850); t.querySelector('.wait').className = '';
+    // The tasks ease in and light up once, as an agent's changes do in Flint.
+    var list = $('rows');
+    K.add(list, row('Retry the payments webhook on a timeout', 'm'), { flash: true }); count(4); await w(130);
+    K.add(list, row('Wrong week number in late December', ''), { flash: true }); count(5); await w(130);
+    K.add(list, row('Login redirect loops after the cookie expires', 'h', ic('bell', 13) + 'Tomorrow 09:00'), { flash: true }); count(6); await w(900);
+    say('', 'Added 3 tasks to Backend. I’ll have Flint remind you about the login one tomorrow at 09:00.'); await w(1700);
+    await ask(w, ASK2, 34);
+    t = tool('flint_update'); await w(800); t.querySelector('.wait').className = '';
+    var job = $('job'); job.classList.add('ticked', 'flash'); await w(700); K.gone(job); $('compl').style.display = ''; $('compl').classList.add('in'); count(5); await w(300);
+    say('', 'Done: “Add tracing to the import job”.'); await w(700);
+    // Changed your mind: every agent change can be undone.
+    K.keys(K.cap('Ctrl', 'K')); $('dim').classList.remove('off'); $('pal').classList.remove('off'); K.look(1254, 380, 1.4, 900); await w(850);
+    await K.type(w, $('q'), 'undo', 90); await w(700); K.keys(K.cap('Enter'), 'undo what the agent did'); K.press($('undo')); await w(250);
+    $('pal').classList.add('off'); $('dim').classList.add('off'); K.look(null, null, 1, 1000); await w(450);
+    var back = K.add(list, row('Add tracing to the import job')); list.insertBefore(back, list.lastElementChild); K.gone($('compl')); count(6);
+    K.keys(null); K.toast('Undone'); await w(1900);
+  });
+})();
+</script>
+</body>
+</html>

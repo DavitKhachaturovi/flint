@@ -803,7 +803,7 @@ h1 {
   transform: none;
 }
 
-/* "One window": the videos, and the tabs that play them in turn (site.js). */
+/* "See it work": the videos, and the tabs that play them in turn (site.js). */
 .screens {
   position: relative;
   margin: 20px;
@@ -849,6 +849,7 @@ h1 {
   font-size: 16px;
   line-height: 1.7;
   color: var(--fl-text-primary);
+  text-wrap: balance;
 }
 
 .screens-frame {
@@ -869,7 +870,7 @@ h1 {
 
 .screens-stage {
   position: relative;
-  aspect-ratio: 16 / 7.4;
+  aspect-ratio: 16 / 9;
   border-radius: 22px 22px 0 0;
   overflow: hidden;
   background: var(--fl-ground-window);
@@ -891,7 +892,7 @@ h1 {
   transform: scale(1);
 }
 
-/* A video at the screen's width, its top in view (as the design's scaled screens). */
+/* A video fills the screen: its captions and notifications are at the bottom. */
 .shot video {
   position: absolute;
   left: 0;
@@ -903,24 +904,13 @@ h1 {
   background: var(--fl-ground-window);
 }
 
-.shot video[data-video='0'] {
-  background: #0a0b0d;
-}
-
-.shot-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: top left;
-}
-
 .screens-tabs {
   position: relative;
   background: #18191c;
   box-shadow: inset 0 1px 0 var(--fl-edge-float);
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 48px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 40px;
   padding: 52px 64px 60px;
 }
 
@@ -941,17 +931,18 @@ h1 {
 }
 
 .screens-tab-title {
-  font-size: 26px;
+  font-size: 21px;
   font-weight: 500;
   letter-spacing: -0.02em;
+  white-space: nowrap;
   color: var(--fl-text-faint);
   transition: color 260ms ease;
 }
 
 .screens-tab-text {
   font-family: 'Geist Mono', monospace;
-  font-size: 14px;
-  line-height: 1.75;
+  font-size: 13px;
+  line-height: 1.7;
   color: var(--fl-text-faint);
   transition: color 260ms ease;
   flex: 1;
@@ -1129,7 +1120,7 @@ h1 {
   font-weight: 600;
 }
 
-/* { What it does }: four cards with a picture, eight with text. */
+/* { What it does }: two cards with a picture, five with text. */
 .features {
   position: relative;
   max-width: 1520px;
@@ -1165,7 +1156,7 @@ h1 {
 }
 
 .cards-text {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   margin-top: 16px;
 }
 

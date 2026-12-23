@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flint · Today and reminders</title>
+<link rel="stylesheet" href="flint-ui.css">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* Today as 1.9.1 draws it (app.css: .today-*, .reminder-card*, .timeline*). */
+.main{padding-top:44px}
+.col{width:820px;flex:0 0 auto;display:flex;flex-direction:column;gap:16px}
+.panel{width:440px;flex:0 0 auto;display:flex;flex-direction:column;gap:16px;padding-top:124px}
+.greet{font-size:36px;font-weight:700;letter-spacing:-.03em;line-height:1.12;color:#B9BDC4}
+.greet b{color:#FFFFFF;font-weight:700}
+.track{width:360px;height:6px;border-radius:3px;overflow:hidden;background:#1F2124;box-shadow:inset 0 0 0 1px #2C2E33}
+.track i{display:block;height:100%;border-radius:3px;background:#ECEDEE;transition:width 420ms cubic-bezier(.2,.7,.3,1)}
+.rems{display:flex;gap:14px}
+.rem{flex:1 1 0;min-width:0;padding:16px 18px;display:flex;flex-direction:column;gap:12px;overflow:hidden;white-space:nowrap;transition:flex-grow 360ms cubic-bezier(.2,.9,.3,1),opacity 260ms ease,padding 360ms ease,margin 360ms ease,background-color 260ms ease}
+.rem.next{flex-grow:1.25;background:#1B1D20;box-shadow:0 0 0 1px #2C2E33,inset 0 1px 0 rgba(255,255,255,.07),0 22px 44px -14px rgba(0,0,0,.75)}
+.rem.shut{flex-grow:.0001;opacity:0;padding-left:0;padding-right:0;margin-right:-14px}
+.rem .a{display:flex;align-items:center;gap:10px}
+.rem .a .tile{width:30px;height:30px;border-radius:9px}
+.rem .time{font-family:'Geist Mono',monospace;font-size:16px;color:#A4A7AB;transition:font-size 200ms ease}
+.rem.next .time{font-size:20px;color:#FFFFFF}
+.rem .nx{margin-left:auto;display:none}
+.rem.next .nx{display:block;color:#A4A7AB}
+.rem .t{font-size:14px;color:#E3E4E6;overflow:hidden;text-overflow:ellipsis}
+.rem.next .t{font-size:15px;font-weight:500;color:#FFFFFF}
+.rem .f{display:flex;justify-content:space-between;align-items:center;font-family:'Geist Mono',monospace;font-size:11.5px;color:#75787D}
+.rem.next .f{color:#C9CCCF}
+.sect{padding:18px 20px}
+.shead{display:flex;align-items:center;justify-content:space-between}
+.shead .lbl{color:#A4A7AB}
+.tl{position:relative;height:300px;margin:20px 0 8px;isolation:isolate}
+.hour{position:absolute;left:0;right:0;display:flex;align-items:center;gap:12px;transform:translateY(-50%);font-family:'Geist Mono',monospace;font-size:11px;color:#75787D}
+.hour span{width:40px}.hour i{flex:1;border-top:1px solid #1C1E21}
+.ev{position:absolute;z-index:1;left:52px;right:0;height:26px;display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:8px;background:#1F2124;font-size:12.5px;color:#E3E4E6;white-space:nowrap;transition:top 260ms cubic-bezier(.2,.9,.3,1),background-color 260ms ease,color 260ms ease}
+.ev::before{content:"";width:6px;height:6px;border-radius:50%;background:#8E9196;transition:background-color 260ms ease}
+.ev.next{background:#1B1D20;box-shadow:inset 0 0 0 1px #2A2C30;color:#FFFFFF}.ev.next::before{background:#FFFFFF}
+.ev.done{background:#0E0F11;box-shadow:none;color:#75787D;text-decoration:line-through}.ev.done::before{background:#4A4D52}
+.ev.drag{z-index:3;background:#26282C;box-shadow:0 0 0 1px #4A4D52,0 10px 24px -8px rgba(0,0,0,.8);color:#FFFFFF;transition:background-color 100ms ease}
+.now{position:absolute;left:52px;right:0;height:0;transition:top 900ms linear}
+.now i{position:absolute;left:0;right:52px;border-top:1.5px solid #FFFFFF}
+.now b{position:absolute;z-index:4;right:0;top:-8px;height:16px;display:flex;align-items:center;padding:0 5px;border-radius:5px;background:#ECEDEE;font-family:'Geist Mono',monospace;font-size:10.5px;font-weight:500;color:#0E0F11}
+.ent{display:flex;align-items:center;gap:10px;height:34px;padding:0 4px;font-size:13.5px;color:#E3E4E6;white-space:nowrap}
+.ent .m{margin-left:auto;font-family:'Geist Mono',monospace;font-size:11px;color:#75787D}
+.ent.d{color:#75787D}
+.ent .check{width:17px;height:17px;border-radius:6px;border:0;background:#9AA0AB;display:flex;align-items:center;justify-content:center;color:#0E0F11}
+.wt{position:absolute;right:16px;bottom:16px;z-index:70;width:364px;padding:14px 16px 16px;border-radius:8px;background:#2A2B2F;box-shadow:0 0 0 1px #3A3D42,0 18px 40px rgba(0,0,0,.65);transition:transform 340ms cubic-bezier(.2,.8,.2,1),opacity 220ms ease}
+.wt.off{transform:translateX(400px);opacity:0}
+.wt .wb{flex:1;height:32px;border-radius:5px;background:#3A3C41;display:flex;align-items:center;justify-content:center;font-size:13px;color:#ECEDEE;transition:background-color 140ms ease}
+.wt .wb.on{background:#55585D}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script src="icons.js"></script>
+<script src="player.js"></script>
+<script src="kit.js"></script>
+<script>
+(function () {
+  var K = window.flintKit, $ = K.$, row = K.row, ic = K.ic, chip = K.chip;
+  var PIN = ic('pin', 13);
+  var LISTS = K.nav('list', 'Backend', 5) + K.nav('list', 'Infra', 2) + K.nav('list', 'Website relaunch', 6) + K.nav('note', 'Sprint planning') + K.nav('list', 'Reading list', 1);
+  // The rail: 10:00 to 20:00, half a pixel a minute, as the app draws a day like this one.
+  function y(m) { return (m - 600) / 2; }
+  function hm(m) { return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + m % 60).slice(-2); }
+  function until(m, now) { var d = m - now, h = Math.floor(d / 60); return d <= 0 ? 'now' : h ? 'in ' + h + ' h' + (d % 60 ? ' ' + d % 60 : '') : 'in ' + d + ' min'; }
+  var now, times;
+  function ev(id, m, t, cls) { return '<div class="ev ' + (cls || '') + '" id="e-' + id + '" data-t="' + t + '" style="top:' + (y(m) - 13) + 'px">' + '<span>' + hm(m) + ' · ' + t + '</span></div>'; }
+  function rem(id, m, t, list, next) { return '<div class="card rem' + (next ? ' next' : '') + '" id="r-' + id + '"><span class="a"><span class="tile' + (next ? ' strong' : '') + '">' + ic('bell', 14) + '</span><span class="time">' + hm(m) + '</span><span class="lbl nx">Next</span></span><span class="t">' + t + '</span><span class="f">' + chip(list) + '<span class="u"></span></span></div>'; }
+  function place(id, m) { times[id] = m; var e = $('e-' + id); e.style.top = (y(m) - 13) + 'px'; e.firstElementChild.textContent = hm(m) + ' · ' + e.dataset.t; var r = $('r-' + id); if (r) r.querySelector('.time').textContent = hm(m); tick(now); }
+  function tick(m) { now = m; $('now').style.top = y(m) + 'px'; $('clock').textContent = hm(m); Object.keys(times).forEach(function (id) { var r = $('r-' + id); if (r) r.querySelector('.u').textContent = until(times[id], m); }); }
+  function next(id) { document.querySelectorAll('.rem.next,.ev.next').forEach(function (e) { e.classList.remove('next'); }); document.querySelectorAll('.rem .tile').forEach(function (e) { e.classList.remove('strong'); }); $('e-' + id).classList.add('next'); $('r-' + id).classList.add('next'); $('r-' + id).querySelector('.tile').classList.add('strong'); }
+  function ent(t, m, done) { return '<div class="ent' + (done ? ' d' : '') + '">' + (done ? '<span class="check">' + ic('check', 10, 3.4) + '</span>' : '') + t + '<span class="m">' + m + '</span></div>'; }
+  function reset() {
+    times = { pr: 900, keys: 1170 };
+    $('stage').innerHTML = K.side({ open: 'today', today: 4, inbox: 3, focus: 2, lists: LISTS }) + K.caps() +
+      '<div class="main"><div class="col"><div style="display:flex;flex-direction:column;gap:12px;padding:0 4px 6px"><div class="greet">Good afternoon. <b id="left">Four tasks</b> are pinned.</div><span style="font-size:14px;color:#8E9196">Tuesday, 10 March</span><div style="display:flex;align-items:center;gap:14px;margin-top:4px"><span class="track"><i id="bar" style="width:33.3%"></i></span><span class="mono" style="font-size:12px;color:#C9CCCF" id="done">2 of 6 done</span></div></div>' +
+        '<div class="rems" id="rems">' + rem('pr', 900, 'Review Alex’s pull request', 'Backend', true) + rem('keys', 1170, 'Rotate the storage keys', 'Infra') + '</div>' +
+        K.composer('add', 'Add a task to today…', false) +
+        '<div class="card rows"><div class="lbl" style="padding:10px 12px 6px;color:#A4A7AB">Pinned</div><div id="pins">' + row('Review Alex’s pull request', 'm', PIN + chip('Backend'), 't-pr') + row('Fix the login redirect loop', 'h', PIN + chip('Backend')) + row('Write the migration for user settings', 'm', PIN + chip('Backend')) + row('Rotate the storage keys', '', PIN + chip('Infra')) + '</div>' +
+          '<div class="shead" style="margin-top:6px;padding:16px 12px 6px;border-top:1px solid #1C1E21"><span class="lbl">High priority · not pinned</span></div>' + row('Fix null ref in the tenant resolver', 'h', chip('Backend')) + row('Broken chart legend on staging', 'h', chip('Website relaunch')) + '</div></div>' +
+      '<div class="panel"><div class="card sect"><div class="shead"><span class="lbl">Timeline</span><span class="mono" style="font-size:11.5px;color:#75787D">10–20</span></div><div class="tl" id="tl">' +
+          [600, 720, 840, 960, 1080, 1200].map(function (m) { return '<div class="hour" style="top:' + y(m) + 'px"><span>' + hm(m) + '</span><i></i></div>'; }).join('') +
+          ev('a', 630, 'Stand-up notes', 'done') + ev('b', 780, 'Reply to the vendor', 'done') + ev('pr', 900, 'Review Alex’s pull request', 'next') + ev('keys', 1170, 'Rotate the storage keys') + '<div class="now" id="now"><i></i><b id="clock"></b></div></div></div>' +
+        '<div class="card sect"><div class="lbl" style="margin-bottom:8px;color:#A4A7AB">Done today · <span id="dn">2</span></div><div id="dl">' + ent('Reply to the vendor', '13:12', true) + ent('Stand-up notes', '10:34', true) + '</div></div>' +
+        '<div class="card sect"><div class="lbl" style="margin-bottom:8px;color:#A4A7AB">Captured today · <span id="cn">2</span></div><div id="cl">' + ent('401 errors on the settings page if idle', 'Inbox · 14:20') + ent('Ask about the staging DNS timeout', 'Inbox · 11:05') + '</div></div></div></div>' +
+      '<div class="wt off" id="wt"><div style="display:flex;align-items:center;gap:8px;font-size:12px;color:#C9CCCF"><img src="../../../site/assets/flint-icon.svg" alt="" style="width:16px;height:16px">Flint</div><div style="margin:11px 0 3px;font-size:14px;font-weight:600;color:#FFFFFF">Reminder</div><div style="font-size:14px;color:#D9DADC">Review Alex’s pull request</div><div style="display:flex;gap:8px;margin-top:14px"><span class="wb" id="w-done">Done</span><span class="wb" id="w-snooze">Snooze 10m</span><span class="wb">Open</span></div></div>' + K.extras;
+    K.draw($('stage')); K.film(); tick(897); K.home(1080, 930);
+  }
+  window.flintPlayer(18600, reset, async function (w) {
+    // A task with a time, typed: it is a card, a pinned task and a place on the timeline at once.
+    await w(800); await K.write(w, 'add', 'Call the hosting team @16:30', 40, ic('bell', 12) + 'Today 16:30'); await w(450);
+    K.keys(K.cap('Enter')); await w(200); K.sent('add');
+    K.add($('pins'), row('Call the hosting team', '', PIN + chip('Inbox')), { height: 44 }); $('left').textContent = 'Five tasks'; $('done').textContent = '2 of 7 done'; $('bar').style.width = '28.6%'; $('n-today-n').textContent = 5; $('n-inbox-n').textContent = 4;
+    $('r-pr').insertAdjacentHTML('afterend', rem('call', 990, 'Call the hosting team', 'Inbox').replace('rem"', 'rem shut"')); K.draw($('rems')); $('r-call').offsetWidth; $('r-call').classList.remove('shut');
+    $('e-pr').insertAdjacentHTML('afterend', ev('call', 990, 'Call the hosting team', 'in')); times.call = 990; tick(now);
+    K.add($('cl'), ent('Call the hosting team', 'Inbox · 14:57'), { height: 34 }); $('cn').textContent = 3; await w(1500); K.keys(null); await w(200);
+    // Plans change: drag a reminder along the timeline.
+    var e = $('e-keys'); K.look(1508, 380, 1.5, 1000); K.to(e, 250, 14); await w(1100); e.classList.add('drag'); K.keys('', 'Drag a reminder to change its time'); await w(300);
+    var cur = $('cursor'), y0 = parseFloat(cur.style.top); cur.style.transition = 'none';
+    for (var i = 1; i <= 66; i++) { var p = i / 66, s = p * p * (3 - 2 * p) * 45; e.style.top = (y(1170) - 13 - s) + 'px'; cur.style.top = (y0 - s) + 'px'; var m = Math.round((1170 - 2 * s) / 15) * 15; e.firstElementChild.textContent = hm(m) + ' · ' + e.dataset.t; await w(17); }
+    await w(350); e.classList.remove('drag'); cur.style.transition = ''; place('keys', 1080); await w(900); K.keys(null); K.look(null, null, 1, 1000); await w(700);
+    // 15:00: the reminder arrives as a Windows notification. Snooze, and it moves ten minutes on.
+    K.to($('tl'), 180, 420); await w(400); tick(898); await w(400); tick(899); await w(400); tick(900); $('wt').classList.remove('off'); await w(1300);
+    K.to($('w-snooze')); await w(800); $('w-snooze').classList.add('on'); K.press($('w-snooze')); await w(220); $('wt').classList.add('off'); await w(300); place('pr', 910); await w(1100);
+    $('w-snooze').classList.remove('on');
+    for (var n = 901; n <= 910; n++) { tick(n); await w(80); }
+    // Ten past: this time it is done, everywhere at once.
+    $('wt').classList.remove('off'); await w(900); K.to($('w-done')); await w(650); $('w-done').classList.add('on'); K.press($('w-done')); await w(220); $('wt').classList.add('off'); await w(200);
+    $('t-pr').classList.add('ticked'); $('e-pr').classList.remove('next'); $('e-pr').classList.add('done'); next('call'); $('r-pr').classList.add('shut'); delete times.pr;
+    $('bar').style.width = '42.9%'; $('done').textContent = '3 of 7 done'; $('left').textContent = 'Four tasks'; $('n-today-n').textContent = 4; $('dn').textContent = 3; K.add($('dl'), ent('Review Alex’s pull request', '15:10', true), { height: 34 });
+    await w(2100);
+  });
+})();
+</script>
+</body>
+</html>
