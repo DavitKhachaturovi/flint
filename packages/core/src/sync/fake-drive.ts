@@ -48,6 +48,8 @@ export class FakeDrive {
    * accessed until it is deleted for good, and nothing of its versions.
    */
   trashedVersions = true;
+  /** What it answers when it doesn't. */
+  refusal: 403 | 404 = 403;
   /** How many of a file's newest versions Drive's list lacks (it may lag). */
   behind = 0;
   signedOut = false;
@@ -191,7 +193,7 @@ export class FakeDrive {
     const stored = this.files.get(file.id);
     if (!stored) throw new DriveError('other', `Drive answered 404: no file ${file.id}`);
     if (stored.trashed && !this.trashedVersions)
-      throw new DriveError('other', `Drive answered 403: ${file.id} is in the trash`);
+      throw new DriveError('other', `Drive answered ${this.refusal}: ${file.id} is in the trash`);
     return stored;
   }
 

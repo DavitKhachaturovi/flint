@@ -302,6 +302,9 @@ export class SyncEngine {
   /** Lists this run can't tell whether an earlier write of this PC is in Drive's file. */
   private readonly unsure = new Set<string>();
 
+  /** Deleted lists whose versions Drive refuses to give: nothing says others are at them now. */
+  private readonly withheld = new Set<string>();
+
   /** How many runs a deleted list has waited. */
   private readonly held = new Map<string, number>();
 
@@ -392,13 +395,29 @@ export class SyncEngine {
         throw error;
       }
     };
-    const listed = await ask(() => this.drive.versions(file));
+    const trashed = !written && file.version === undefined;
+    const listed = await ask(async () => {
+      try {
+        return await this.drive.versions(file);
+      } catch (error) {
+        // Of a file in its trash Drive may give no versions at all (it doesn't say).
+        if (trashed && error instanceof DriveError && error.problem === 'other') {
+          if (isGone(error)) return 'none';
+          this.withheld.add(key);
+        }
+        throw error;
+      }
+    });
+    if (listed === 'none') {
+      delete this.state.writes[key];
+      return null;
+    }
     const versions = listed ?? [];
     const last = versions.length - 1;
     const holds = (written ?? file).version;
     let behind =
       holds !== undefined && versions.length > 0 && !versions.some((each) => each.id === holds);
-    if (!written && holds === undefined && last >= 0) {
+    if (trashed && last >= 0) {
       // A file in the trash: whether the list has what it holds is told by its content.
       const [now, newest] = [
         await ask(() => this.drive.read(file)),
@@ -1132,6 +1151,7 @@ export class SyncEngine {
     const itemsBefore = JSON.stringify(itemsFile);
     const removedBefore = JSON.stringify(removedFile);
     this.unsure.clear();
+    this.withheld.clear();
     // D-190 Q9: writes of a run that stopped before its check, then what replaced versions held.
     for (const key of Object.keys(state.writes)) {
       const isIt = (id: string | undefined): boolean =>
@@ -1535,7 +1555,7 @@ export class SyncEngine {
         mergingBack.has(listId) ||
         returning.has(listId) ||
         state.replaced[listId] ||
-        this.unsure.has(listId),
+        (this.unsure.has(listId) && !(revived.has(listId) && this.withheld.has(listId))),
     );
     const merged = mergeLists(versions, {
       combine: sideBySide ? 'agreed' : 'arrival',

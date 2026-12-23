@@ -788,6 +788,31 @@ describe('an edit this PC’s write replaced, and the list deleted before it was
     for (const pc of [a, b]) expect([pc.state.writes, pc.state.replaced]).toEqual([{}, {}]);
   });
 
+  it('and with no conflict; at once when Drive says there are none', async () => {
+    for (const refusal of [403, 404] as const) {
+      const [a, b] = await replaced(8);
+      await a.sync();
+      a.edit('n1', (text) => `${text}last\n`);
+      await a.sync();
+      a.leave('n1', 'deleted');
+      await a.sync();
+      a.drive.trashedVersions = false;
+      a.drive.refusal = refusal;
+      b.edit('n1', (text) => `${text}typed\n`);
+      if (refusal === 404) await b.sync();
+      else for (let run = 0; run < 3; run++) await settle(b, a);
+      expect(bodyOf(b.text('n1')), String(refusal)).toEqual([
+        'one',
+        '',
+        'end',
+        'from B',
+        'last',
+        'typed',
+      ]);
+      if (refusal === 404) expect(b.drive.contents().get('n1')).toContain('typed');
+    }
+  });
+
   it('deleted here while Drive’s version list lags: it comes back with the other PC’s edit', async () => {
     for (let at = 1; at <= 16; at++) {
       const [a, b] = await replaced(at);
