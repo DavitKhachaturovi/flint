@@ -212,6 +212,31 @@ describe('a list typed in before what arrived was written', () => {
       expect(bodyOf(pc.text('n1'))).toEqual(['one!', 'two', 'three', 'four']);
   });
 
+  it('two people at the end of one note, one of them during a sync: both lines, no callout', async () => {
+    const [a, b] = await pair({ n1: noteOf('n1', 'one') });
+    a.edit('n1', (text) => `${text}from A\n`);
+    await a.sync();
+    b.before = (step) => {
+      if (step === 'drive read' && !b.text('n1').includes('from B'))
+        b.edit('n1', (text) => `${text}from B\n`);
+      return Promise.resolve();
+    };
+    await b.sync();
+    b.before = null;
+    await settle(b, a);
+    for (const pc of [a, b]) expect(bodyOf(pc.text('n1'))).toEqual(['one', 'from A', 'from B']);
+  });
+
+  it('two lines deleted there, one of them here too: the other doesn’t come back unsaid', async () => {
+    const [a, b] = await pair({ n1: noteOf('n1', 'one', 'X', 'Y', 'end') });
+    a.edit('n1', (text) => text.replace('X\nY\n', ''));
+    await a.sync();
+    await b.sync({ how: 'closed', at: 'write n1' });
+    b.edit('n1', (text) => text.replace('X\n', ''));
+    await settle(b, a);
+    for (const pc of [a, b]) expect(pc.text('n1')).toContain('[!conflict]');
+  });
+
   it('never under a list being typed in: the sync waits for it', async () => {
     const [a, b] = await pair(lists);
     move(a);
@@ -229,6 +254,79 @@ describe('a list typed in before what arrived was written', () => {
     await settle(b, a);
     expect(bodyOf(a.text('k2'))).toEqual([milk, edited]);
   });
+});
+
+describe('a list that leaves while a sync waits to write it, and comes back as it was', () => {
+  // k2 only changes, so that the run is noted.
+  const start = { n1: noteOf('n1', 'one'), k1: taskList('k1', eggs), k2: taskList('k2', milk) };
+  const more = async (): Promise<[CutPc, CutPc]> => {
+    const [a, b] = await pair(start);
+    a.edit('n1', (text) => `${text}from A\n`);
+    a.edit('k1', (text) => text.replace(eggs, ticked(eggs)));
+    a.edit('k2', (text) => text.replace(milk, ticked(milk)));
+    await a.sync();
+    return [a, b];
+  };
+  const kept = async (a: CutPc, b: CutPc): Promise<void> => {
+    await settle(b, a);
+    for (const pc of [a, b]) {
+      expect(bodyOf(pc.text('n1'))).toEqual(['one', 'from A']);
+      expect(bodyOf(pc.text('k1'))).toEqual([ticked(eggs)]);
+    }
+  };
+
+  it('its delete undone while a sync reads Drive: what arrived is there', async () => {
+    for (let at = 1; at <= 12; at++) {
+      const [a, b] = await more();
+      for (const id of ['n1', 'k1']) b.leave(id, 'deleted');
+      let steps = 0;
+      b.before = () => {
+        if (++steps === at) for (const id of ['n1', 'k1']) b.back(id);
+        return Promise.resolve();
+      };
+      await b.sync();
+      b.before = null;
+      for (const id of ['n1', 'k1']) b.back(id);
+      await kept(a, b);
+    }
+  });
+
+  it('restored after Flint was closed right before writing it: what arrived is there', async () => {
+    for (const at of ['write n1', 'write k1']) {
+      const [a, b] = await more();
+      for (const id of ['n1', 'k1']) b.leave(id, 'deleted');
+      await b.sync({ how: 'closed', at });
+      expect(b.state.landing).toHaveLength(3);
+      for (const id of ['n1', 'k1']) b.back(id);
+      await kept(a, b);
+    }
+  });
+
+  it('moved to a space and back around an offline sync: what arrived is there', async () => {
+    for (const list of ['n1', 'k1']) {
+      const [a, b] = await more();
+      await b.sync({ how: 'locked', list });
+      b.leave(list, 'away');
+      await b.sync({ how: 'offline', at: 1 });
+      b.back(list);
+      await kept(a, b);
+    }
+  });
+});
+
+it('a task edited here, on its way to a list that then left: the edit is there', async () => {
+  const [a, b] = await pair(lists);
+  move(a);
+  await a.sync();
+  b.edit('k1', (text) => text.replace(report, edited));
+  await b.sync({ how: 'locked', list: 'k2' });
+  expect(b.text('k1')).not.toContain('Report');
+  b.leave('k2', 'away');
+  await b.sync({ how: 'offline', at: 1 });
+  expect(b.text('k1')).toContain(edited);
+  b.back('k2');
+  await settle(b, a);
+  for (const pc of [a, b]) expect(bodyOf(pc.text('k2'))).toEqual([milk, edited]);
 });
 
 describe('what a stopped sync noted, found later', () => {
@@ -299,16 +397,20 @@ it('what a text was made from is told by its lines', () => {
   // Only taken out: a text that has it all may as well be the one before.
   expect(madeFrom(text('one', 'apple', 'more'), text('one'), before)).toBe(false);
   expect(madeFrom(text('one', 'more'), text('one'), before)).toBe(true);
+  // One of the two lines it took out is still there.
+  expect(madeFrom(text('one', 'Y'), text('one'), text('one', 'X', 'Y'))).toBe(false);
+  expect(madeFrom(text('one', '', 'more'), text('one'), text('one', '', 'X'))).toBe(true);
 });
 
 const RUNS = Number(process.env['FLINT_FUZZ_RUNS'] ?? 300);
-it('several lists and a note, syncs cut off at any step: no word or tick lost, every PC the same', async () => {
-  await fc.assert(
-    fc.asyncProperty(fc.nat(), fc.integer({ min: 2, max: 3 }), async (seed, count) => {
-      const outcome = await cutOffPcs(seed, { count });
-      expectKept(outcome);
-      expect([outcome.agree, outcome.quiet]).toEqual([true, true]);
-    }),
-    { numRuns: RUNS },
-  );
-}, 120_000);
+for (const leaving of [false, true])
+  it(`several lists and a note, syncs cut off at any step${leaving ? ', lists that leave and come back' : ''}: no word or tick lost, every PC the same`, async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.nat(), fc.integer({ min: 2, max: 3 }), async (seed, count) => {
+        const outcome = await cutOffPcs(seed, { count, leaving });
+        expectKept(outcome);
+        expect([outcome.agree, outcome.quiet]).toEqual([true, true]);
+      }),
+      { numRuns: RUNS },
+    );
+  }, 120_000);

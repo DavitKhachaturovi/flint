@@ -1820,7 +1820,11 @@ describe('a sync cut off once the merged text is written here (SYNC-01, 23 Dec 2
           const conflicts = text.split('[!conflict]').length - 1;
           for (const pc of pcs) expect(pc.text('trip')).toBe(text);
           expect(drive.contents().get('Trip')).toBe(text);
-          typing.check(linesOf(text), conflicts, script.filter(({ stop }) => stop !== null).length);
+          typing.check(
+            linesOf(text),
+            conflicts,
+            script.filter(({ stop }) => stop?.how === 'closed').length,
+          );
           // Closed before a list was written, and typed in since: what arrived may get its callout.
           if (edit === additions && !script.some(({ stop }) => stop?.how === 'closed'))
             expect(conflicts).toBe(0);

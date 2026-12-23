@@ -25,6 +25,10 @@ export type RoundStop =
 export class CutMember {
   readonly files: Map<string, string>;
   readonly trash: string[] = [];
+  /** Lists deleted or moved out, as they were: an Undo or a restore brings them back. */
+  private readonly gone = new Map<string, string>();
+  /** A list moved out whose Undo isn't gone yet: the app lets no round start (D-190 Q15). */
+  private waiting = false;
   readonly cloud: FakeSpaceStore;
   /** The Flint installed. */
   flint = { spaceRound };
@@ -47,6 +51,24 @@ export class CutMember {
     this.fileId = fileId;
     this.files = new Map(Object.entries(lists));
     this.base = pack(this.files);
+  }
+
+  leave(name: string, how: 'deleted' | 'away'): void {
+    const text = this.files.get(name);
+    if (text === undefined) return;
+    this.gone.set(name, text);
+    this.files.delete(name);
+    this.waiting = how === 'away';
+  }
+
+  /** The copy, when it stays in Trash: the list is there again already. */
+  back(name: string): string | null {
+    const text = this.gone.get(name);
+    this.gone.delete(name);
+    this.waiting = false;
+    if (text !== undefined && this.files.has(name)) return text;
+    if (text !== undefined) this.files.set(name, text);
+    return null;
   }
 
   edit(name: string, change: (text: string) => string): void {
@@ -84,11 +106,18 @@ export class CutMember {
         },
         fileId: this.fileId,
         local: {
-          lists: () => Promise.resolve(new Map(files)),
+          lists: () =>
+            this.waiting
+              ? Promise.reject(new Error('waiting for Undo'))
+              : Promise.resolve(new Map(files)),
           meta: () => Promise.resolve(new Map(meta)),
           changedSince: (name, text) => Promise.resolve(files.get(name) !== text),
           write: (name, text) => step(`write ${name}`, () => files.set(name, text).size > 0),
-          create: (name, text) => step(`write ${name}`, () => void files.set(name, text)),
+          create: (name, text) =>
+            step(`write ${name}`, () => {
+              if (files.has(name)) throw new Error(`${name} exists`);
+              files.set(name, text);
+            }),
           rename: () => Promise.reject(new Error('no renames here')),
           trash: (name) =>
             step('trash', () => {
@@ -151,11 +180,13 @@ export async function cutOffMembers(
   {
     count = 2,
     races = false,
+    leaving = false,
     prepare,
     stopped,
   }: {
     readonly count?: number;
     readonly races?: boolean;
+    readonly leaving?: boolean;
     readonly prepare?: (member: CutMember, index: number) => void;
     readonly stopped?: (member: CutMember) => void;
   } = {},
@@ -174,6 +205,29 @@ export async function cutOffMembers(
     const other = all[(who + 1) % count] ?? first;
     for (let left = people.below(4); left > 0; left--) people.act(member.files);
     for (let left = people.below(3); left > 0; left--) people.act(other.files);
+    if (leaving && people.below(3) === 0) {
+      const list = [...TASKS, 'n1'][people.below(3)] ?? 'n1';
+      people.act(other.files);
+      await other.round();
+      if (people.below(2) === 0) await member.round({ how: 'locked', list });
+      member.leave(list, people.below(3) === 0 ? 'away' : 'deleted');
+      const when = people.below(4);
+      const at = 1 + people.below(12);
+      if (when === 0) {
+        let steps = 0;
+        // (Not inside a write: only the file system sees that moment.)
+        member.before = (step) => {
+          if (step.startsWith('write') || ++steps !== at) return Promise.resolve();
+          people.leftInTrash(member.back(list));
+          return Promise.resolve();
+        };
+      }
+      if (when < 3) await member.round(when === 1 ? { how: 'closed', at } : null);
+      member.before = null;
+      people.leftInTrash(member.back(list));
+      if (people.below(2) === 0) people.act(member.files);
+      continue;
+    }
     const kind = people.below(10);
     if (kind < 5) {
       const list = [...TASKS, 'n1'][people.below(3)] ?? 'n1';

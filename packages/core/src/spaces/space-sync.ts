@@ -357,13 +357,15 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
       const here = localById.get(id);
       if (!each && !here) now.delete(id);
       if (!each || !here) continue;
-      const was = now.get(id);
+      // Of a list sent as deleted, and here again: the base from before that.
+      const was = now.get(id) ?? baseById.get(id);
       // Where it isn't known, the older base: a line may be there twice, none is lost.
-      const landed = !was || madeFrom(sharedById.get(id) ?? '', each.text, was.text);
+      const landed = madeFrom(sharedById.get(id) ?? '', each.text, was?.text ?? '');
+      if (!landed && !was) continue;
       now.set(id, {
         // Renames that stopped half-way are all done again (below).
         name: !was || (here.name === each.name && !state.moving) ? each.name : was.name,
-        text: landed ? each.text : was.text,
+        text: landed || !was ? each.text : was.text,
       });
     }
     await rebase(now);
@@ -671,7 +673,10 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
     if (detached.has(id)) continue;
     const text = sharedById.get(id);
     const name = upNames.get(id);
+    // One that came back here during the round: made from the base before it.
+    const was = baseById.get(id);
     if (text !== undefined && name !== undefined) next.push({ name, text });
+    else if (was) next.push(was);
   }
   const baseLists = listsOf(next);
   const baseMeta = new Map(merged.meta);

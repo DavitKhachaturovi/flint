@@ -119,18 +119,19 @@ export function diffLines(a: readonly string[], b: readonly string[]): Hunk[] {
 
 /**
  * Whether `now` was made from `written`, not from what was there `before` it: every line of
- * `written` is there, in order, and what it took out isn't back. Nothing of `written` can then be
- * taken for deleted, whatever was typed since. Of any other text it isn't known.
+ * `written` is there, in order, and none it took out is back (blank ones don't count). Nothing of
+ * `written` can then be undone by it, whatever was typed since. Of any other text it isn't known.
  */
 export function madeFrom(now: string, written: string, before: string): boolean {
   if (now === written) return true;
   if (now === before) return false;
-  const [here, after, first] = [now, written, before].map((text) => text.split(/\r?\n/)) as [
-    string[],
-    string[],
-    string[],
-  ];
-  const holds = (text: readonly string[], of: readonly string[]): boolean =>
-    diffLines(of, text).every((hunk) => hunk.aStart === hunk.aEnd);
-  return holds(here, after) && (holds(after, first) || !holds(here, first));
+  const linesOf = (text: string): string[] => text.split(/\r?\n/);
+  const [here, after, first] = [linesOf(now), linesOf(written), linesOf(before)];
+  if (diffLines(after, here).some((hunk) => hunk.aEnd > hunk.aStart)) return false;
+  const more = new Map<string, number>();
+  for (const line of here) more.set(line, (more.get(line) ?? 0) + 1);
+  for (const line of after) more.set(line, (more.get(line) ?? 0) - 1);
+  return diffLines(first, after)
+    .flatMap((hunk) => first.slice(hunk.aStart, hunk.aEnd))
+    .every((line) => line.trim() === '' || (more.get(line) ?? 0) <= 0);
 }

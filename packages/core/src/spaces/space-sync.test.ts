@@ -1207,7 +1207,7 @@ describe('a round that stops once its text went up (SPACE-02, 23 Dec 2026)', () 
             const writes = cloud.calls.filter((call) => call.includes('write')).length;
             for (const each of people) await each.round();
             expect(cloud.calls.filter((call) => call.includes('write')).length).toBe(writes);
-            const stops = script.filter(({ stop }) => stop !== null).length;
+            const stops = script.filter(({ stop }) => stop?.how === 'closed').length;
             typing.check(linesOf(text), countConflicts(text ?? ''), stops);
           },
         ),

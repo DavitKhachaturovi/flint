@@ -17,6 +17,7 @@ import {
 } from './drive.js';
 import { madeFrom } from './diff.js';
 import { mergeLists, type ListVersions } from './merge.js';
+import type { Combine } from './text-merge.js';
 import { madeAtOnce, mergeJson, writtenOver, type SideBySide, type WriteMark } from './replaced.js';
 import type { Landing, LinkedFile, SyncState, SyncedGroup } from './state.js';
 import {
@@ -547,7 +548,7 @@ export class SyncEngine {
   private mergeAlone(
     versions: readonly ListVersions[],
     now: number,
-    combine: 'agreed' | 'callout',
+    combine: Combine,
   ): ReadonlyMap<string, string> {
     return mergeLists(versions, {
       mineDevice: this.local.device,
@@ -579,12 +580,19 @@ export class SyncEngine {
    * Drive they were merged from their bases: a task moved between two lists is in both of them or in
    * neither. Nothing goes up before that. Whatever stops it, the next run starts here and finishes
    * it, by the exact texts noted, never by what a text looks like. False: not now (the run ends).
+   * `combine`: how a list changed here meanwhile takes what was to be written: `arrival` in the run
+   * that merged it (nothing of it is there yet), `callout` after a stop (some may be).
    */
-  private async land(downloaded: string[], wait: (why: string) => void): Promise<boolean> {
+  private async land(
+    downloaded: string[],
+    wait: (why: string) => void,
+    combine: 'arrival' | 'callout',
+  ): Promise<boolean> {
     const { local, bases, state } = this;
     if (state.landing.length === 0) return true;
     const names = new Map((await local.items()).map((item) => [item.listId, item.name]));
     const texts = new Map<string, string | null>();
+    const starts = new Map<string, string | null>();
     /** A base moved already: every list was written by then. */
     let moved = false;
     for (const { listId, name, theirs, base } of state.landing) {
@@ -599,11 +607,16 @@ export class SyncEngine {
       const now = await local.read(listId);
       if (now === null && names.has(listId)) throw new Error(`${name} can't be read`);
       texts.set(listId, now);
+      starts.set(listId, was);
     }
-    const written = ({ listId, before, text, written: done }: Landing): boolean => {
-      const now = texts.get(listId) ?? null;
-      if (moved || done || now === text) return true;
-      return now !== null && (before === null || madeFrom(now, text, before));
+    /** What a list here was made from, if not from what was to be written. */
+    const startOf = ({ listId, before }: Landing): string | null =>
+      before ?? starts.get(listId) ?? null;
+    const written = (each: Landing): boolean => {
+      const now = texts.get(each.listId) ?? null;
+      if (moved || each.written || now === each.text) return true;
+      // Nothing was here, and something is: written, or an old copy brought back.
+      return now !== null && madeFrom(now, each.text, startOf(each) ?? '');
     };
     /** Neither what was here nor what was to be: changed here before it was written. */
     const changed = (each: Landing): boolean =>
@@ -627,8 +640,17 @@ export class SyncEngine {
           const { listId, before, text } = each;
           const now = texts.get(listId) ?? null;
           const mine = now === text || now === null ? before : now;
-          const base = written(each) && now !== text ? text : before;
-          return { listId, base, mine, theirs: text, known: text };
+          const start = written(each) && now !== text ? text : startOf(each);
+          return {
+            listId,
+            base: mine === null ? null : start,
+            mine,
+            theirs: text,
+            // Nothing here comes from what was to be written in the run that merged it, nor surely
+            // without anything it was made from (an old copy may be back): then both stay.
+            known: combine === 'arrival' || startOf(each) === null ? null : text,
+            synced: starts.get(listId) ?? null,
+          };
         });
       // With them the others changed here: a task may have been moved to one of those since.
       const others: Landing[] = [];
@@ -641,7 +663,7 @@ export class SyncEngine {
         others.push({ ...other, base: baseMark(was) });
         versions.push({ listId, base: was, mine: now, theirs: was });
       }
-      const merged = this.mergeAlone(versions, local.now(), 'callout');
+      const merged = this.mergeAlone(versions, local.now(), combine);
       state.landing = [
         ...state.landing.map((each) => ({
           ...each,
@@ -658,13 +680,16 @@ export class SyncEngine {
     // Not saved (a full disk): only a stop while the lists are written would be guesswork.
     if (over) await this.save().catch(() => undefined);
     const failed: unknown[] = [];
+    let left = false;
     for (const [at, each] of state.landing.entries()) {
       const { listId, name, before, text } = each;
       if (before === text || written(each)) continue;
       // Gone from here since, and not to come back.
-      if (!names.has(listId) && (local.elsewhere?.(listId) || state.stopped.includes(listId)))
+      if (!names.has(listId) && (local.elsewhere?.(listId) || state.stopped.includes(listId))) {
+        left = true;
         continue;
-      if (local.busy?.(listId)) {
+      }
+      if (local.busy?.(listId) || (await local.read(listId)) !== (texts.get(listId) ?? null)) {
         wait(`${listId}: being typed in`);
         return false;
       }
@@ -678,6 +703,19 @@ export class SyncEngine {
       }
     }
     if (failed.length > 0) throw failed[0];
+    if (left) {
+      // It may be back: no base moves, and the others are again as they were, as a task on its way
+      // from one of them to that list is nowhere else.
+      // Noted as not written first: closed in between, the next run goes on from what is there.
+      state.landing = state.landing.map((each) => ({ ...each, written: false }));
+      await this.save().catch(() => undefined);
+      for (const { listId, name, before, text } of state.landing)
+        if (before !== null && before !== text && (await local.read(listId)) === text)
+          await local.write(listId, before, name);
+      state.landing = [];
+      wait('a list left while it was to be written');
+      return false;
+    }
     for (const { listId, name, theirs, item } of state.landing)
       if (theirs !== null && item !== null) {
         await bases.set(listId, theirs);
@@ -819,7 +857,7 @@ export class SyncEngine {
   ): Promise<SyncReport> {
     const { drive, local, bases, state } = this;
     // What a run that stopped was writing here, before Drive is asked (it may be offline).
-    if (!(await this.land(out.downloaded, setAgain))) return report('synced');
+    if (!(await this.land(out.downloaded, setAgain, 'callout'))) return report('synced');
     const device = local.device;
     const now = local.now();
     const folder = await drive.folder(state.folderId, this.folderName);
@@ -1298,7 +1336,7 @@ export class SyncEngine {
       });
     }
     state.landing = landing;
-    if (!(await this.land(out.downloaded, setAgain))) return report('synced');
+    if (!(await this.land(out.downloaded, setAgain, 'arrival'))) return report('synced');
     for (const version of [...versions, ...copied]) {
       const id = version.listId;
       const text = copies.get(id) ?? merged.texts.get(id);

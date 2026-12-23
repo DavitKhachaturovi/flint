@@ -36,6 +36,8 @@ export interface ListVersions {
    * Such a task is the same one on both sides and is compared with this copy.
    */
   readonly known?: string | null;
+  /** Its text as last synced: a task the base lacks is compared with that rather than with `known`. */
+  readonly synced?: string | null;
 }
 
 export interface ListsMergeContext {
@@ -405,10 +407,12 @@ export function mergeTaskLists(
   const mine = new Index();
   const theirs = new Index();
   const known = new Index();
+  const synced = new Index();
   for (const version of versions) {
     if (version.base !== null) base.add(version.listId, parse(version.base, version.listId));
     if (version.mine !== null) mine.add(version.listId, parse(version.mine, version.listId));
     if (version.known != null) known.add(version.listId, parse(version.known, version.listId));
+    if (version.synced != null) synced.add(version.listId, parse(version.synced, version.listId));
   }
 
   // Incoming tasks whose ID this PC uses for a different task (never in the base): new IDs.
@@ -422,8 +426,12 @@ export function mergeTaskLists(
       incoming.add(version.listId, parse(version.theirs, version.listId));
   }
   // Not in the base, but both sides have it from one history: compared with the copy known.
+  const shared = (key: string): boolean =>
+    !base.tasks.has(key) && mine.tasks.has(key) && incoming.tasks.has(key);
+  for (const [key, found] of synced.tasks) if (shared(key)) base.tasks.set(key, found);
+  // After a stop, one in another list here doesn't come from the text that was to be written.
   for (const [key, found] of known.tasks)
-    if (!base.tasks.has(key) && mine.tasks.has(key) && incoming.tasks.has(key))
+    if (shared(key) && (context.combine !== 'callout' || mine.tasks.get(key)?.list === found.list))
       base.tasks.set(key, found);
   for (const [listId, input] of incoming.docs) {
     const rename = (node: TaskNode): TaskNode => {

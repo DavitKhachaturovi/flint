@@ -37,6 +37,8 @@ export interface MergeHistory {
    * both sides, compared with this copy, never two that happen to share an ID.
    */
   readonly known?: Uint8Array;
+  /** The base from before, when the merge's is newer: a task that one lacks is compared with this. */
+  readonly synced?: Uint8Array;
   /** `mine` is the older copy, only being brought up to date: nothing in it was changed here. */
   readonly older?: boolean;
 }
@@ -309,6 +311,7 @@ export async function writeSafely(
     }
     content = merge(from, mine, current.content, current.ref.modifiedTime, {
       ...(written && { known: written }),
+      ...(base && from !== base && { synced: base }),
       combine: alone ? 'arrival' : 'agreed',
     });
     for (const { from, own } of found) {

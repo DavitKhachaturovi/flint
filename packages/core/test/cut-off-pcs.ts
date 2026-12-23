@@ -19,6 +19,9 @@ export class CutPc {
   readonly lists = new Map<string, { name: string; text: string }>();
   readonly bases = new Map<string, string>();
   readonly trash: string[] = [];
+  /** Lists deleted or moved to a space, as they were: an Undo or a restore brings them back. */
+  private readonly gone = new Map<string, { name: string; text: string }>();
+  private readonly away = new Set<string>();
   /** `state.json` as on disk. */
   saved: string | null = null;
   state: SyncState;
@@ -93,6 +96,7 @@ export class CutPc {
       device: this.device,
       now: () => drive.clock,
       busy: (id) => this.busy.has(id),
+      elsewhere: (id) => this.away.has(id),
       items: () =>
         Promise.resolve(
           [...lists].map(([listId, { name, text }]): LocalItem => ({
@@ -157,6 +161,24 @@ export class CutPc {
     return status;
   }
 
+  leave(id: string, how: 'deleted' | 'away'): void {
+    const list = this.lists.get(id);
+    if (!list) return;
+    this.gone.set(id, list);
+    this.lists.delete(id);
+    if (how === 'away') this.away.add(id);
+  }
+
+  /** The copy, when it stays in Trash: the list is there again already. */
+  back(id: string): string | null {
+    const list = this.gone.get(id);
+    this.away.delete(id);
+    this.gone.delete(id);
+    if (list && this.lists.has(id)) return list.text;
+    if (list) this.lists.set(id, list);
+    return null;
+  }
+
   text(id: string): string {
     return this.lists.get(id)?.text ?? '';
   }
@@ -197,6 +219,8 @@ export interface Scene {
   readonly count?: number;
   /** Another PC also syncs in the middle of a sync. */
   readonly races?: boolean;
+  /** Lists are also deleted or moved to a space, and come back as they were. */
+  readonly leaving?: boolean;
   readonly prepare?: (pc: CutPc, index: number) => void;
   /** After a stop, before the next edit. */
   readonly stopped?: (pc: CutPc) => void;
@@ -205,14 +229,14 @@ export interface Scene {
 /** People edit on every PC while syncs are cut off; what became of it once all is synced. */
 export async function cutOffPcs(
   seed: number,
-  { count = 2, races = false, prepare, stopped }: Scene = {},
+  { count = 2, races = false, leaving = false, prepare, stopped }: Scene = {},
 ): Promise<Outcome & { readonly agree: boolean; readonly quiet: boolean }> {
   const next = numbers(seed);
   const people = new People(next);
   const pcs = await synced(START, count, prepare);
   const [first] = pcs as [CutPc];
   const lists = (pc: CutPc) => ({
-    get: (id: string) => pc.text(id),
+    get: (id: string) => pc.lists.get(id)?.text,
     set: (id: string, text: string) => pc.set(id, text),
   });
   for (let turn = 2 + people.below(4); turn > 0; turn--) {
@@ -223,6 +247,31 @@ export async function cutOffPcs(
     const other = pcs[(who + 1) % count] ?? first;
     for (let left = people.below(4); left > 0; left--) people.act(lists(pc));
     for (let left = people.below(3); left > 0; left--) people.act(lists(other));
+    if (leaving && people.below(3) === 0) {
+      const list = [...TASKS, 'n1'][people.below(3)] ?? 'n1';
+      people.act(lists(other));
+      await other.sync();
+      if (people.below(2) === 0) await pc.sync({ how: 'locked', list });
+      pc.leave(list, people.below(2) === 0 ? 'deleted' : 'away');
+      const when = people.below(4);
+      const at = 1 + people.below(12);
+      if (when === 0) {
+        // Undone while a sync runs.
+        let steps = 0;
+        // (Not inside a write: only the file system sees that moment.)
+        pc.before = (step) => {
+          if (step.startsWith('write') || ++steps !== at) return Promise.resolve();
+          people.leftInTrash(pc.back(list));
+          return Promise.resolve();
+        };
+      }
+      if (when < 3) await pc.sync(when === 1 ? { how: 'closed', at } : null);
+      pc.before = null;
+      if (people.below(2) === 0) await pc.sync({ how: 'offline', at: 1 });
+      people.leftInTrash(pc.back(list));
+      if (people.below(2) === 0) people.act(lists(pc));
+      continue;
+    }
     const kind = people.below(10);
     if (kind < 5) {
       const at = 1 + people.below(30);
@@ -247,12 +296,17 @@ export async function cutOffPcs(
   const before = uploads();
   for (const pc of pcs) await pc.sync();
   const texts = (pc: CutPc): string[] => Object.keys(START).map((id) => pc.text(id));
+  // Closed between a delete in Drive and its record: every PC keeps its copy, stops syncing the list
+  // and says so (D-161). Each may then have what the others don't.
+  const apart = pcs.some((pc) => pc.state.notices.length > 0);
+  const outcome = people.outcome(
+    apart ? pcs.flatMap(texts) : texts(first),
+    pcs.flatMap((pc) => pc.trash),
+  );
   return {
-    ...people.outcome(
-      texts(first),
-      pcs.flatMap((pc) => pc.trash),
-    ),
-    agree: pcs.every((pc) => texts(pc).join('\n') === texts(first).join('\n')),
+    ...outcome,
+    doubled: apart ? [] : outcome.doubled,
+    agree: apart || pcs.every((pc) => texts(pc).join('\n') === texts(first).join('\n')),
     quiet: uploads() === before,
   };
 }

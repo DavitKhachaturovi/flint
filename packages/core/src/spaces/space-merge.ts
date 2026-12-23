@@ -83,6 +83,7 @@ export function mergeSpaceLists(
   /** See `MergeHistory`. */
   history: {
     readonly known: ReadonlyMap<string, string> | null;
+    readonly synced: ReadonlyMap<string, string> | null;
     readonly older: boolean;
   } | null = null,
 ): SpaceListsMerge {
@@ -90,6 +91,7 @@ export function mergeSpaceLists(
   const m = byId(mine);
   const t = byId(theirs);
   const k = byId(history?.known ?? null);
+  const s = byId(history?.synced ?? null);
   const ids = [...new Set([...m.keys(), ...t.keys()])].sort();
   const versions: ListVersions[] = [];
   const names = new Map<string, string>();
@@ -119,6 +121,7 @@ export function mergeSpaceLists(
       mine: ours?.text ?? null,
       theirs: their?.text ?? null,
       known: ours && their ? (k.get(id)?.text ?? null) : null,
+      synced: s.get(id)?.text ?? null,
     });
     // Its name: a rename on one side is taken; on both, this side's (the other's when this side is
     // only an older copy being brought up to date).
@@ -292,6 +295,7 @@ export function spaceMerge3(
       history
         ? {
             known: history.known ? kept(readSpaceArchive(history.known, codec).lists) : null,
+            synced: history.synced ? kept(readSpaceArchive(history.synced, codec).lists) : null,
             older: history.older === true,
           }
         : null,

@@ -72,6 +72,40 @@ describe('a list typed in before what arrived was written', () => {
     });
 });
 
+it('a deleted list restored while its return waits to be written: what arrived is there', async () => {
+  const start = { A: noteOf('A', 'one'), B: taskList('B', eggs) };
+  for (const stop of [
+    { how: 'closed', at: 'write A' },
+    { how: 'closed', at: 'write B' },
+    // Right after its own upload, and right before what arrived is noted.
+    { how: 'closed', at: 'store revisions' },
+    { how: 'closed', at: 'meta' },
+    { how: 'undone', at: 0 },
+  ] as const) {
+    const [alex, sam] = await pair(start);
+    alex.edit('A', (text) => `${text}from Alex\n`);
+    alex.edit('B', (text) => text.replace(eggs, ticked(eggs)));
+    await alex.round();
+    for (const name of ['A', 'B']) sam.leave(name, 'deleted');
+    if (stop.how === 'undone')
+      sam.before = (step) => {
+        if (step === 'store write') for (const name of ['A', 'B']) sam.back(name);
+        return Promise.resolve();
+      };
+    await sam.round(stop.how === 'closed' ? stop : null);
+    sam.before = null;
+    for (const name of ['A', 'B']) sam.back(name);
+    await settleRounds(sam, alex);
+    for (const each of [alex, sam]) {
+      expect(
+        bodyOf(each.files.get('A')).map((line) => line.replace(/^> /, '')),
+        String(stop.at),
+      ).toEqual(expect.arrayContaining(['one', 'from Alex']));
+      expect(bodyOf(each.files.get('B')), String(stop.at)).toEqual([ticked(eggs)]);
+    }
+  }
+});
+
 it('a locked list keeps none of the lists after it from being written, round after round', async () => {
   const [alex, sam] = await pair({
     A: noteOf('A', 'one'),
@@ -98,13 +132,14 @@ it('a locked list keeps none of the lists after it from being written, round aft
 });
 
 const RUNS = Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 300) / 3);
-it('several lists and a note, rounds cut off at any step: no word or tick lost, everyone the same', async () => {
-  await fc.assert(
-    fc.asyncProperty(fc.nat(), fc.integer({ min: 2, max: 3 }), async (seed, count) => {
-      const outcome = await cutOffMembers(seed, { count });
-      expectKept(outcome);
-      expect([outcome.agree, outcome.quiet]).toEqual([true, true]);
-    }),
-    { numRuns: RUNS },
-  );
-}, 120_000);
+for (const leaving of [false, true])
+  it(`several lists and a note, rounds cut off at any step${leaving ? ', lists that leave and come back' : ''}: no word or tick lost, everyone the same`, async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.nat(), fc.integer({ min: 2, max: 3 }), async (seed, count) => {
+        const outcome = await cutOffMembers(seed, { count, leaving });
+        expectKept(outcome);
+        expect([outcome.agree, outcome.quiet]).toEqual([true, true]);
+      }),
+      { numRuns: RUNS },
+    );
+  }, 120_000);

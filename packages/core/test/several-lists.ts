@@ -76,6 +76,7 @@ export class People {
   }
 
   private write(lists: Lists): void {
+    if (lists.get('n1') === undefined) return;
     const lines = bodyOf(lists.get('n1'));
     const at = this.below(lines.length + 1);
     const line = lines[at] ?? '';
@@ -89,6 +90,7 @@ export class People {
   }
 
   private organize(lists: Lists): void {
+    if (TASKS.some((each) => lists.get(each) === undefined)) return;
     const id = TASKS[this.below(TASKS.length)] ?? 'k1';
     const blocks: string[][] = [];
     for (const line of bodyOf(lists.get(id)))
@@ -111,11 +113,25 @@ export class People {
     } else {
       blocks.splice(blocks.indexOf(block), 1);
       const other = TASKS[this.below(TASKS.length)] ?? 'k1';
-      if (kind === 19) this.deleted.add(key);
-      else if (other === id) blocks.splice(this.below(blocks.length + 1), 0, block);
-      else lists.set(other, taskList(other, ...bodyOf(lists.get(other)), ...block));
+      // (By its text too: a copy may have got a new ID.)
+      if (kind === 19) {
+        this.deleted.add(key);
+        this.leftInTrash(block.join('\n'));
+      }
+      if (kind !== 19 && other === id) blocks.splice(this.below(blocks.length + 1), 0, block);
+      else if (kind !== 19)
+        lists.set(other, taskList(other, ...bodyOf(lists.get(other)), ...block));
     }
     lists.set(id, taskList(id, ...blocks.flat()));
+  }
+
+  /** A copy that stays in Trash: deleted, or its list is back with what the others had. */
+  leftInTrash(text: string | null): void {
+    if (text === null) return;
+    for (const word of this.words.keys())
+      if (new RegExp(`\\b${word}\\b`).test(text)) this.words.delete(word);
+    for (const [task, title] of this.ticked)
+      if (text.includes(`- [x] ${title}`)) this.ticked.delete(task);
   }
 
   /** What became of it all, in the lists every device has at the end. */
