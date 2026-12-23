@@ -2,19 +2,13 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 1. 1.9.1: waiting for Davit's test on two PCs
+## 1. 1.9.1: released (23 Dec 2026)
 
-1.9.1 is a data-safety release (writes at the same moment, personal sync and spaces): `docs/release-notes.md`, D-190 Q9, 04 §7 and §9. **The release commit is `7deb361`** (branch `release-1.9.1`): `08d98de`, which CI passed, plus what Davit's test found (23 Dec 2026): an account connected or signed in again while Flint runs was unknown to spaces and the change feed until a restart (`SyncService`'s `onAccount`), and the first Google account couldn't be added in Settings → Accounts or New space (the network guard). None of S5 is in it. CI runs on it through a pull request (`ci.yml` runs on `next` and pull requests only); the branch is merged into `next`. Davit tests on one laptop with two copies (`apps/desktop/dist-installer/try-on-one-laptop`, git-ignored).
+`main` and `v1.9.1` are at `7deb361`; GitHub Releases has the installer. It came from a branch, `release-1.9.1`, because `next` already had S5: `ci.yml` runs on `next` and pull requests only, so a release branch gets its CI through a pull request to `main`, which closes by itself when `main` is fast-forwarded. The branch is merged into `next`.
 
-When Davit says it is good (and CI is green on `7deb361`):
+**Testing on one laptop:** two copies with their own names and data, `apps/desktop/dist-installer/try-on-one-laptop` in the worktree where they were made (git-ignored; `boot.cjs` sets the PC's name, `FLINT_DATA_DIR` its data). One laptop can't show different clocks or one PC asleep.
 
-1. With his OK, fast-forward `main` to exactly that commit: `git push origin 7deb361:refs/heads/main` (check `git merge-base --is-ancestor origin/main 7deb361`); the pull request then closes as merged.
-2. **Davit** tags it: `git tag -a v1.9.1 7deb361 -m "Flint 1.9.1"`, then `git push origin v1.9.1`.
-3. Check the release run and `gh release view v1.9.1`; update `docs/06`'s **State** line.
-
-If he finds a problem: fix it on `next`, and since S5 is there too, it goes onto `release-1.9.1` alone, as this one did.
-
-A release run's own audit can stop on an advisory published since CI passed (it did for 1.9.0): read it, see who uses the package (`npm ls`), fix by `overrides` when a version at least 7 days old fits, else ask Davit about a time-limited exception (D-30). A fresh worktree needs `npm ci`, `npm run install-electron` (in `apps/desktop`) and a copy of `apps/desktop/.env.local` before it can build.
+A release run's own audit can stop on an advisory published since CI passed (it did for 1.9.0): run `npm run audit` before tagging; read the advisory, see who uses the package (`npm ls`), fix by `overrides` when a version at least 7 days old fits, else ask Davit about a time-limited exception (D-30). A fresh worktree needs `npm ci`, `npm run install-electron` (in `apps/desktop`) and a copy of `apps/desktop/.env.local` before it can build.
 
 ## 2. Next: S5, OneDrive
 
