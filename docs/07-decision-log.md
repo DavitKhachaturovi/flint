@@ -1796,3 +1796,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 ### D-192 — CI's unit tests run on three machines (D-145)
 - **Date:** 24 Dec 2026 · **Status:** Proposed.
 - The sync and spaces random tests took CI's checks from 4.5 to over 9 minutes. The unit tests are split (Vitest `--shard`), at the same depth; static checks and timing tests run beside them. `checks`, the one `main`'s ruleset requires, passes only when all of those did.
+
+### D-193 — Two older ways to lose an edit (SYNC-01, SPACE-02)
+- **Date:** 24 Dec 2026 · **Status:** Decided (Davit: fix them next).
+- Both in 1.9.1. (1) A list deleted on one PC and edited on another came back as that PC's older copy: now merged with its last copy in Drive's trash, or in the space's history. (2) A task moved on one PC and edited on the other, the mover's sync cut off: the edit was taken for something known already. Only a copy in the same list counts as that now. 04 §7.

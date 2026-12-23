@@ -510,6 +510,41 @@ it('tasks passed around between lists: each is in one of them before every write
   );
 }, 60_000);
 
+it('a task moved on one PC and edited on the other, the mover’s sync cut off anywhere: the edit stays', async () => {
+  for (const [from, to] of [
+    ['k1', 'k2'],
+    ['k2', 'k1'],
+  ] as const)
+    for (const [edit, mark] of [
+      [edited, 'due Friday'],
+      [ticked(report), '- [x] Report'],
+      [`${report}\n    a note`, 'a note'],
+    ] as const)
+      // Within two minutes the writes count as made side by side (D-190 Q9).
+      for (const gap of [20_000, 200_000])
+        for (const how of ['offline', 'closed'] as const)
+          for (let at = 3; at <= 12; at++) {
+            const [a, b] = await pair({
+              [from]: taskList(from, report, eggs),
+              [to]: taskList(to, milk),
+            });
+            b.edit(from, (text) => text.replace(`${report}\n`, ''));
+            b.edit(to, (text) => `${text}${report}\n`);
+            a.edit(from, (text) => text.replace(report, edit));
+            await b.sync({ how, at });
+            for (const pc of [a, b, a]) {
+              pc.drive.clock += gap;
+              await pc.sync();
+            }
+            await settle(b, a);
+            for (const pc of [a, b])
+              expect(
+                pc.text('k1') + pc.text('k2'),
+                `${from} ${mark} ${gap} ${how} at ${at}`,
+              ).toContain(mark);
+          }
+}, 30_000);
+
 describe('a list deleted on one PC, edited on another that hadn’t seen its latest change', () => {
   const changed = async (more: (a: CutPc) => void = () => undefined): Promise<CutPc[]> => {
     const pcs = await synced({ ...lists, n1: noteOf('n1', 'one', 'two', 'three') }, 3);

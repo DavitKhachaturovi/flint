@@ -429,10 +429,9 @@ export function mergeTaskLists(
   const shared = (key: string): boolean =>
     !base.tasks.has(key) && mine.tasks.has(key) && incoming.tasks.has(key);
   for (const [key, found] of synced.tasks) if (shared(key)) base.tasks.set(key, found);
-  // After a stop, one in another list here doesn't come from the text that was to be written.
+  // One in another list here doesn't come from that copy: moved here, and perhaps edited there since.
   for (const [key, found] of known.tasks)
-    if (shared(key) && (context.combine !== 'callout' || mine.tasks.get(key)?.list === found.list))
-      base.tasks.set(key, found);
+    if (shared(key) && mine.tasks.get(key)?.list === found.list) base.tasks.set(key, found);
   for (const [listId, input] of incoming.docs) {
     const rename = (node: TaskNode): TaskNode => {
       let next = node;
