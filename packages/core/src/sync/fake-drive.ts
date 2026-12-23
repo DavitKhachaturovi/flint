@@ -261,6 +261,13 @@ export class FakeDrive {
     return out;
   }
 
+  /** Every file's name, in the order made (two files can have one name, as in Drive). */
+  names(): string[] {
+    return [...this.files.values()]
+      .filter((stored) => !stored.trashed)
+      .map((stored) => stored.file.name);
+  }
+
   fileNamed(name: string): RemoteFile | undefined {
     for (const stored of this.files.values())
       if (!stored.trashed && stored.file.name === name) return stored.file;

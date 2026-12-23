@@ -128,6 +128,16 @@ export class AccountStore {
     return this.inTurn(() => this.write(account));
   }
 
+  /** A sign-in replaced by its provider: stored, unless the account was disconnected meanwhile. */
+  async renew(account: SpaceAccount): Promise<boolean> {
+    let known = false;
+    await this.inTurn(async () => {
+      known = (await this.get(keyOf(account))) !== null;
+      if (known) await this.write(account);
+    });
+    return known;
+  }
+
   private async write(account: SpaceAccount): Promise<void> {
     await mkdir(this.folder, { recursive: true });
     await writeFileAtomic(

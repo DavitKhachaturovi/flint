@@ -232,8 +232,9 @@ export function SyncAccounts(props: {
   const now = useMinute();
   // Your own lists' sign-in is over (Google asks again), also while it is being renewed.
   const paused = isPaused(sync);
-  const renewing = paused && sync.phase === 'signing-in';
-  const on = isConnected(sync) || paused;
+  // With an account connected, a sign-in is that one's (whoever noticed that it was needed).
+  const renewing = sync.email !== null && sync.phase === 'signing-in';
+  const on = isConnected(sync) || paused || renewing;
   const signedOut = (account: AccountView): boolean =>
     account.signedOut || (account.personal && paused);
   const own = {

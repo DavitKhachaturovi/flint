@@ -53,7 +53,8 @@ export interface SyncConnection {
     cancel(): void;
   };
   /** The Drive for a signed-in account. */
-  drive(refreshToken: string): Drive;
+  /** `signal`: ends its requests (an engine that was replaced). */
+  drive(refreshToken: string, signal?: AbortSignal): Drive;
   /** Opens a link in the browser (Open in Drive, Restore it in Drive). */
   open(url: string): void;
   folderUrl(id: string): string;
@@ -108,7 +109,12 @@ const sameAddress = (one: Pick<Account, 'email'> | null, other: Pick<Account, 'e
 const ASKED = new Set<PropertyKey>(['now', 'busy', 'elsewhere']);
 
 /** `target`, refusing every call once `inCharge` says no (an engine that was replaced). */
-function whileInCharge<T extends object>(target: T, inCharge: () => boolean): T {
+function whileInCharge<T extends object>(
+  target: T,
+  inCharge: () => boolean,
+  /** Its calls under way are here until they end. */
+  calls: Set<Promise<unknown>>,
+): T {
   return new Proxy(target, {
     get(of, key) {
       const value: unknown = Reflect.get(of, key, of);
@@ -116,7 +122,15 @@ function whileInCharge<T extends object>(target: T, inCharge: () => boolean): T 
       return (...args: unknown[]): unknown => {
         if (!inCharge() && !ASKED.has(key))
           return Promise.reject(new Error('sync: stopped meanwhile'));
-        return Reflect.apply(value, of, args) as unknown;
+        const answer: unknown = Reflect.apply(value, of, args);
+        if (answer instanceof Promise) {
+          const call: Promise<void> = answer.then(
+            () => void calls.delete(call),
+            () => void calls.delete(call),
+          );
+          calls.add(call);
+        }
+        return answer;
       };
     },
   });
@@ -142,6 +156,11 @@ export class SyncService {
   private turn: Promise<unknown> = Promise.resolve();
   /** Which engine is in charge: what an earlier one still does comes to nothing. */
   private charge = 0;
+  /** Ends the current engine's requests to Drive. */
+  private requests = new AbortController();
+  /** The current engine's calls under way, and those earlier engines left behind. */
+  private calls = new Set<Promise<unknown>>();
+  private leftover: Promise<unknown> = Promise.resolve();
   private queued = false;
   private changeTimer: NodeJS.Timeout | undefined;
   /** The first change's timer (a second, not restarted by the next ones). */
@@ -182,20 +201,24 @@ export class SyncService {
   }
 
   /**
-   * A new engine. One before it may still be waiting for Drive: from here on it can't read, write or
-   * delete anything (as if Flint had been closed at that point), and nothing waits for it.
+   * A new engine. One before it may still be waiting for Drive: from here on it can't start to read,
+   * write or delete anything (as if Flint had been closed at that point). A call it had already made
+   * ends as it will, its requests cut short; the new engine's first run waits for that, so nothing
+   * of the old one lands after something of the new.
    */
   private makeEngine(): void {
     this.release();
     if (!this.account) return;
     const mine = this.charge;
+    const { calls } = this;
     const inCharge = (): boolean => this.charge === mine;
+    const bound = <T extends object>(target: T): T => whileInCharge(target, inCharge, calls);
     // Its own copy: what an earlier engine still notes isn't in it.
     this.state = structuredClone(this.state);
     this.engine = new SyncEngine({
-      drive: whileInCharge(this.options.connection.drive(this.account.refreshToken), inCharge),
-      local: whileInCharge(this.options.local, inCharge),
-      bases: whileInCharge(this.options.store.bases, inCharge),
+      drive: bound(this.options.connection.drive(this.account.refreshToken, this.requests.signal)),
+      local: bound(this.options.local),
+      bases: bound(this.options.store.bases),
       state: this.state,
       folderName: this.options.folderName,
       app: this.options.app,
@@ -205,6 +228,10 @@ export class SyncService {
 
   private release(): void {
     this.charge++;
+    this.requests.abort();
+    this.requests = new AbortController();
+    this.leftover = Promise.allSettled([this.leftover, ...this.calls]);
+    this.calls = new Set();
     this.engine = null;
     this.running = null;
     this.queued = false;
@@ -266,6 +293,8 @@ export class SyncService {
     clearTimeout(this.retryTimer);
     this.phase = 'syncing';
     this.emit();
+    await this.leftover;
+    if (this.engine !== engine) return;
     const report = await engine.run();
     // Stopped, or signed in again, while it ran: what it says is no longer about this.
     if (this.engine !== engine) return;
@@ -647,6 +676,7 @@ export class SyncService {
         this.state = again
           ? { ...emptyState(), mode: this.state.mode, chosen, stopped }
           : { ...emptyState(), mode };
+        this.forgetView();
         await this.save();
         await this.options.store.forgetBases();
       }
@@ -724,8 +754,23 @@ export class SyncService {
   /** A sign-in open in the browser is given up; its answer, should it still come, is ignored. */
   private dropSignIn(): void {
     const { signing } = this;
+    if (!signing) return;
     this.signing = null;
-    signing?.cancel();
+    signing.cancel();
+    this.emit();
+  }
+
+  /** What the windows showed of the Drive synced with until now. */
+  private forgetView(): void {
+    this.lastReport = null;
+    this.conflicts = [];
+    this.devices = [];
+    this.newer = [];
+  }
+
+  /** Quitting: what connecting, stopping or disconnecting still writes or deletes. */
+  async accountsSettled(): Promise<void> {
+    await this.turn;
   }
 
   /** No more syncing here, from this moment: the account, the state and the bases go. */
@@ -733,10 +778,7 @@ export class SyncService {
     this.release();
     this.stopTimers();
     this.state = emptyState();
-    this.lastReport = null;
-    this.conflicts = [];
-    this.devices = [];
-    this.newer = [];
+    this.forgetView();
     this.problem = null;
     this.connectError = null;
     try {
@@ -745,6 +787,7 @@ export class SyncService {
       // Its sign-in couldn't be deleted (a locked file): still connected then, and it goes on.
       this.state = await this.options.store.readState();
       this.makeEngine();
+      this.phase = this.state.mode === null ? 'setup' : 'synced';
       this.schedule();
       this.emit();
       throw error;

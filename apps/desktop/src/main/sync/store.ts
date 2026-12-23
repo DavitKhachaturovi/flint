@@ -84,13 +84,14 @@ export class SyncStore {
   async forget(): Promise<void> {
     // The sign-in for certain (it throws when it can't): Flint must not go on with it later.
     await removeFile(this.accountPath);
-    await removeFile(this.statePath);
-    await rm(this.baseFolder, { recursive: true, force: true });
+    // Without the sign-in these are only left-overs, and the next connection starts them afresh.
+    await removeFile(this.statePath).catch(() => undefined);
+    await this.forgetBases().catch(() => undefined);
   }
 
   /** Forgets what was synced (a new folder), keeping the account. */
   async forgetBases(): Promise<void> {
-    await rm(this.baseFolder, { recursive: true, force: true });
+    await rm(this.baseFolder, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
   }
 
   readonly bases: BaseStore = {

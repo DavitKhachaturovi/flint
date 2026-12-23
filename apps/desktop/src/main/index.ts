@@ -1534,8 +1534,6 @@ async function start(): Promise<void> {
     if (!owns(event.sender) || !spaceAccounts || typeof key !== 'string') return null;
     const { provider, address } = readAccountKey(key);
     try {
-      // First: a renewal under way must not store it again.
-      accountTokens.delete(key);
       // The account your own lists sync with too: they stop here, and it goes with them.
       if (!(provider === 'google' && (await sync?.disconnect(address))))
         await spaceAccounts.remove(key);
@@ -2382,6 +2380,8 @@ async function start(): Promise<void> {
       agents.stop(),
       workspace.settled(),
       focusSaved(),
+      // SPACE-10: an account being disconnected is gone before Flint is.
+      sync?.accountsSettled(),
       ...capturesInFlight,
     ]);
     const cap = new Promise((resolve) => setTimeout(resolve, 3000));
@@ -2862,16 +2862,13 @@ async function start(): Promise<void> {
         syncSession.fetch(url, init),
       );
       // Microsoft replaces the refresh token each time: kept at once, or the next start signs out.
-      // Not for an account disconnected meanwhile: it would come back.
-      if (tokens.refreshToken !== entry.token && accountTokens.has(key)) {
+      if (tokens.refreshToken !== entry.token) {
         const email = (await spaceAccounts?.get(key))?.email ?? readAccountKey(key).address;
-        await spaceAccounts?.add({
-          email,
-          refreshToken: tokens.refreshToken,
-          provider: 'microsoft',
-        });
-        entry.token = tokens.refreshToken;
-        accountTokens.set(key, tokens.refreshToken);
+        const { refreshToken } = tokens;
+        entry.token = refreshToken;
+        // Not for an account disconnected meanwhile: it would come back.
+        if (await spaceAccounts?.renew({ email, refreshToken, provider: 'microsoft' }))
+          if (accountTokens.has(key)) accountTokens.set(key, refreshToken);
       }
       return tokens;
     };

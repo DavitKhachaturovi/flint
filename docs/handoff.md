@@ -36,6 +36,8 @@ The plan is in `docs/06` §8 (R-S4 and S5) and D-190 Q17. In short:
 
 ## 3. Open items to raise with Davit
 
+- **Starting again after Stop syncing is a first meeting:** a task whose title was changed on this PC while stopped comes back twice (the old and the new one), as after Disconnect since 1.5.0; nothing is lost. Now that stopping is a button of its own it may happen more. Keeping the merge bases while stopped would avoid it, but a list deleted while stopped must then not be deleted in Drive on the restart: to decide with Davit.
+
 - **The privacy page (found by a review, 23 Dec 2026):** it says sync goes only to your own Drive and between your own PCs, and never mentions shared spaces (since 1.9.0) or Microsoft and OneDrive (S5). A draft was given to Davit; it is published only with his OK (a push to `next` puts `site/` live). The next release's notes list the page's change, as the page promises.
 
 - **Electron deprecates `safeStorage`'s synchronous calls** (`encryptString`, `decryptString`, `isEncryptionAvailable`; a warning in the terminal): move to the asynchronous ones before the Electron version that removes them.

@@ -80,7 +80,12 @@ async function pc() {
     answer: null as Promise<void> | null,
     cancelled: 0,
   };
-  const gate = { wait: null as Promise<void> | null, fail: null as Error | null };
+  const gate = {
+    wait: null as Promise<void> | null,
+    fail: null as Error | null,
+    /** A list going up for the first time waits for this, then lands. */
+    create: null as Promise<void> | null,
+  };
   const signIns: string[] = [];
   const connection: SyncConnection = {
     ...testConnection(new FakeDrive(), () => undefined),
@@ -100,6 +105,14 @@ async function pc() {
       const real = driveOf(token.replace(/-\d+$/, '')).as();
       return {
         ...real,
+        create: async (...args) => {
+          if (args[2] === 'Groceries') {
+            const waits = gate.create;
+            gate.create = null;
+            await waits;
+          }
+          return real.create(...args);
+        },
         list: async (folder) => {
           await gate.wait;
           if (gate.fail) throw gate.fail;
@@ -148,6 +161,8 @@ async function pc() {
     files,
     status: (): SyncStatusView | null => status,
     inDrive: (token: string) => Object.fromEntries(driveOf(token).contents()),
+    /** Every file's name: two of one name show here. */
+    filesInDrive: (token: string) => driveOf(token).names(),
   };
 }
 
@@ -303,6 +318,46 @@ describe('syncing your own lists', () => {
     expect(await here.files('.')).toEqual([]);
     expect(here.inDrive('you')).toEqual({});
     expect(here.status()).toMatchObject({ phase: 'disconnected', email: null });
+  });
+
+  it('a request already sent when it was stopped lands before the next start, never after it', async () => {
+    const here = await pc();
+    let land: () => void = () => undefined;
+    here.gate.create = new Promise((resolve) => (land = resolve));
+    const run = here.service.act({ kind: 'connect', mode: 'everything' });
+    await expect.poll(() => here.gate.create === null).toBe(true);
+    await here.service.act({ kind: 'stop-syncing' });
+    const edited = `${LIST('Oat milk')}- [ ] Bread [id:: bbbbbb]\n`;
+    here.lists.set('groc', { name: 'Groceries', text: edited });
+    const again = here.service.act({
+      kind: 'connect',
+      account: 'you@example.com',
+      mode: 'everything',
+    });
+    // Many times the disk work a run does before its first upload: it would have sent its own by
+    // now, if it didn't wait for the one still open.
+    await expect.poll(() => here.status()?.phase).toBe('syncing');
+    for (let turn = 0; turn < 100; turn++)
+      await here.store.writeAccount(here.next.account as Account);
+    expect(here.filesInDrive('you')).not.toContain('Groceries');
+    land();
+    await Promise.all([run, again]);
+    await here.service.act({ kind: 'sync-now' });
+    await here.service.act({ kind: 'sync-now' });
+    // The edit made after Stop stays, here and in Drive, and the list is there once.
+    expect(here.lists.get('groc')?.text).toBe(edited);
+    expect([...here.lists.keys()]).toEqual(['groc']);
+    expect(here.inDrive('you')).toEqual({ Groceries: edited });
+    expect(here.filesInDrive('you').filter((name) => name === 'Groceries')).toHaveLength(1);
+  });
+
+  it('only the sign-in’s own file decides whether Disconnect worked', async () => {
+    const here = await pc();
+    await here.service.act({ kind: 'connect', mode: 'everything' });
+    here.store.forgetBases = () => Promise.reject(new Error('EBUSY'));
+    expect(await here.service.disconnect('you@example.com')).toBe(true);
+    expect(here.status()).toMatchObject({ phase: 'disconnected', email: null });
+    expect(await here.store.readAccount()).toBeNull();
   });
 
   it('stopped, then the same account signed in elsewhere in Flint, or another started: the last one asked holds', async () => {

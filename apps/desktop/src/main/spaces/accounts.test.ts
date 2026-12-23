@@ -93,6 +93,13 @@ describe('the accounts spaces live with (SPACE-10)', () => {
     });
     await Promise.all([renewed, store.remove(accountKey('microsoft', 'you@example.com'))]);
     expect(await store.list()).toEqual([]);
+    // Renewed after it: not stored.
+    const late = { email: 'you@example.com', refreshToken: 'm-3', provider: 'microsoft' } as const;
+    expect(await store.renew(late)).toBe(false);
+    expect(await store.list()).toEqual([]);
+    await store.add({ ...late, refreshToken: 'm-4' });
+    expect(await store.renew(late)).toBe(true);
+    expect((await store.list())[0]?.refreshToken).toBe('m-3');
   });
 
   it('an address can’t make a file name outside the folder', async () => {
