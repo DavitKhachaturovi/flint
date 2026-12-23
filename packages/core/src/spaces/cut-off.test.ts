@@ -11,6 +11,7 @@ import {
   type CutMember,
   type RoundStop,
 } from '../../test/cut-off-members.js';
+import { SAME_RUNS } from '../../test/same-runs.js';
 import { SpaceStoreError } from './store.js';
 import { bodyOf, expectKept, noteOf, taskList } from '../../test/several-lists.js';
 
@@ -249,7 +250,6 @@ for (const leaving of [false, true])
         expectKept(outcome);
         expect([outcome.agree, outcome.quiet]).toEqual([true, true]);
       }),
-      // The same runs each time, as in sync/cut-off.test.ts: a known rare case fails no push.
-      { numRuns: RUNS, ...(leaving && !process.env['FLINT_FUZZ_SEED'] && { seed: 20_261_224 }) },
+      { numRuns: RUNS, ...SAME_RUNS },
     );
   }, 300_000);

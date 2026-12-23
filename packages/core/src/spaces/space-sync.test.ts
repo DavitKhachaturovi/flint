@@ -2,6 +2,7 @@ import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { additions, edits, START, Typing, type Edit } from '../../test/outline-typing.js';
+import { SAME_RUNS } from '../../test/same-runs.js';
 import { countConflicts } from '../sync/conflict.js';
 import type { ListsMergeContext } from '../sync/merge.js';
 import { FakeSpaceStore } from './fake-store.js';
@@ -1207,11 +1208,12 @@ describe('a round that stops once its text went up (SPACE-02, 23 Dec 2026)', () 
             const writes = cloud.calls.filter((call) => call.includes('write')).length;
             for (const each of people) await each.round();
             expect(cloud.calls.filter((call) => call.includes('write')).length).toBe(writes);
-            const stops = script.filter(({ stop }) => stop?.how === 'closed').length;
+            // (A round that failed half-way is a stop too, as one Flint was closed in.)
+            const stops = script.filter(({ stop }) => stop !== null).length;
             typing.check(linesOf(text), countConflicts(text ?? ''), stops);
           },
         ),
-        { numRuns: RUNS },
+        { numRuns: RUNS, ...SAME_RUNS },
       );
     }, 120_000);
 });

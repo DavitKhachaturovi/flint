@@ -43,6 +43,7 @@ The plan is in `docs/06` §8 (R-S4 and S5) and D-190 Q17. In short:
 - **A task moved on one PC and edited on the other, the mover's sync cut off:** it can be there twice afterwards, the old and the edited one (nothing is lost). Uploading the list that gets the task first would avoid most of it, but then Drive has the task in two lists for a moment, which the merge keeps apart on purpose (a list copied in Explorer, D-23).
 - **A delete undone while another PC syncs** can still win: the list is in Trash on every PC (in 1.9.1 too; once in thousands of random runs; nothing is lost).
 - **A list deleted, Flint closed during that sync, the list restored, and a task moved from it by hand** to the list where another PC just moved and edited that task: this PC's older copy wins (its last synced text went with the list; once in about 9,000 random runs, seed 1974946423).
+- **After a round in a space that failed half-way,** once in thousands of random runs: a line is there twice, or an indented line stands under its neighbour (nothing lost; `space-sync.test.ts`, `FLINT_FUZZ_RUNS=10000`, seeds -1569941568 and 4711). The cut-off random tests use one seed on every push (`packages/core/test/same-runs.ts`); `npm run fuzz` tries new ones.
 
 
 - **The note merge's older weakness** (`docs/06` §0): beside repeated or blank lines, the second PC merging the first one's upload can show a line twice (never a loss; in personal sync too). A fix would make the merge notice that the other copy already holds this side's change. Davit wanted to discuss before anything is built.

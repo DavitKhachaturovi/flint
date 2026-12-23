@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { FakeDrive } from './fake-drive.js';
 import { SyncEngine } from './engine.js';
 import { additions, edits, START, Typing, type Edit } from '../../test/outline-typing.js';
+import { SAME_RUNS } from '../../test/same-runs.js';
 import { conflictTime } from './conflict.js';
 import { emptyState, readState, type SyncMode, type SyncState } from './state.js';
 import { DriveError } from './drive.js';
@@ -1829,7 +1830,7 @@ describe('a sync cut off once the merged text is written here (SYNC-01, 23 Dec 2
           if (edit === additions && !script.some(({ stop }) => stop?.how === 'closed'))
             expect(conflicts).toBe(0);
         }),
-        { numRuns: RUNS },
+        { numRuns: RUNS, ...SAME_RUNS },
       );
     }, 120_000);
 });

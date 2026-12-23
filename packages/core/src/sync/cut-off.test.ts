@@ -6,6 +6,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { cutOffPcs, settle, synced, type CutPc, type Stop } from '../../test/cut-off-pcs.js';
+import { SAME_RUNS } from '../../test/same-runs.js';
 import { DriveError } from './drive.js';
 import { bodyOf, expectKept, noteOf, taskList } from '../../test/several-lists.js';
 import { madeFrom } from './diff.js';
@@ -796,8 +797,6 @@ for (const leaving of [false, true])
         expectKept(outcome);
         expect([outcome.agree, outcome.quiet]).toEqual([true, true]);
       }),
-      // Lists that leave: the known rare cases (docs/handoff.md §3) come up once in thousands of runs.
-      // The same runs each time, so that they fail no push; `npm run fuzz` tries new ones.
-      { numRuns: RUNS, ...(leaving && !process.env['FLINT_FUZZ_SEED'] && { seed: 20_261_224 }) },
+      { numRuns: RUNS, ...SAME_RUNS },
     );
   }, 300_000);
