@@ -44,6 +44,10 @@ export interface Landing {
   readonly base: string | null;
   /** It was written: anything else there now was typed since. */
   readonly written?: boolean;
+  /** What it goes back to if a list of the merge leaves, when that isn't `before`. */
+  readonly undo?: string | null;
+  /** A list of the merge left: this is the way back, and no base moves after it. */
+  readonly back?: boolean;
 }
 
 export interface SyncState {
@@ -109,6 +113,7 @@ function isLanding(value: unknown): value is Landing {
   return (
     ['listId', 'name', 'text'].every(text) &&
     ['before', 'theirs', 'base'].every((key) => each[key] === null || text(key)) &&
+    (each['undo'] === undefined || each['undo'] === null || text('undo')) &&
     (each['item'] === null || [fileId, revision, name].every((part) => typeof part === 'string'))
   );
 }

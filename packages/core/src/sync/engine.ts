@@ -609,6 +609,11 @@ export class SyncEngine {
       texts.set(listId, now);
       starts.set(listId, was);
     }
+    if (state.landing.some(({ back }) => back)) {
+      if (!moved) return this.goBack(wait);
+      state.landing = [];
+      return true;
+    }
     /** What a list here was made from, if not from what was to be written. */
     const startOf = ({ listId, before }: Landing): string | null =>
       before ?? starts.get(listId) ?? null;
@@ -664,13 +669,20 @@ export class SyncEngine {
         versions.push({ listId, base: was, mine: now, theirs: was });
       }
       const merged = this.mergeAlone(versions, local.now(), combine);
+      // One written already goes back to what it was before that, not to what is there now.
+      const undone = this.undone(state.landing.filter(written), texts);
       state.landing = [
-        ...state.landing.map((each) => ({
-          ...each,
-          written: false,
-          before: texts.get(each.listId) ?? null,
-          text: merged.get(each.listId) ?? each.text,
-        })),
+        ...state.landing.map((each): Landing => {
+          const before = texts.get(each.listId) ?? null;
+          const undo = undone.get(each.listId) ?? before;
+          return {
+            ...each,
+            written: false,
+            before,
+            undo,
+            text: merged.get(each.listId) ?? each.text,
+          };
+        }),
         ...others
           .map((each) => ({ ...each, text: merged.get(each.listId) ?? each.text }))
           .filter(({ before, text }) => before !== text),
@@ -705,14 +717,15 @@ export class SyncEngine {
     if (failed.length > 0) throw failed[0];
     if (left) {
       // It may be back: no base moves, and the others are again as they were, as a task on its way
-      // from one of them to that list is nowhere else.
-      // Noted as not written first: closed in between, the next run goes on from what is there.
-      state.landing = state.landing.map((each) => ({ ...each, written: false }));
+      // from one of them to that list is nowhere else. Noted first, and finished by the next run.
+      for (const { listId } of state.landing) texts.set(listId, await local.read(listId));
+      const undone = this.undone(state.landing, texts);
+      state.landing = state.landing.flatMap((each): Landing[] => {
+        const [before, text] = [texts.get(each.listId) ?? null, undone.get(each.listId)];
+        return text === undefined ? [] : [{ ...each, before, text, written: false, back: true }];
+      });
       await this.save().catch(() => undefined);
-      for (const { listId, name, before, text } of state.landing)
-        if (before !== null && before !== text && (await local.read(listId)) === text)
-          await local.write(listId, before, name);
-      state.landing = [];
+      if (!(await this.goBack(wait))) return false;
       wait('a list left while it was to be written');
       return false;
     }
@@ -723,6 +736,47 @@ export class SyncEngine {
       }
     state.landing = [];
     if (over) await this.save().catch(() => undefined);
+    return true;
+  }
+
+  /**
+   * Lists written for a merge as they would be without it, what was typed in them since kept: all at
+   * once, as a task must not leave one list and miss the other.
+   */
+  private undone(
+    lists: readonly Landing[],
+    texts: ReadonlyMap<string, string | null>,
+  ): ReadonlyMap<string, string> {
+    const versions = lists.flatMap(({ listId, before, text, undo = before }): ListVersions[] => {
+      const mine = texts.get(listId) ?? null;
+      if (undo === null || mine === null || isNewerFormat(parseDocument(mine))) return [];
+      return [{ listId, base: text, mine, theirs: undo }];
+    });
+    return this.mergeAlone(versions, this.local.now(), 'callout');
+  }
+
+  /** Writes what `state.landing` notes as the way back, and ends it. False: not now. */
+  private async goBack(wait: (why: string) => void): Promise<boolean> {
+    const { local, state } = this;
+    const texts = new Map<string, string | null>();
+    for (const { listId } of state.landing) texts.set(listId, await local.read(listId));
+    const at = ({ listId }: Landing): string | null => texts.get(listId) ?? null;
+    // Typed in since it was noted: both are kept.
+    const typed = state.landing
+      .filter((each) => ![each.before, each.text, null].includes(at(each)))
+      .map((each) => ({ ...each, text: each.before ?? '', undo: each.text }));
+    const merged = this.undone(typed, texts);
+    for (const { listId, name, before, text } of state.landing) {
+      const now = texts.get(listId) ?? null;
+      const wanted = now === before ? text : (merged.get(listId) ?? now);
+      if (wanted === null || wanted === now) continue;
+      if (local.busy?.(listId) || (await local.read(listId)) !== now) {
+        wait(`${listId}: being typed in`);
+        return false;
+      }
+      await local.write(listId, wanted, name);
+    }
+    state.landing = [];
     return true;
   }
 

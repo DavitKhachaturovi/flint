@@ -329,6 +329,60 @@ it('a task edited here, on its way to a list that then left: the edit is there',
   for (const pc of [a, b]) expect(bodyOf(pc.text('k2'))).toEqual([milk, edited]);
 });
 
+it('a task on its way between two lists written, one typed in since, when a third left: the edit is there', async () => {
+  // Once stopped after some lists went back, too: the next run goes on from there.
+  for (const how of ['away', 'stopped'] as const)
+    for (const typed of ['k1', 'k2', 'both'])
+      for (const at of [null, 'write k1', 'write k2']) {
+        const [a, b] = await pair({ ...lists, n1: noteOf('n1', 'one') });
+        move(a);
+        a.edit('n1', (text) => `${text}from A\n`);
+        await a.sync();
+        b.edit('k1', (text) => text.replace(report, edited));
+        await b.sync({ how: 'locked', list: 'n1' });
+        expect(b.text('k2')).toContain(edited);
+        if (typed !== 'k2') b.edit('k1', (text) => text.replace('Eggs', 'Eggs ten'));
+        if (typed !== 'k1') b.edit('k2', (text) => text.replace('Milk', 'Milk two'));
+        b.leave('n1', 'away');
+        if (how === 'stopped') {
+          b.state.stopped.push('n1');
+          b.back('n1');
+          b.lists.delete('n1');
+        }
+        if (at !== null) await b.sync({ how: 'closed', at });
+        await b.sync();
+        const where = `${how}, ${typed}, closed at ${at}`;
+        expect(b.text('k1') + b.text('k2'), where).toContain('due Friday');
+        await settle(b, a);
+        for (const pc of [a, b]) {
+          const all = pc.text('k1') + pc.text('k2');
+          const times = all.split('due Friday').length - 1;
+          expect(times, where).toBe(1);
+          if (typed !== 'k2') expect(all, where).toContain('Eggs ten');
+          if (typed !== 'k1') expect(all, where).toContain('Milk two');
+        }
+      }
+});
+
+it('a list left after what was typed was merged into what waits: the lists written go back all the way', async () => {
+  const [a, b] = await pair(lists);
+  move(a);
+  a.edit('k2', (text) => text.replace(milk, ticked(milk)));
+  await a.sync();
+  b.edit('k1', (text) => text.replace(report, edited));
+  await b.sync({ how: 'locked', list: 'k2' });
+  // Typed in the one that waits, which waits on: merged again.
+  b.edit('k2', (text) => text.replace('Milk', 'Milk two'));
+  await b.sync({ how: 'locked', list: 'k2' });
+  expect(b.text('k1')).not.toContain('Report');
+  b.leave('k2', 'away');
+  await b.sync({ how: 'offline', at: 1 });
+  expect(b.text('k1')).toContain(edited);
+  b.back('k2');
+  await settle(b, a);
+  for (const pc of [a, b]) expect(pc.text('k1') + pc.text('k2')).toContain('due Friday');
+});
+
 describe('what a stopped sync noted, found later', () => {
   /** B, closed before the first of two merged lists was written. */
   const stopped = async (): Promise<[CutPc, CutPc]> => {

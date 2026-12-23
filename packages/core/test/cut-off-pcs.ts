@@ -252,6 +252,8 @@ export async function cutOffPcs(
       people.act(lists(other));
       await other.sync();
       if (people.below(2) === 0) await pc.sync({ how: 'locked', list });
+      // Typed in what was written of that sync already.
+      if (people.below(2) === 0) people.act(lists(pc));
       pc.leave(list, people.below(2) === 0 ? 'deleted' : 'away');
       const when = people.below(4);
       const at = 1 + people.below(12);
