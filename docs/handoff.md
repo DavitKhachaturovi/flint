@@ -4,12 +4,12 @@ For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/READM
 
 ## 1. 1.9.1: waiting for Davit's test on two PCs
 
-1.9.1 is a data-safety release (writes at the same moment, personal sync and spaces): `docs/release-notes.md`, D-190 Q9, 04 §7 and §9. **The release commit is `9ce64de`** (branch `release-1.9.1`): `08d98de`, which CI passed, plus one fix found in Davit's test (23 Dec 2026): an account connected or signed in again while Flint runs was unknown to spaces and the change feed until a restart (`SyncService`'s `onAccount`). None of S5 is in it. CI runs on it through a pull request (`ci.yml` runs on `next` and pull requests only); the branch is merged into `next`. Davit tests on one laptop with two copies (`apps/desktop/dist-installer/try-on-one-laptop`, git-ignored).
+1.9.1 is a data-safety release (writes at the same moment, personal sync and spaces): `docs/release-notes.md`, D-190 Q9, 04 §7 and §9. **The release commit is `7deb361`** (branch `release-1.9.1`): `08d98de`, which CI passed, plus what Davit's test found (23 Dec 2026): an account connected or signed in again while Flint runs was unknown to spaces and the change feed until a restart (`SyncService`'s `onAccount`), and the first Google account couldn't be added in Settings → Accounts or New space (the network guard). None of S5 is in it. CI runs on it through a pull request (`ci.yml` runs on `next` and pull requests only); the branch is merged into `next`. Davit tests on one laptop with two copies (`apps/desktop/dist-installer/try-on-one-laptop`, git-ignored).
 
-When Davit says it is good (and CI is green on `9ce64de`):
+When Davit says it is good (and CI is green on `7deb361`):
 
-1. With his OK, fast-forward `main` to exactly that commit: `git push origin 9ce64de:refs/heads/main` (check `git merge-base --is-ancestor origin/main 9ce64de`); the pull request then closes as merged.
-2. **Davit** tags it: `git tag -a v1.9.1 9ce64de -m "Flint 1.9.1"`, then `git push origin v1.9.1`.
+1. With his OK, fast-forward `main` to exactly that commit: `git push origin 7deb361:refs/heads/main` (check `git merge-base --is-ancestor origin/main 7deb361`); the pull request then closes as merged.
+2. **Davit** tags it: `git tag -a v1.9.1 7deb361 -m "Flint 1.9.1"`, then `git push origin v1.9.1`.
 3. Check the release run and `gh release view v1.9.1`; update `docs/06`'s **State** line.
 
 If he finds a problem: fix it on `next`, and since S5 is there too, it goes onto `release-1.9.1` alone, as this one did.
@@ -43,7 +43,7 @@ The plan is in `docs/06` §8 (R-S4 and S5) and D-190 Q17. In short:
 ## 3. Open items to raise with Davit
 
 - **Note merging, from Davit’s test on two copies (23 Dec 2026), to decide:** (1) lines both sides added at one place are put in alphabetical order (`bothInserted`, so every device agrees), which reads as lines reordered; (2) one line in common in what both added turns the whole of it into a callout; (3) a line added right under one the other side is editing is a callout, though they are different lines. Proposed: what is already in Drive first, then what comes after it (the sort only for writes made side by side); shared lines matched one by one; (3) combined. Risky (the merge): tests first, fuzz, a review round.
-- **Disconnect and Google (23 Dec 2026), to decide:** since `onAccount` (`9ce64de`) the revoke request is blocked when no other Google account is connected (`blocked network request` in the log). Reports say revoking one token ends the user’s sign-in on every PC with Flint (not in Google’s own documentation as far as found), so forgetting the sign-in on this PC only may be the better behaviour; 02 and the privacy page say it revokes.
+- **Disconnect and Google (23 Dec 2026), to decide:** since `onAccount` (`7deb361`) the revoke request is blocked when no other Google account is connected (`blocked network request` in the log). Reports say revoking one token ends the user’s sign-in on every PC with Flint (not in Google’s own documentation as far as found), so forgetting the sign-in on this PC only may be the better behaviour; 02 and the privacy page say it revokes.
 
 
 - **The note merge's older weakness** (`docs/06` §0): beside repeated or blank lines, the second PC merging the first one's upload can show a line twice (never a loss; in personal sync too). A fix would make the merge notice that the other copy already holds this side's change. Davit wanted to discuss before anything is built.

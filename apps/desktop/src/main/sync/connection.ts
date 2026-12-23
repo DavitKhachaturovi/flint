@@ -127,7 +127,11 @@ export function testConnection(
       };
     },
     drive: () => fake.as(),
-    revoke: () => Promise.resolve(),
+    // Recorded with what was opened, as the guard would have answered it.
+    revoke: () => {
+      open(allowed() ? 'google: access ended' : 'google: request blocked');
+      return Promise.resolve();
+    },
     open,
     folderUrl,
     fileUrl,
