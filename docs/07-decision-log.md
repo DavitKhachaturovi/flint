@@ -1785,7 +1785,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **The grill is finished (19 Nov 2026).** Anything else still Proposed in 02 §15 is settled while building as Proposed and named in the summary, or asked if it matters (CLAUDE.md). **The build order (06 §8):** the R-S4 spike (Davit registers an app in Microsoft's portal; consent with a personal and a work account; an invite and a sharing link across two organisations), R-S1 and R-S2 (Davit's second Google account and real e-mails), then S1 to S5; a failed check stops for Davit's decision.
 
 ### D-191 — The website and README catch up with 1.8.0 and 1.9.0 (WEB-01, APP-09)
-- **Date:** 23 Dec 2026 · **Status:** Asked for by Davit; the wording is Proposed until he approves it.
+- **Date:** 23 Dec 2026 · **Status:** Decided (Davit approved the wording before it was published).
 - **What was wrong for 1.9.1:** the site and README hardly mentioned shared spaces and AI agents, and the privacy page said data goes only between your own PCs, which spaces (1.9.0) made untrue. It didn't mention AI agents (1.8.0) at all.
 - **Changed (text only):** README's features and Privacy; the home page's files paragraph and three text cards (Spaces, AI agents, Focus; eight cards, four in a row); the privacy page's summary, network list, Google access, Limited Use paragraph, and new Shared spaces, OneDrive ("not in version 1.9.1") and AI agents sections; the terms' Shared spaces and AI agents.
 - **Said plainly, from the code:** other members also see the names of the PCs that sync a space (its `compat.json`) and who changed what, an agent's changes included (`items.json`); the maker's leaving ends the space (D-190 Q13).
