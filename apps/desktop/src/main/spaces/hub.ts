@@ -757,6 +757,7 @@ export class SpaceHub {
       ...linkedTo(request.account),
       fileId: request.spaceFile,
       filesId: request.filesFile,
+      ...(made.space.name !== name && { extra: { sharedName: name } }),
     });
     await this.service.reload();
     await this.joined(id, request);
@@ -848,7 +849,7 @@ export class SpaceHub {
     const link = await data.readLink();
     // What was changed here a moment ago goes up first, as this copy is about to go.
     const here = keep === 'here' || keep === 'here-anyway';
-    if (here && link) {
+    if (here && link && !link.extra?.['ended']) {
       const settled = await this.service.upToDate(space);
       if (!settled && keep === 'here')
         return {
@@ -980,13 +981,14 @@ export class SpaceHub {
     // would read as every list deleted, for all your devices (its folder went without Leave).
     await data.reset();
     // The link first: closed before the folder is made, the space is found and added again.
-    await data.writeLink({
+    const link: SpaceLink = {
       space: offer.space,
       ...linkedTo(offer.account),
       fileId: offer.fileId,
       ...(offer.filesId !== undefined && { filesId: offer.filesId }),
       mineId: offer.mineId,
-    });
+    };
+    await data.writeLink(link);
     const workspace = this.options.workspace();
     let made = await workspace.createSpace(offer.name, offer.space);
     for (let n = 2; !made.ok && made.problem === 'A space with that name exists' && n < 100; n++)
@@ -995,6 +997,9 @@ export class SpaceHub {
       await data.removeLink();
       return made;
     }
+    // Another name here, its own being taken: on this PC only.
+    if (made.space.name !== offer.name)
+      await data.writeLink({ ...link, extra: { ...link.extra, sharedName: offer.name } });
     await this.markLeft(offer.space, false);
     await this.service.reload();
     void this.service.request(offer.space);

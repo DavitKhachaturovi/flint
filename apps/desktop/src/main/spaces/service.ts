@@ -36,6 +36,7 @@ import type { ListsMergeContext } from '@flint/core/sync';
 import { AFTER_CHANGE_MS, EVERY_MS } from '../sync/service.js';
 import { SpaceFolderError } from './local-space.js';
 import type { SpaceLink } from './space-data.js';
+import { sharedName } from './space-data.js';
 import { PROVIDER_NAMES, accountKey, readAccountKey } from './accounts.js';
 
 export type SpacePhase = 'syncing' | 'synced' | 'offline' | 'attention';
@@ -473,7 +474,7 @@ export class SpaceSyncService {
         journal: data.mineJournal,
         // D-190 Q23: your other devices find the space through this file.
         about: {
-          name,
+          name: sharedName(runner.link) ?? name,
           fileId: runner.link.fileId,
           ...(runner.link.filesId !== undefined && { filesId: runner.link.filesId }),
         },

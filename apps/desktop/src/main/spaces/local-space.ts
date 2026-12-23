@@ -42,6 +42,8 @@ import { markFromWeb } from './platform.js';
 export interface SpaceMetaStore {
   readMeta(name: SpaceMetaName): Promise<string | null>;
   writeMeta(name: SpaceMetaName, text: string): Promise<void>;
+  /** D-195: its name for everyone, when it has another here ("Home 2": its own was taken). */
+  readSharedName?(): Promise<string | null>;
   /** D-190 Q15: lists moved out here, waiting for the next round (`SpaceData`'s). */
   readUnsharing?(): Promise<Map<string, number>>;
   writeUnsharing?(unsharing: ReadonlyMap<string, number>): Promise<void>;
@@ -194,7 +196,14 @@ export class FolderSpace implements LocalSpace {
   async meta(): Promise<ReadonlyMap<SpaceMetaName, string>> {
     const out = new Map<SpaceMetaName, string>();
     const read = await readListFile(spaceFilePath(this.folder()));
-    if (read.kind === 'text') out.set('space.json', read.text);
+    if (read.kind === 'text') {
+      const shared = (await this.options.meta.readSharedName?.()) ?? null;
+      const file = shared === null ? null : readSpaceFile(read.text);
+      out.set(
+        'space.json',
+        file && shared !== null ? writeSpaceFile({ ...file, name: shared }) : read.text,
+      );
+    }
     // The space's groups, from its sidebar (every group in a space is shared).
     out.set('groups.json', writeSpaceGroups(this.workspace.syncGroups(this.options.space)));
     // Who created and changed what, from the space's own meta.json (D-190 Q12).
@@ -435,7 +444,10 @@ export class FolderSpace implements LocalSpace {
     );
     const theirs = readSpaceFile(text);
     if (!here) throw new SpaceFolderError('gone', `${basename(path)} can't be read`);
-    const next = theirs && theirs.id === here.id ? theirs : here;
+    const shared = (await this.options.meta.readSharedName?.()) ?? null;
+    const came = theirs && theirs.id === here.id ? theirs : here;
+    // Its name of its own here stays, until a member really renames the space.
+    const next = shared !== null && came.name === shared ? { ...came, name: here.name } : came;
     const written = writeSpaceFile(next);
     await this.workspace.spaceRun(async () => {
       await writeFileAtomic(path, written, { tempDirectory: join(this.folder(), '.flint', 'tmp') });

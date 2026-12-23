@@ -354,6 +354,13 @@ describe('your own spaces coming by themselves never cost a list (D-195, its rev
     expect(await laptop.hub.leave(space, 'here-anyway')).toEqual({ ok: true });
   });
 
+  it('a space that ended goes at once: nothing of it can go up any more', async () => {
+    const { desk, laptop, space } = await two(new FakeSpaceStore(), 'END');
+    expect(await desk.hub.leave(space, 'remove')).toEqual({ ok: true });
+    await laptop.sync();
+    expect(await laptop.hub.leave(space, 'here')).toEqual({ ok: true });
+  });
+
   it('its folder held by another program: it stays, and goes on syncing', async () => {
     const { desk, laptop, space } = await two(new FakeSpaceStore(), 'LOCK');
     const remove = vi
@@ -428,12 +435,21 @@ describe('your own spaces coming by themselves never cost a list (D-195, its rev
     members.mockRestore();
   });
 
-  it('another space has its name here: it comes with a number', async () => {
+  it('another space has its name here: it comes with a number, on this PC only', async () => {
     const cloud = new FakeSpaceStore();
-    const { space } = await two(cloud, 'NAME');
+    const { desk, laptop, space } = await two(cloud, 'NAME');
     const tablet = await pc('NAME-TABLET', 'alex@example.com', cloud);
     expect((await tablet.hub.createSpace({ name: 'Home', kind: 'local' })).ok).toBe(true);
     expect(await tablet.hub.bringOwn()).toEqual([{ space, name: 'Home 2' }]);
+    await put(desk, space, 'Groceries.md', EGGS.replace('Eggs', 'Ten eggs'));
+    for (let round = 0; round < 2; round++)
+      for (const each of [tablet, desk, laptop]) await each.sync();
+    const named = (at: Pc) => at.workspace.spaces().find((each) => each.id === space)?.name;
+    expect([named(desk), named(laptop), named(tablet)]).toEqual(['Home', 'Home', 'Home 2']);
+    expect(await text(tablet, space, 'Groceries.md')).toContain('Ten eggs');
+    // A device that comes later gets its own name too.
+    const phone = await pc('NAME-PHONE', 'alex@example.com', cloud);
+    expect(await phone.hub.bringOwn()).toEqual([{ space, name: 'Home' }]);
   });
 });
 

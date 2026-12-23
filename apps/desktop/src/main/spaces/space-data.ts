@@ -50,6 +50,12 @@ export interface SpaceLink {
   readonly extra?: Readonly<Record<string, unknown>>;
 }
 
+/** A space's name for everyone, when it has another on this PC ("Home 2"); else null. */
+export function sharedName(link: SpaceLink | null): string | null {
+  const name = link?.extra?.['sharedName'];
+  return typeof name === 'string' && name !== '' ? name : null;
+}
+
 function readLink(space: string, text: string | null): SpaceLink | null {
   if (text === null) return null;
   let data: unknown;
@@ -258,6 +264,11 @@ export class SpaceData implements SpaceBase, SpaceMetaStore, MineState, FilesSta
    * D-190 Q15: lists another member took out of this space, kept here, out of its sync: by list
    * ID, who took it out and when. Kept through Share again (they stay out of the new files too).
    */
+  /** Its name for everyone, when it has another on this PC (kept with the link, D-195). */
+  async readSharedName(): Promise<string | null> {
+    return sharedName(await this.readLink());
+  }
+
   async readDetached(): Promise<Map<string, { by: string; at: number }>> {
     return readIdMap(join(this.folder, 'detached.json'), 'detached', (value) => {
       if (typeof value !== 'object' || value === null) return null;
