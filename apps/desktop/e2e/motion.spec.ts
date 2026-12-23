@@ -9,6 +9,7 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
+import { typeInPalette } from './palette.js';
 
 /**
  * UI-10, D-89, D-133: the motion census. Every action of Flint's windows, step by step (something
@@ -397,8 +398,7 @@ test('the motion census: every action moves, or is instant by a decision (UI-10,
   await step(main, 'Find opens (Ctrl+F)', 'motion', () => main.keyboard.press('Control+f'));
   await step(main, 'It closes (Esc)', 'motion', () => main.keyboard.press('Escape'));
   await step(main, 'What’s new opens', 'motion', async () => {
-    await main.keyboard.press('Control+k');
-    await main.keyboard.type('what');
+    await typeInPalette(main, 'what');
     await main.keyboard.press('Enter');
   });
   await step(main, 'It closes', 'motion', () => main.keyboard.press('Escape'));
@@ -460,12 +460,23 @@ test('the motion census: every action moves, or is instant by a decision (UI-10,
   );
   // NOTE-09, D-141 Q12: Source mode fades the note's text over, on and off.
   await main.locator('.main .note-card .cm-line', { hasText: 'Beach' }).click();
-  await step(main, 'A note: Source mode on (Ctrl+Shift+E, the text fades over)', 'motion', () =>
-    main.keyboard.press('Control+Shift+E'),
+  // Main saves the choice, then the text fades: each waits for the note drawn the other way (its
+  // table as a grid, or as text).
+  const grid = main.locator('.main .note-card .cm-fl-table');
+  await expect(grid).toHaveCount(1);
+  await step(
+    main,
+    'A note: Source mode on (Ctrl+Shift+E, the text fades over)',
+    'motion',
+    async () => {
+      await main.keyboard.press('Control+Shift+E');
+      await expect(grid).toHaveCount(0);
+    },
   );
-  await step(main, 'A note: Source mode off', 'motion', () =>
-    main.keyboard.press('Control+Shift+E'),
-  );
+  await step(main, 'A note: Source mode off', 'motion', async () => {
+    await main.keyboard.press('Control+Shift+E');
+    await expect(grid).toHaveCount(1);
+  });
   // NOTE-10, D-141 Q12: a table's active cell has a ring that glides; a new row fades in.
   const tableCell = (row: number, column: number) =>
     main.locator(`.main .note-card .cm-fl-table [data-row="${row}"][data-column="${column}"]`);
@@ -666,8 +677,7 @@ test('the motion census: every action moves, or is instant by a decision (UI-10,
     );
   });
   await step(main, 'Snapshots open', 'motion', async () => {
-    await main.keyboard.press('Control+k');
-    await main.keyboard.type('snapshots');
+    await typeInPalette(main, 'snapshots');
     await main.keyboard.press('Enter');
   });
 

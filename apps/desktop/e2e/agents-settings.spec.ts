@@ -9,6 +9,7 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
+import { typeInPalette } from './palette.js';
 
 /**
  * AGENT-05 to AGENT-07 and D-186 end to end: Settings → AI agents (the switches through to
@@ -183,8 +184,7 @@ test('Settings → AI agents: the switches through to agent-state.json, read-onl
   await expect.poll(async () => (await settingsFile())['agentsLimits']).toBe('medium');
 
   // Paused by hand (the palette), then Resume beside the switch.
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('pause agent');
+  await typeInPalette(main, 'pause agent');
   await main.locator('.palette-item', { hasText: 'Pause agent changes' }).click();
   await expect(section().locator('.agent-status')).toHaveAttribute('data-tone', 'paused');
   await section().getByRole('button', { name: 'Resume' }).click();
@@ -271,8 +271,7 @@ test('Hidden from agents: the menu, the header line, Settings’ list, never a s
 
   // The palette's command for the open list (D-106).
   await nav('Unicorn').click();
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('unicorn to agents');
+  await typeInPalette(main, 'unicorn to agents');
   await main.locator('.palette-item', { hasText: 'Show "Unicorn" to agents' }).click();
   await expect(header.locator('.agents-header-line')).toHaveCount(0);
   await expect.poll(hiddenIds).not.toContain('unicorn');

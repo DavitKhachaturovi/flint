@@ -255,6 +255,28 @@ export function Palette(props: {
     onClose();
     then?.();
   };
+  // Ctrl+K while it closes opens it again, as new (D-75: motion never delays input): the app has it
+  // open until it is gone, so the key did nothing and what was typed next went to the page. What
+  // was chosen runs first, as it would have.
+  useEffect(() => {
+    if (!leaving) return;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key.toLowerCase() !== 'k' || !event.ctrlKey || event.shiftKey || event.altKey)
+        return;
+      event.preventDefault();
+      const then = pending.current;
+      pending.current = null;
+      then?.();
+      setQuery('');
+      setSteps([]);
+      setScope('live');
+      setSelected(0);
+      setLeaving(false);
+      field.current?.focus();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [leaving]);
   const choose = (item: PaletteItem | undefined): void => {
     if (!item) return;
     if (item.step) {

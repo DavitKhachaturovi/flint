@@ -13,6 +13,7 @@ import {
   type ElectronApplication,
   type Locator,
 } from '@playwright/test';
+import { typeInPalette } from './palette.js';
 
 /**
  * Smoke test (docs/05 §6): the app starts, its windows exist, a capture reaches the main process,
@@ -3554,9 +3555,7 @@ test('M8 step 2: the Ctrl+K palette and the ? cheat sheet (NAV-01, NAV-02, D-106
   await main.locator('.sidebar > .nav', { hasText: 'Inbox' }).click();
 
   // Ctrl+K anywhere; a list by its name.
-  await main.keyboard.press('Control+k');
-  await expect(field).toBeFocused();
-  await main.keyboard.type('palette tes');
+  await typeInPalette(main, 'palette tes');
   await expect(palette.locator('.palette-item.on')).toContainText('Palette test');
   await main.keyboard.press('Enter');
   await expect(palette).toHaveCount(0);
@@ -3564,8 +3563,7 @@ test('M8 step 2: the Ctrl+K palette and the ? cheat sheet (NAV-01, NAV-02, D-106
 
   // A task anywhere, by words of its title: opened in its list, selected.
   await main.locator('.sidebar > .nav', { hasText: 'Inbox' }).click();
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('renew certificate');
+  await typeInPalette(main, 'renew certificate');
   const task = palette.locator('.palette-item', { hasText: 'Renew the palette certificate' });
   await expect(task).toContainText('Palette test');
   await task.click();
@@ -3596,8 +3594,7 @@ test('M8 step 2: the Ctrl+K palette and the ? cheat sheet (NAV-01, NAV-02, D-106
   await main.keyboard.press('Delete');
   await expect(main.locator('.row', { hasText: 'Throw the palette draft away' })).toHaveCount(0);
   await expect.poll(() => readFile(file, 'utf8')).not.toContain('Throw the palette draft away');
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('palette draft');
+  await typeInPalette(main, 'palette draft');
   const more = palette.locator('.palette-item', { hasText: 'Search Trash and Archive' });
   await expect(more).toContainText('Nothing else matches.');
   await more.click();
@@ -3772,8 +3769,7 @@ test("fixes after 0.8.5: the quick-note tip, renames kept on leaving, the palett
   );
   await main.locator('.sidebar > .nav[data-key="@today"]').click();
   await expect(main.locator('.nav:not(.flip-ghost)', { hasText: 'Quick reference' })).toBeVisible();
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('quick');
+  await typeInPalette(main, 'quick');
   await expect(palette.locator('.palette-label', { hasText: 'In notes' })).toBeVisible();
   const shown = (await palette.locator('.palette-label').allInnerTexts()).map((label) =>
     label.toUpperCase(),
@@ -3816,8 +3812,7 @@ test("fixes after 0.8.5: the quick-note tip, renames kept on leaving, the palett
 
   // A line in a code card lights the same way.
   await main.locator('.sidebar > .nav', { hasText: 'Inbox' }).click();
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('brown haystack');
+  await typeInPalette(main, 'brown haystack');
   await palette.locator('.palette-item', { hasText: 'echo brown haystack' }).click();
   await expect(
     main.locator('.note-editor .cm-line.cm-fl-code', { hasText: 'echo brown haystack' }),

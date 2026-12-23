@@ -10,6 +10,7 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
+import { typeInPalette } from './palette.js';
 
 /**
  * D-141 (1.1.0): the note editor's live preview made reliable. Block markers and embedded objects
@@ -265,8 +266,7 @@ test('Source mode shows the whole note raw (Ctrl+Shift+E, the menu, the palette)
   ).toBeVisible();
   await main.keyboard.press('Escape');
   // The palette switches it off again.
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('Source mode off');
+  await typeInPalette(main, 'Source mode off');
   await main.keyboard.press('Enter');
   await expect(line('First item').locator('.cm-fl-bullet')).toHaveCount(1);
   expect(await readFile(join(flint, 'Preview.md'), 'utf8')).toBe(before);

@@ -9,6 +9,7 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
+import { typeInPalette } from './palette.js';
 
 /**
  * LIST-05, LIST-06, D-114: a sidebar longer than the window: a new list, note or group named out
@@ -130,8 +131,7 @@ test('a new list, note or group named out of sight scrolls into view (D-114)', a
   await expect(main.locator('.name-field')).toHaveCount(0);
   // A new group goes at the top of Lists, above it when scrolled to the end.
   await sidebar.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('New group');
+  await typeInPalette(main, 'New group');
   await main.keyboard.press('Enter');
   await expect(main.locator('.name-field input')).toBeFocused();
   await expect.poll(fieldInView).toBe(true);
@@ -180,8 +180,7 @@ test('in a group: Move to top of group, and Move to top (of Lists, out of the gr
   await expect.poll(async () => (await saved())[0]).toEqual({ list: 'errand-three' });
   // The palette has them for the open list.
   await main.locator('.nav:not(.flip-ghost)', { hasText: 'Errand two' }).click();
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('top of group');
+  await typeInPalette(main, 'top of group');
   await expect(
     main.locator('.palette-item', { hasText: 'Move list to top of group' }),
   ).toBeVisible();
@@ -250,4 +249,53 @@ test('a list written by another program, opened while still empty, shows its tas
   );
   await expect(main.locator('.main .row', { hasText: 'Arrived from outside' })).toBeVisible();
   await expect(main.locator('.nav.on:not(.flip-ghost)')).toContainText('Written outside');
+});
+
+/** Runs `act` with the page's animations at a twentieth of their speed (a closing palette stays). */
+async function slowly(act: () => Promise<void>): Promise<void> {
+  const cdp = await main.context().newCDPSession(main);
+  await cdp.send('Animation.enable');
+  await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.05 });
+  try {
+    await act();
+  } finally {
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 });
+    await cdp.detach();
+  }
+}
+
+test('a list chosen in the palette, its text arriving while the palette closes, opens under its id (DATA-06, D-134)', async () => {
+  const path = join(flint, 'Named late.md');
+  await writeFile(path, '');
+  await expect(main.locator('.nav[data-key="file:Named late"]')).toHaveCount(1);
+  await typeInPalette(main, 'named late');
+  await expect(main.locator('.palette-item.on')).toContainText('Named late');
+  const closing = main.locator('.palette-layer.leaving');
+  await slowly(async () => {
+    await main.keyboard.press('Enter');
+    await expect(closing).toHaveCount(1);
+    await writeFile(
+      path,
+      '---\nflint: 1\nid: nl1\nmode: tasks\n---\n- [ ] Named at last [id:: nl1a]\n',
+    );
+    await expect(main.locator('.nav[data-key="nl1"]')).toHaveCount(1);
+    await expect(closing).toHaveCount(1);
+  });
+  await expect(main.locator('h1')).toContainText('Named late');
+  await expect(main.locator('.main .row', { hasText: 'Named at last' })).toBeVisible();
+});
+
+test('Ctrl+K while the palette closes opens it again, empty, with the keys (NAV-01, D-75)', async () => {
+  const field = main.locator('.palette-field');
+  await typeInPalette(main, 'named');
+  await slowly(async () => {
+    await main.keyboard.press('Escape');
+    await expect(main.locator('.palette-layer.leaving')).toHaveCount(1);
+    await main.keyboard.press('Control+k');
+    await expect(main.locator('.palette-layer.leaving')).toHaveCount(0);
+  });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('');
+  await main.keyboard.press('Escape');
+  await expect(main.locator('.palette-layer')).toHaveCount(0);
 });

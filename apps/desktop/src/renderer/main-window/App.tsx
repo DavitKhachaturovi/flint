@@ -4614,14 +4614,17 @@ export function App(): ReactElement {
     const ids = new Set(lists.map((list) => list.id));
     const before = knownLists.current;
     knownLists.current = ids;
-    // Only a list that was there and is gone; a new one may not be in the lists yet.
-    if (!before.has(listId) || ids.has(listId)) return;
+    if (ids.has(listId)) return;
     // D-134: not gone, only named at last: a list opened while its file was still empty (another
-    // program saving it in two steps) went by its file name (`file:<name>`); once its text, and so
-    // its id, arrives, the same list stays open under its id (in place: no step back).
+    // program saving it in two steps) went by its file name (`file:<name>`, in a space
+    // `file:<space>/<name>`); once its text, and so its id, arrives, the same list stays open under
+    // its id (in place: no step back). Also when the id came first: chosen in the palette, a list
+    // opens once the palette has closed, and its old name showed a blank page then.
     if (listId.startsWith('file:')) {
       const name = listId.slice('file:'.length);
-      const same = lists.find((list) => list.name === name);
+      const same = lists.find(
+        (list) => (list.space === undefined ? list.name : `${list.space}/${list.name}`) === name,
+      );
       if (same) {
         const trail = history.current;
         const here = trail.places[trail.at];
@@ -4630,6 +4633,8 @@ export function App(): ReactElement {
         return;
       }
     }
+    // Only a list that was there and is gone; a new one may not be in the lists yet.
+    if (!before.has(listId)) return;
     const trail = history.current;
     for (let at = trail.at - 1; at >= 0; at--) {
       const place = trail.places[at];
