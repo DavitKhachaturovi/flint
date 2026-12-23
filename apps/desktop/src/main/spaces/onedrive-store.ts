@@ -32,6 +32,8 @@ export interface OneDriveStoreOptions {
 const SPACE_MARK = 'Flint space';
 const MINE_MARK = 'Flint space, your own: ';
 const SPACE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** A `.flintmine` is small; a larger file isn't read to find out. */
+const MINE_LIMIT = 5_000_000;
 
 /** `"{4F…},14"` → its number, and the same tag with another: every version of a file shares the rest. */
 function numbered(
@@ -87,14 +89,44 @@ export function oneDriveSpaceStore({ drive, folderName }: OneDriveStoreOptions):
       : '';
     return SPACE_ID.test(space) ? space : null;
   };
-  /** This account's `.flintmine` files, the oldest first. */
-  const minesOf = async (): Promise<ItemFacts[]> => {
+  /** What files without the mark said their space is, by file: it never changes. */
+  const told = new Map<string, string | null>();
+  /**
+   * The space a `.flintmine` is for: its mark, else what it says itself (Microsoft documents the
+   * description, not whether every answer has it).
+   */
+  const spaceOf = async (facts: ItemFacts): Promise<string | null> => {
+    const marked = mineSpace(facts);
+    if (marked !== null || !/\.flintmine$/i.test(facts.name) || facts.size > MINE_LIMIT)
+      return marked;
+    const id = packRef(facts.ref);
+    const known = told.get(id);
+    if (known !== undefined) return known;
+    let space: string | null = null;
+    const text = new TextDecoder().decode(await drive.read(facts.ref));
+    try {
+      const said = (JSON.parse(text) as { space?: unknown } | null)?.space;
+      if (typeof said === 'string' && SPACE_ID.test(said)) space = said;
+    } catch {
+      // Not one of Flint's.
+    }
+    told.set(id, space);
+    return space;
+  };
+  /** This account's `.flintmine` files with their spaces, the oldest first. */
+  const minesOf = async (): Promise<{ facts: ItemFacts; space: string }[]> => {
     // Only looking never makes the folder.
     const folder = await drive.findFolder(folderName);
     if (!folder) return [];
-    return (await drive.files(folder))
-      .filter((facts) => mineSpace(facts) !== null)
-      .sort((a, b) => a.createdTime - b.createdTime || (a.ref.item < b.ref.item ? -1 : 1));
+    const out: { facts: ItemFacts; space: string }[] = [];
+    for (const facts of await drive.files(folder)) {
+      const space = await spaceOf(facts);
+      if (space !== null) out.push({ facts, space });
+    }
+    return out.sort(
+      ({ facts: a }, { facts: b }) =>
+        a.createdTime - b.createdTime || (a.ref.item < b.ref.item ? -1 : 1),
+    );
   };
 
   return {
@@ -160,11 +192,11 @@ export function oneDriveSpaceStore({ drive, folderName }: OneDriveStoreOptions):
             if (error instanceof GraphError && error.status === 404) return null;
             throw error;
           });
-          if (facts && (await drive.owns(facts.ref)) && mineSpace(facts) === space)
+          if (facts && (await drive.owns(facts.ref)) && (await spaceOf(facts)) === space)
             return refOf(facts);
         }
-        const found = (await minesOf()).find((facts) => mineSpace(facts) === space);
-        if (found) return refOf(found);
+        const found = (await minesOf()).find((each) => each.space === space);
+        if (found) return refOf(found.facts);
         return refOf(
           await drive.create(
             await drive.folder(folderName),
@@ -178,10 +210,9 @@ export function oneDriveSpaceStore({ drive, folderName }: OneDriveStoreOptions):
       call(async () => {
         const seen = new Set<string>();
         const out: { fileId: string; space: string }[] = [];
-        for (const facts of await minesOf()) {
-          const space = mineSpace(facts);
+        for (const { facts, space } of await minesOf()) {
           // Made twice at once: every device takes the oldest.
-          if (space === null || seen.has(space)) continue;
+          if (seen.has(space)) continue;
           seen.add(space);
           out.push({ fileId: packRef(facts.ref), space });
         }

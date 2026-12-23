@@ -246,6 +246,58 @@ describe('your other devices’ spaces, offered (D-190 Q23)', () => {
   });
 });
 
+describe('your own spaces come to your other devices by themselves (D-195)', () => {
+  const home = async (cloud: FakeSpaceStore, people: readonly string[] = [], name = 'ALEX-PC') => {
+    const desk = await pc(name, 'alex@example.com', cloud);
+    const made = await desk.hub.createSpace({
+      name: 'Home',
+      kind: people.length > 0 ? 'people' : 'devices',
+      account: 'alex@example.com',
+      people,
+    });
+    if (!made.ok) throw new Error(made.problem);
+    await desk.sync();
+    return { desk, space: made.space };
+  };
+
+  it('a Your devices space is added, once, also when asked twice at the same time', async () => {
+    const cloud = new FakeSpaceStore();
+    const { space } = await home(cloud);
+    const laptop = await pc('ALEX-LAPTOP', 'alex@example.com', cloud);
+    const both = await Promise.all([laptop.hub.bringOwn(), laptop.hub.bringOwn()]);
+    expect(both.flat()).toContainEqual({ space, name: 'Home' });
+    expect(laptop.workspace.spaces().map((each) => each.name)).toEqual(['Personal', 'Home']);
+    expect(await laptop.hub.bringOwn()).toEqual([]);
+    expect(await laptop.hub.offers()).toEqual([]);
+  });
+
+  it('a space shared with people is only offered; one removed here stays away', async () => {
+    const cloud = new FakeSpaceStore();
+    cloud.person('sam@example.com', 'Sam');
+    const { space } = await home(cloud, ['sam@example.com']);
+    const laptop = await pc('ALEX-LAPTOP', 'alex@example.com', cloud);
+    expect(await laptop.hub.bringOwn()).toEqual([]);
+    expect((await laptop.hub.offers()).map((offer) => offer.space)).toEqual([space]);
+    const other = new FakeSpaceStore();
+    const mine = await home(other, [], 'ALEX-DESK');
+    const second = await pc('ALEX-TABLET', 'alex@example.com', other);
+    expect(await second.hub.bringOwn()).toHaveLength(1);
+    await second.sync();
+    expect(await second.hub.leave(mine.space, 'here')).toMatchObject({ ok: true });
+    expect(await second.hub.bringOwn()).toEqual([]);
+    expect(second.workspace.spaces().map((each) => each.name)).toEqual(['Personal']);
+    // The other device keeps it, syncing; here it can be added again.
+    await mine.desk.sync();
+    expect((await mine.desk.hub.details()).map((each) => [each.id, each.ended])).toEqual([
+      [mine.space, undefined],
+    ]);
+    const [again] = await second.hub.offers();
+    expect(again).toMatchObject({ space: mine.space, own: true, removed: true });
+    if (again) expect(await second.hub.addOffer(again)).toMatchObject({ ok: true });
+    expect(second.workspace.spaces().map((each) => each.name)).toEqual(['Personal', 'Home']);
+  });
+});
+
 describe('joining (SPACE-06, S3b)', () => {
   it('Sam joins Alex’s space: made here under its ID, its lists synced down; twice says it’s here', async () => {
     const cloud = new FakeSpaceStore();

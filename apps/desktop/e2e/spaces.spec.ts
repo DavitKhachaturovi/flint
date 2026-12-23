@@ -293,6 +293,7 @@ interface SpaceHooks {
   spacesNow?: () => Promise<void>;
   spaceCloud?: { person(address: string, name: string): void; offline: boolean };
   microsoftSignIns?: string[];
+  ownSpace?: (address: string, name: string, lists: Record<string, string>) => Promise<void>;
   seedSpace?: (
     owner: string,
     name: string,
@@ -799,4 +800,54 @@ test('S5: one address with Google and with Microsoft: both connected, each space
   await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
   await expect(microsoft).toContainText('Archive');
   await expect(google).not.toContainText('Archive');
+});
+
+test('D-195: a space for your devices, made on another one, comes by itself, on Google Drive and OneDrive; removed from this PC only, it can be added again (SPACE-06, SPACE-08)', async () => {
+  await main.locator('.nav', { hasText: 'Today' }).first().click();
+  const before = await switcherName().textContent();
+  const elsewhere = (address: string, name: string): Promise<void> =>
+    app.evaluate(
+      async (_electron, [who, called]) => {
+        const hooks = (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E;
+        await hooks.ownSpace?.(who, called, {
+          Seeds: `---\nflint: 1\nid: ${called.toLowerCase()}1\nmode: tasks\n---\n- [ ] Basil [id:: ${called.toLowerCase()}2]\n`,
+        });
+      },
+      [address, name] as const,
+    );
+  // you@outlook.com is Microsoft's, you@gmail.com Google's (and Microsoft's, from the test above).
+  for (const [address, name] of [
+    ['you@outlook.com', 'Attic'],
+    ['you@gmail.com', 'Shed'],
+  ] as const) {
+    await elsewhere(address, name);
+    const toast = main.locator('.toast', { hasText: `${name} is here from your other devices` });
+    await expect(toast).toBeVisible({ timeout: 10_000 });
+    // What is on screen stays: nothing switches under you.
+    await expect(switcherName()).toHaveText(before ?? '');
+    await toast.locator('button', { hasText: 'Open' }).click();
+    await expect(switcherName()).toHaveText(name);
+    await expect(main.locator('.space-body .nav', { hasText: 'Seeds' })).toBeVisible();
+    if (name === 'Attic') await main.keyboard.press('Control+Shift+S');
+    if (name === 'Attic')
+      await main
+        .locator('.space-menu .sm-row', { hasText: before ?? '' })
+        .first()
+        .click();
+  }
+
+  await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
+  const row = main.locator('#settings-spaces .settings-row', { hasText: 'Shed' });
+  await expect(row).toHaveCount(1);
+  await row.locator('button', { hasText: 'Leave…' }).click();
+  const ask = main.locator('.space-dialog', { hasText: 'Leave Shed?' });
+  await ask.locator('.space-leave-choice', { hasText: 'Remove from this PC only' }).click();
+  await expect(main.locator('.toast', { hasText: 'Removed Shed from this PC' })).toBeVisible();
+  // It doesn't come back by itself.
+  await spacesNow();
+  await main.locator('.nav', { hasText: 'Today' }).first().click();
+  await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
+  await expect(row).toContainText('you removed it from this PC');
+  await row.locator('button', { hasText: 'Add to this PC' }).click();
+  await expect(row.locator('button', { hasText: 'Leave…' })).toBeVisible();
 });

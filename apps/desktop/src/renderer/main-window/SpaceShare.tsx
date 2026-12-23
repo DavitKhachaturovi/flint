@@ -1275,7 +1275,7 @@ function leaveAsk(space: SpaceView): { readonly title: string; readonly text: st
   if (space.owned !== false)
     return {
       title: `Leave ${space.name}?`,
-      text: `Its files in your ${short} go to ${trash}. Your other devices keep their copies; ${space.name} stops syncing there.`,
+      text: `${space.name} is on your devices, through your ${short}. Choose what goes.`,
     };
   return {
     title: `Leave ${space.name}?`,
@@ -1289,17 +1289,20 @@ function leaveAsk(space: SpaceView): { readonly title: string; readonly text: st
  */
 export function LeaveDialog(props: {
   readonly space: SpaceView;
-  readonly onLeave: (keep: 'personal' | 'remove') => Promise<string | null>;
+  readonly onLeave: (keep: 'personal' | 'remove' | 'here') => Promise<string | null>;
   readonly onClose: () => void;
 }): ReactElement {
   const { space } = props;
   const ask = leaveAsk(space);
+  /** D-195: a space of yours alone can go from this PC only. */
+  const own = space.kind !== 'local' && space.owned !== false && othersIn(space).length === 0;
+  const { short, trash } = providerOf(space);
   const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'personal' | 'remove' | null>(null);
+  const [busy, setBusy] = useState<'personal' | 'remove' | 'here' | null>(null);
   return (
     <SyncDialog label={ask.title} className="space-dialog" onClose={props.onClose}>
       {(close) => {
-        const leave = async (keep: 'personal' | 'remove'): Promise<void> => {
+        const leave = async (keep: 'personal' | 'remove' | 'here'): Promise<void> => {
           if (busy) return;
           setBusy(keep);
           const answer = await props.onLeave(keep);
@@ -1316,8 +1319,22 @@ export function LeaveDialog(props: {
                 <span className="space-dialog-sub">{ask.text}</span>
               </div>
             </div>
-            <span className="space-section-label">Your copy on this PC</span>
+            {!own && <span className="space-section-label">Your copy on this PC</span>}
             <div className="space-leave-choices">
+              {own && (
+                <button
+                  type="button"
+                  className="space-leave-choice"
+                  disabled={busy !== null}
+                  onClick={() => void leave('here')}
+                >
+                  <span className="space-leave-name">Remove from this PC only</span>
+                  <span className="space-leave-note">
+                    Your other devices keep it, and it goes on syncing there. You can add it again
+                    in Settings → Spaces.
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 className="space-leave-choice"
@@ -1327,6 +1344,7 @@ export function LeaveDialog(props: {
                 <span className="space-leave-name">Move its lists to Personal</span>
                 <span className="space-leave-note">
                   Every list and note in {space.name} joins Personal, as it is.
+                  {own && ` The space ends on your other devices too; they keep their copies.`}
                 </span>
               </button>
               <button
@@ -1335,9 +1353,13 @@ export function LeaveDialog(props: {
                 disabled={busy !== null}
                 onClick={() => void leave('remove')}
               >
-                <span className="space-leave-name">Remove from this PC</span>
+                <span className="space-leave-name">
+                  {own ? 'End it on all your devices' : 'Remove from this PC'}
+                </span>
                 <span className="space-leave-note">
-                  The whole space goes to Flint’s trash folder (.flint\trash), nothing deleted.
+                  {own
+                    ? `Its files in your ${short} go to ${trash}. Your other devices keep their copies, which stop syncing; this PC’s goes to Flint’s trash folder (.flint\\trash).`
+                    : 'The whole space goes to Flint’s trash folder (.flint\\trash), nothing deleted.'}
                 </span>
               </button>
             </div>

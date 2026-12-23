@@ -756,7 +756,11 @@ export function SettingsScreen(props: {
             name={offer.name}
             extra={<span className="settings-note">On your other devices</span>}
             lead={<SpaceTile space={{ name: offer.name, kind: 'devices' }} size="menu" />}
-            note={`Your devices · ${providerOf(offer).drive} (${offer.account}) · not on this PC yet`}
+            note={
+              offer.removed
+                ? `Your devices · ${providerOf(offer).drive} (${offer.account}) · you removed it from this PC`
+                : `Shared with people · ${providerOf(offer).drive} (${offer.account}) · not on this PC yet`
+            }
           >
             <button
               type="button"

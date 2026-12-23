@@ -28,6 +28,8 @@ interface Item {
 
 /** Microsoft Graph for a few personal accounts, as far as Flint asks it. */
 class Graph {
+  /** Listings and items come without their descriptions. */
+  noMarks = false;
   readonly accounts = new Map<string, string>([
     ['alex@example.com', 'aaaaaaaaaaaaaaaa'],
     ['sam@example.com', 'bbbbbbbbbbbbbbbb'],
@@ -81,7 +83,7 @@ class Graph {
       createdDateTime: new Date(item.created).toISOString(),
       lastModifiedDateTime: new Date(last?.time ?? item.created).toISOString(),
       parentReference: { driveId: item.drive },
-      ...(item.description !== '' && { description: item.description }),
+      ...(item.description !== '' && !this.noMarks && { description: item.description }),
       ...(item.folder && { folder: {} }),
     };
   }
@@ -374,6 +376,12 @@ describe('oneDriveSpaceStore', () => {
     expect((await other.mine('s-trip2', 'Trip.flintmine', mine.id)).id).not.toBe(mine.id);
     expect((await other.mines()).map((each) => each.space)).toEqual(['s-home1', 's-trip2']);
     expect(await graph.as('sam@example.com').mines()).toEqual([]);
+    // Without the mark (Graph may leave descriptions out of a listing): by its name and content.
+    graph.noMarks = true;
+    const third = graph.as('alex@example.com');
+    expect((await third.mines()).map((each) => each.space)).toEqual(['s-home1', 's-trip2']);
+    expect((await third.mine('s-home1', 'Home.flintmine')).id).toBe(mine.id);
+    expect((await third.mine('s-home1', 'Home.flintmine', mine.id)).id).toBe(mine.id);
   });
 
   it('waits as long as OneDrive asks, renews a refused sign-in once, and says when it is full', async () => {

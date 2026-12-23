@@ -44,6 +44,7 @@ export interface ItemFacts {
 /** One item of a change feed's answer. */
 export interface ItemChange {
   readonly id: string;
+  readonly name: string;
   readonly eTag: string | null;
   readonly deleted: boolean;
 }
@@ -221,6 +222,11 @@ export class OneDrive {
     return this.own;
   }
 
+  /** A file of this account's own OneDrive, by its ID there. */
+  async ownFile(item: string): Promise<DriveRef> {
+    return { drive: await this.ownDrive(), item };
+  }
+
   /** Whether a file is in this account's own OneDrive. */
   async owns(ref: DriveRef): Promise<boolean> {
     return ref.drive.toLowerCase() === (await this.ownDrive()).toLowerCase();
@@ -372,6 +378,7 @@ export class OneDrive {
       for (const item of page.value ?? [])
         items.push({
           id: item.id,
+          name: item.name ?? '',
           eTag: item.eTag ?? null,
           deleted: item.deleted !== undefined,
         });

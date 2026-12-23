@@ -3,15 +3,20 @@
  * files changed since the last call. The account's own OneDrive answers for all its files in one
  * call; in someone else's only each shared file can be asked (their whole drive shows a member
  * nothing). A file counts as changed when its eTag is another than the last one seen, so an answer
- * that repeats a file starts nothing.
+ * that repeats a file starts nothing. The account's own drive is watched also with no space here:
+ * another device of yours may make one (its `.flintmine` is named then, D-195).
  */
 import type { FeedSource } from './change-feed.js';
-import { GraphError, unpackRef, type DriveRef, type OneDrive } from './onedrive.js';
+import { GraphError, packRef, unpackRef, type DriveRef, type OneDrive } from './onedrive.js';
 
 /** What is watched: each with where to ask next (null: gone, the space's round says why). */
 interface Watched {
   /** The account's own drive. */
   own: string | null;
+  /** The own files watched so far: a new one is asked for once. */
+  readonly mine: readonly string[];
+  /** `.flintmine` files of no space here, with their eTag last seen. */
+  readonly others: Record<string, string>;
   /** Others' files, by `packRef`. */
   readonly shared: Record<string, string | null>;
   /** The eTag last seen, by `packRef`. */
@@ -41,7 +46,13 @@ export function oneDriveFeed(
   /** Each file asked for its changes: those another than last seen are added to `changed`. */
   const advance = async (known: Watched, changed: Set<string>): Promise<Watched> => {
     const { own, shared } = await sorted();
-    const next: Watched = { own: null, shared: {}, seen: {} };
+    const next: Watched = {
+      own: null,
+      mine: [...own.values()],
+      others: { ...known.others },
+      shared: {},
+      seen: {},
+    };
     for (const file of [...own.values(), ...shared.keys()]) {
       const seen = known.seen[file];
       if (seen !== undefined) next.seen[file] = seen;
@@ -51,11 +62,10 @@ export function oneDriveFeed(
       if (eTag !== null) next.seen[file] = eTag;
     };
     const ownDrive = async (): Promise<void> => {
-      if (own.size === 0) return;
+      // A file watched from now on: what changed before is asked for once.
+      for (const file of own.values()) if (!known.mine.includes(file)) changed.add(file);
       if (known.own === null) {
-        // The account's first own file: what changed before the feed began is asked for once.
         next.own = await drive.startChanges(null);
-        for (const file of own.values()) changed.add(file);
         return;
       }
       const answer = await drive.changesSince(known.own);
@@ -63,6 +73,11 @@ export function oneDriveFeed(
       for (const item of answer.items) {
         const file = own.get(item.id.toLowerCase());
         if (file !== undefined) note(file, item.deleted ? DELETED : item.eTag);
+        else if (/\.flintmine$/i.test(item.name) && !item.deleted) {
+          const other = packRef(await drive.ownFile(item.id));
+          if (item.eTag === null || next.others[other] !== item.eTag) changed.add(other);
+          if (item.eTag !== null) next.others[other] = item.eTag;
+        }
       }
     };
     const sharedFile = async (file: string, ref: DriveRef): Promise<void> => {
@@ -98,7 +113,9 @@ export function oneDriveFeed(
   return {
     changesStart: async () =>
       // The rounds at start-up cover what changed before it, so what this names isn't told.
-      JSON.stringify(await advance({ own: null, shared: {}, seen: {} }, new Set())),
+      JSON.stringify(
+        await advance({ own: null, mine: [], others: {}, shared: {}, seen: {} }, new Set()),
+      ),
     changes: async (token) => {
       const changed = new Set<string>();
       const next = await advance(JSON.parse(token) as Watched, changed);

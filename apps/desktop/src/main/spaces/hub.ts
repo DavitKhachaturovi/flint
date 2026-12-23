@@ -93,6 +93,10 @@ export interface SpaceOffer {
   readonly filesId?: string;
   /** Your `.flintmine` for it. */
   readonly mineId: string;
+  /** Yours alone (no one else is in it): it comes to your other devices by itself (D-195). */
+  readonly own: boolean;
+  /** Removed from this PC only: offered, and never brought back by itself. */
+  readonly removed: boolean;
 }
 
 export type InviteOutcome =
@@ -549,7 +553,7 @@ export class SpaceHub {
       if (!store) continue;
       try {
         for (const mine of await store.mines()) {
-          if (here.has(mine.space) || left.has(mine.space)) continue;
+          if (here.has(mine.space)) continue;
           const read = await store.read(mine.fileId);
           const file = readMineFile(decodeUtf8(read.content), mine.space, new Date(this.now()));
           if (file.kind !== 'ok' || !file.file.about) continue;
@@ -563,7 +567,14 @@ export class SpaceHub {
             },
           );
           if (!there) continue;
+          const members = await store.members(fileId);
+          const own = members.length > 0 && members.every((member) => member.owner);
+          const removed = left.has(mine.space);
+          // One you left stays away; your own, removed from this PC, can be added again.
+          if (removed && !own) continue;
           out.push({
+            own,
+            removed,
             space: mine.space,
             name,
             account,
@@ -577,6 +588,28 @@ export class SpaceHub {
       }
     }
     return out;
+  }
+
+  /** Looking for them: one at a time, so that nothing is added twice. */
+  private bringing: Promise<unknown> = Promise.resolve();
+
+  /**
+   * D-195 (Davit, 24 Dec 2026; changes D-190 Q23): a Your devices space comes to your other devices
+   * by itself; one shared with people is only offered, and so is one removed from this PC.
+   */
+  bringOwn(): Promise<{ readonly space: string; readonly name: string }[]> {
+    const run = this.bringing.then(async () => {
+      const added: { space: string; name: string }[] = [];
+      for (const offer of await this.offers()) {
+        if (!offer.own || offer.removed) continue;
+        const outcome = await this.addOffer(offer);
+        if (outcome.ok) added.push({ space: offer.space, name: offer.name });
+        else this.options.log(`spaces: your space wasn't added here: ${outcome.problem}`);
+      }
+      return added;
+    });
+    this.bringing = run.catch(() => undefined);
+    return run;
   }
 
   /** What a space holds, for the question before joining it (S5): read and checked, nothing made. */
@@ -778,15 +811,18 @@ export class SpaceHub {
   /**
    * Leave "<space>"… (SPACE-08, D-190 Q13): it stops syncing here; the creator's Leave also ends
    * it for everyone (its files to Drive's trash; the others keep their copies). Then your copy
-   * goes to Personal (its lists moved) or to Trash (the folder whole).
+   * goes to Personal (its lists moved) or to Trash (the folder whole). `here` (D-195): a space of
+   * yours alone goes from this PC only; your other devices keep it, and it goes on syncing there.
    */
   async leave(
     space: string,
-    keep: 'personal' | 'remove',
+    keep: 'personal' | 'remove' | 'here',
   ): Promise<{ ok: true } | { ok: false; problem: string }> {
     const data = this.data(space);
     const link = await data.readLink();
-    if (link && !link.extra?.['ended'] && (await this.owns(space, link))) {
+    // What was changed here a moment ago goes up first, as this copy is about to go.
+    if (keep === 'here' && link) await this.service.request(space);
+    if (keep !== 'here' && link && !link.extra?.['ended'] && (await this.owns(space, link))) {
       const store = this.storeOf(keyOf(link));
       if (!store)
         return {
@@ -894,6 +930,7 @@ export class SpaceHub {
       ...(offer.filesId !== undefined && { filesId: offer.filesId }),
       mineId: offer.mineId,
     });
+    await this.markLeft(offer.space, false);
     await this.service.reload();
     void this.service.request(offer.space);
     this.options.onChange();

@@ -80,6 +80,8 @@ export const Channels = {
   mainSpaceAgents: 'main:space-agents',
   /** Main → main window: a space, its people or its sync state changed (S3a). */
   mainSpacesChanged: 'main:spaces-changed',
+  /** D-195: your other devices' spaces that came to this PC by themselves. */
+  mainSpacesArrived: 'main:spaces-arrived',
 
   mainChange: 'main:change',
   mainReserveId: 'main:reserve-id',
@@ -492,6 +494,8 @@ export interface SpaceOfferView {
   /** The account's address. */
   readonly account: string;
   readonly provider: 'google' | 'microsoft';
+  /** Yours alone, removed from this PC only (D-195); else shared with people. */
+  readonly removed: boolean;
 }
 
 /** D-190 Q18: an invite made: who it was shared with, who has no account, the message to send. */

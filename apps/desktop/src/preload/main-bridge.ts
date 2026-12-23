@@ -536,7 +536,7 @@ export const main = {
   /** SPACE-08 (D-190 Q13): Leave a space (or remove an On this PC one): its lists to Personal, or Trash. */
   spaceLeave(
     space: string,
-    keep: 'personal' | 'remove',
+    keep: 'personal' | 'remove' | 'here',
   ): Promise<{ ok: true } | { ok: false; problem: string } | null> {
     return invoke(Channels.mainSpaceLeave, space, keep) as Promise<
       { ok: true } | { ok: false; problem: string } | null
@@ -594,6 +594,12 @@ export const main = {
   /** S5: the window's answer to the question, or to an account that didn't work. */
   spaceJoinAnswer(answer: 'join' | 'again' | 'copy' | 'retry'): Promise<void> {
     return invoke(Channels.mainSpaceJoinAnswer, answer) as Promise<void>;
+  },
+  onSpacesArrived(listener: (spaces: readonly { space: string; name: string }[]) => void): void {
+    ipcRenderer.on(
+      Channels.mainSpacesArrived,
+      (_event, spaces: readonly { space: string; name: string }[]) => listener(spaces),
+    );
   },
   onSpaceJoined(listener: (joined: SpaceJoinedView) => void): void {
     ipcRenderer.on(Channels.mainSpaceJoined, (_event, joined: SpaceJoinedView) => listener(joined));

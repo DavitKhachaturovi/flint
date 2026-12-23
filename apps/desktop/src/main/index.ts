@@ -203,6 +203,7 @@ import {
   withUnshared,
   writeFilesArchive,
   writeSpaceArchive,
+  writeMineFile,
   writeSpaceFile,
   type GoogleJoin,
   type MicrosoftJoin,
@@ -1386,6 +1387,23 @@ async function start(): Promise<void> {
   /** The last invite made per space: what the share sheet sends (main keeps the URLs). */
   const lastInvite = new Map<string, Extract<InviteOutcome, { ok: true }>>();
   let lastOffers: SpaceOffer[] = [];
+  /** D-195: your other devices' own spaces come here by themselves, and the window says so. */
+  const lookForOwn = async (): Promise<void> => {
+    const added = (await spaceWork(() => spaceHub?.bringOwn()).catch(() => [])) ?? [];
+    if (added.length > 0 && !mainWindow.isDestroyed())
+      mainWindow.webContents.send(Channels.mainSpacesArrived, added);
+  };
+  let ownTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Soon, once for what happens together (a new space's files come one after another). */
+  const lookForOwnSoon = (): void => {
+    ownTimer ??= setTimeout(
+      () => {
+        ownTimer = null;
+        void lookForOwn();
+      },
+      syncHooks ? 200 : 2_000,
+    );
+  };
   // SPACE-01, SPACE-05, SPACE-10 (D-190 Q14, Q18, Q19, Q23; S3a): the spaces with their kind,
   // people and sync; New space of each kind; invites; spaces from your other devices; accounts.
   ipcMain.handle(Channels.mainSpaces, async (event) => (owns(event.sender) ? spaceViews() : null));
@@ -1448,11 +1466,12 @@ async function start(): Promise<void> {
   });
   ipcMain.handle(Channels.mainSpaceOffers, async (event) => {
     if (!owns(event.sender) || !spaceHub) return [];
+    await lookForOwn();
     const offers = await spaceWork(() => spaceHub?.offers());
     lastOffers = offers ?? [];
-    return lastOffers.map(({ space, name, account }) => {
+    return lastOffers.map(({ space, name, account, removed }) => {
       const { provider, address } = readAccountKey(account);
-      return { space, name, account: address, provider };
+      return { space, name, account: address, provider, removed };
     });
   });
   ipcMain.handle(Channels.mainSpaceAddOffer, async (event, space: unknown) => {
@@ -1464,7 +1483,7 @@ async function start(): Promise<void> {
   // S3c (SPACE-08, D-190 Q13, Q14): Leave or remove a space, Remove from space, Share again.
   ipcMain.handle(Channels.mainSpaceLeave, async (event, space: unknown, keep: unknown) => {
     if (!owns(event.sender) || !spaceHub || typeof space !== 'string') return null;
-    if (keep !== 'personal' && keep !== 'remove') return null;
+    if (keep !== 'personal' && keep !== 'remove' && keep !== 'here') return null;
     return spaceWork(() => spaceHub?.leave(space, keep));
   });
   ipcMain.handle(
@@ -2946,6 +2965,7 @@ async function start(): Promise<void> {
     // At once: what changes elsewhere from here on is seen, also with an account signed in again;
     // and its spaces go on (or say that they can't).
     askFeeds();
+    if ([...accountTokens.keys()].some((key) => !before.has(key))) lookForOwnSoon();
     for (const key of new Set([...before.keys(), ...accountTokens.keys()]))
       if (before.get(key) !== accountTokens.get(key)) spaceHub?.service.accountGap(key);
   };
@@ -3026,14 +3046,15 @@ async function start(): Promise<void> {
                 : 30_000,
         onChanges: (account, fileIds) => {
           hub.service.remoteChanged(account, fileIds);
-          if (sync && account === personalAccount) {
-            const spaces = hub.service.spaceFileIds(account);
-            if ([...fileIds].some((id) => !spaces.has(id))) sync.remoteChanged();
-          }
+          const spaces = hub.service.spaceFileIds(account);
+          if (![...fileIds].some((id) => !spaces.has(id))) return;
+          if (sync && account === personalAccount) sync.remoteChanged();
+          lookForOwnSoon();
         },
         onGap: (account) => {
           hub.service.accountGap(account);
           if (sync && account === personalAccount) sync.remoteChanged();
+          lookForOwnSoon();
         },
         onSignedOut: (account, out) => {
           if (signedOut.has(account) === out) return;
@@ -3125,6 +3146,24 @@ async function start(): Promise<void> {
           name,
           development: false,
         });
+      };
+      syncHooks.ownSpace = async (address, name, lists) => {
+        const store = spaceCloud.as(address);
+        const space = `s-own${Math.random().toString(36).slice(2, 8)}`;
+        const { id: fileId } = await store.create(
+          `${name}.flintspace`,
+          SPACE_MIME_TYPE,
+          writeSpaceArchive(
+            {
+              lists: new Map(Object.entries(lists)),
+              meta: new Map([['space.json', writeSpaceFile({ id: space, name, extra: {} })]]),
+            },
+            spaceCodec,
+          ),
+        );
+        const mine = await store.mine(space, `${name}.flintmine`);
+        const text = writeMineFile({ space, about: { name, fileId }, tasks: new Map() });
+        await store.write(mine.id, new TextEncoder().encode(text), mine.revision);
       };
       syncHooks.spacesNow = async () => {
         await refreshAccounts();

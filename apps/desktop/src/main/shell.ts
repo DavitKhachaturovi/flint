@@ -172,6 +172,8 @@ export interface E2EHooks {
    * S3b: another member's space on the fake provider, shared with `you@gmail.com`: its invite link.
    * S5: with `microsoft`, a OneDrive space shared with that address instead.
    */
+  /** D-195: a Your devices space another device of this account makes. */
+  ownSpace?: (address: string, name: string, lists: Record<string, string>) => Promise<void>;
   seedSpace?: (
     owner: string,
     name: string,

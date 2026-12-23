@@ -270,6 +270,8 @@ export function SyncAccounts(props: {
     return null;
 
   const ready = accounts.filter((account) => account.provider === 'google' && !account.signedOut);
+  /** Only Microsoft is connected: your own lists sync through Google Drive alone. */
+  const microsoft = accounts.some((account) => account.provider === 'microsoft');
   const ownRow = (): ReactElement => {
     const line = (
       state: string,
@@ -345,9 +347,19 @@ export function SyncAccounts(props: {
               No new sign-in.
             </span>
           )}
+          {failed === null && ready.length === 0 && microsoft && (
+            <span className="sync-ready">
+              <b>This needs a Google account.</b> With OneDrive, make a space for your devices: its
+              lists sync through your OneDrive.
+            </span>
+          )}
         </>,
         <Button kind="primary" onClick={failed === null ? props.onStart : props.onStartAgain}>
-          {failed === null ? 'Start syncing…' : 'Try again'}
+          {failed !== null
+            ? 'Try again'
+            : ready.length === 0 && microsoft
+              ? 'Add Google and start…'
+              : 'Start syncing…'}
         </Button>,
         failed === null ? null : `${notConnected('google', failed)} Nothing changed.`,
       );

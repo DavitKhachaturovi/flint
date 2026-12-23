@@ -13,7 +13,7 @@ const theirs2 = packRef({ drive: THEIRS, item: 'BBBBBBBBBBBBBBBB!s2' });
 
 /** Every item's changes, in order; a delta link names how many were seen. */
 function graph() {
-  const log: { id: string; eTag: string; deleted: boolean }[] = [];
+  const log: { id: string; eTag: string; deleted: boolean; name: string }[] = [];
   const gone = new Set<string>();
   const calls: string[] = [];
   /** An answer names its item even when nothing changed. */
@@ -40,7 +40,12 @@ function graph() {
     if (state.repeats && value.length === 0 && token !== 'latest')
       value = log.filter(inIt).slice(-1);
     return json({
-      value: value.map(({ id, eTag, deleted }) => ({ id, eTag, ...(deleted && { deleted: {} }) })),
+      value: value.map(({ id, eTag, deleted, name }) => ({
+        id,
+        eTag,
+        name,
+        ...(deleted && { deleted: {} }),
+      })),
       [to < log.length ? '@odata.nextLink' : '@odata.deltaLink']:
         `${state.link}${where}?token=${to}`,
     });
@@ -51,8 +56,8 @@ function graph() {
     wait: () => Promise.resolve(),
   });
   let version = 0;
-  const change = (id: string, deleted = false): void =>
-    void log.push({ id, eTag: `"{x},${++version}"`, deleted });
+  const change = (id: string, deleted = false, name = 'a file'): void =>
+    void log.push({ id, eTag: `"{x},${++version}"`, deleted, name });
   return { drive, change, gone, calls, state };
 }
 
@@ -96,13 +101,30 @@ describe('OneDrive’s change feed', () => {
     }
   });
 
+  it('your other device’s new space is seen, with no space here yet; other files are not', async () => {
+    const g = graph();
+    const feed = oneDriveFeed(g.drive, () => []);
+    let token = await feed.changesStart();
+    const next = async (): Promise<readonly string[]> => {
+      const answer = await feed.changes(token);
+      token = answer.token;
+      return answer.fileIds;
+    };
+    g.change('AAAAAAAAAAAAAAAA!photo', false, 'Holiday.jpg');
+    expect(await next()).toEqual([]);
+    g.change('AAAAAAAAAAAAAAAA!mine', false, 'Home.flintmine');
+    expect(await next()).toEqual([packRef({ drive: MINE.toUpperCase(), item: 'AAAAAAAAAAAAAAAA!mine' })]);
+    g.state.repeats = true;
+    expect(await next()).toEqual([]);
+  });
+
   it('a space joined later is asked for once, then watched; one left is no longer asked', async () => {
     const g = graph();
     let files: string[] = [];
     const feed = oneDriveFeed(g.drive, () => files);
     let token = await feed.changesStart();
-    // No OneDrive space: nothing is asked.
-    expect(g.calls).toEqual([]);
+    // No OneDrive space yet: only its own drive is watched, for one your other device makes.
+    expect(g.calls).toEqual(['/me/drive/root/delta?token=latest']);
     files = [own, theirs];
     const joined = await feed.changes(token);
     expect([...joined.fileIds].sort()).toEqual([own, theirs].sort());
@@ -127,7 +149,8 @@ describe('OneDrive’s change feed', () => {
     token = answer.token;
     g.calls.length = 0;
     expect((await feed.changes(token)).fileIds).toEqual([]);
-    expect(g.calls).toHaveLength(1);
+    // The other space's file and the account's own drive; the one that is gone no more.
+    expect(g.calls).toHaveLength(2);
   });
 
   it('an own file in the recycle bin is a change', async () => {

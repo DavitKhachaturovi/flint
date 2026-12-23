@@ -141,6 +141,7 @@ import { DisconnectDialog, StartDialog, StopOwnDialog } from './SyncAccounts.js'
 import {
   accountLabel,
   isPaused,
+  nameList,
   ownLists,
   personalNote,
   spacesWith,
@@ -575,6 +576,18 @@ export function App(): ReactElement {
         run: () => setLeaveSpace(joined.space),
       });
     });
+    window.flintMain.onSpacesArrived((arrived) => {
+      const [first] = arrived;
+      if (!first) return;
+      void refreshRef.current();
+      loadOffers();
+      const names = nameList(arrived.map((each) => each.name));
+      showToastRef.current(
+        `${names} ${arrived.length === 1 ? 'is' : 'are'} here from your other devices`,
+        false,
+        { label: 'Open', run: () => void switchSpaceRef.current(first.space, true) },
+      );
+    });
     window.flintMain.onSpacesChanged(() => {
       void refreshRef.current();
       // Settings → Sync & accounts names the spaces each account syncs.
@@ -629,13 +642,20 @@ export function App(): ReactElement {
     dismiss: () => setAccountFailed(null),
   };
   /** SPACE-08 (D-190 Q13): Leave (or Remove): your copy's lists to Personal, or out of this PC. */
-  const leaveTo = async (left: SpaceView, keep: 'personal' | 'remove'): Promise<string | null> => {
+  const leaveTo = async (
+    left: SpaceView,
+    keep: 'personal' | 'remove' | 'here',
+  ): Promise<string | null> => {
     const outcome = await window.flintMain.spaceLeave(left.id, keep);
     if (!outcome) return 'Flint could not leave the space';
     if (!outcome.ok) return outcome.problem;
     await refreshRef.current();
     showToast(
-      keep === 'personal' ? `${left.name}’s lists are in Personal` : `Removed ${left.name}`,
+      keep === 'personal'
+        ? `${left.name}’s lists are in Personal`
+        : keep === 'here'
+          ? `Removed ${left.name} from this PC`
+          : `Removed ${left.name}`,
       false,
     );
     return null;
