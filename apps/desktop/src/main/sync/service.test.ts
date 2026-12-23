@@ -2,7 +2,7 @@
  * SYNC-01, SPACE-10 (mockup 19): starting your own lists' sync with a connected account, stopping it
  * and keeping the account, disconnecting, signing in again; on real sync files with the fake Drive.
  */
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DriveError, FakeDrive, type LocalSide } from '@flint/core/sync';
@@ -12,15 +12,15 @@ import { AccountStore } from '../spaces/accounts.js';
 import { testConnection } from './connection.js';
 import { signInProblem } from './oauth.js';
 import { SyncService, type SyncConnection } from './service.js';
-import { SyncStore, type Account } from './store.js';
+import { SyncStore, type Account, type Cipher } from './store.js';
 
 // Real files, flushed to disk each time: a slow disk may need more than Vitest's 5 s (a ceiling only;
 // nothing here waits for a time, D-156).
 vi.setConfig({ testTimeout: 30_000 });
 
-const cipher = {
-  encrypt: (text: string) => Buffer.from(text, 'utf8'),
-  decrypt: (data: Buffer) => data.toString('utf8'),
+const plain: Cipher = {
+  encrypt: (text) => Promise.resolve(Buffer.from(text, 'utf8')),
+  decrypt: (data) => Promise.resolve(data.toString('utf8')),
 };
 const LIST = (task: string): string =>
   `---\nflint: 1\nid: groc\nmode: tasks\n---\n- [ ] ${task} [id:: aaaaaa]\n`;
@@ -36,8 +36,11 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-/** This PC: its lists in memory, sync's files on disk, a Drive for each account. */
-async function pc() {
+/**
+ * This PC: its lists in memory, sync's files on disk, a Drive for each account. A second one in the
+ * same test is Flint started again. `started`: false leaves starting to the test.
+ */
+async function pc(cipher: Cipher = plain, started = true) {
   const lists = new Map<string, { name: string; text: string }>([
     ['groc', { name: 'Groceries', text: LIST('Oat milk') }],
   ]);
@@ -148,7 +151,7 @@ async function pc() {
     onStatus: (view) => (status = view),
   });
   services.push(service);
-  await service.start();
+  if (started) await service.start();
   const files = async (folder: string): Promise<string[]> =>
     (await readdir(join(root, folder), { recursive: true }).catch(() => []))
       .filter((name) => /\.(?:bin|json|md)$/.test(name))
@@ -448,6 +451,125 @@ describe('syncing your own lists', () => {
     await here.service.act({ kind: 'sync-now' });
     expect(here.status()?.phase).toBe('synced');
     expect(here.trashed).toEqual([]);
+  });
+
+  /** A cipher whose next encryption, or decryption, waits until `open` is called. */
+  const slow = (which: 'encrypt' | 'decrypt') => {
+    let open: () => void = () => undefined;
+    let wait: Promise<void> | null = null;
+    let begun = false;
+    const held = async (): Promise<void> => {
+      const mine = wait;
+      wait = null;
+      if (mine) begun = true;
+      await mine;
+    };
+    return {
+      hold: () => void (wait = new Promise((resolve) => (open = resolve))),
+      open: () => open(),
+      begun: () => begun,
+      cipher: {
+        encrypt: async (text) => {
+          if (which === 'encrypt') await held();
+          return plain.encrypt(text);
+        },
+        decrypt: async (data) => {
+          if (which === 'decrypt') await held();
+          return plain.decrypt(data);
+        },
+      } satisfies Cipher,
+    };
+  };
+
+  /** The stored sign-ins (a run cut off by Disconnect may leave its state, which nothing uses). */
+  const signIns = async (here: Awaited<ReturnType<typeof pc>>): Promise<string[]> =>
+    (await here.files('.')).filter((name) => name.endsWith('.bin'));
+
+  it('a sign-in still being encrypted when Disconnect is pressed never comes back; quitting waits for both', async () => {
+    const { cipher, hold, open, begun } = slow('encrypt');
+    const here = await pc(cipher);
+    await here.service.act({ kind: 'connect', mode: 'chosen' });
+    hold();
+    const again = here.service.signedInAgain({ email: 'you@example.com', refreshToken: 'you-2' });
+    await expect.poll(begun).toBe(true);
+    const gone = here.service.disconnect('you@example.com');
+    let settled = false;
+    const quit = here.service.accountsSettled().then(() => (settled = true));
+    // Many times the disk work a Disconnect does.
+    for (let turn = 0; turn < 12; turn++) await here.store.writeState(await here.store.readState());
+    expect(settled).toBe(false);
+    open();
+    await quit;
+    expect(await signIns(here)).toEqual([]);
+    expect(await Promise.all([again, gone])).toEqual([true, true]);
+    expect(here.status()).toMatchObject({ phase: 'disconnected', email: null });
+  });
+
+  it('a newer sign-in never loses to an older one still being encrypted', async () => {
+    const { cipher, hold, open, begun } = slow('encrypt');
+    const here = await pc(cipher);
+    await here.service.act({ kind: 'connect', mode: 'chosen' });
+    hold();
+    const older = here.service.signedInAgain({ email: 'you@example.com', refreshToken: 'you-2' });
+    await expect.poll(begun).toBe(true);
+    const newer = here.service.signedInAgain({ email: 'you@example.com', refreshToken: 'you-3' });
+    open();
+    await Promise.all([older, newer]);
+    expect((await here.store.readAccount())?.refreshToken).toBe('you-3');
+  });
+
+  it('disconnected while Flint still reads the stored sign-in at the start: it isn’t used', async () => {
+    const before = await pc();
+    await before.service.act({ kind: 'connect', mode: 'everything' });
+    await before.service.close();
+    const { cipher, hold, open, begun } = slow('decrypt');
+    const here = await pc(cipher, false);
+    hold();
+    const start = here.service.start();
+    await expect.poll(begun).toBe(true);
+    const gone = here.service.disconnect('you@example.com');
+    // Without waiting for its turn, Disconnect would be done during this.
+    let done = false;
+    void gone.then(() => (done = true));
+    for (let turn = 0; turn < 300 && !done; turn++) await before.accounts.list();
+    open();
+    await start;
+    expect(await gone).toBe(true);
+    expect(here.status()).toMatchObject({ phase: 'disconnected', email: null });
+    expect(here.service.networkAllowed()).toBe(false);
+    expect(await signIns(here)).toEqual([]);
+  });
+
+  it('a stored sign-in that can’t be decrypted: not connected, and nothing is deleted', async () => {
+    const before = await pc();
+    await before.service.act({ kind: 'connect', mode: 'everything' });
+    await before.service.close();
+    const files = await before.files('.');
+    const stored = await readFile(join(root, 'sync', 'account.bin'), 'utf8');
+    const here = await pc({ ...plain, decrypt: () => Promise.reject(new Error('locked')) });
+    expect(here.status()).toMatchObject({ phase: 'disconnected', email: null, connectError: null });
+    expect(await here.service.disconnect('you@example.com')).toBe(false);
+    expect(await here.files('.')).toEqual(files);
+    expect(await readFile(join(root, 'sync', 'account.bin'), 'utf8')).toBe(stored);
+    // Readable again at the next start: connected, with what syncs as it was.
+    expect((await pc()).status()).toMatchObject({ email: 'you@example.com', mode: 'everything' });
+  });
+
+  it('a sign-in that can’t be encrypted: said, and the stored one stays', async () => {
+    let fails = false;
+    const here = await pc({
+      ...plain,
+      encrypt: (text) => (fails ? Promise.reject(new Error('no key')) : plain.encrypt(text)),
+    });
+    await here.service.act({ kind: 'connect', mode: 'everything' });
+    fails = true;
+    here.next.account = { email: 'you@example.com', refreshToken: 'you-6' };
+    await here.service.act({ kind: 'connect' });
+    expect(here.status()).toMatchObject({
+      phase: 'synced',
+      connectError: 'Flint couldn’t save it on this PC',
+    });
+    expect((await here.store.readAccount())?.refreshToken).toBe('you');
   });
 
   it('a failed sign-in says why and leaves everything as it was', async () => {

@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Account } from '../sync/store.js';
+import { SyncStore, type Account, type Cipher } from '../sync/store.js';
 import { AccountStore, accountKey, readAccountKey } from './accounts.js';
 
 /** SPACE-10: several accounts; personal sync's stays where it is and is listed first. */
@@ -14,9 +14,9 @@ afterEach(async () => {
   await rm(folder, { recursive: true, force: true });
 });
 
-const cipher = {
-  encrypt: (text: string) => Buffer.from(`enc:${text}`, 'utf8'),
-  decrypt: (data: Buffer) => data.toString('utf8').replace(/^enc:/, ''),
+const cipher: Cipher = {
+  encrypt: (text) => Promise.resolve(Buffer.from(`enc:${text}`, 'utf8')),
+  decrypt: (data) => Promise.resolve(data.toString('utf8').replace(/^enc:/, '')),
 };
 
 describe('the accounts spaces live with (SPACE-10)', () => {
@@ -73,7 +73,7 @@ describe('the accounts spaces live with (SPACE-10)', () => {
     const old = join(folder, 'accounts', 'microsoft=old%40example%2Ecom.bin');
     await writeFile(
       old,
-      cipher.encrypt(
+      await cipher.encrypt(
         JSON.stringify({ email: 'old@example.com', refreshToken: 'o-1', provider: 'microsoft' }),
       ),
     );
@@ -100,6 +100,66 @@ describe('the accounts spaces live with (SPACE-10)', () => {
     await store.add({ ...late, refreshToken: 'm-4' });
     expect(await store.renew(late)).toBe(true);
     expect((await store.list())[0]?.refreshToken).toBe('m-3');
+  });
+
+  it('slow encryption and decryption keep the order asked; quitting waits for it', async () => {
+    const opens: (() => void)[] = [];
+    let held = false;
+    const wait = (): Promise<void> =>
+      held ? new Promise((resolve) => opens.push(resolve)) : Promise.resolve();
+    const slow: Cipher = {
+      encrypt: async (text) => (await wait(), cipher.encrypt(text)),
+      decrypt: async (data) => (await wait(), cipher.decrypt(data)),
+    };
+    const personal = new SyncStore(join(folder, 'sync'), slow);
+    await personal.writeAccount({ email: 'you@example.com', refreshToken: 'p' });
+    const store = new AccountStore(join(folder, 'accounts'), slow, () => personal.readAccount());
+    const account = { email: 'work@example.com', refreshToken: 'w-1' };
+    /** Lets each one through as it comes, until all is done. */
+    const finish = async (work: Promise<unknown>): Promise<void> => {
+      held = false;
+      for (const open of opens.splice(0)) open();
+      await work;
+    };
+    // Added, then disconnected while Flint still reads whose personal sync's is.
+    held = true;
+    const added = store.add(account);
+    await expect.poll(() => opens.length).toBe(1);
+    const removed = store.remove('work@example.com');
+    let settled = false;
+    const quit = store.settled().then(() => (settled = true));
+    // Many times the disk work a Disconnect does.
+    for (let turn = 0; turn < 12; turn++) await readdir(folder);
+    expect(settled).toBe(false);
+    await finish(Promise.all([added, removed, quit]));
+    expect((await store.list()).map((each) => each.refreshToken)).toEqual(['p']);
+    // Two sign-ins of one account: the later one stays, however long the first took to encrypt.
+    held = true;
+    const first = store.keep(account);
+    await expect.poll(() => opens.length).toBe(1);
+    const second = store.keep({ ...account, refreshToken: 'w-2' });
+    await finish(Promise.all([first, second]));
+    expect((await store.get('work@example.com'))?.refreshToken).toBe('w-2');
+  });
+
+  it('one that can’t be decrypted is left out, its file and the others stay', async () => {
+    const accounts = join(folder, 'accounts');
+    const store = new AccountStore(accounts, cipher, () => Promise.resolve(null));
+    await store.add({ email: 'a@example.com', refreshToken: 'a' });
+    await store.add({ email: 'b@example.com', refreshToken: 'b' });
+    const names = await readdir(accounts);
+    const failing: Cipher = {
+      ...cipher,
+      decrypt: async (data) => {
+        const text = await cipher.decrypt(data);
+        if (text.includes('a@example.com')) throw new Error('locked');
+        return text;
+      },
+    };
+    const locked = new AccountStore(accounts, failing, () => Promise.resolve(null));
+    expect((await locked.list()).map((each) => each.email)).toEqual(['b@example.com']);
+    expect(await readdir(accounts)).toEqual(names);
+    expect(await store.list()).toHaveLength(2);
   });
 
   it('an address can’t make a file name outside the folder', async () => {

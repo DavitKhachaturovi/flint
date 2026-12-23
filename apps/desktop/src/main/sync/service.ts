@@ -152,7 +152,7 @@ export class SyncService {
   /** Why the last sign-in failed, for Settings → Sync (cleared by the next try). */
   private connectError: string | null = null;
   private running: Promise<void> | null = null;
-  /** Connecting, stopping, disconnecting, signing in again: one at a time, in the order asked. */
+  /** Starting, connecting, stopping, disconnecting, signing in again: one at a time, in order. */
   private turn: Promise<unknown> = Promise.resolve();
   /** Which engine is in charge: what an earlier one still does comes to nothing. */
   private charge = 0;
@@ -181,18 +181,21 @@ export class SyncService {
       this.emit();
       return;
     }
-    this.state = await this.options.store.readState();
-    this.account = await this.options.store.readAccount();
-    if (!this.account) {
-      this.phase = 'disconnected';
+    // In its turn: an account disconnected while it is still read and decrypted isn't used after.
+    await this.inTurn(async () => {
+      this.state = await this.options.store.readState();
+      this.account = await this.options.store.readAccount();
+      if (!this.account) {
+        this.phase = 'disconnected';
+        this.emit();
+        return;
+      }
+      this.makeEngine();
+      this.phase = this.state.mode === null ? 'setup' : 'synced';
       this.emit();
-      return;
-    }
-    this.makeEngine();
-    this.phase = this.state.mode === null ? 'setup' : 'synced';
-    this.emit();
-    this.schedule();
-    if (this.state.mode !== null) void this.request();
+      this.schedule();
+      if (this.state.mode !== null) void this.request();
+    });
   }
 
   /** Whether sync's session may reach Google now (docs/05 §5): connected, or signing in. */
