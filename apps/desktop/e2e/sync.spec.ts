@@ -633,9 +633,9 @@ test('Stop syncing keeps the account, and every list here and in Drive; starting
   await dialog().getByRole('button', { name: 'Stop syncing', exact: true }).click();
   await expect(own()).toContainText('Uses you@gmail.com, already connected.');
   await expect(account()).not.toContainText('your own lists');
-  expect(
-    await main.evaluate(() => (window as unknown as { moved: string[] }).moved.length),
-  ).toBeGreaterThan(0);
+  await expect
+    .poll(() => main.evaluate(() => (window as unknown as { moved: string[] }).moved.length))
+    .toBeGreaterThan(0);
   expect(await drive()).toEqual(before);
   expect(await file('Groceries.md')).toContain('Light bulbs');
 

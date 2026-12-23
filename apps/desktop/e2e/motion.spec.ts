@@ -536,6 +536,19 @@ test('the motion census: every action moves, or is instant by a decision (UI-10,
 
   // Settings, Trash, Snapshots.
   await step(main, 'Settings opens', 'motion', () => nav('Settings').click());
+  const sync = main.locator('#settings-sync');
+  await step(main, 'Sync & accounts: an account comes', 'motion', async () => {
+    await sync.getByRole('button', { name: 'Add Google…' }).click();
+    await expect(sync.locator('.sync-account-row')).toHaveCount(1);
+  });
+  await step(main, 'Sync & accounts: its Disconnect asks', 'motion', async () => {
+    await sync.getByRole('button', { name: 'Disconnect…' }).click();
+    await expect(main.locator('.sync-disconnect')).toBeVisible();
+  });
+  await step(main, 'Sync & accounts: the account goes', 'motion', async () => {
+    await main.getByRole('button', { name: 'Disconnect on this PC' }).click();
+    await expect(sync.locator('.sync-account-row')).toHaveCount(0);
+  });
   await step(main, 'A switch changes', 'motion', async () => {
     // The setting is saved by main and comes back: wait for the switch to show it.
     const pins = main.locator('.switch[aria-label="Ask about unfinished pins"]');

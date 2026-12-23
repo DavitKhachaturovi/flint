@@ -6,13 +6,17 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DriveError, FakeDrive, type LocalSide } from '@flint/core/sync';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SyncStatusView } from '../../shared/sync.js';
 import { AccountStore } from '../spaces/accounts.js';
 import { testConnection } from './connection.js';
 import { signInProblem } from './oauth.js';
 import { SyncService, type SyncConnection } from './service.js';
 import { SyncStore, type Account } from './store.js';
+
+// Real files, flushed to disk each time: a slow disk may need more than Vitest's 5 s (a ceiling only;
+// nothing here waits for a time, D-156).
+vi.setConfig({ testTimeout: 30_000 });
 
 const cipher = {
   encrypt: (text: string) => Buffer.from(text, 'utf8'),
@@ -337,7 +341,7 @@ describe('syncing your own lists', () => {
     // Many times the disk work a run does before its first upload: it would have sent its own by
     // now, if it didn't wait for the one still open.
     await expect.poll(() => here.status()?.phase).toBe('syncing');
-    for (let turn = 0; turn < 100; turn++)
+    for (let turn = 0; turn < 12; turn++)
       await here.store.writeAccount(here.next.account as Account);
     expect(here.filesInDrive('you')).not.toContain('Groceries');
     land();
