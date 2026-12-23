@@ -1252,6 +1252,17 @@ export class SyncEngine {
       else delete entry.linked;
       state.linked[id] = linked;
     }
+    // The others, whose text is as it was: a PC sends a list before its details, so those may have
+    // come since, or this PC's own have been written over by one that had only seen the list.
+    for (const id of Object.keys(state.items)) {
+      if (touchedLists.has(id)) continue;
+      const own = Object.entries(state.linked[id] ?? {}).filter(
+        ([, file]) => file.device === device,
+      );
+      const linked = { ...Object.fromEntries(own), ...itemsFile.items[id]?.linked };
+      if (Object.keys(linked).length > 0) (itemsFile.items[id] ??= {}).linked = linked;
+      state.linked[id] = linked;
+    }
     for (const id of Object.keys(state.linked)) if (!state.items[id]) delete state.linked[id];
 
     // Groups (Q3): name and members, three-way against the last synced groups.json.

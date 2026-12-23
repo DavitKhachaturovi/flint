@@ -415,6 +415,35 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     expect(laptop.text('inbox')).toBe(inbox);
   });
 
+  it('a linked file’s details that arrive after its note are taken, though the note doesn’t change again', async () => {
+    const drive = new FakeDrive();
+    const a = new Pc('A-PC', drive);
+    const b = new Pc('B-PC', drive);
+    const target = 'file:///D:/flight.mp4';
+    a.linked.set(target, 1000);
+    a.add('trip', 'Trip', `${head('trip', 'note')}![film](${target})\n`);
+    // A sync of B between A's note and A's bookkeeping going up.
+    let between = false;
+    a.intercept(async (call) => {
+      const answer = await call();
+      if (!between && drive.contents().has('Trip')) {
+        between = true;
+        await b.sync();
+      }
+      return answer;
+    });
+    await a.sync();
+    expect(b.text('trip')).toContain(target);
+    for (const pc of [a, b, a, b]) await pc.sync();
+    const details = { [target]: { device: 'A-PC', size: 1000 } };
+    expect(b.engine.state.linked['trip']).toEqual(details);
+    expect(a.engine.state.linked['trip']).toEqual(details);
+    // And they leave it at that: nothing is written back and forth.
+    const version = drive.fileNamed('items.json')?.version;
+    for (const pc of [a, b, a, b]) await pc.sync();
+    expect(drive.fileNamed('items.json')?.version).toBe(version);
+  });
+
   it('linked files: which PC has them, never in the markdown', async () => {
     const { laptop, work } = await twoPcs();
     laptop.linked.set('file:///D:/Videos/Drone/kazbegi-flight.mp4', 1_932_735_283);
