@@ -674,7 +674,8 @@ export class SyncEngine {
       state.landing = [
         ...state.landing.map((each): Landing => {
           const before = texts.get(each.listId) ?? null;
-          const undo = undone.get(each.listId) ?? before;
+          // (One that left: still what it had, as a task may have come from there.)
+          const undo = undone.get(each.listId) ?? before ?? each.undo ?? each.before;
           return {
             ...each,
             written: false,
@@ -824,9 +825,10 @@ export class SyncEngine {
     };
     for (;;) {
       const free = [...waiting.values()].filter(({ listId }) => !failed.has(listId));
+      const lacking = free.find(({ has, gets }) => [...gets].some((task) => !has.has(task)));
       const next =
         free.find(({ listId }) => early(listId).size === 0) ??
-        (failed.size === 0 ? free[0] : undefined);
+        (failed.size === 0 ? (lacking ?? free[0]) : undefined);
       if (!next) break;
       const { listId, name, now, wanted } = next;
       // Lists that swap tasks: the first has both for a moment.

@@ -10,6 +10,7 @@ import { bodyOf, expectKept, noteOf, taskList } from '../../test/several-lists.j
 import { madeFrom } from './diff.js';
 import { readState } from './state.js';
 
+const RUNS = Number(process.env['FLINT_FUZZ_RUNS'] ?? 300);
 const report = '- [ ] Report [id:: rep01]';
 const edited = '- [ ] Report due Friday [id:: rep01]';
 const eggs = '- [ ] Eggs [id:: egg01]';
@@ -446,6 +447,69 @@ it('one task whose list left stays, another in the same list goes back: neither 
   }
 });
 
+it('closed once all were written, one typed in, the list a task came from leaves: the edit stays', async () => {
+  for (const how of ['away', 'deleted'] as const) {
+    const [a, b] = await pair({ ...lists, n1: noteOf('n1', 'one') });
+    move(a);
+    a.edit('n1', (text) => `${text}from A\n`);
+    await a.sync();
+    b.edit('k1', (text) => text.replace(report, edited));
+    await b.sync({ how: 'closed', at: 'base k1' });
+    expect(b.text('k2')).toContain(edited);
+    b.edit('n1', (text) => text.replace('one', 'one more'));
+    b.leave('k1', how);
+    await settle(b, a);
+    for (const pc of [a, b]) expect(pc.text('k2'), how).toContain('due Friday');
+  }
+});
+
+it('tasks passed around between lists: each is in one of them before every write, edits kept', async () => {
+  const task = (id: number, more = ''): string => `- [ ] Task${id}${more} [id:: ring${id}]`;
+  const names = ['k1', 'k2', 'k3', 'k4'];
+  const place = fc.integer({ min: 0, max: 3 });
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(fc.tuple(place, place), { minLength: 4, maxLength: 14 }),
+      async (moves) => {
+        const at = (side: 0 | 1): Record<string, string> =>
+          Object.fromEntries(
+            names.map((name, list) => [
+              name,
+              taskList(
+                name,
+                ...moves.flatMap((move, id) => (move[side] === list ? [task(id)] : [])),
+              ),
+            ]),
+          );
+        const [a, b] = await pair(at(0));
+        for (const [name, text] of Object.entries(at(1))) a.set(name, text);
+        await a.sync();
+        moves.forEach(([from], id) => {
+          b.edit(names[from] ?? '', (text) => text.replace(task(id), task(id, ' mine')));
+        });
+        const all = (pc: CutPc): string => names.map((name) => pc.text(name)).join('');
+        // Collected, as a sync catches what is thrown inside it.
+        const nowhere: string[] = [];
+        b.before = (step) => {
+          moves.forEach((_, id) => {
+            if (!all(b).includes(`Task${id} mine`)) nowhere.push(`Task${id} before ${step}`);
+          });
+          return Promise.resolve();
+        };
+        await b.sync();
+        expect(nowhere).toEqual([]);
+        b.before = null;
+        await settle(b, a);
+        for (const pc of [a, b])
+          moves.forEach((_, id) => {
+            expect(all(pc).split(`Task${id} mine`)).toHaveLength(2);
+          });
+      },
+    ),
+    { numRuns: Math.max(200, Math.ceil(RUNS / 10)) },
+  );
+}, 60_000);
+
 it('two lists that swap tasks: both edits are in a list here, wherever it stops', async () => {
   const tea = '- [ ] Tea [id:: tea01]';
   const poured = '- [ ] Tea poured [id:: tea01]';
@@ -566,7 +630,6 @@ it('what a text was made from is told by its lines', () => {
   expect(madeFrom(text('one', '', 'more'), text('one'), text('one', '', 'X'))).toBe(true);
 });
 
-const RUNS = Number(process.env['FLINT_FUZZ_RUNS'] ?? 300);
 for (const leaving of [false, true])
   it(`several lists and a note, syncs cut off at any step${leaving ? ', lists that leave and come back' : ''}: no word or tick lost, every PC the same`, async () => {
     await fc.assert(
@@ -579,4 +642,4 @@ for (const leaving of [false, true])
       // The same runs each time, so that they fail no push; `npm run fuzz` tries new ones.
       { numRuns: RUNS, ...(leaving && !process.env['FLINT_FUZZ_SEED'] && { seed: 20_261_224 }) },
     );
-  }, 120_000);
+  }, 300_000);

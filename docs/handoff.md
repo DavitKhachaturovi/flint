@@ -41,7 +41,7 @@ The plan is in `docs/06` §8 (R-S4 and S5) and D-190 Q17. In short:
 - **Electron deprecates `safeStorage`'s synchronous calls** (`encryptString`, `decryptString`, `isEncryptionAvailable`; a warning in the terminal): move to the asynchronous ones before the Electron version that removes them.
 
 - **One task moved on one PC and edited on another at the same moment** can lose the edit when an upload is cut off or refused (in 1.9.1 too; found by the note merge's reviews): next, as its own change.
-- **A list deleted on one PC and edited on another that hadn't seen its latest change** comes back as that older copy, and the unseen change (a tick, say) is lost on every PC (in 1.9.1 too; no stop needed; found by the random runs, 24 Dec 2026): its own fix, with the one above.
+- **A list deleted on one PC and edited on another that hadn't seen its latest change** comes back as that older copy, and the unseen change (a tick, say) is lost on every PC, in personal sync and in shared spaces (in 1.9.1 too; no stop needed; found by the random runs, 24 Dec 2026): its own fix, with the one above.
 - **A delete undone while another PC syncs** can still win: the list is in Trash on every PC (in 1.9.1 too; once in thousands of random runs; nothing is lost).
 - **A list deleted, Flint closed during that sync, the list restored, and a task moved from it by hand** to the list where another PC just moved and edited that task: this PC's older copy wins (its last synced text went with the list; once in about 9,000 random runs, seed 1974946423).
 
