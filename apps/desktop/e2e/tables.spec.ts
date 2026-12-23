@@ -10,6 +10,7 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
+import { typeInPalette } from './palette.js';
 
 /**
  * NOTE-10 (D-141 Q9–Q12, 1.2.0): tables in the note editor: drawn as tables, cells edited in place
@@ -342,8 +343,7 @@ test("the table's right-click menu: rows, a delete with Undo, Align table, Edit 
 
 test("the palette has the table's commands while the caret is in a table (D-106, Q11)", async () => {
   await editCell(1, 1);
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('Add column right');
+  await typeInPalette(main, 'Add column right');
   await expect(main.locator('.palette-item.on')).toContainText('Add column right');
   await main.keyboard.press('Enter');
   await expect
@@ -912,8 +912,7 @@ test('Delete clears selected cells at once, in one undo step, with an Undo toast
   // The palette's Clear selected cells, while cells are selected.
   await cell(1, 0).click();
   await cell(2, 1).click({ modifiers: ['Shift'] });
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('Clear selected cells');
+  await typeInPalette(main, 'Clear selected cells');
   await expect(main.locator('.palette-item.on')).toContainText('Clear selected cells');
   await main.keyboard.press('Enter');
   await expect.poll(grid).toBe(cleared);

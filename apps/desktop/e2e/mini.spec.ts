@@ -9,6 +9,7 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
+import { typeInPalette } from './palette.js';
 
 /**
  * MINI-01, REM-06, D-109, D-110: mini mode, beside the main window, built from the main window's
@@ -1240,8 +1241,7 @@ test('× hides mini mode (fading out first); the palette and the cheat sheet kno
   await expect
     .poll(() => mini.locator('.mini-card').evaluate((card) => card.style.opacity))
     .toBe('0');
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('mini mode');
+  await typeInPalette(main, 'mini mode');
   // Go to → Settings: Mini mode comes first (D-107's order); the command is under Commands.
   await main
     .locator('.palette-group', { hasText: 'Commands' })

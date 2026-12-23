@@ -9,6 +9,7 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
+import { typeInPalette } from './palette.js';
 
 /**
  * SPACE-01 to SPACE-05 (D-189, D-190; mockup 18 concept 1): spaces on this PC. With only Personal
@@ -262,9 +263,7 @@ test('the letter on a Timeline event and on search results; the event’s letter
   await expect(event).toBeVisible();
 
   const palette = main.locator('.palette[aria-label="Search or run a command"]');
-  await main.keyboard.press('Control+k');
-  await expect(palette.locator('.palette-field')).toBeFocused();
-  await main.keyboard.type('parcel');
+  await typeInPalette(main, 'parcel');
   const hit = palette.locator('.palette-item', { hasText: 'Pick up the parcel' });
   await expect(hit.locator('.mm')).toHaveText('H');
   // Personal's lists carry none.
@@ -326,8 +325,7 @@ test('S3a: an account added in Settings → Sync & accounts; New space With peop
   await expect(accounts.locator('.sync-account-row', { hasText: 'you@gmail.com' })).toBeVisible();
 
   // New space… With people: where it lives (the account), people, then Create and invite.
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('New space');
+  await typeInPalette(main, 'New space');
   await main.locator('.palette-item', { hasText: 'New space…' }).first().click();
   await main.locator('#space-name').fill('Trip crew');
   await main.locator('.space-kinds .sync-option', { hasText: 'With people' }).click();
@@ -388,13 +386,11 @@ test('S3a: once synced, the people line says who is in it; its card shows the sy
 });
 
 test('S3a: an On this PC space synced to your devices from Ctrl+K; its own cloud in the switcher (D-190 Q14, SPACE-02)', async () => {
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('Switch to “Home”');
+  await typeInPalette(main, 'Switch to “Home”');
   await main.locator('.palette-item', { hasText: 'Switch to “Home”' }).first().click();
   await expect(switcherName()).toHaveText('Home');
   await expect(main.locator('.space-cloud')).toHaveCount(0);
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('to your devices');
+  await typeInPalette(main, 'to your devices');
   await main.locator('.palette-item', { hasText: 'Sync “Home” to your devices…' }).click();
   const dialog = main.locator('.space-dialog', { hasText: 'Sync Home to your devices' });
   await expect(dialog.locator('.sync-option.on')).toContainText('you@gmail.com');
@@ -418,8 +414,7 @@ test('S3b: Join with an invite link from Ctrl+K: a bad link is refused; Sam’s 
     );
   });
   expect(link).toMatch(/^https:\/\/flintnotes\.app\/join#/);
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('Join with');
+  await typeInPalette(main, 'Join with');
   await main.locator('.palette-item', { hasText: 'Join with an invite link…' }).click();
   const field = main.locator('.space-link');
   await expect(field).toBeFocused();
@@ -464,8 +459,7 @@ test('S3c: Sam ends Book club: it stays here, not syncing, with the notice; Move
 });
 
 test('S3c: Space settings from the card: Remove Nino from Trip crew; Leave ends it for everyone, its copy out of this PC (SPACE-05, SPACE-08, D-190 Q13)', async () => {
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('Switch to “Trip crew”');
+  await typeInPalette(main, 'Switch to “Trip crew”');
   await main.locator('.palette-item', { hasText: 'Switch to “Trip crew”' }).first().click();
   await expect(switcherName()).toHaveText('Trip crew');
   await spacesNow();
@@ -510,8 +504,7 @@ test('S3c: Sam takes Seeds out of Garden: my copy stays, not syncing, with its n
       })) ?? ''
     );
   });
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('Join with');
+  await typeInPalette(main, 'Join with');
   await main.locator('.palette-item', { hasText: 'Join with an invite link…' }).click();
   await main.locator('.space-link').fill(link);
   await main.locator('.space-link').press('Enter');
@@ -537,12 +530,10 @@ test('S3c: Sam takes Seeds out of Garden: my copy stays, not syncing, with its n
   await expect(switcherName()).toHaveText('Personal');
 
   // Taking Tools out myself asks first; Cancel leaves it, Move out moves it.
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('Switch to “Garden”');
+  await typeInPalette(main, 'Switch to “Garden”');
   await main.locator('.palette-item', { hasText: 'Switch to “Garden”' }).first().click();
   await main.locator('.space-body .nav', { hasText: 'Tools' }).click();
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('Move “Tools” to Personal');
+  await typeInPalette(main, 'Move “Tools” to Personal');
   await main.locator('.palette-item', { hasText: 'Move “Tools” to Personal' }).click();
   const ask = main.locator('.space-dialog', { hasText: 'Take “Tools” out of Garden?' });
   await expect(ask.locator('.space-dialog-sub')).toHaveText(
@@ -559,9 +550,7 @@ test('a change another member makes arrives by itself, through Drive’s change 
     return (await hooks.seedSpace?.('sam@example.com', 'Choir', { Songs: text })) ?? '';
   }, songs('- [ ] Learn the alto part [id:: al01]\n'));
   await main.locator('.sidebar > .nav', { hasText: 'Inbox' }).click();
-  await main.keyboard.press('Control+k');
-  await expect(main.locator('.palette-field')).toBeFocused();
-  await main.keyboard.type('Join with');
+  await typeInPalette(main, 'Join with');
   await main.locator('.palette-item', { hasText: 'Join with an invite link…' }).click();
   await main.locator('.space-link').fill(link);
   await main.locator('.space-link').press('Enter');
@@ -603,9 +592,7 @@ const signIns = (next: string[]): Promise<void> =>
     (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.microsoftSignIns = list;
   }, next);
 const joinWith = async (link: string): Promise<void> => {
-  await main.keyboard.press('Control+k');
-  await expect(main.locator('.palette-field')).toBeFocused();
-  await main.keyboard.type('Join with');
+  await typeInPalette(main, 'Join with');
   await main.locator('.palette-item', { hasText: 'Join with an invite link…' }).click();
   await main.locator('.space-link').fill(link);
   await main.locator('.space-link').press('Enter');
@@ -708,15 +695,13 @@ test('S5: Settings names both providers’ accounts; a Microsoft one from Ctrl+K
   await expect(accounts.locator('.sync-waiting')).toContainText('Waiting for Microsoft.');
   await accounts.locator('button', { hasText: 'Cancel' }).click();
   await expect(accounts.locator('button', { hasText: 'Add Microsoft…' })).toBeVisible();
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('Add a Microsoft');
+  await typeInPalette(main, 'Add a Microsoft');
   await main.locator('.palette-item', { hasText: 'Add a Microsoft account…' }).click();
   await expect(joiningTitle()).toHaveText('Your organisation has to approve Flint');
   await main.locator('.space-joining button', { hasText: 'Close' }).click();
   await expect(main.locator('.space-joining')).toHaveCount(0);
 
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('New space');
+  await typeInPalette(main, 'New space');
   await main.locator('.palette-item', { hasText: 'New space…' }).first().click();
   // Create says what is missing, one thing at a time, and goes there.
   const create = main.locator('.space-new .primary-button');
@@ -785,8 +770,7 @@ test('S5: one address with Google and with Microsoft: both connected, each space
   await expect(accounts.locator('.sync-same-address')).toContainText(
     'Two accounts with one address',
   );
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('New space');
+  await typeInPalette(main, 'New space');
   await main.locator('.palette-item', { hasText: 'New space…' }).first().click();
   await main.locator('#space-name').fill('Archive');
   await main.locator('.space-kinds .sync-option', { hasText: 'Your devices' }).click();

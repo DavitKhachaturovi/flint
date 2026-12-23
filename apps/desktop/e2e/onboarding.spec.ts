@@ -10,6 +10,7 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
+import { typeInPalette } from './palette.js';
 
 /**
  * APP-10, APP-13, APP-15 (D-113, D-115 to D-120): onboarding. A fresh install's walkthrough, each
@@ -197,7 +198,10 @@ test('a fresh install: the walkthrough, each step moving on when it is done; Rem
       if (event.animationName === 'pin-pop') page.popped = true;
     });
   });
-  await clickAt(main, '.main .row[data-key]:not(.done) .pin-hover');
+  // Playwright's own click: it waits until the pin is still and takes clicks. The ring counted above
+  // may still be the fallback's, around Today, from before Inbox's rows were drawn: the dim then
+  // covers the pin until its next frame, and a click there does nothing.
+  await main.locator('.main .row[data-key]:not(.done) .pin-hover').first().click();
   await expect.poll(() => main.evaluate(() => (window as { popped?: boolean }).popped)).toBe(true);
   await expect(main.locator('.main .row .pin-ind')).toHaveCount(1);
 
@@ -326,8 +330,7 @@ test('an update shows What’s new once, in plain words; the palette and Setting
   await card.getByRole('button', { name: 'Got it' }).click();
   await expect(card).toHaveCount(0);
   await expect(main.locator('.whats-new-dim')).toHaveCount(0);
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('what');
+  await typeInPalette(main, 'what');
   await main.locator('.palette-layer').getByText('What’s new').first().click();
   await expect(card).toBeVisible();
   await main.keyboard.press('Escape');
@@ -417,7 +420,8 @@ test('a tip: once its pattern happened, after a quiet moment; seen after 3 s or 
   await expect(tip).toContainText('Trash for 30 days', { timeout: 5000 });
   await tip.getByRole('button', { name: 'Close' }).click();
   await expect(tip).toHaveCount(0);
-  expect((await tips())['shown:trash']).toBe(1);
+  // Closed counts as seen; the file is written a moment after.
+  await expect.poll(async () => (await tips())['shown:trash']).toBe(1);
   // A third waits for another session, however long it has been: a link pasted (D-93: a
   // synthetic paste, the clipboard untouched).
   await running.evaluate(() =>
@@ -433,8 +437,7 @@ test('a tip: once its pattern happened, after a quiet moment; seen after 3 s or 
 
   // Reset tips: every tip again. The delete's tip; hidden with the window before it was seen,
   // it comes back.
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('reset tips');
+  await typeInPalette(main, 'reset tips');
   await main.locator('.palette-layer').getByText('Reset tips').first().click();
   await expect(main.locator('.toast')).toContainText('Tips reset');
   await main.locator('.row', { hasText: 'third to go' }).click({ button: 'right' });

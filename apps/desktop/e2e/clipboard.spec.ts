@@ -9,6 +9,7 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
+import { typeInPalette } from './palette.js';
 
 /**
  * NAV-08 (D-86, D-127, D-128): Windows' clipboard history, the side panel's Clipboard section and its
@@ -306,8 +307,7 @@ test('Paste from clipboard history… (Ctrl+Shift+H): the text, Enter inserts, C
   await expect.poll(() => recorded(running, 'madeCurrent')).toEqual(['c1']);
 
   // The palette has it too; Shift+Enter captures as a task.
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('paste from clipboard');
+  await typeInPalette(main, 'paste from clipboard');
   await main.locator('.palette-layer').getByText('Paste from clipboard history…').first().click();
   await expect(picker.locator('.fl-picker-row')).toHaveCount(5);
   await main.keyboard.type('hotfix');

@@ -10,6 +10,7 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
+import { typeInPalette } from './palette.js';
 
 /**
  * SYNC-01, D-161: Google Drive sync against the fake Drive (test runs never reach Google, APP-09).
@@ -240,8 +241,7 @@ test('connecting asks What should sync?, Only what I choose preselected', async 
 
 test('the account just connected works at once, without a restart: its changes are asked for, and a space can live with it', async () => {
   expect(await watched()).toEqual(['you@gmail.com']);
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('New space');
+  await typeInPalette(main, 'New space');
   await main.locator('.palette-item', { hasText: 'New space…' }).first().click();
   const made = main.locator('.space-new');
   await made.locator('#space-name').fill('Cabin');
@@ -252,8 +252,7 @@ test('the account just connected works at once, without a restart: its changes a
   await made.locator('.primary-button', { hasText: 'Create' }).click();
   await expect(main.locator('.toast', { hasText: 'Made Cabin' })).toBeVisible();
   await expect(made).toHaveCount(0);
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('Switch to “Personal”');
+  await typeInPalette(main, 'Switch to “Personal”');
   await main.locator('.palette-item', { hasText: 'Switch to “Personal”' }).first().click();
   await expect(main.locator('.space-btn .space-name')).toHaveText('Personal');
 });
@@ -476,8 +475,7 @@ test('offline: the cloud says so, changes wait, and go up once back', async () =
 });
 
 test('the palette has Sync now and Choose what syncs…; the sort menu has Synced only', async () => {
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('sync now');
+  await typeInPalette(main, 'sync now');
   await expect(main.locator('.palette-item', { hasText: 'Sync now' }).first()).toBeVisible();
   await main.keyboard.press('Escape');
   await main.keyboard.press('Escape');
@@ -671,9 +669,7 @@ test('Disconnect, on this PC only: it says what stops here, and keeps everything
 
 test('Ctrl+K has each action of the section (D-106)', async () => {
   const offers = async (typed: string, label: string): Promise<void> => {
-    await main.keyboard.press('Control+k');
-    await expect(main.locator('.palette-field')).toBeFocused();
-    await main.keyboard.type(typed);
+    await typeInPalette(main, typed);
     await expect(main.locator('.palette-item', { hasText: label }).first()).toBeVisible();
     await main.keyboard.press('Escape');
     await expect(main.locator('.palette-field')).toHaveCount(0);

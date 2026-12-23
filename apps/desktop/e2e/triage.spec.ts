@@ -9,6 +9,7 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
+import { typeInPalette } from './palette.js';
 
 /**
  * TASK-14, D-113: Inbox triage, one task at a time by keyboard, oldest first, with a summary. Its
@@ -161,8 +162,7 @@ test('triage: a capture meanwhile joins at the end; the summary; Esc and the oth
   await expect(main.locator('.triage')).toHaveCount(0);
   await expect(main.locator('h1')).toContainText('Inbox');
   // The palette's command, and Esc partway leaves at once.
-  await main.keyboard.press('Control+k');
-  await main.keyboard.type('triage');
+  await typeInPalette(main, 'triage');
   await main.locator('.palette-item', { hasText: 'Triage Inbox' }).click();
   await expect(main.locator('.triage')).toBeVisible();
   await main.keyboard.press('Escape');
