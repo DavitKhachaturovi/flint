@@ -691,30 +691,22 @@ export class SyncEngine {
     const over = state.landing.some(({ before, text }) => before !== null && before !== text);
     // Not saved (a full disk): only a stop while the lists are written would be guesswork.
     if (over) await this.save().catch(() => undefined);
-    const failed: unknown[] = [];
-    let left = false;
-    for (const [at, each] of state.landing.entries()) {
-      const { listId, name, before, text } = each;
-      if (before === text || written(each)) continue;
-      // Gone from here since, and not to come back.
-      if (!names.has(listId) && (local.elsewhere?.(listId) || state.stopped.includes(listId))) {
-        left = true;
-        continue;
-      }
-      if (local.busy?.(listId) || (await local.read(listId)) !== (texts.get(listId) ?? null)) {
-        wait(`${listId}: being typed in`);
-        return false;
-      }
-      try {
-        const used = await local.write(listId, text, name);
-        state.landing[at] = { ...each, name: used, written: true };
-        downloaded.push(listId);
-      } catch (error) {
-        // Held by another program: the lists after it are written all the same.
-        failed.push(error);
-      }
-    }
-    if (failed.length > 0) throw failed[0];
+    const toWrite = state.landing.filter((each) => each.before !== each.text && !written(each));
+    // Gone from here since, and not to come back.
+    const left = toWrite.some(
+      ({ listId }) =>
+        !names.has(listId) && (local.elsewhere?.(listId) || state.stopped.includes(listId)),
+    );
+    const lists = toWrite.map(({ listId, name, text }) => {
+      return { listId, name, now: texts.get(listId) ?? null, wanted: text };
+    });
+    const done = (listId: string, name: string): void => {
+      downloaded.push(listId);
+      state.landing = state.landing.map((each) =>
+        each.listId === listId ? { ...each, name, written: true } : each,
+      );
+    };
+    if (!left && !(await this.writeInOrder(lists, wait, done))) return false;
     if (left) {
       // It may be back: no base moves, and the others are again as they were, as a task on its way
       // from one of them to that list is nowhere else. Noted first, and finished by the next run.
@@ -722,10 +714,10 @@ export class SyncEngine {
       const undone = this.undone(state.landing, texts);
       state.landing = state.landing.flatMap((each): Landing[] => {
         const before = texts.get(each.listId) ?? null;
-        // One written that left too is noted as well: what it had can't go back to it.
+        // One that left is noted as well, written or not (a close hides which): what it had can’t go
+        // back to it.
         const text =
-          undone.get(each.listId) ??
-          (before === null && written(each) ? (each.undo ?? each.before) : null);
+          undone.get(each.listId) ?? (before === null ? (each.undo ?? each.before) : null);
         return text === null ? [] : [{ ...each, before, text, written: false, back: true }];
       });
       await this.save().catch(() => undefined);
@@ -764,54 +756,110 @@ export class SyncEngine {
     const { local, state } = this;
     const texts = new Map<string, string | null>();
     for (const { listId } of state.landing) texts.set(listId, await local.read(listId));
-    const at = ({ listId }: Landing): string | null => texts.get(listId) ?? null;
-    // Typed in since it was noted: both are kept.
-    const typed = state.landing
-      .filter((each) => ![each.before, each.text, null].includes(at(each)))
-      .map((each) => ({ ...each, text: each.before ?? '', undo: each.text }));
-    const merged = this.undone(typed, texts);
-    const going = new Map<string, { name: string; now: string; wanted: string }>();
-    for (const { listId, name, before, text } of state.landing) {
-      const now = texts.get(listId) ?? null;
-      if (now === null) continue;
-      going.set(listId, { name, now, wanted: now === before ? text : (merged.get(listId) ?? now) });
-    }
-    /** For each task a list loses by going back: the lists that have it then. */
-    const homes = new Map<string, string[][]>();
-    for (const [listId, { now, wanted }] of going) {
-      const stays = taskIds(wanted);
-      const lost = [...taskIds(now)].filter((task) => !stays.has(task));
-      homes.set(
-        listId,
-        lost.map((task) =>
-          state.landing.filter(({ text }) => taskIds(text).has(task)).map((each) => each.listId),
-        ),
+    const here = state.landing.flatMap((each) => {
+      const now = texts.get(each.listId) ?? null;
+      return now === null ? [] : [{ ...each, now }];
+    });
+    // Tasks whose own list left too: they would be nowhere, and stay where they are now.
+    const staying = new Set<string>();
+    for (const { now, text } of here)
+      for (const task of taskIds(now)) {
+        const homes = state.landing.filter((each) => taskIds(each.text).has(task));
+        if (taskIds(text).has(task) || homes.length === 0) continue;
+        if (homes.every(({ listId }) => (texts.get(listId) ?? null) === null)) staying.add(task);
+      }
+    // They, and what was typed since it was noted, are kept.
+    const kept = here.filter(
+      ({ now, before, text }) =>
+        now !== text && (now !== before || [...taskIds(now)].some((task) => staying.has(task))),
+    );
+    const merged = this.undone(
+      kept.map((each) => ({
+        ...each,
+        text: withoutTasks(each.before ?? '', staying),
+        undo: each.text,
+      })),
+      texts,
+    );
+    const going = here.map(({ listId, name, now, before, text }) => ({
+      listId,
+      name,
+      now,
+      wanted: merged.get(listId) ?? (now === before ? text : now),
+    }));
+    if (!(await this.writeInOrder(going, wait))) return false;
+    state.landing = [];
+    return true;
+  }
+
+  /**
+   * Writes lists so that wherever it stops, a task that moves between them is in a list here, maybe
+   * in two, never nowhere: one that gets a task before the one that loses it. That one waits when
+   * the first can't be written; the others are written all the same. False: one is being typed in.
+   */
+  private async writeInOrder(
+    lists: readonly { listId: string; name: string; now: string | null; wanted: string }[],
+    wait: (why: string) => void,
+    done: (listId: string, name: string) => void = () => undefined,
+  ): Promise<boolean> {
+    const { local } = this;
+    const waiting = new Map(
+      lists
+        .filter(({ now, wanted }) => now !== wanted)
+        .map((each) => [
+          each.listId,
+          { ...each, has: taskIds(each.now), gets: taskIds(each.wanted) },
+        ]),
+    );
+    const failed = new Map<string, unknown>();
+    /** Tasks this list loses to one that hasn't got them yet. */
+    const early = (listId: string): Set<string> => {
+      const list = waiting.get(listId);
+      const others = [...waiting.values()];
+      const awaited = (task: string): boolean =>
+        others.some(({ has, gets }) => gets.has(task) && !has.has(task));
+      return new Set(
+        [...(list?.has ?? [])].filter((task) => !list?.gets.has(task) && awaited(task)),
       );
-    }
-    // A task whose own list left stays where it is now: that list doesn't go back.
-    const stuck = (): string | undefined =>
-      [...going.keys()].find((listId) =>
-        homes.get(listId)?.some((ids) => ids.length > 0 && !ids.some((id) => going.has(id))),
-      );
-    for (let listId = stuck(); listId !== undefined; listId = stuck()) going.delete(listId);
-    while (going.size > 0) {
-      // Lists that get a task back first: stopped in between, it is there twice, never nowhere.
-      const [first] = going.keys();
-      const listId =
-        [...going.keys()].find((id) =>
-          homes.get(id)?.every((ids) => !ids.some((home) => going.has(home))),
-        ) ?? first;
-      const list = listId === undefined ? undefined : going.get(listId);
-      if (listId === undefined || !list) break;
-      going.delete(listId);
-      if (list.wanted === list.now) continue;
-      if (local.busy?.(listId) || (await local.read(listId)) !== list.now) {
+    };
+    for (;;) {
+      const free = [...waiting.values()].filter(({ listId }) => !failed.has(listId));
+      const next =
+        free.find(({ listId }) => early(listId).size === 0) ??
+        (failed.size === 0 ? free[0] : undefined);
+      if (!next) break;
+      const { listId, name, now, wanted } = next;
+      // Lists that swap tasks: the first has both for a moment.
+      const both = early(listId);
+      const swap =
+        both.size > 0 && now !== null
+          ? this.mergeAlone(
+              [{ listId, base: withoutTasks(now, both), mine: now, theirs: wanted }],
+              local.now(),
+              'callout',
+            ).get(listId)
+          : undefined;
+      const has = taskIds(swap ?? null);
+      const text =
+        swap !== undefined && swap !== now && [...next.gets, ...both].every((task) => has.has(task))
+          ? swap
+          : wanted;
+      if (local.busy?.(listId) || (await local.read(listId)) !== now) {
         wait(`${listId}: being typed in`);
         return false;
       }
-      await local.write(listId, list.wanted, list.name);
+      try {
+        const used = await local.write(listId, text, name);
+        if (text === wanted) {
+          waiting.delete(listId);
+          done(listId, used);
+        } else waiting.set(listId, { ...next, name: used, now: text, has });
+      } catch (error) {
+        // Held by another program.
+        failed.set(listId, error);
+      }
     }
-    state.landing = [];
+    for (const error of failed.values()) throw error;
     return true;
   }
 
@@ -1445,6 +1493,8 @@ export class SyncEngine {
           device,
         );
         out.uploaded.push(id);
+        // It is there again: a record of its delete from before says nothing any more.
+        delete removedFile.removed[id];
       } else if (known?.theirs !== text) {
         try {
           written = await this.write(id, file, encoder.encode(text));

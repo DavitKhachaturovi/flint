@@ -243,12 +243,12 @@ describe('a list typed in before what arrived was written', () => {
     await a.sync();
     b.edit('k1', (text) => text.replace(report, edited));
     b.before = (step) => {
-      if (step === 'write k1') b.busy.add('k2');
+      if (step === 'write k2') b.busy.add('k1');
       return Promise.resolve();
     };
-    const was = b.text('k2');
+    const was = b.text('k1');
     await b.sync();
-    expect(b.text('k2')).toBe(was);
+    expect(b.text('k1')).toBe(was);
     b.before = null;
     b.busy.clear();
     await settle(b, a);
@@ -314,13 +314,34 @@ describe('a list that leaves while a sync waits to write it, and comes back as i
   });
 });
 
+it('deleted, restored and synced, then deleted again as Flint closes, and restored: it stays', async () => {
+  for (const first of [0, 1])
+    for (let at = 1; at <= 12; at++)
+      for (const after of [false, true]) {
+        const pcs = await pair(lists);
+        const [a, b] = pcs;
+        const one = pcs[first] ?? a;
+        one.leave('k1', 'deleted');
+        await one.sync();
+        one.back('k1');
+        await settle(one, one === a ? b : a);
+        a.leave('k1', 'deleted');
+        await a.sync({ how: 'closed', at, after });
+        a.back('k1');
+        await settle(a, b);
+        for (const pc of pcs)
+          expect(pc.lists.has('k1'), `${first}, closed at ${at} ${after}`).toBe(true);
+      }
+});
+
 it('a task edited here, on its way to a list that then left: the edit is there', async () => {
   const [a, b] = await pair(lists);
   move(a);
   await a.sync();
   b.edit('k1', (text) => text.replace(report, edited));
   await b.sync({ how: 'locked', list: 'k2' });
-  expect(b.text('k1')).not.toContain('Report');
+  // Not taken out of k1 while k2 can't get it.
+  expect(b.text('k1')).toContain(edited);
   b.leave('k2', 'away');
   await b.sync({ how: 'offline', at: 1 });
   expect(b.text('k1')).toContain(edited);
@@ -385,6 +406,73 @@ it('a second list leaves with the first, the one a task came from: the edit stay
       }
 });
 
+it('closed once the lists were written, then the one a task came from leaves: the edit stays', async () => {
+  for (const how of ['away', 'deleted'] as const)
+    for (const at of ['write k2', 'base k1', 'base k2']) {
+      const [a, b] = await pair(lists);
+      move(a);
+      await a.sync();
+      b.edit('k1', (text) => text.replace(report, edited));
+      await b.sync({ how: 'closed', at });
+      const written = b.text('k2').includes('due Friday');
+      b.leave('k1', how);
+      await settle(b, a);
+      // Not written yet: the edit left with the list it is in, and is there when that is back.
+      if (!written) b.back('k1');
+      await settle(b, a);
+      for (const pc of [a, b])
+        expect(pc.text('k1') + pc.text('k2'), `${how}, closed at ${at}`).toContain('due Friday');
+    }
+});
+
+it('one task whose list left stays, another in the same list goes back: neither edit is lost', async () => {
+  const tea = '- [ ] Tea [id:: tea01]';
+  // A swaps Report and Tea between the lists, B edits Report in k1; k2, with Tea, leaves unwritten.
+  const [a, b] = await pair({ k1: taskList('k1', report, eggs), k2: taskList('k2', milk, tea) });
+  a.set('k1', taskList('k1', eggs, tea));
+  a.set('k2', taskList('k2', milk, report));
+  await a.sync();
+  b.edit('k1', (text) => text.replace(report, edited));
+  await b.sync({ how: 'locked', list: 'k2' });
+  b.leave('k2', 'away');
+  await b.sync({ how: 'offline', at: 1 });
+  expect(b.text('k1')).toContain('due Friday');
+  expect(b.text('k1')).toContain('Tea');
+  b.back('k2');
+  await settle(b, a);
+  for (const pc of [a, b]) {
+    expect(pc.text('k1') + pc.text('k2')).toContain('due Friday');
+    expect(pc.text('k1') + pc.text('k2')).toContain('Tea');
+  }
+});
+
+it('two lists that swap tasks: both edits are in a list here, wherever it stops', async () => {
+  const tea = '- [ ] Tea [id:: tea01]';
+  const poured = '- [ ] Tea poured [id:: tea01]';
+  for (const at of ['write k1', 'write k2', 'base k1'])
+    for (const after of [false, true])
+      for (const leaves of ['k1', 'k2']) {
+        const [a, b] = await pair({ k1: taskList('k1', report), k2: taskList('k2', tea) });
+        a.set('k1', taskList('k1', tea));
+        a.set('k2', taskList('k2', report));
+        await a.sync();
+        b.edit('k1', (text) => text.replace(report, edited));
+        b.edit('k2', (text) => text.replace(tea, poured));
+        await b.sync({ how: 'closed', at, after });
+        const where = `${leaves} leaves, closed at ${at} ${after}`;
+        for (const edit of ['due Friday', 'Tea poured'])
+          expect(b.text('k1') + b.text('k2'), where).toContain(edit);
+        b.leave(leaves, 'away');
+        await b.sync({ how: 'offline', at: 1 });
+        await b.sync();
+        b.back(leaves);
+        await settle(b, a);
+        for (const pc of [a, b])
+          for (const edit of ['due Friday', 'Tea poured'])
+            expect(pc.text('k1') + pc.text('k2'), where).toContain(edit);
+      }
+});
+
 it('a list left after what was typed was merged into what waits: the lists written go back all the way', async () => {
   const [a, b] = await pair(lists);
   move(a);
@@ -395,7 +483,8 @@ it('a list left after what was typed was merged into what waits: the lists writt
   // Typed in the one that waits, which waits on: merged again.
   b.edit('k2', (text) => text.replace('Milk', 'Milk two'));
   await b.sync({ how: 'locked', list: 'k2' });
-  expect(b.text('k1')).not.toContain('Report');
+  // Not taken out of k1 while k2 can't get it.
+  expect(b.text('k1')).toContain(edited);
   b.leave('k2', 'away');
   await b.sync({ how: 'offline', at: 1 });
   expect(b.text('k1')).toContain(edited);

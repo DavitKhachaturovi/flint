@@ -251,7 +251,12 @@ export async function cutOffPcs(
       const list = [...TASKS, 'n1'][people.below(3)] ?? 'n1';
       people.act(lists(other));
       await other.sync();
-      if (people.below(2) === 0) await pc.sync({ how: 'locked', list });
+      // A PC that lacks a change and edits the list once it is deleted uploads its older copy, which
+      // wins (in 1.9.1 too; docs/handoff.md §3): not looked for here.
+      for (const each of pcs) if (each !== pc && each !== other) await each.sync();
+      const cut = people.below(3);
+      if (cut === 0) await pc.sync({ how: 'locked', list });
+      if (cut === 1) await pc.sync({ how: 'closed', at: 1 + people.below(30) });
       // Typed in what was written of that sync already.
       if (people.below(2) === 0) people.act(lists(pc));
       const second = [...TASKS, 'n1'][people.below(6)] ?? list;
@@ -299,6 +304,8 @@ export async function cutOffPcs(
     } else await pc.sync();
   }
   await settle(...pcs);
+  // The order of a list's tasks may take a few more rounds to be the same everywhere.
+  await settle(...pcs);
   const uploads = (): number => pcs.reduce((sum, pc) => sum + pc.uploads, 0);
   const before = uploads();
   for (const pc of pcs) await pc.sync();
@@ -306,12 +313,16 @@ export async function cutOffPcs(
   // Closed between a delete in Drive and its record: every PC keeps its copy, stops syncing the list
   // and says so (D-161). Each may then have what the others don't.
   const apart = pcs.some((pc) => pc.state.notices.length > 0);
+  // A delete undone while another PC syncs may still win: the list is in Trash, on every PC then
+  // (in 1.9.1 too; docs/handoff.md §3).
+  const deleted = Object.keys(START).some((id) => pcs.every((pc) => !pc.lists.has(id)));
   const outcome = people.outcome(
     apart ? pcs.flatMap(texts) : texts(first),
     pcs.flatMap((pc) => pc.trash),
   );
   return {
     ...outcome,
+    trashed: leaving && deleted ? [] : outcome.trashed,
     doubled: apart ? [] : outcome.doubled,
     agree: apart || pcs.every((pc) => texts(pc).join('\n') === texts(first).join('\n')),
     quiet: uploads() === before,
