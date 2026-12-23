@@ -553,7 +553,8 @@ export class SpaceHub {
       if (!store) continue;
       try {
         for (const mine of await store.mines()) {
-          if (here.has(mine.space)) continue;
+          // (Two of your accounts may both be in it: offered once.)
+          if (here.has(mine.space) || out.some((offer) => offer.space === mine.space)) continue;
           const read = await store.read(mine.fileId);
           const file = readMineFile(decodeUtf8(read.content), mine.space, new Date(this.now()));
           if (file.kind !== 'ok' || !file.file.about) continue;

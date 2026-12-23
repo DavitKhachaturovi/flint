@@ -113,7 +113,9 @@ describe('OneDrive’s change feed', () => {
     g.change('AAAAAAAAAAAAAAAA!photo', false, 'Holiday.jpg');
     expect(await next()).toEqual([]);
     g.change('AAAAAAAAAAAAAAAA!mine', false, 'Home.flintmine');
-    expect(await next()).toEqual([packRef({ drive: MINE.toUpperCase(), item: 'AAAAAAAAAAAAAAAA!mine' })]);
+    expect(await next()).toEqual([
+      packRef({ drive: MINE.toUpperCase(), item: 'AAAAAAAAAAAAAAAA!mine' }),
+    ]);
     g.state.repeats = true;
     expect(await next()).toEqual([]);
   });

@@ -1809,3 +1809,13 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Date:** 24 Dec 2026 · **Status:** Proposed.
 - Electron 46 removes the synchronous ones. On Windows both use one key and one format (Electron 45.1's source), so a sign-in stored by 1.9.x is read after the update, and 1.9.x reads what this stores. Whether encryption works is asked by encrypting something: `isAsyncEncryptionAvailable` says yes also without a usable key. Without it, as before: plain text.
 - Encrypting now takes time, so starting sync and adding an account take their turn with Disconnect, and quitting waits for an account being stored.
+
+### D-195 — A space for your devices comes to them by itself (SPACE-06, SPACE-08, SPACE-10; changes D-190 Q23)
+- **Date:** 24 Dec 2026 · **Status:** Decided (Davit, testing: "it should have automatically popped up"); the details Proposed.
+- **By itself:** a **Your devices** space made on one device is added on every other one signed in to that account, within seconds, with a toast ("Home is here from your other devices", Open); nothing on screen switches. A space **shared with people** is still only offered in Settings → Spaces (Q23's reason: a work PC shouldn't silently get a family space).
+- **Remove from this PC only** (new, first in the Leave question of a space of yours alone): your other devices keep it, syncing; here it doesn't come back by itself, Settings → Spaces offers it again. The two older choices end it on all devices, and now say so.
+- **Why PC-B never saw it:** Flint looked for such spaces only when Settings was opened, and watched OneDrive only once a OneDrive space was there. Now the change feeds start the look (a new `.flintmine`), and so do connecting an account and starting Flint. A OneDrive `.flintmine` is recognised by its mark, else by its name and content.
+- **Start syncing with only a Microsoft account** says that your own lists need Google Drive, and that a space for your devices syncs through OneDrive.
+
+### D-196 — Two races in the main window (LIST-01, UI-04), found by the flaky-test batch
+- **Date:** 24 Dec 2026 · **Status:** Proposed. A list chosen in the palette while another program was still filling its file showed a blank page; Ctrl+K within 120 ms of Esc did nothing, and what was typed next went to the page. Both fixed.
