@@ -1792,3 +1792,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Changed (text only):** README's features and Privacy; the home page's files paragraph and three text cards (Spaces, AI agents, Focus; eight cards, four in a row); the privacy page's summary, network list, Google access, Limited Use paragraph, and new Shared spaces, OneDrive ("not in version 1.9.1") and AI agents sections; the terms' Shared spaces and AI agents.
 - **Said plainly, from the code:** other members also see the names of the PCs that sync a space (its `compat.json`) and who changed what, an agent's changes included (`items.json`); the maker's leaving ends the space (D-190 Q13).
 - **The "Latest release" fallback** in `site/index.html` stays a fallback: the Pages workflow writes the real line on every deploy (D-184). Brought to 1.9.1 so a local preview is right.
+
+### D-192 — CI's unit tests run on three machines (D-145)
+- **Date:** 24 Dec 2026 · **Status:** Proposed.
+- The sync and spaces random tests took CI's checks from 4.5 to over 9 minutes. The unit tests are split (Vitest `--shard`), at the same depth; static checks and timing tests run beside them. `checks`, the one `main`'s ruleset requires, passes only when all of those did.
