@@ -555,10 +555,14 @@ export class SyncService {
     this.devices = [];
     this.newer = [];
     await this.options.store.forget();
-    await this.options.onAccount?.();
     this.phase = 'disconnected';
     this.emit();
-    if (account) await this.options.connection.revoke(account.refreshToken);
+    try {
+      if (account) await this.options.connection.revoke(account.refreshToken);
+    } finally {
+      // After that request: the network guard lets it through while the account is still known.
+      await this.options.onAccount?.();
+    }
   }
 
   /** What should sync? (setup), or the switch in Settings (D-161 Q9). */

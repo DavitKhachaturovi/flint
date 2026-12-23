@@ -598,8 +598,10 @@ test('Disconnect keeps everything here and in Drive', async () => {
   ).toBeVisible();
   expect(await drive()).toEqual(before);
   expect(await file('Groceries.md')).toContain('Light bulbs');
-  // Google is no longer asked about it.
-  expect(await watched()).toEqual([]);
+  // Google hears of it (the network guard still lets that one request through), and is no longer
+  // asked about the account.
+  await expect.poll(async () => (await hooks()).opened).toContain('google: access ended');
+  await expect.poll(watched).toEqual([]);
 });
 
 test('no request leaves Flint (APP-09)', async () => {

@@ -1460,7 +1460,9 @@ async function start(): Promise<void> {
   ipcMain.handle(Channels.mainAddAccount, async (event) => {
     if (!owns(event.sender) || !spaceAccounts) return null;
     try {
-      const signed = await syncConnection.signIn().result;
+      // The first Google account: nothing else lets the sign-in's requests through yet.
+      spacesBusy++;
+      const signed = await syncConnection.signIn().result.finally(() => spacesBusy--);
       await spaceAccounts.add(signed);
       await refreshAccounts();
       return { ok: true, email: signed.email };
@@ -2651,7 +2653,7 @@ async function start(): Promise<void> {
     else void shell.openExternal(url);
   };
   const syncConnection = syncFake
-    ? testConnection(syncFake, openExternal)
+    ? testConnection(syncFake, openExternal, () => syncNetworkAllowed())
     : googleConnection((url, init) => syncSession.fetch(url, init), openExternal);
   const syncStore = new SyncStore(join(app.getPath('userData'), 'sync'), {
     encrypt: (text) =>
