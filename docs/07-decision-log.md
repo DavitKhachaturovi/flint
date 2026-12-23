@@ -1800,3 +1800,8 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 ### D-193 — Two older ways to lose an edit (SYNC-01, SPACE-02)
 - **Date:** 24 Dec 2026 · **Status:** Decided (Davit: fix them next).
 - Both in 1.9.1. (1) A list deleted on one PC and edited on another came back as that PC's older copy: now merged with its last copy in Drive's trash, or in the space's history. (2) A task moved on one PC and edited on the other, the mover's sync cut off: the edit was taken for something known already. Only a copy in the same list counts as that now. 04 §7.
+
+### D-194 — Stored sign-ins use safeStorage's asynchronous calls (SYNC-01, SPACE-10)
+- **Date:** 24 Dec 2026 · **Status:** Proposed.
+- Electron 46 removes the synchronous ones. On Windows both use one key and one format (Electron 45.1's source), so a sign-in stored by 1.9.x is read after the update, and 1.9.x reads what this stores. Whether encryption works is asked by encrypting something: `isAsyncEncryptionAvailable` says yes also without a usable key. Without it, as before: plain text.
+- Encrypting now takes time, so starting sync and adding an account take their turn with Disconnect, and quitting waits for an account being stored.

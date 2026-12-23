@@ -81,7 +81,8 @@ export class AccountStore {
 
   private async read(path: string): Promise<SpaceAccount | null> {
     try {
-      const value = JSON.parse(this.cipher.decrypt(await readFile(path))) as Partial<SpaceAccount>;
+      const text = await this.cipher.decrypt(await readFile(path));
+      const value = JSON.parse(text) as Partial<SpaceAccount>;
       return typeof value.email === 'string' && typeof value.refreshToken === 'string'
         ? {
             email: value.email,
@@ -117,10 +118,13 @@ export class AccountStore {
    * A newly connected account, or one whose refresh token was replaced (Microsoft's is at every
    * renewal). Personal sync's own needs no file here.
    */
-  async add(account: SpaceAccount): Promise<void> {
-    const personal = await this.personal();
-    if (personal && keyOf(personal) === keyOf(account)) return;
-    await this.keep(account);
+  add(account: SpaceAccount): Promise<void> {
+    // All of it in its turn: a Disconnect asked while personal sync's is read comes after it.
+    return this.inTurn(async () => {
+      const personal = await this.personal();
+      if (personal && keyOf(personal) === keyOf(account)) return;
+      await this.write(account);
+    });
   }
 
   /** Written here whatever personal sync has: it is about to let go of it (`stop-syncing`). */
@@ -142,7 +146,7 @@ export class AccountStore {
     await mkdir(this.folder, { recursive: true });
     await writeFileAtomic(
       join(this.folder, fileOf(keyOf(account))),
-      this.cipher.encrypt(JSON.stringify(account)),
+      await this.cipher.encrypt(JSON.stringify(account)),
       { tempDirectory: join(this.folder, 'tmp') },
     );
     await this.dropFirstName(keyOf(account));
@@ -151,6 +155,11 @@ export class AccountStore {
   private async dropFirstName(key: string): Promise<void> {
     const name = firstNameOf(key);
     if (name !== null) await removeFile(join(this.folder, name));
+  }
+
+  /** Quitting: what is still being stored or deleted. */
+  async settled(): Promise<void> {
+    await this.turn;
   }
 
   /** The account's file goes (personal sync's own copy is `SyncService`'s to forget). */

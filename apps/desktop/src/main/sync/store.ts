@@ -13,10 +13,10 @@ export interface Account {
   readonly refreshToken: string;
 }
 
-/** What encrypts the account (Electron's safeStorage; a plain stand-in in tests). */
+/** What encrypts the account (`signInCipher`; a plain stand-in in tests). It rejects when it can't. */
 export interface Cipher {
-  encrypt(text: string): Buffer;
-  decrypt(data: Buffer): string;
+  encrypt(text: string): Promise<Buffer>;
+  decrypt(data: Buffer): Promise<string>;
 }
 
 /** A list ID as a file name (IDs are `[A-Za-z0-9_-]`, but a file name must never escape the folder). */
@@ -62,7 +62,7 @@ export class SyncStore {
   async readAccount(): Promise<Account | null> {
     try {
       const data = await readFile(this.accountPath);
-      const value = JSON.parse(this.cipher.decrypt(data)) as Partial<Account>;
+      const value = JSON.parse(await this.cipher.decrypt(data)) as Partial<Account>;
       return typeof value.refreshToken === 'string' && typeof value.email === 'string'
         ? { email: value.email, refreshToken: value.refreshToken }
         : null;
@@ -75,7 +75,7 @@ export class SyncStore {
     await mkdir(this.folder, { recursive: true });
     await writeFileAtomic(
       this.accountPath,
-      this.cipher.encrypt(JSON.stringify(account)),
+      await this.cipher.encrypt(JSON.stringify(account)),
       this.temp,
     );
   }

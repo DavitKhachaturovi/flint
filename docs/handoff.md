@@ -38,8 +38,6 @@ The plan is in `docs/06` §8 (R-S4 and S5) and D-190 Q17. In short:
 
 - **Starting again after Stop syncing is a first meeting:** a task whose title was changed on this PC while stopped comes back twice (the old and the new one), as after Disconnect since 1.5.0; nothing is lost. Now that stopping is a button of its own it may happen more. Keeping the merge bases while stopped would avoid it, but a list deleted while stopped must then not be deleted in Drive on the restart: to decide with Davit.
 
-- **Electron deprecates `safeStorage`'s synchronous calls** (`encryptString`, `decryptString`, `isEncryptionAvailable`; a warning in the terminal): move to the asynchronous ones before the Electron version that removes them.
-
 - **A task moved on one PC and edited on the other, the mover's sync cut off:** it can be there twice afterwards, the old and the edited one (nothing is lost). Uploading the list that gets the task first would avoid most of it, but then Drive has the task in two lists for a moment, which the merge keeps apart on purpose (a list copied in Explorer, D-23).
 - **A delete undone while another PC syncs** can still win: the list is in Trash on every PC (in 1.9.1 too; once in thousands of random runs; nothing is lost).
 - **A list deleted, Flint closed during that sync, the list restored, and a task moved from it by hand** to the list where another PC just moved and edited that task: this PC's older copy wins (its last synced text went with the list; once in about 9,000 random runs, seed 1974946423).

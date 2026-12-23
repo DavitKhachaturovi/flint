@@ -248,6 +248,7 @@ import {
 } from './spaces/google-check.js';
 import { isSyncRequest, SYNC_SESSION } from './sync/google.js';
 import { deviceName, WorkspaceSide } from './sync/local.js';
+import { signInCipher } from './sync/cipher.js';
 import { SyncService } from './sync/service.js';
 import { SyncStore } from './sync/store.js';
 import { isSyncAction, type SyncStatusView } from '../shared/sync.js';
@@ -2382,6 +2383,8 @@ async function start(): Promise<void> {
       focusSaved(),
       // SPACE-10: an account being disconnected is gone before Flint is.
       sync?.accountsSettled(),
+      // And one being stored is (Microsoft replaces its sign-in at each renewal).
+      spaceAccounts?.settled(),
       ...capturesInFlight,
     ]);
     const cap = new Promise((resolve) => setTimeout(resolve, 3000));
@@ -2726,16 +2729,9 @@ async function start(): Promise<void> {
   const syncConnection = syncFake
     ? testConnection(syncFake, openExternal, () => syncNetworkAllowed())
     : googleConnection((url, init) => syncSession.fetch(url, init), openExternal);
-  const syncStore = new SyncStore(join(app.getPath('userData'), 'sync'), {
-    encrypt: (text) =>
-      syncHooks || !safeStorage.isEncryptionAvailable()
-        ? Buffer.from(text, 'utf8')
-        : safeStorage.encryptString(text),
-    decrypt: (data) =>
-      syncHooks || !safeStorage.isEncryptionAvailable()
-        ? data.toString('utf8')
-        : safeStorage.decryptString(data),
-  });
+  /** Every stored sign-in's encryption (test runs: plain text). */
+  const cipher = signInCipher(syncHooks ? null : safeStorage);
+  const syncStore = new SyncStore(join(app.getPath('userData'), 'sync'), cipher);
   /** Asks the change feeds now (set once they run). */
   let askFeeds: () => void = () => undefined;
   /** SPACE-06 (R-S1, R-S2): spaces steps under way; sync's session may reach Google meanwhile. */
@@ -2824,19 +2820,8 @@ async function start(): Promise<void> {
   // Drive (the fake one in test runs). Their sync runs as personal sync's does: 5 s after a change,
   // every 3 minutes, on waking.
   const spaceCloud = syncHooks ? new FakeSpaceStore() : null;
-  spaceAccounts = new AccountStore(
-    join(app.getPath('userData'), 'accounts'),
-    {
-      encrypt: (text) =>
-        syncHooks || !safeStorage.isEncryptionAvailable()
-          ? Buffer.from(text, 'utf8')
-          : safeStorage.encryptString(text),
-      decrypt: (data) =>
-        syncHooks || !safeStorage.isEncryptionAvailable()
-          ? data.toString('utf8')
-          : safeStorage.decryptString(data),
-    },
-    () => syncStore.readAccount(),
+  spaceAccounts = new AccountStore(join(app.getPath('userData'), 'accounts'), cipher, () =>
+    syncStore.readAccount(),
   );
   /** Each connected account's sign-in, by address (the hub asks for a provider synchronously). */
   let accountTokens = new Map<string, string>();
