@@ -1129,7 +1129,7 @@ h1 {
   font-weight: 600;
 }
 
-/* { What it does }: four cards with a picture, five with text. */
+/* { What it does }: four cards with a picture, eight with text. */
 .features {
   position: relative;
   max-width: 1520px;
@@ -1165,7 +1165,7 @@ h1 {
 }
 
 .cards-text {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   margin-top: 16px;
 }
 

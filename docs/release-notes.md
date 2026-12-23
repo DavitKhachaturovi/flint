@@ -2,6 +2,10 @@
 
 Detailed notes for every build handed out (D-64). Newest first. The app's What's new card shows the shorter, plain-language [`whats-new.md`](whats-new.md) instead (D-117).
 
+## Website and policies (23 Dec 2026)
+
+- **The privacy policy and terms at flintnotes.app changed (WEB-01, D-191):** they now describe shared spaces (where a space is kept, what its members can do and see, leaving) and AI agents, which Flint has had since 1.9.0 and 1.8.0, and name OneDrive as coming in a later version. What Flint does with your data didn't change with this text. The next version's notes repeat this line, so it is in the release notes on GitHub too.
+
 ## 1.9.1 (23 Dec 2026)
 
 A data-safety release: writes that land at the same moment (D-190 Q9, 04 §7 and §9). Both faults are in every earlier version with the feature: personal sync since 1.5.0, spaces in 1.9.0.

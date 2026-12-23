@@ -1251,6 +1251,7 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 7 | Redesign from Claude Design's reference: every section, its copy and motion; reduce-motion still; privacy and terms with the new nav and footer | WEB-01 · Built on `next` (D-184), Davit's review pending | 02, D-184, `docs/design/site/` |
 | 8 | The screens as media: 2x PNG stills and frame-exact videos (WebM, MP4, posters, stills) from `scripts/render-site-media.mjs` | WEB-01 · Built (D-184) | D-184, `site/assets/media/` |
 | 9 | The hero's "Latest release" from the app's version and release notes, written by `scripts/site-release.mjs` in the Pages workflow | WEB-01 · Built (D-184) | 05 §6, D-184 |
+| 10 | README, home, privacy and terms cover shared spaces and AI agents as released in 1.9.1; OneDrive only as a later version | WEB-01, APP-09 · Built (D-191), Davit's OK pending | 02, D-191, `README.md`, `site/` |
 
 ## CC. 1.5.1: Davit's feedback on 1.5.0 (11 Nov 2026, D-163)
 
