@@ -603,12 +603,12 @@ test('an account that is signed out says so in its row; Sign in again goes to th
     'Not syncing: Google asks you to sign in again. Your changes wait on this PC.',
     { timeout: 10_000 },
   );
-  await signedOut([]);
   await account().getByRole('button', { name: 'Sign in again' }).click();
+  await expect.poll(async () => (await hooks()).opened).toContain('sign in again: you@gmail.com');
+  await signedOut([]);
   await expect(account().locator('.space-problem')).toHaveCount(0);
   await expect(account().getByRole('button', { name: 'Sign in again' })).toHaveCount(0);
   await expect(own()).toContainText('On, with Google · you@gmail.com.');
-  expect((await hooks()).opened).toContain('sign in again: you@gmail.com');
 });
 
 test('Stop syncing keeps the account, and every list here and in Drive; starting again needs no sign-in', async () => {

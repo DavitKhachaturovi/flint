@@ -74,17 +74,26 @@ async function pc() {
     return drive;
   };
   /** Who signs in next, and how long Drive takes to answer. */
-  const next = { account: { email: 'you@example.com', refreshToken: 'you' } as Account | Error };
+  const next = {
+    account: { email: 'you@example.com', refreshToken: 'you' } as Account | Error,
+    /** The browser stays open until this is called (with Cancel too, its answer still comes). */
+    answer: null as Promise<void> | null,
+    cancelled: 0,
+  };
   const gate = { wait: null as Promise<void> | null, fail: null as Error | null };
   const signIns: string[] = [];
   const connection: SyncConnection = {
     ...testConnection(new FakeDrive(), () => undefined),
     signIn: () => {
       signIns.push('browser');
-      const { account } = next;
+      const { account, answer } = next;
       return {
-        result: account instanceof Error ? Promise.reject(account) : Promise.resolve(account),
-        cancel: () => undefined,
+        result: (async () => {
+          await answer;
+          if (account instanceof Error) throw account;
+          return account;
+        })(),
+        cancel: () => void next.cancelled++,
       };
     },
     drive: (token) => {
@@ -191,8 +200,8 @@ describe('syncing your own lists', () => {
   it('Disconnect forgets the account here; no list changes', async () => {
     const here = await pc();
     await here.service.act({ kind: 'connect', mode: 'everything' });
-    expect(here.service.syncsWith('You@example.com')).toBe(true);
-    await here.service.disconnect();
+    expect(await here.service.disconnect('other@example.com')).toBe(false);
+    expect(await here.service.disconnect('You@example.com')).toBe(true);
     expect(await here.accounts.list()).toEqual([]);
     expect(await here.files('.')).toEqual([]);
     expect(here.lists.get('groc')?.text).toBe(LIST('Oat milk'));
@@ -252,8 +261,10 @@ describe('syncing your own lists', () => {
 
   it('signed out, then signed in with another account: nothing of the first Drive is carried over', async () => {
     const here = await pc();
-    await here.service.act({ kind: 'connect', mode: 'chosen' });
-    await here.service.act({ kind: 'start', id: 'groc' });
+    here.lists.set('priv', { name: 'Private', text: LIST('Mine').replace('groc', 'priv') });
+    await here.service.act({ kind: 'connect', mode: 'everything' });
+    // Never to the other Drive either.
+    await here.service.act({ kind: 'stop', id: 'priv', everywhere: false });
     here.gate.fail = new DriveError('auth');
     await here.service.act({ kind: 'sync-now' });
     expect(here.status()?.problem?.kind).toBe('auth');
@@ -261,7 +272,7 @@ describe('syncing your own lists', () => {
     here.next.account = { email: 'other@example.com', refreshToken: 'other' };
     await here.service.act({ kind: 'connect' });
     // What syncs is still what was chosen; the list goes to the other Drive, never to Trash.
-    expect(here.status()).toMatchObject({ phase: 'synced', mode: 'chosen', problem: null });
+    expect(here.status()).toMatchObject({ phase: 'synced', mode: 'everything', problem: null });
     expect(here.inDrive('other')).toEqual({ Groceries: LIST('Oat milk') });
     expect(here.trashed).toEqual([]);
     // The first account is still connected (signed out): a space may live with it.
@@ -269,6 +280,115 @@ describe('syncing your own lists', () => {
       'other@example.com',
       'you@example.com',
     ]);
+  });
+
+  /** A sync that waits for Drive until `open` is called. */
+  const busy = async (here: Awaited<ReturnType<typeof pc>>, mode: 'everything' | 'chosen') => {
+    let open: () => void = () => undefined;
+    here.gate.wait = new Promise((resolve) => (open = resolve));
+    const run = here.service.act({ kind: 'connect', mode });
+    await expect.poll(() => here.status()?.phase).toBe('syncing');
+    return { open: () => (open(), (here.gate.wait = null)), run };
+  };
+
+  it('Disconnect during a sync is done at once: closing Flint before that sync ends changes nothing', async () => {
+    const here = await pc();
+    const { open, run } = await busy(here, 'everything');
+    expect(await here.service.disconnect('you@example.com')).toBe(true);
+    // As the next start would find it, with that sync still waiting for Drive.
+    expect(await here.files('.')).toEqual([]);
+    open();
+    await run;
+    // And it writes nothing any more once Drive answers.
+    expect(await here.files('.')).toEqual([]);
+    expect(here.inDrive('you')).toEqual({});
+    expect(here.status()).toMatchObject({ phase: 'disconnected', email: null });
+  });
+
+  it('stopped, then the same account signed in elsewhere in Flint, or another started: the last one asked holds', async () => {
+    const here = await pc();
+    const { open, run } = await busy(here, 'everything');
+    const done = [
+      here.service.act({ kind: 'stop-syncing' }),
+      here.service.act({ kind: 'connect', account: 'you@example.com', mode: 'everything' }),
+      here.service.disconnect('you@example.com'),
+    ];
+    open();
+    await Promise.all([run, ...done]);
+    // Disconnected last: gone, and not syncing.
+    expect(await here.accounts.list()).toEqual([]);
+    expect(here.status()?.phase).toBe('disconnected');
+    // Signed in again after a Disconnect that was still under way: stored, not skipped.
+    await here.service.act({ kind: 'connect', mode: 'chosen' });
+    const gone = here.service.disconnect('you@example.com');
+    const signed = { email: 'you@example.com', refreshToken: 'you-4' };
+    const taken = await here.service.signedInAgain(signed);
+    await gone;
+    if (!taken) await here.accounts.add(signed);
+    expect((await here.accounts.list()).map((each) => each.refreshToken)).toEqual(['you-4']);
+  });
+
+  it('Stop and Disconnect give up a sign-in open in the browser; its late answer changes nothing', async () => {
+    const here = await pc();
+    await here.service.act({ kind: 'connect', mode: 'everything' });
+    let answer: () => void = () => undefined;
+    here.next.answer = new Promise((resolve) => (answer = resolve));
+    const again = here.service.act({ kind: 'connect' });
+    await expect.poll(() => here.status()?.phase).toBe('signing-in');
+    // A sync meanwhile doesn't hide that the browser waits.
+    await here.service.act({ kind: 'sync-now' });
+    expect(here.status()?.phase).toBe('signing-in');
+    await here.service.act({ kind: 'stop-syncing' });
+    expect(here.next.cancelled).toBe(1);
+    expect(here.status()?.phase).toBe('disconnected');
+    answer();
+    await again;
+    expect(here.status()?.phase).toBe('disconnected');
+    // Starting works at once.
+    here.next.answer = null;
+    await here.service.act({ kind: 'connect', account: 'you@example.com', mode: 'everything' });
+    expect(here.status()?.phase).toBe('synced');
+  });
+
+  it('a sign-in given up before What should sync? was answered: still asked, never "on" with nothing', async () => {
+    const here = await pc();
+    await here.service.act({ kind: 'connect' });
+    expect(here.status()?.phase).toBe('setup');
+    here.next.account = Object.assign(new Error('cancelled'), { name: 'SignInCancelled' });
+    await here.service.act({ kind: 'connect' });
+    expect(here.status()).toMatchObject({ phase: 'setup', connectError: null });
+  });
+
+  it('a sign-in that can’t be stored: said, and everything goes on as it was', async () => {
+    const here = await pc();
+    await here.service.act({ kind: 'connect', mode: 'everything' });
+    const real = here.store.writeAccount.bind(here.store);
+    here.store.writeAccount = () => Promise.reject(new Error('ENOSPC'));
+    here.next.account = { email: 'you@example.com', refreshToken: 'you-5' };
+    await here.service.act({ kind: 'connect' });
+    here.store.writeAccount = real;
+    expect(here.status()).toMatchObject({
+      phase: 'synced',
+      email: 'you@example.com',
+      mode: 'everything',
+      connectError: 'Flint couldn’t save it on this PC',
+    });
+    // Disconnect goes by what is stored.
+    expect(await here.service.disconnect('you@example.com')).toBe(true);
+    expect(await here.files('.')).toEqual([]);
+  });
+
+  it('a sign-in file Windows won’t delete: Disconnect says so, and it stays connected', async () => {
+    const here = await pc();
+    await here.service.act({ kind: 'connect', mode: 'everything' });
+    const real = here.store.forget.bind(here.store);
+    here.store.forget = () => Promise.reject(new Error('EBUSY'));
+    await expect(here.service.disconnect('you@example.com')).rejects.toThrow('EBUSY');
+    here.store.forget = real;
+    expect(here.status()).toMatchObject({ email: 'you@example.com', mode: 'everything' });
+    await here.service.act({ kind: 'sync-now' });
+    expect(here.status()?.phase).toBe('synced');
+    expect(here.trashed).toEqual([]);
   });
 
   it('a failed sign-in says why and leaves everything as it was', async () => {

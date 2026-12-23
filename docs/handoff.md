@@ -36,6 +36,8 @@ The plan is in `docs/06` §8 (R-S4 and S5) and D-190 Q17. In short:
 
 ## 3. Open items to raise with Davit
 
+- **The privacy page (found by a review, 23 Dec 2026):** it says sync goes only to your own Drive and between your own PCs, and never mentions shared spaces (since 1.9.0) or Microsoft and OneDrive (S5). A draft was given to Davit; it is published only with his OK (a push to `next` puts `site/` live). The next release's notes list the page's change, as the page promises.
+
 - **Electron deprecates `safeStorage`'s synchronous calls** (`encryptString`, `decryptString`, `isEncryptionAvailable`; a warning in the terminal): move to the asynchronous ones before the Electron version that removes them.
 
 - **Note merging, from Davit’s test on two copies (23 Dec 2026), to decide:** (1) lines both sides added at one place are put in alphabetical order (`bothInserted`, so every device agrees), which reads as lines reordered; (2) one line in common in what both added turns the whole of it into a callout; (3) a line added right under one the other side is editing is a callout, though they are different lines. Proposed: what is already in Drive first, then what comes after it (the sort only for writes made side by side); shared lines matched one by one; (3) combined. Risky (the merge): tests first, fuzz, a review round.

@@ -1533,11 +1533,20 @@ async function start(): Promise<void> {
   ipcMain.handle(Channels.mainRemoveAccount, async (event, key: unknown) => {
     if (!owns(event.sender) || !spaceAccounts || typeof key !== 'string') return null;
     const { provider, address } = readAccountKey(key);
-    // The account your own lists sync with too: they stop here, and it goes with them.
-    if (sync && provider === 'google' && sync.syncsWith(address)) await sync.disconnect();
-    else await spaceAccounts.remove(key);
-    await refreshAccounts();
-    return true;
+    try {
+      // First: a renewal under way must not store it again.
+      accountTokens.delete(key);
+      // The account your own lists sync with too: they stop here, and it goes with them.
+      if (!(provider === 'google' && (await sync?.disconnect(address))))
+        await spaceAccounts.remove(key);
+      oneDrives.delete(key);
+      return true;
+    } catch (error) {
+      log(`disconnecting failed: ${String(error)}`);
+      return false;
+    } finally {
+      await refreshAccounts();
+    }
   });
   ipcMain.handle(Channels.mainSidebarAction, (event, action: unknown, space: unknown) => {
     if (!owns(event.sender) || typeof action !== 'object' || action === null) return null;
@@ -2853,7 +2862,8 @@ async function start(): Promise<void> {
         syncSession.fetch(url, init),
       );
       // Microsoft replaces the refresh token each time: kept at once, or the next start signs out.
-      if (tokens.refreshToken !== entry.token) {
+      // Not for an account disconnected meanwhile: it would come back.
+      if (tokens.refreshToken !== entry.token && accountTokens.has(key)) {
         const email = (await spaceAccounts?.get(key))?.email ?? readAccountKey(key).address;
         await spaceAccounts?.add({
           email,
@@ -2944,14 +2954,18 @@ async function start(): Promise<void> {
   const signedOut = new Set<string>();
   const refreshAccounts = async (): Promise<void> => {
     const list = (await spaceAccounts?.list()) ?? [];
+    const before = accountTokens;
     accountTokens = new Map(
       list.map((account) => [accountKey(account.provider, account.email), account.refreshToken]),
     );
     for (const key of [...signedOut]) if (!accountTokens.has(key)) signedOut.delete(key);
     personalAccount = (await syncStore.readAccount())?.email.toLowerCase() ?? null;
     mainWindowSend(Channels.mainSpacesChanged);
-    // At once: what changes elsewhere from here on is seen, also with an account signed in again.
+    // At once: what changes elsewhere from here on is seen, also with an account signed in again;
+    // and its spaces go on (or say that they can't).
     askFeeds();
+    for (const key of new Set([...before.keys(), ...accountTokens.keys()]))
+      if (before.get(key) !== accountTokens.get(key)) spaceHub?.service.accountGap(key);
   };
   const mainWindowSend = (channel: string): void => {
     if (!mainWindow.isDestroyed()) mainWindow.webContents.send(channel);

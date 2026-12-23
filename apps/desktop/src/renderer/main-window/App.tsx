@@ -5700,18 +5700,20 @@ export function App(): ReactElement {
                   ]
                 : []),
             ]
-          : [
-              {
-                id: 'sync:connect',
-                label: 'Start syncing your own lists…',
-                keywords: 'sync google drive cloud connect sign in account turn on',
-                run: () => {
-                  // Where the sign-in waits, and says so if it fails.
-                  openSettings('sync');
-                  void startSyncing();
+          : sync.phase === 'signing-in'
+            ? []
+            : [
+                {
+                  id: 'sync:connect',
+                  label: 'Start syncing your own lists…',
+                  keywords: 'sync google drive cloud connect sign in account turn on',
+                  run: () => {
+                    // Where the sign-in waits, and says so if it fails.
+                    openSettings('sync');
+                    void startSyncing();
+                  },
                 },
-              },
-            ]),
+              ]),
       // AGENT-05 to AGENT-07 (D-185, D-106): AI agents from Ctrl+K (no shortcuts).
       ...agentCommands(),
       // APP-06, D-136: the check shows its progress in Settings → About (errors never as a toast).

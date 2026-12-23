@@ -6,7 +6,7 @@
 import { mkdir, readFile, rm, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readState, type BaseStore, type SyncState } from '@flint/core/sync';
-import { writeFileAtomic } from '../storage/atomic.js';
+import { removeFile, writeFileAtomic } from '../storage/atomic.js';
 
 export interface Account {
   readonly email: string;
@@ -82,8 +82,9 @@ export class SyncStore {
 
   /** Disconnect: the account, the state and the bases go; nothing in the Flint folder or Drive. */
   async forget(): Promise<void> {
-    await unlink(this.accountPath).catch(() => undefined);
-    await unlink(this.statePath).catch(() => undefined);
+    // The sign-in for certain (it throws when it can't): Flint must not go on with it later.
+    await removeFile(this.accountPath);
+    await removeFile(this.statePath);
     await rm(this.baseFolder, { recursive: true, force: true });
   }
 

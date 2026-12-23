@@ -101,8 +101,26 @@ export interface SyncServiceOptions {
   readonly onSignInEnded?: () => void;
 }
 
-const sameAddress = (one: Account | null, other: Account): boolean =>
+const sameAddress = (one: Pick<Account, 'email'> | null, other: Pick<Account, 'email'>): boolean =>
   one !== null && one.email.trim().toLowerCase() === other.email.trim().toLowerCase();
+
+/** What answers at once and changes nothing, whoever asks. */
+const ASKED = new Set<PropertyKey>(['now', 'busy', 'elsewhere']);
+
+/** `target`, refusing every call once `inCharge` says no (an engine that was replaced). */
+function whileInCharge<T extends object>(target: T, inCharge: () => boolean): T {
+  return new Proxy(target, {
+    get(of, key) {
+      const value: unknown = Reflect.get(of, key, of);
+      if (typeof value !== 'function') return value;
+      return (...args: unknown[]): unknown => {
+        if (!inCharge() && !ASKED.has(key))
+          return Promise.reject(new Error('sync: stopped meanwhile'));
+        return Reflect.apply(value, of, args) as unknown;
+      };
+    },
+  });
+}
 
 export class SyncService {
   private readonly options: SyncServiceOptions;
@@ -120,8 +138,10 @@ export class SyncService {
   /** Why the last sign-in failed, for Settings → Sync (cleared by the next try). */
   private connectError: string | null = null;
   private running: Promise<void> | null = null;
-  /** Stopping: nothing starts until what was synced here is forgotten. */
-  private ending: Promise<void> | null = null;
+  /** Connecting, stopping, disconnecting, signing in again: one at a time, in the order asked. */
+  private turn: Promise<unknown> = Promise.resolve();
+  /** Which engine is in charge: what an earlier one still does comes to nothing. */
+  private charge = 0;
   private queued = false;
   private changeTimer: NodeJS.Timeout | undefined;
   /** The first change's timer (a second, not restarted by the next ones). */
@@ -158,20 +178,36 @@ export class SyncService {
 
   /** Whether sync's session may reach Google now (docs/05 §5): connected, or signing in. */
   networkAllowed(): boolean {
-    return this.account !== null || this.phase === 'signing-in';
+    return this.account !== null || this.signing !== null;
   }
 
+  /**
+   * A new engine. One before it may still be waiting for Drive: from here on it can't read, write or
+   * delete anything (as if Flint had been closed at that point), and nothing waits for it.
+   */
   private makeEngine(): void {
+    this.release();
     if (!this.account) return;
+    const mine = this.charge;
+    const inCharge = (): boolean => this.charge === mine;
+    // Its own copy: what an earlier engine still notes isn't in it.
+    this.state = structuredClone(this.state);
     this.engine = new SyncEngine({
-      drive: this.options.connection.drive(this.account.refreshToken),
-      local: this.options.local,
-      bases: this.options.store.bases,
+      drive: whileInCharge(this.options.connection.drive(this.account.refreshToken), inCharge),
+      local: whileInCharge(this.options.local, inCharge),
+      bases: whileInCharge(this.options.store.bases, inCharge),
       state: this.state,
       folderName: this.options.folderName,
       app: this.options.app,
-      save: () => this.save(),
+      save: () => (inCharge() ? this.save() : Promise.resolve()),
     });
+  }
+
+  private release(): void {
+    this.charge++;
+    this.engine = null;
+    this.running = null;
+    this.queued = false;
   }
 
   private schedule(): void {
@@ -211,14 +247,17 @@ export class SyncService {
       this.queued = true;
       return this.running;
     }
-    this.running = this.runOnce().finally(() => {
+    const run = this.runOnce().finally(() => {
+      // Another engine took over meanwhile: its runs are its own.
+      if (this.running !== run) return;
       this.running = null;
       if (this.queued) {
         this.queued = false;
         void this.request();
       }
     });
-    return this.running;
+    this.running = run;
+    return run;
   }
 
   private async runOnce(): Promise<void> {
@@ -234,6 +273,7 @@ export class SyncService {
     await this.options.store
       .writeState(this.state)
       .catch((error: unknown) => this.options.log(`sync state: ${String(error)}`));
+    if (this.engine !== engine) return;
     switch (report.status) {
       case 'synced':
         this.phase = 'synced';
@@ -285,6 +325,7 @@ export class SyncService {
     if (report.devices.length > 0) this.devices = report.devices;
     if (report.status === 'synced' || report.status === 'quota') {
       const items = await this.options.items();
+      if (this.engine !== engine) return;
       this.newer = report.newer.map((listId) => ({
         listId,
         name: items.find((item) => item.id === listId)?.name ?? listId,
@@ -296,6 +337,7 @@ export class SyncService {
       );
     }
     await this.countConflicts();
+    if (this.engine !== engine) return;
     this.emit();
     // Another PC wrote while this run did, or a note was being typed in: again in a moment.
     if (report.again) {
@@ -374,7 +416,8 @@ export class SyncService {
   status(): SyncStatusView {
     const report = this.lastReport;
     return {
-      phase: this.phase,
+      // A sign-in open in the browser is what the windows show, whatever a sync does meanwhile.
+      phase: this.signing ? 'signing-in' : this.phase,
       email: this.account?.email ?? null,
       lastSync: this.state.lastSync,
       folderId: this.state.folderId,
@@ -528,89 +571,103 @@ export class SyncService {
     }
   }
 
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.turn.then(work);
+    this.turn = next.catch(() => undefined);
+    return next;
+  }
+
   private async connect(mode: SyncMode | null): Promise<void> {
     if (!this.options.connection.available || this.signing) return;
-    this.phase = 'signing-in';
     this.connectError = null;
-    this.emit();
     // Signed out: the same account again, unless another one is chosen on Google's page.
     const signIn = this.options.connection.signIn(this.account?.email);
     this.signing = signIn;
+    this.emit();
     let account: Account;
     try {
       account = await signIn.result;
     } catch (error) {
+      if (this.signing !== signIn) return;
       this.options.log(`sign-in: ${error instanceof Error ? error.message : String(error)}`);
       if (!(error instanceof Error && error.name === 'SignInCancelled'))
         this.connectError = signInProblem(error);
-      this.phase = this.account ? (this.problem ? 'attention' : 'synced') : 'disconnected';
-      this.emit();
-      return;
-    } finally {
-      // Over once Google answered, not after the first sync: it can be stopped meanwhile.
       this.signing = null;
+      this.emit();
       this.options.onSignInEnded?.();
+      return;
     }
-    await this.begin(account, mode);
+    // Stopped or disconnected meanwhile: an answer that comes all the same changes nothing.
+    if (this.signing !== signIn) return;
+    await this.inTurn(async () => {
+      if (this.signing !== signIn) return;
+      try {
+        await this.adopt(account, mode);
+      } finally {
+        this.signing = null;
+        this.emit();
+      }
+    });
+    this.options.onSignInEnded?.();
+    if (this.state.mode !== null) await this.request();
   }
 
   /** Your own lists start syncing with an account that is already connected: no new sign-in. */
   private async connectWith(key: string, mode: SyncMode | null): Promise<void> {
-    if (!this.options.connection.available || this.signing || this.account) return;
-    const account = await this.options.accounts.get(key);
-    if (!account) {
-      this.connectError = 'that account is no longer connected here';
-      this.emit();
-      return;
-    }
-    this.connectError = null;
-    await this.begin(account, mode);
-  }
-
-  /** From a sign-in's answer, or a connected account, to syncing. */
-  private async begin(account: Account, mode: SyncMode | null): Promise<void> {
-    await this.ending;
-    try {
+    if (!this.options.connection.available || this.signing) return;
+    const started = await this.inTurn(async () => {
+      // As it is now that it's this one's turn: started, or the account gone, meanwhile.
+      if (this.account || this.signing) return false;
+      const account = await this.options.accounts.get(key);
+      if (!account) {
+        this.connectError = 'that account is no longer connected here';
+        this.emit();
+        return false;
+      }
+      this.connectError = null;
       await this.adopt(account, mode);
-    } catch (error) {
-      // Its files couldn't be written (a full disk, a locked file): not connected, and said.
-      this.options.log(`sync not started: ${String(error)}`);
-      this.account = null;
-      this.engine = null;
-      this.connectError = 'Flint couldn’t save it on this PC';
-      this.phase = 'disconnected';
-      this.emit();
-      return;
-    }
-    if (this.state.mode !== null) await this.request();
+      return true;
+    });
+    if (started && this.state.mode !== null) await this.request();
   }
 
+  /** From a sign-in's answer, or a connected account, to an engine for it. */
   private async adopt(account: Account, mode: SyncMode | null): Promise<void> {
     const before = this.account;
     const other = before !== null && !sameAddress(before, account);
     // Connected already: signing in again, whoever noticed that it was needed (the change feed can
     // before a sync does). What syncs stays as it was chosen.
     const again = before !== null && this.state.mode !== null;
-    if (!again || other) {
-      // What was synced before goes first: closed half-way, Flint never has a new account beside
-      // records of another Drive, whose lists would read as deleted there.
-      this.state = again
-        ? { ...emptyState(), mode: this.state.mode, chosen: this.state.chosen }
-        : { ...emptyState(), mode };
-      await this.save();
-      await this.options.store.forgetBases();
+    try {
+      if (!again || other) {
+        // What was synced before goes first: closed half-way, Flint never has a new account beside
+        // records of another Drive, whose lists would read as deleted there.
+        this.release();
+        const { chosen, stopped } = this.state;
+        this.state = again
+          ? { ...emptyState(), mode: this.state.mode, chosen, stopped }
+          : { ...emptyState(), mode };
+        await this.save();
+        await this.options.store.forgetBases();
+      }
+      // Another account than the one that was signed out: that one stays, its spaces may need it.
+      if (other) await this.options.accounts.keep(before);
+      await this.options.store.writeAccount(account);
+      this.account = account;
+      // Its copy among the other accounts, if it had one, would only grow old.
+      await this.options.accounts.remove(account.email);
+    } catch (error) {
+      // Its files couldn't be written (a full disk, a locked file): as they are now, and said.
+      this.options.log(`sync not started: ${String(error)}`);
+      this.connectError = 'Flint couldn’t save it on this PC';
+      this.account = await this.options.store.readAccount();
+      this.state = await this.options.store.readState();
     }
-    // Another account than the one that was signed out: that one stays, its spaces may need it.
-    if (other) await this.options.accounts.keep(before);
-    this.account = account;
-    await this.options.store.writeAccount(account);
-    // Its copy among the other accounts, if it had one, would only grow old.
-    await this.options.accounts.remove(account.email);
     await this.options.onAccount?.();
     this.problem = null;
     this.makeEngine();
-    this.phase = this.state.mode === null ? 'setup' : 'synced';
-    this.schedule();
+    this.phase = !this.account ? 'disconnected' : this.state.mode === null ? 'setup' : 'synced';
+    if (this.account) this.schedule();
     this.emit();
   }
 
@@ -619,66 +676,81 @@ export class SyncService {
    * lists sync with): its new sign-in is used here. False when it isn't that account.
    */
   async signedInAgain(account: Account): Promise<boolean> {
-    if (!sameAddress(this.account, account)) return false;
-    this.account = account;
-    await this.options.store.writeAccount(account);
-    await this.options.onAccount?.();
-    this.problem = null;
-    this.makeEngine();
-    if (this.phase === 'attention') this.phase = this.state.mode === null ? 'setup' : 'synced';
-    this.emit();
-    void this.request();
-    return true;
-  }
-
-  /** Whether your own lists sync with this account (its address). */
-  syncsWith(address: string): boolean {
-    return this.account?.email.trim().toLowerCase() === address.trim().toLowerCase();
+    const mine = await this.inTurn(async () => {
+      if (!sameAddress(this.account, account)) return false;
+      await this.options.store.writeAccount(account);
+      this.account = account;
+      await this.options.onAccount?.();
+      this.problem = null;
+      this.connectError = null;
+      this.makeEngine();
+      this.phase = this.state.mode === null ? 'setup' : 'synced';
+      this.emit();
+      return true;
+    });
+    if (mine) void this.request();
+    return mine;
   }
 
   /** Your own lists stop syncing here; the account stays connected, for spaces and for later. */
-  private async stopSyncing(): Promise<void> {
-    const { account } = this;
-    if (!account) return;
-    // Kept first: stopped half-way, it is in both places and still listed once.
-    await this.options.accounts.keep(account);
-    await this.end();
+  private stopSyncing(): Promise<void> {
+    this.dropSignIn();
+    return this.inTurn(async () => {
+      const { account } = this;
+      if (!account) return;
+      // Kept first: stopped half-way, it is in both places and still listed once.
+      await this.options.accounts.keep(account);
+      await this.end();
+    });
   }
 
   /**
    * Disconnect (on this PC only): its sign-in is forgotten here. Google isn't told: revoking ends
-   * Flint's access for the account, and with it the sign-in on every other device.
+   * Flint's access for the account, and with it the sign-in on every other device. False when your
+   * own lists don't sync with it. Throws when its sign-in couldn't be deleted.
    */
-  async disconnect(): Promise<void> {
-    const { account } = this;
-    if (!account) return;
-    await this.options.accounts.remove(account.email);
-    await this.end();
+  disconnect(address: string): Promise<boolean> {
+    if (sameAddress(this.account, { email: address })) this.dropSignIn();
+    return this.inTurn(async () => {
+      // What is stored counts: that is what the next start goes on with.
+      const stored = this.account ?? (await this.options.store.readAccount());
+      if (!sameAddress(stored, { email: address })) return false;
+      await this.options.accounts.remove(address);
+      await this.end();
+      return true;
+    });
   }
 
-  /** No more syncing here: the account, the state and the bases go, after a run under way. */
+  /** A sign-in open in the browser is given up; its answer, should it still come, is ignored. */
+  private dropSignIn(): void {
+    const { signing } = this;
+    this.signing = null;
+    signing?.cancel();
+  }
+
+  /** No more syncing here, from this moment: the account, the state and the bases go. */
   private async end(): Promise<void> {
-    const running = this.running;
+    this.release();
     this.stopTimers();
-    this.account = null;
-    this.engine = null;
+    this.state = emptyState();
+    this.lastReport = null;
+    this.conflicts = [];
+    this.devices = [];
+    this.newer = [];
     this.problem = null;
     this.connectError = null;
-    this.phase = 'disconnected';
-    this.queued = false;
-    const forget = async (): Promise<void> => {
-      // What it still writes (a list, a base, its state) is whole, and forgotten after it.
-      await running?.catch(() => undefined);
-      this.state = emptyState();
-      this.lastReport = null;
-      this.conflicts = [];
-      this.devices = [];
-      this.newer = [];
+    try {
       await this.options.store.forget();
-    };
-    this.ending = forget().finally(() => (this.ending = null));
-    this.emit();
-    await this.ending;
+    } catch (error) {
+      // Its sign-in couldn't be deleted (a locked file): still connected then, and it goes on.
+      this.state = await this.options.store.readState();
+      this.makeEngine();
+      this.schedule();
+      this.emit();
+      throw error;
+    }
+    this.account = null;
+    this.phase = 'disconnected';
     await this.options.onAccount?.();
     this.emit();
   }

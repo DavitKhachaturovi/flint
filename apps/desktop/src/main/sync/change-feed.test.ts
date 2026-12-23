@@ -210,4 +210,40 @@ describe('the change feed', () => {
     expect(calls - before).toBe(5);
     feed.stop();
   });
+
+  it('a call under way with an old sign-in says nothing about the account signed in again', async () => {
+    let refuse: (error: Error) => void = () => undefined;
+    let old = true;
+    const states: boolean[] = [];
+    const feed = new ChangeFeed({
+      sources: () =>
+        new Map([
+          [
+            'alex@example.com',
+            {
+              changesStart: () =>
+                old
+                  ? new Promise<string>((_resolve, reject) => (refuse = reject))
+                  : Promise.resolve('0'),
+              changes: () => Promise.resolve({ fileIds: [], token: '0' }),
+            },
+          ],
+        ]),
+      pace: () => 3_000,
+      onChanges: () => undefined,
+      onGap: () => undefined,
+      onSignedOut: (_account, out) => states.push(out),
+      log: () => undefined,
+      timers: handTimers(),
+    });
+    feed.start();
+    await Promise.resolve();
+    old = false;
+    const again = feed.fresh();
+    refuse(new DriveError('auth'));
+    await again;
+    await feed.now();
+    expect(states).toEqual([false]);
+    feed.stop();
+  });
 });
