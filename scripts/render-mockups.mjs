@@ -82,6 +82,26 @@ const SCREENS = {
       'phone',
     ],
   },
+  // Proposed: Settings → Sync & accounts, one section for two.
+  19: {
+    file: '19-sync-and-accounts',
+    width: 1600,
+    height: 1300,
+    selector: '#win',
+    states: [
+      'none',
+      'connected',
+      'sameaddress',
+      'notused',
+      'start',
+      'waiting',
+      'waitingadd',
+      'failed',
+      'signin',
+      'disconnect',
+      'stop',
+    ],
+  },
 };
 
 const args = process.argv.slice(2);

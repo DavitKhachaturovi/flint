@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sync and accounts — Flint mockup (Proposed)</title>
+<!-- Tokens and fonts from the repository itself: no network request (APP-09, D-60). -->
+<link rel="stylesheet" href="../tokens.css">
+<style>
+@font-face{font-family:'Onest';src:url('../../../apps/desktop/src/renderer/fonts/Onest-Variable.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:block}
+@font-face{font-family:'Geist Mono';src:url('../../../apps/desktop/src/renderer/fonts/GeistMono-Variable.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:block}
+@font-face{font-family:'FiraGO';src:url('../../../apps/desktop/src/renderer/fonts/FiraGO-Regular.woff2') format('woff2');font-weight:400;unicode-range:U+10A0-10FF,U+1C90-1CBF,U+2D00-2D2F}
+
+/* ── The page around the window (not the app) ───────────────────────────── */
+body{margin:0;background:color-mix(in srgb,var(--fl-ground-window),black 45%);font-family:var(--fl-font-ui);color:var(--fl-text-primary);font-size:14px}
+.stage{width:1600px;margin:0 auto;padding-bottom:40px}
+.stage *{box-sizing:border-box}
+:where(.stage button){font:inherit;color:inherit;background:none;border:0;padding:0;cursor:default}
+.switcher{display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 0 4px}
+.switcher .line{display:flex;align-items:flex-start;gap:12px;max-width:1560px}
+.switcher .lab{flex:0 0 64px;padding-top:9px;text-align:right;font-size:12.5px;color:var(--fl-text-muted)}
+.tabs{display:flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:12px;background:var(--fl-ground-card);box-shadow:inset 0 0 0 1px var(--fl-edge-card)}
+.tabs button{height:28px;padding:0 10px;border-radius:9px;color:var(--fl-text-muted);font-size:12.5px;white-space:nowrap;transition:background-color var(--fl-dur-fast),color var(--fl-dur-fast)}
+.tabs button:hover{color:var(--fl-text-primary)}
+.tabs button.on{background:var(--fl-strong-bg);color:var(--fl-strong-fg);font-weight:500}
+.caption{min-height:46px;display:flex;align-items:center;justify-content:center;padding:6px 80px;font-size:12.5px;line-height:1.5;color:var(--fl-text-muted);text-align:center}
+.caption b{color:var(--fl-text-primary);font-weight:500}
+.notes{margin:18px 0 0;padding:22px 26px;border-radius:var(--fl-radius-card);background:var(--fl-ground-card);box-shadow:var(--fl-shadow-card);display:grid;grid-template-columns:1fr 1fr;gap:6px 44px;font-size:12.5px;line-height:1.6;color:var(--fl-text-secondary)}
+.notes h2{grid-column:1/-1;margin:0 0 4px;font-size:16px;font-weight:600;color:var(--fl-text-highlight)}
+.notes h3{margin:12px 0 4px;font-size:11px;font-weight:400;letter-spacing:.07em;text-transform:uppercase;color:var(--fl-text-faint)}
+.notes p{margin:0 0 6px}
+.notes ul{margin:0;padding-left:16px}
+.notes li{margin:3px 0}
+.notes b{color:var(--fl-text-primary);font-weight:500}
+.notes code{font-family:var(--fl-font-mono);font-size:11.5px;color:var(--fl-text-primary)}
+.notes .full{grid-column:1/-1}
+
+/* ── The window ─────────────────────────────────────────────────────────── */
+.win{position:relative;width:1600px;height:1020px;display:flex;overflow:hidden;background:var(--fl-ground-window);border-radius:8px;box-shadow:0 0 0 1px var(--fl-edge-card)}
+.caps{position:absolute;right:0;top:0;height:40px;display:flex;align-items:center;color:var(--fl-text-faint);z-index:4}
+.caps span{width:46px;display:flex;justify-content:center}
+.tbtns{position:absolute;right:146px;top:6px;display:flex;gap:4px;z-index:4}
+.tbtns span{width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--fl-text-faint)}
+
+/* Sidebar (app.css .sidebar, .nav, .tile, .nav-group, .sidebar-foot) */
+.sidebar{flex:0 0 236px;display:flex;flex-direction:column;gap:3px;padding:14px 12px;background:var(--fl-ground-sidebar);border-right:1px solid var(--fl-edge-divider);position:relative;overflow:hidden}
+.brand{display:flex;align-items:center;gap:10px;padding:6px 8px 20px;font-weight:600;font-size:17px;letter-spacing:-.01em;color:var(--fl-text-primary)}
+.brand img{width:34px;height:34px;display:block}
+.brand .search{margin-left:auto;width:30px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:8px;color:var(--fl-text-faint)}
+.nav{position:relative;display:flex;align-items:center;gap:10px;width:100%;padding:7px 10px 7px 7px;border-radius:var(--fl-radius-row);text-align:left;font-size:14px;transition:background-color var(--fl-dur-fast),box-shadow var(--fl-dur-fast)}
+.nav:hover{background:var(--fl-ground-hover)}
+.nav.on{background:var(--fl-ground-float);box-shadow:var(--fl-shadow-selected)}
+.nav.on .nav-name{color:var(--fl-text-highlight);font-weight:500}
+.nav.on .tile{background:var(--fl-strong-bg);color:var(--fl-strong-fg);box-shadow:var(--fl-shadow-strong-tile)}
+.nav.ctx{background:var(--fl-ground-hover);box-shadow:inset 0 0 0 1px var(--fl-edge-chip)}
+.nav-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fl-text-heading-soft)}
+.nav-count{font-family:var(--fl-font-mono);font-size:var(--fl-size-meta);color:var(--fl-text-faint)}
+.nav.quick .nav-name,.nav.quick .tile{color:var(--fl-text-muted)}
+.tile{width:26px;height:26px;flex:0 0 auto;border-radius:var(--fl-radius-tile);display:flex;align-items:center;justify-content:center;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);color:var(--fl-text-heading-soft)}
+.tile svg{display:block}
+.cl{display:flex;color:var(--fl-text-secondary);position:relative}
+.section-label{display:flex;align-items:center;gap:4px;padding:20px 2px 6px 10px;font-size:var(--fl-size-label);letter-spacing:.07em;text-transform:uppercase;color:var(--fl-text-faint)}
+.section-label .grow{flex:1}
+.nav-group{margin:2px 0;padding:3px;border-radius:14px;background:var(--fl-ground-card);box-shadow:0 0 0 1px var(--fl-edge-divider),inset 0 1px 0 color-mix(in srgb,var(--fl-text-highlight) 3%,transparent)}
+.nav-group-head{display:flex;align-items:center;gap:6px;width:100%;padding:7px 10px 3px 6px;font-size:var(--fl-size-label);letter-spacing:.07em;text-transform:uppercase;color:var(--fl-text-faint)}
+.nav-group-head .g{flex:1}
+.nav-group-head .nav-count{letter-spacing:0}
+.nav-group-head .chev{display:flex;transform:rotate(90deg);color:var(--fl-text-faint)}
+.nav-group .nav{padding-left:15px}
+.sidebar-foot{margin-top:auto;display:flex;gap:6px;padding-top:12px;position:relative;background:var(--fl-ground-sidebar)}
+.sidebar-foot::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:32px;background:linear-gradient(to bottom,transparent,var(--fl-ground-sidebar));pointer-events:none}
+.sidebar-foot .nav{flex:1 1 0;height:36px;justify-content:center;gap:6px;padding:0 8px;border-radius:12px;background:var(--fl-ground-card);box-shadow:0 0 0 1px var(--fl-edge-card)}
+.sidebar-foot .nav.on{background:var(--fl-ground-float);box-shadow:0 0 0 1px var(--fl-edge-float),var(--fl-shadow-selected)}
+.sidebar-foot .nav.on .tile{background:var(--fl-ground-tile);color:var(--fl-text-highlight);box-shadow:inset 0 0 0 1px var(--fl-edge-chip)}
+.sidebar-foot .tile{width:22px;height:22px}
+.sidebar-foot .nav-name{flex:0 1 auto;font-size:13px}
+.space-line{height:1px;flex:0 0 auto;margin:14px 4px 8px;background:var(--fl-edge-divider)}
+.space-head{display:flex;align-items:center;gap:2px;min-height:34px;animation:none}
+.space-btn{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0;height:34px;padding:0 8px 0 4px;border-radius:10px;text-align:left;transition:background-color var(--fl-dur-fast),box-shadow var(--fl-dur-fast)}
+.space-btn:hover{background:var(--fl-ground-hover)}
+.space-btn.open{background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip)}
+.stile{width:22px;height:22px;flex:0 0 auto;border-radius:7px;display:flex;align-items:center;justify-content:center;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);color:var(--fl-text-primary);font-size:11.5px;font-weight:600;line-height:1}
+.stile.l{width:30px;height:30px;border-radius:9px;font-size:14px}
+.stile.xl{width:38px;height:38px;border-radius:11px;font-size:16px}
+.space-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:600;color:var(--fl-text-primary)}
+.space-chev{position:relative;display:flex;color:var(--fl-text-faint)}
+.att-dot{position:absolute;right:-6px;top:-3px;width:5px;height:5px;border-radius:50%;background:var(--fl-overdue-dot)}
+.tool{position:relative;width:26px;height:26px;flex:0 0 auto;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--fl-text-secondary)}
+.tool:hover{background:var(--fl-ground-hover);color:var(--fl-text-primary)}
+.discs{display:flex;flex:0 0 auto}
+.disc{width:18px;height:18px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:600;background:var(--fl-ground-tile);box-shadow:0 0 0 1.5px var(--fl-ground-sidebar),inset 0 0 0 1px var(--fl-edge-chip);color:var(--fl-text-secondary)}
+.disc + .disc{margin-left:-4px}
+.disc.l{width:26px;height:26px;font-size:11.5px;box-shadow:inset 0 0 0 1px var(--fl-edge-chip)}
+.disc.you{background:var(--fl-strong-bg);color:var(--fl-strong-fg);box-shadow:none}
+.space-body{display:flex;flex-direction:column;gap:3px}
+/* Main area */
+.main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+.titlebar{flex:0 0 40px}
+.scroller{flex:1;min-height:0;overflow:hidden}
+.pair{display:flex;justify-content:center;align-items:flex-start;gap:28px;padding:8px 24px 0}
+.content{flex:0 0 820px;display:flex;flex-direction:column;gap:16px}
+.card{background:var(--fl-ground-card);border-radius:var(--fl-radius-card);box-shadow:var(--fl-shadow-card)}
+.lhead{display:flex;flex-direction:column;gap:6px;padding:0 4px 2px}
+.ltitle{margin:0;font-size:var(--fl-size-title);font-weight:700;letter-spacing:-.025em;color:var(--fl-text-heading-soft);line-height:1.2}
+.ltitle b{color:var(--fl-text-highlight);font-weight:700}
+.mono{font-family:var(--fl-font-mono)}
+.primary-button{height:34px;padding:0 16px;border-radius:var(--fl-radius-button);background:var(--fl-strong-bg);box-shadow:var(--fl-shadow-primary-button);color:var(--fl-strong-fg);font-weight:500;font-size:13.5px;white-space:nowrap}
+.primary-button:hover{background:var(--fl-text-highlight)}
+.secondary-button{height:32px;padding:0 12px;border-radius:var(--fl-radius-button);background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);color:var(--fl-text-primary);font-size:13px;white-space:nowrap}
+.secondary-button:hover{background:var(--fl-ground-float);box-shadow:inset 0 0 0 1px var(--fl-edge-float)}
+.quiet-button{height:32px;padding:0 12px;border-radius:var(--fl-radius-button);color:var(--fl-text-secondary);font-size:13px;white-space:nowrap}
+.quiet-button:hover{background:var(--fl-ground-tile);color:var(--fl-text-primary)}
+/* Settings (app.css .settings-*) */
+.settings-section{display:flex;flex-direction:column;padding:14px 18px 8px}
+.settings-row{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:56px;padding:10px 0;border-top:1px solid var(--fl-edge-divider)}
+.settings-row.first{border-top:0}
+.settings-text{min-width:0;display:flex;flex-direction:column;gap:3px}
+.settings-name{font-size:14px;color:var(--fl-text-body)}
+.settings-note{font-size:12.5px;line-height:1.5;color:var(--fl-text-muted)}
+.settings-lead{display:flex;align-items:center;gap:12px;min-width:0}
+.settings-control{flex:0 0 auto;display:flex;align-items:center;gap:6px}
+.panel-label{font-size:var(--fl-size-label);letter-spacing:.07em;text-transform:uppercase;color:var(--fl-text-faint)}
+.dim{position:absolute;inset:0;z-index:40;background:var(--fl-spotlight-dim);animation:dim-in var(--fl-dur-base) ease}
+@keyframes dim-in{from{opacity:0}}
+.dialog{position:absolute;z-index:41;left:50%;top:132px;width:500px;transform:translateX(-50%);padding:22px;border-radius:var(--fl-radius-card);background:var(--fl-ground-float);box-shadow:var(--fl-shadow-float);display:flex;flex-direction:column;gap:14px;animation:dlg-in var(--fl-dur-base) cubic-bezier(.2,.9,.3,1)}
+@keyframes dlg-in{from{opacity:0;transform:translate(-50%,6px) scale(.985)}}
+.dialog .hd{display:flex;align-items:center;gap:12px}
+.dt{font-size:16px;font-weight:600;line-height:1.35;color:var(--fl-text-highlight)}
+.dsub{font-family:var(--fl-font-mono);font-size:11.5px;color:var(--fl-text-faint)}
+.dp{margin:0;font-size:13px;line-height:1.55;color:var(--fl-text-secondary)}
+.dp b{color:var(--fl-text-primary);font-weight:500}
+.dlabel{font-size:12.5px;font-weight:500;color:var(--fl-text-primary)}
+.well{display:flex;flex-direction:column;gap:9px;padding:12px 14px;border-radius:11px;background:var(--fl-ground-well);box-shadow:inset 0 0 0 1px var(--fl-edge-divider)}
+.fact{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.5;color:var(--fl-text-primary)}
+.fact .i{display:flex;padding-top:2px;color:var(--fl-text-secondary)}
+.actions{display:flex;justify-content:flex-end;align-items:center;gap:8px}
+.opts{display:flex;gap:10px}
+.opt{flex:1;border-radius:14px;padding:14px;background:var(--fl-ground-card);box-shadow:inset 0 0 0 1px var(--fl-edge-float);display:flex;flex-direction:column;gap:8px}
+.opt.on{background:var(--fl-ground-hover);box-shadow:inset 0 0 0 1.5px var(--fl-accent)}
+.opt .o1{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:500;color:var(--fl-text-primary)}
+.opt .o2{font-size:12.5px;line-height:1.5;color:var(--fl-text-muted)}
+.radio{width:16px;height:16px;flex:0 0 auto;border-radius:50%;border:1.5px solid var(--fl-checkbox-border);display:flex;align-items:center;justify-content:center}
+.radio.on{border-color:var(--fl-strong-bg)}
+.radio.on::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--fl-strong-bg)}
+
+.tool .att-dot{right:2px;top:4px}
+.actions .left{margin-right:auto;font-size:12px;color:var(--fl-text-faint)}
+
+/* ── New in this mockup ─────────────────────────────────────────────────── */
+.stage{padding-bottom:40px}
+.win{height:auto;min-height:900px}
+.win .scroller{overflow:visible;padding-bottom:44px}
+/* Every lead in a card is 30px wide, so all names start on one line. A square is a list or a space;
+   a round one is an account, with its provider's letter. */
+.settings-lead{gap:14px;align-items:center}
+.settings-row{padding:12px 0}
+.settings-row.top{align-items:flex-start}
+.settings-row.top .settings-lead{align-items:flex-start}
+.settings-name{font-weight:500;color:var(--fl-text-primary)}
+.settings-name .addr{font-weight:400;color:var(--fl-text-secondary)}
+.settings-name .dim-t{font-weight:400;color:var(--fl-text-muted)}
+.settings-note b{font-weight:500;color:var(--fl-text-primary)}
+.pdisc{width:30px;height:30px;flex:0 0 auto;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);color:var(--fl-text-primary);font-size:13px;font-weight:600;line-height:1}
+.pdisc.wait{background:transparent;box-shadow:none;border:1.5px dashed var(--fl-checkbox-border);color:var(--fl-text-muted)}
+.tile.b{width:30px;height:30px;border-radius:9px}
+.lead-mark{position:relative;display:flex;flex:0 0 auto}
+.lead-mark .att-dot{right:-2px;top:-2px;width:8px;height:8px;box-shadow:0 0 0 2px var(--fl-ground-card)}
+.sub-label{margin-top:10px;padding:16px 0 4px;border-top:1px solid var(--fl-edge-divider);font-size:var(--fl-size-label);letter-spacing:.07em;text-transform:uppercase;color:var(--fl-text-faint)}
+.sub-label + .settings-row{border-top:0}
+.sub-note{padding:0 0 6px;font-size:12.5px;line-height:1.5;color:var(--fl-text-muted)}
+.sub-note + .settings-row{border-top:0}
+/* What belongs to "Sync your own lists" sits under its name, on the well. */
+.under{margin:0 0 14px 44px;padding:2px 14px;border-radius:12px;background:var(--fl-ground-well);box-shadow:inset 0 0 0 1px var(--fl-edge-divider)}
+.under .settings-row{min-height:0;padding:10px 0}
+.under .settings-row:first-child{border-top:0}
+.under .settings-name{font-size:13px;font-weight:400}
+.under .settings-note{font-size:12px}
+.under .secondary-button{height:28px;font-size:12.5px}
+.path{font-family:var(--fl-font-mono);font-size:11.5px;color:var(--fl-text-secondary)}
+.choice{display:flex;padding:3px;border-radius:11px;background:var(--fl-ground-window);box-shadow:inset 0 0 0 1px var(--fl-edge-card)}
+.choice span{height:24px;padding:0 10px;border-radius:8px;display:flex;align-items:center;font-size:12.5px;color:var(--fl-text-muted);white-space:nowrap}
+.choice span.on{background:var(--fl-ground-float);color:var(--fl-text-highlight);box-shadow:inset 0 0 0 1px var(--fl-edge-float)}
+/* The app's .space-problem: said in the row it happened in. */
+.problem{display:block;margin-top:5px;padding:9px 12px;border-radius:10px;background:var(--fl-ground-well);box-shadow:inset 3px 0 0 0 var(--fl-text-highlight),inset 0 0 0 1px var(--fl-accent);color:var(--fl-text-highlight);font-size:13px;line-height:1.5;animation:sh-in var(--fl-dur-state) ease}
+.waiting{display:flex;align-items:center;gap:8px;color:var(--fl-text-primary);animation:sh-in var(--fl-dur-state) ease}
+.pulse{width:7px;height:7px;flex:0 0 auto;border-radius:50%;background:var(--fl-text-highlight);animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+@keyframes sh-in{from{opacity:0;transform:translateY(2px)}}
+.stop{display:flex;align-items:center;gap:12px;font-size:13px;line-height:1.5;color:var(--fl-text-primary)}
+.stop .n{color:var(--fl-text-muted)}
+.link{color:var(--fl-text-primary);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--fl-text-faint)}
+.dialog .fact .i{width:22px;justify-content:center;padding-top:3px}
+.dialog .fact{gap:12px}
+@media (prefers-reduced-motion: reduce){.pulse{opacity:1}}
+.stage [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="stage">
+
+<div class="switcher">
+<div class="line"><span class="lab">State</span><div class="tabs" id="stabs"></div></div>
+</div>
+<div class="caption" id="caption"></div>
+
+<div class="win" id="win"></div>
+
+<div class="notes" id="notes"></div>
+
+</div>
+<script>
+/* Settings → Sync & accounts (a proposal): one file, a state switcher, the real tokens.
+   Example names only (Alex, Sam, Nino, Unicorn, Home, example.com). */
+var $ = function(id){ return document.getElementById(id); };
+/* ---------- Icons: 24-unit line icons, the app's own paths where it has them ---------- */
+var P = {
+  today:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  inbox:'<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1Z"/>',
+  focus:'<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2h5"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  list:'<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/>',
+  note:'<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  sort:'<path d="M4 7h16M7 12h10M10 17h4"/>',
+  settings:'<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+  trash:'<path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14M10 11v6M14 11v6"/>',
+  chev:'<path d="m9 6 6 6-6 6"/>',
+  chevDown:'<path d="m6 9 6 6 6-6"/>',
+  cloud:'<path d="M7 18.5a4.5 4.5 0 0 1-.5-8.97A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 10Z"/>',
+  ck:'<path d="m9.85 13.5 2 2 3.5-3.5"/>',
+  arrow:'<path d="M12.6 10v5m-2-2 2 2 2-2"/>',
+  slash:'<path d="M4 4l16 16"/>',
+  alert:'<path d="M12.6 9v3.5M12.6 15.5v.01"/>',
+  user:'<circle cx="12" cy="8.2" r="3.6"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+  people:'<circle cx="9" cy="8.5" r="3.3"/><path d="M2.8 20a6.2 6.2 0 0 1 12.4 0"/><path d="M15.6 5.3a3.3 3.3 0 0 1 0 6.4M18 14.3a6.2 6.2 0 0 1 3.2 5.7"/>',
+  pc:'<rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M8 20h8M12 16v4"/>',
+  conflict:'<path d="M7 4v13M7 17l-3-3M7 17l3-3M17 20V7M17 7l-3 3M17 7l3 3"/>',
+  check:'<path d="m5 12 5 5 9-10"/>',
+  panel:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/>',
+  mini:'<rect x="3" y="4" width="18" height="16" rx="3"/><rect x="12" y="7" width="6" height="5" rx="1.5"/>',
+  folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+};
+function ic(n, s, w){ return '<svg width="' + (s || 14) + '" height="' + (s || 14) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (w || 2) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + P[n] + '</svg>'; }
+function cl(mark, s, w){ return '<svg width="' + (s || 14) + '" height="' + (s || 14) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (w || 1.9) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + P.cloud + (mark ? P[mark] : '') + '</svg>'; }
+function caps(){ return '<div class="caps" aria-hidden="true"><span><svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.2"/></svg></span><span><svg width="12" height="12" viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></span><span><svg width="12" height="12" viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.2"/></svg></span></div><div class="tbtns" aria-hidden="true"><span title="Mini mode">' + ic('mini', 15, 1.9) + '</span><span title="Side panel (Ctrl+\\)">' + ic('panel', 15, 1.9) + '</span></div>'; }
+
+/* ---------- Example data ---------- */
+var SP = {
+  p: {id:'p', name:'Personal', glyph:true, with:[]},
+  h: {id:'h', name:'Home', mono:'H', with:['Sam']},
+  u: {id:'u', name:'Unicorn', mono:'U', with:['Alex','Nino']}
+};
+var ITEMS = [ {name:'Backend', n:9}, {name:'Infra', n:4}, {g:'Side projects', kids:[{name:'Website', n:3}, {name:'Flint ideas', note:true}]},
+  {name:'Reading', n:2}, {name:'Sprint planning', note:true}, {name:'Trip ideas', n:5}, {name:'Watch list', n:7} ];
+function names(a){ return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
+function stile(s, cls){ return '<span class="stile ' + (cls || '') + '">' + (s.glyph ? ic('user', cls === 'l' ? 16 : 13, 2) : s.mono) + '</span>'; }
+
+/* ---------- Sidebar (mockup 18's) ---------- */
+function brand(){ return '<div class="brand"><img src="../../../assets/icon/flint-icon-512.svg" alt="Flint logo">Flint<span class="search">' + ic('search', 15) + '</span></div>'; }
+function nav(icon, name, count, on){ return '<button class="nav' + (on ? ' on' : '') + '"><span class="tile">' + ic(icon) + '</span><span class="nav-name">' + name + '</span>' + (count ? '<span class="nav-count">' + count + '</span>' : '') + '</button>'; }
+function side(st){
+  var one = st.spaces.length === 1; // one space: the old "Lists" label (D-189)
+  var title = {'':'Sync is off', ck:'Synced · 2 min ago', alert:'Needs attention: sign in again'}[st.cloud || ''];
+  var tools = '<span class="tool" title="' + title + '">' + cl(st.cloud || '', 16) + (st.cloud === 'alert' ? '<i class="att-dot"></i>' : '') + '</span><span class="tool">' + ic('sort') + '</span><span class="tool">' + ic('plus') + '</span>';
+  var headRow = one ? '<div class="section-label" style="padding:4px 0 4px 10px"><span class="grow">Lists</span></div>' :
+    '<button class="space-btn">' + stile(SP.p) + '<span class="space-name">Personal</span><span class="space-chev">' + ic('chevDown', 12, 2.4) + '</span></button>';
+  return '<aside class="sidebar">' + brand() + nav('today', 'Today', 6) + nav('inbox', 'Inbox', 12) + nav('focus', 'Focus', 3) + nav('plus', 'Quick note').replace('class="nav"', 'class="nav quick"') +
+    '<div class="space-line"></div><div class="space-head">' + (one ? '<span style="flex:1">' + headRow + '</span>' : headRow) + tools + '</div>' +
+    '<div class="space-body">' + ITEMS.map(function(it){ return it.g ? '<div class="nav-group"><div class="nav-group-head"><span class="chev">' + ic('chev', 10, 2.6) + '</span><span class="g">' + it.g + '</span><span class="nav-count">' + it.kids.length + '</span></div>' + it.kids.map(item).join('') + '</div>' : item(it); }).join('') + '</div>' +
+    '<div class="sidebar-foot">' + nav('settings', 'Settings', 0, true) + nav('trash', 'Trash', 3) + '</div></aside>';
+}
+function item(it){ return nav(it.note ? 'note' : 'list', it.name, it.n); }
+
+/* ---------- Rows ---------- */
+function btn(kind, text){ return '<button class="' + kind + '-button">' + text + '</button>'; }
+function row(lead, name, note, ctl, cls){ return '<div class="settings-row ' + (cls || '') + '"><div class="settings-lead">' + (lead || '') + '<div class="settings-text"><span class="settings-name">' + name + '</span><span class="settings-note">' + note + '</span></div></div>' + (ctl ? '<div class="settings-control">' + ctl + '</div>' : '') + '</div>'; }
+function mark(lead, on){ return '<span class="lead-mark">' + lead + (on ? '<i class="att-dot"></i>' : '') + '</span>'; }
+function tile(svg){ return '<span class="tile b">' + svg + '</span>'; }
+function waiting(text){ return '<span class="waiting"><i class="pulse"></i>' + text + '</span>'; }
+var OWN = 'Sync your own lists', OWN_WHY = 'The same lists and notes on all your devices, through your Google Drive. Only you see them.';
+
+/* 1. Sync your own lists (SYNC-01). */
+function ownRow(st){
+  var o = st.own, t = function(m, dot){ return mark(tile(cl(m, 16, 1.9)), dot); };
+  if (o === 'off') return row(t(''), OWN, OWN_WHY, btn('primary', 'Start syncing…'), 'first');
+  if (o === 'ready') return row(t(''), OWN, OWN_WHY + '<br><b>Uses you@example.com, already connected.</b> No new sign-in.', btn('primary', 'Start syncing…'), 'first');
+  if (o === 'waiting') return row(t(''), OWN, waiting('Waiting for Google. Finish signing in in your browser.'), btn('secondary', 'Cancel'), 'first');
+  if (o === 'failed') return row(t(''), OWN, OWN_WHY + '<span class="problem" role="alert">Google wasn’t connected: the sign-in wasn’t finished within 2 minutes. Nothing changed.</span>', btn('primary', 'Try again'), 'first top');
+  if (o === 'paused') return row(t('alert'), OWN, '<b>Paused</b> until you sign in to you@example.com again, below. Last synced yesterday, 18:40.', btn('quiet', 'Stop syncing…'), 'first') + under(o);
+  return row(t('ck'), OWN, 'On, with Google · you@example.com. Synced 2 min ago.', btn('secondary', 'Sync now') + btn('quiet', 'Stop syncing…'), 'first') + under(o);
+}
+function under(o){
+  return '<div class="under">' +
+    row('', 'What syncs', 'Everything, or only what you choose.', '<div class="choice"><span>Everything</span><span class="on">Chosen items</span></div>') +
+    row('', 'Chosen items', '5 lists, 1 note and 1 group: Inbox, Backend, Side projects (Website, Flint ideas), Reading, Trip ideas.', btn('secondary', 'Choose…')) +
+    row('', 'Devices', '<span class="path">DESKTOP</span> · this PC, ' + (o === 'paused' ? 'yesterday, 18:40' : '2 min ago') + ' &nbsp;&nbsp; <span class="path">LAPTOP</span> · 1 h ago', '') +
+    row('', 'Drive folder', '<span class="path">My Drive › Flint</span> · plain markdown files', btn('secondary', 'Open in Drive')) +
+  '</div>';
+}
+/* 2. Share lists with people (SPACE-05). */
+function shareRow(st){
+  var shared = st.spaces.filter(function(id){ return SP[id].with.length; }).map(function(id){ return SP[id].name + ' with ' + names(SP[id].with); });
+  return row(tile(ic('people', 16, 1.9)), 'Share lists with people', shared.length ? 'Shared now: ' + shared.join(', ') + '.' : 'Put them in a shared space, in Google Drive or OneDrive. Everyone in it can change them.', btn('secondary', 'New shared space…'));
+}
+/* 3. Accounts (SPACE-10): what each is used for, one line. */
+var LETTER = {Google:'G', Microsoft:'M'};
+function account(a){
+  var name = a.provider + ' <span class="addr">· ' + a.email + '</span>';
+  if (a.again) return row(mark('<span class="pdisc">' + LETTER[a.provider] + '</span>', true), name, a.use + '<span class="problem" role="alert">' + 'Not syncing: ' + a.provider + ' asks you to sign in again. Your changes wait on this PC.</span>', btn('primary', 'Sign in again') + btn('quiet', 'Disconnect…'), 'top');
+  return row('<span class="pdisc">' + LETTER[a.provider] + '</span>', name, a.use, btn('quiet', 'Disconnect…'));
+}
+function accounts(st){
+  var list = st.accounts || [];
+  var twice = st.twice ? '<div class="sub-note">Two accounts with one address: each has its own sign-in and its own files.</div>' : '';
+  var add = st.adding ? row('<span class="pdisc wait">M</span>', 'Microsoft', waiting('Waiting for Microsoft. Finish signing in in your browser.') + '<span style="display:block;margin-top:3px">It asks to open and change your OneDrive files: Microsoft has no narrower permission that allows sharing. Flint only uses its “Flint spaces” folder and the spaces you join.</span>', btn('secondary', 'Cancel')) :
+    row(tile(ic('plus', 15)), list.length ? 'Add another account' : 'No accounts yet', list.length ? 'Only needed for a space in a different Google or Microsoft account.' : 'You don’t need to add one first: Flint asks when you sync or share.', btn('secondary', 'Add Google…') + btn('secondary', 'Add Microsoft…'));
+  return '<div class="sub-label">Accounts on this PC</div>' + twice + list.map(account).join('') + add;
+}
+function syncCard(st){ return '<div class="card settings-section"><span class="panel-label" style="padding-bottom:4px">Sync &amp; accounts</span>' + ownRow(st) + shareRow(st) + accounts(st) + '</div>'; }
+
+/* The Spaces card that follows (mockup 18's), as context: it stays its own section. */
+function spacesCard(st){
+  var has = function(id){ return st.spaces.indexOf(id) >= 0; };
+  var g = 'you@example.com', m = st.twice ? 'you@example.com' : 'you@contoso.example';
+  var on = st.own === 'on';
+  return '<div class="card settings-section"><span class="panel-label" style="padding-bottom:4px">Spaces</span>' +
+    row(stile(SP.p, 'l'), 'Personal', on ? 'Only you. 6 lists and notes sync to your devices; 3 stay on this PC.' : st.own === 'paused' ? 'Only you. Sync is paused.' : 'Only you, on this PC.', '', 'first') +
+    (has('h') ? row(mark(stile(SP.h, 'l'), st.own === 'paused'), 'Home', 'With Sam · ' + (st.own === 'paused' ? '<b>not syncing until you sign in to Google again</b>' : 'in your Google Drive (' + g + ')'), btn('secondary', 'Invite…') + btn('quiet', 'Leave…')) : '') +
+    (has('u') ? row(stile(SP.u, 'l'), 'Unicorn', 'With Alex and Nino · in Alex’s OneDrive (' + m + ')', btn('secondary', 'Invite…') + btn('quiet', 'Leave…')) : '') +
+    row(tile(ic('plus', 15)), 'Add a space', 'For this PC, your devices or other people. To join one, click the link in its invite, or paste it here.', btn('secondary', 'New space…') + btn('secondary', 'Join with a link…')) + '</div>';
+}
+
+/* ---------- Dialogs ---------- */
+function startDialog(){
+  var opt = function(on, name, note){ return '<div class="opt' + (on ? ' on' : '') + '"><div class="o1"><span class="radio' + (on ? ' on' : '') + '"></span>' + name + '</div><div class="o2">' + note + '</div></div>'; };
+  return '<div class="dim"></div><div class="dialog" style="width:600px;top:150px"><div class="dt">Sync your own lists</div>' +
+    '<div class="dlabel">With</div><div class="opts">' +
+      '<div class="opt on"><div class="o1"><span class="radio on"></span>Google</div><div class="o2 mono" style="font-size:11.5px">you@example.com</div></div>' +
+      '<div class="opt"><div class="o1"><span class="radio"></span>Another Google account…</div><div class="o2">Sign in in your browser</div></div></div>' +
+    '<div class="dlabel">What should sync?</div><div class="opts">' +
+      opt(false, 'Everything', 'All lists, notes and groups, and new ones too. Simplest if this is your own computer.') +
+      opt(true, 'Only what I choose', 'Nothing syncs until you turn it on for a list, note or group. Good for a work PC.') + '</div>' +
+    '<div class="actions"><span class="left">Goes to My Drive › Flint. You can change this any time.</span>' + btn('quiet', 'Cancel') + btn('primary', 'Start syncing') + '</div></div>';
+}
+function disconnectDialog(){
+  return '<div class="dim"></div><div class="dialog" style="width:520px;top:190px"><div class="hd"><span class="pdisc" style="width:38px;height:38px;font-size:16px">G</span><div><div class="dt">Disconnect Google on this PC?</div><div class="dsub">you@example.com</div></div></div>' +
+    '<div class="dlabel">These stop syncing here</div><div class="well">' +
+      '<div class="stop">' + stile(SP.p) + '<span>Your own lists <span class="n">· 6 lists and notes</span></span></div>' +
+      '<div class="stop">' + stile(SP.h) + '<span>Home <span class="n">· shared with Sam</span></span></div></div>' +
+    '<p class="dp">Nothing is deleted: they stay on this PC and in Google Drive. <b>Your other devices stay signed in</b> and go on syncing. Connect the account again to carry on here.</p>' +
+    '<p class="dp">To end Flint’s access on every device, remove it in <span class="link">your Google Account</span>.</p>' +
+    '<div class="actions">' + btn('quiet', 'Cancel') + btn('primary', 'Disconnect on this PC') + '</div></div>';
+}
+function stopDialog(){
+  return '<div class="dim"></div><div class="dialog" style="width:520px;top:190px"><div class="hd"><span class="tile" style="width:38px;height:38px;border-radius:11px">' + cl('slash', 19) + '</span><div class="dt">Stop syncing your own lists on this PC?</div></div>' +
+    '<p class="dp">They stay here and in Google Drive, and your other devices go on syncing them. <b>Google · you@example.com stays connected:</b> Home goes on syncing.</p>' +
+    '<div class="actions">' + btn('quiet', 'Cancel') + btn('primary', 'Stop syncing') + '</div></div>';
+}
+
+/* ---------- States ---------- */
+var G = {provider:'Google', email:'you@example.com', use:'Syncs your own lists and the space Home.'};
+var M = {provider:'Microsoft', email:'you@contoso.example', use:'Syncs the space Unicorn.'};
+var ALL = ['p','h','u'];
+var STATES = [
+  {id:'none', label:'1 · Nothing connected', own:'off', spaces:['p'],
+   cap:'Two things to do, each with its own button: <b>sync your own lists</b>, <b>share lists with people</b>. Accounts come under them, and say that you don’t have to start there.'},
+  {id:'connected', label:'2 · Google and Microsoft', own:'on', cloud:'ck', spaces:ALL, accounts:[G, M],
+   cap:'Sync’s own settings sit under the row they belong to. Each account says in one line what it syncs. <b>Stop syncing</b> ends only your own lists’ sync; <b>Disconnect</b> ends everything that account does here.'},
+  {id:'sameaddress', label:'3 · One address, two accounts', own:'on', cloud:'ck', spaces:ALL, twice:true, accounts:[G, {provider:'Microsoft', email:'you@example.com', use:M.use}],
+   cap:'The provider comes first, heavier than the address, with its letter in the round mark; one line, only in this case, says that these are two accounts.'},
+  {id:'notused', label:'4 · Connected, sync off', own:'ready', spaces:['p','h'], accounts:[{provider:'Google', email:'you@example.com', use:'Syncs the space Home.'}],
+   cap:'The same button in the same place as before connecting. The line under it says which account it will use, and that there is no second sign-in.'},
+  {id:'start', label:'4b · Start syncing', own:'ready', spaces:['p','h'], accounts:[{provider:'Google', email:'you@example.com', use:'Syncs the space Home.'}], over:startDialog,
+   cap:'What Start syncing opens when a Google account is connected: today’s “What should sync?” with the account above it. With none connected, the browser’s sign-in comes first and this follows, as today.'},
+  {id:'waiting', label:'5 · Waiting', own:'waiting', spaces:['p'],
+   cap:'The row you clicked waits, with Cancel where the button was. Nothing else moves.'},
+  {id:'waitingadd', label:'5b · Waiting, adding', own:'on', cloud:'ck', spaces:['p','h'], accounts:[G], adding:true,
+   cap:'Started from Accounts, the Add row waits instead. Microsoft’s permission is explained while its page asks for it.'},
+  {id:'failed', label:'5c · Failed', own:'failed', spaces:['p'],
+   cap:'Said in the row it happened in, not in a toast: what went wrong, that nothing changed, and Try again. It goes with the next try.'},
+  {id:'signin', label:'6 · Sign in again', own:'paused', cloud:'alert', spaces:ALL, accounts:[{provider:'Google', email:'you@example.com', use:G.use, again:true}, M],
+   cap:'One button fixes it, on the account. The rows that depend on it say that they are paused; Unicorn, with Microsoft, isn’t touched.'},
+  {id:'disconnect', label:'7 · Disconnect', own:'on', cloud:'ck', spaces:ALL, accounts:[G, M], over:disconnectDialog,
+   cap:'<b>Recommended:</b> Flint forgets the account on this PC only. It names what stops syncing here and says that the other devices go on. Asking Google to revoke would sign out Flint on all of them.'},
+  {id:'stop', label:'7b · Stop syncing', own:'on', cloud:'ck', spaces:ALL, accounts:[G, M], over:stopDialog,
+   cap:'Stopping your own lists’ sync is a different, smaller thing than disconnecting: the account stays for its spaces.'}
+];
+var NOTES = '<h2>Sync &amp; accounts: one section for two <span style="font-weight:400;color:var(--fl-text-muted)">(Proposed)</span></h2>' +
+  '<div><h3>Why one is better than two</h3><ul><li>“Connect Google Drive” and “Add Google…” were the same act, the same browser page, with different results. Here you start from <b>what you want</b>, and Flint asks for an account when it needs one.</li><li>Two well-separated sections would still show your Google account in both, each with a Disconnect that means something else.</li><li>An account shows everything it is used for, in one place, before you disconnect it.</li></ul>' +
+  '<h3>Reading order</h3><p>Your own lists, then other people, then the accounts behind both. Only the first thing worth doing is a white button; when nothing is waiting for you, none is.</p></div>' +
+  '<div><h3>Kept apart</h3><ul><li><b>Spaces</b> stays its own section, right below: it lists the spaces and their people.</li><li>Your own lists sync with Google only (D-161); a Microsoft account never offers it.</li><li>Square marks are lists and spaces, round ones are accounts.</li></ul>' +
+  '<h3>Motion (03 §5, D-89)</h3><p>A row’s line crossfades in place when its state changes (<code>--fl-dur-state</code>); the settings under “Sync your own lists” and an account’s row fold in and out. The waiting dot pulses; it stands still under reduce-motion.</p></div>';
+
+function render(id){
+  var st = STATES.filter(function(x){ return x.id === id; })[0];
+  if (!st) throw new Error('unknown state ' + id);
+  $('stabs').innerHTML = STATES.map(function(x){ return '<button data-s="' + x.id + '" class="' + (x.id === id ? 'on' : '') + '">' + x.label + '</button>'; }).join('');
+  $('caption').innerHTML = '<span>' + st.cap + '</span>';
+  $('notes').innerHTML = NOTES;
+  $('win').innerHTML = caps() + side(st) + '<main class="main"><div class="titlebar"></div><div class="scroller"><div class="pair"><div class="content"><div class="lhead"><h1 class="ltitle">Settings</h1></div>' + syncCard(st) + spacesCard(st) + '</div></div></div></main>' + (st.over ? st.over() : '');
+}
+document.addEventListener('click', function(e){ var s = e.target.closest('[data-s]'); if (s) render(s.dataset.s); });
+/* For scripts/render-mockups.mjs. */
+function setMode(id){ render(id); }
+render('none');
+</script>
+</body>
+</html>
