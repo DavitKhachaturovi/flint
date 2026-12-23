@@ -2,13 +2,14 @@
 
 Detailed notes for every build handed out (D-64). Newest first. The app's What's new card shows the shorter, plain-language [`whats-new.md`](whats-new.md) instead (D-117).
 
-## 1.9.1 (22 Dec 2026)
+## 1.9.1 (23 Dec 2026)
 
 A data-safety release: writes that land at the same moment (D-190 Q9, 04 §7 and §9). Both faults are in every earlier version with the feature: personal sync since 1.5.0, spaces in 1.9.0.
 
 - **Personal sync checks after each write (SYNC-01):** Drive has no conditional write, so another PC's write landing between Flint's check and its own was replaced, and the next sync read the lost change as a deletion on both PCs. Flint now looks at the file's versions after every write (one more request per written file) and merges back what it replaced, in the same sync: lists and notes, `groups.json`, `items.json` and `removed.json`. A write is marked in `state.json` before it is sent, so a lost connection, a lost answer or a closed Flint finishes the check at the next run.
 - **Also in personal sync:** a group just made stays when `groups.json` was refused or didn't land (it read as deleted); "Also remove from Drive" is finished after a restart; two PCs that show their groups in different orders no longer rewrite `groups.json` on every sync.
 - **Spaces' repair, reworked (SPACE-02):** a write is found among the versions by its content, never by the provider's answer; a version written at the same moment is first brought up to date, so what its writer hadn't seen isn't read as deleted (three writes at once lost a line for good); one that lands on this device's write is merged at once instead of waiting for the other device; a repair that doesn't land stays in the journal (it was forgotten); a broken copy, a version not listed yet and a trimmed history no longer lose anything or stop the space.
+- **An account connected while Flint runs works at once (SYNC-01, SPACE-10; found in Davit's test):** spaces and Drive's change feed read the accounts only at start-up, so after connecting or signing in again other devices' changes waited for the 3-minute round and a new space on that account was refused, until Flint restarted (in 1.9.0 too). A disconnected account is no longer asked about.
 - **Merging:** in such repairs only, a side that already holds the other's changes is no conflict, so several devices repairing at once don't stack callouts. Ordinary merges are unchanged (10,000 random cases compared).
 - **Going back to 1.9.0** works: it ignores the new entries in `state.json`.
 - **Known:** several changes at one spot of a note within the same second can nest one conflict callout in another; nothing is lost. Not measured on real Google Drive how often two writes meet.

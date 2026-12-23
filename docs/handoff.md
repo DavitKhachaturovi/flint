@@ -4,17 +4,15 @@ For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/READM
 
 ## 1. 1.9.1: waiting for Davit's test on two PCs
 
-1.9.1 is a data-safety release (writes at the same moment, personal sync and spaces): `docs/release-notes.md`, D-190 Q9, 04 §7 and §9. **The release commit is `08d98de`** (CI green, run 51138359150; the preview installer was built from it). `next` has gone on with S5 since; nothing after `08d98de` belongs to 1.9.1.
+1.9.1 is a data-safety release (writes at the same moment, personal sync and spaces): `docs/release-notes.md`, D-190 Q9, 04 §7 and §9. **The release commit is `9ce64de`** (branch `release-1.9.1`): `08d98de`, which CI passed, plus one fix found in Davit's test (23 Dec 2026): an account connected or signed in again while Flint runs was unknown to spaces and the change feed until a restart (`SyncService`'s `onAccount`). None of S5 is in it. CI runs on it through a pull request (`ci.yml` runs on `next` and pull requests only); the branch is merged into `next`. Davit tests on one laptop with two copies (`apps/desktop/dist-installer/try-on-one-laptop`, git-ignored).
 
-**Found in Davit’s test (23 Dec 2026), fixed on `next`, in 1.9.0 too:** an account connected (or signed in again) while Flint runs was unknown to spaces and the change feed until a restart: other devices’ changes waited for the 3-minute round, and a new space on it was refused. `SyncService`’s `onAccount` reads the accounts again. If it goes into 1.9.1 (Davit decides), the release commit is no longer `08d98de`: a branch from it with only this fix, CI through a pull request (`ci.yml` runs on `next` and pull requests only), then merged back into `next`.
+When Davit says it is good (and CI is green on `9ce64de`):
 
-When Davit says it is good:
-
-1. With his OK, fast-forward `main` to exactly that commit: `git push origin 08d98de:refs/heads/main` (check `git merge-base --is-ancestor origin/main 08d98de`).
-2. **Davit** tags it: `git tag -a v1.9.1 08d98de -m "Flint 1.9.1"`, then `git push origin v1.9.1`.
+1. With his OK, fast-forward `main` to exactly that commit: `git push origin 9ce64de:refs/heads/main` (check `git merge-base --is-ancestor origin/main 9ce64de`); the pull request then closes as merged.
+2. **Davit** tags it: `git tag -a v1.9.1 9ce64de -m "Flint 1.9.1"`, then `git push origin v1.9.1`.
 3. Check the release run and `gh release view v1.9.1`; update `docs/06`'s **State** line.
 
-If he finds a problem: fix it on `next`, and since S5 is there too, the release is cut from a branch at `08d98de` with only the fix (ask Davit), or S5's unfinished parts ship unreachable (they are not wired).
+If he finds a problem: fix it on `next`, and since S5 is there too, it goes onto `release-1.9.1` alone, as this one did.
 
 A release run's own audit can stop on an advisory published since CI passed (it did for 1.9.0): read it, see who uses the package (`npm ls`), fix by `overrides` when a version at least 7 days old fits, else ask Davit about a time-limited exception (D-30). A fresh worktree needs `npm ci`, `npm run install-electron` (in `apps/desktop`) and a copy of `apps/desktop/.env.local` before it can build.
 
