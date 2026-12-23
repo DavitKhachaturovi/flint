@@ -33,11 +33,14 @@ import {
   SkillLine,
   useSaid,
 } from './AgentsSettings.js';
-import { syncedAgo, type SyncMode, type SyncStatusView } from '../../shared/sync.js';
-import { CloudIcon } from './icons.js';
+import type { SyncMode, SyncStatusView } from '../../shared/sync.js';
+import { PlusIcon } from './icons.js';
+import { Choice, Row, rowMatches, type RowProps } from './SettingsRow.js';
+import { SYNC_ACCOUNTS, SyncAccounts } from './SyncAccounts.js';
+import { spacesWith } from './sync-accounts-text.js';
 import { SpaceTile } from './Spaces.js';
-import { driveWhere, providerOf, type Provider } from '../../shared/providers.js';
-import { othersIn, names, signInNote } from './SpaceShare.js';
+import { driveWhere, providerOf } from '../../shared/providers.js';
+import { othersIn, names, type AddingAccount } from './SpaceShare.js';
 import { clipboardChanged } from './ClipboardSection.js';
 import {
   compileLinkPatterns,
@@ -64,10 +67,10 @@ export const SETTINGS_SECTIONS = [
   { id: 'reminders', name: 'Reminders' },
   { id: 'mini', name: 'Mini mode' },
   { id: 'today', name: 'Today & lists' },
-  { id: 'sync', name: 'Sync' },
+  // SYNC-01, SPACE-10 (mockup 19): your own lists' sync and the accounts behind it and the spaces.
+  { id: 'sync', name: SYNC_ACCOUNTS },
   // SPACE-10 (mockup 18's Settings; S3a).
   { id: 'spaces', name: 'Spaces' },
-  { id: 'accounts', name: 'Accounts' },
   { id: 'links', name: 'Links' },
   { id: 'clipboard', name: 'Clipboard' },
   { id: 'claude', name: 'Claude' },
@@ -102,59 +105,9 @@ function Switch(props: {
   );
 }
 
-function Choice<T extends string | number | boolean | null>(props: {
-  readonly value: T;
-  readonly options: readonly { readonly value: T; readonly label: string }[];
-  readonly label: string;
-  readonly onChange: (value: T) => void;
-}): ReactElement {
-  return (
-    <div className="trash-tabs settings-choice" role="radiogroup" aria-label={props.label}>
-      {props.options.map((option) => (
-        <button
-          key={String(option.value)}
-          type="button"
-          role="radio"
-          aria-checked={option.value === props.value}
-          className={option.value === props.value ? 'trash-tab on' : 'trash-tab'}
-          onClick={() => props.onChange(option.value)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** One setting: its name, what it does, its control; hidden while the filter doesn't match. */
-interface RowProps {
-  readonly name: string;
-  readonly note?: ReactNode;
-  readonly filter: string;
-  /** More words the filter finds it by. */
-  readonly words?: string;
-  readonly children?: ReactNode;
-  /** SYNC-01: a tile before the name (the Google account, the cloud). */
-  readonly lead?: ReactNode;
-  readonly className?: string;
-  /** AGENT-05: more under the note (a status line, what an action said). */
-  readonly extra?: ReactNode;
-  readonly id?: string;
-}
-
-/** Whether a row's name, note or words hold the filter (a section's sub-list follows its row). */
-function rowMatches(props: Pick<RowProps, 'name' | 'note' | 'words'>, filter: string): boolean {
-  const { name, note, words = '' } = props;
-  return (
-    filter === '' ||
-    `${name} ${typeof note === 'string' ? note : ''} ${words}`.toLowerCase().includes(filter)
-  );
-}
-
 /** SPACE-10: a space's line in Settings → Spaces (who it's with, where it lives). */
-function spaceNote(space: SpaceView): string {
-  if (space.kind === 'personal')
-    return 'Only you. Settings → Sync chooses what reaches your devices.';
+function spaceNote(space: SpaceView, personal: string): string {
+  if (space.kind === 'personal') return personal;
   if (space.ended)
     return space.ended.by === null
       ? `No longer syncs · its files are gone from ${providerOf(space).drive}`
@@ -164,34 +117,6 @@ function spaceNote(space: SpaceView): string {
   const account = space.account ? ` (${space.account})` : '';
   if (space.kind === 'devices') return `Your devices · ${where}${account}`;
   return `With ${names(othersIn(space))} · ${where}${account}`;
-}
-
-function Row(props: RowProps): ReactElement | null {
-  const { name, note, filter, children, lead, extra } = props;
-  if (!rowMatches(props, filter)) return null;
-  const text = (
-    <div className="settings-text">
-      <span className="settings-name">{name}</span>
-      {note && <span className="settings-note">{note}</span>}
-      {extra}
-    </div>
-  );
-  return (
-    <div
-      className={props.className ? `settings-row ${props.className}` : 'settings-row'}
-      id={props.id}
-    >
-      {lead ? (
-        <div className="settings-lead">
-          {lead}
-          {text}
-        </div>
-      ) : (
-        text
-      )}
-      {children && <div className="settings-control">{children}</div>}
-    </div>
-  );
 }
 
 function Section(props: {
@@ -280,23 +205,22 @@ export function SettingsScreen(props: {
   readonly onLeaveSpace: (space: SpaceView) => void;
   readonly onJoinLink: () => void;
   readonly onAddOffer: (space: string) => void;
-  readonly onAddAccount: (provider: Provider) => void;
-  /** The provider whose sign-in is open in the browser, and stopping it. */
-  readonly addingAccount: Provider | null;
-  /** Why the last sign-in failed, until the next one. */
-  readonly accountProblem: string | null;
-  readonly onCancelAccount: () => void;
-  readonly onRemoveAccount: (key: string) => void;
-  /** SYNC-01, D-161: Google Drive sync (Settings → Sync). */
+  /** SYNC-01, SPACE-10 (mockup 19): Sync & accounts. */
+  readonly adding: AddingAccount;
   readonly sync: SyncStatusView;
   /** "3 lists, 1 note, 1 group" and the chosen items' names. */
   readonly syncSummary: string;
   readonly syncChosen: string;
-  /** Needs attention: the problem and its action. */
-  readonly syncProblem: ReactNode;
+  /** Personal's line in Spaces: what of it reaches your devices. */
+  readonly personalNote: string;
+  readonly onSyncStart: () => void;
+  readonly onSyncStartAgain: () => void;
+  readonly onSyncStop: () => void;
   readonly onSyncChoose: () => void;
-  readonly onSyncDisconnect: () => void;
   readonly onSyncMode: (mode: SyncMode) => void;
+  readonly onShare: () => void;
+  readonly onSignInAgain: (account: AccountView) => void;
+  readonly onDisconnect: (account: AccountView) => void;
   /** AGENT-05 (D-185): Settings → AI agents' view (null while it loads), and undoing a change. */
   readonly agents: AgentsSettingsView | null;
   readonly onAgentUndo: (id: string) => void;
@@ -305,197 +229,6 @@ export function SettingsScreen(props: {
 }): ReactElement {
   const { onToast, onSnapshots, onLinkPatterns, onBuiltInLinksOff, zoom, onZoom, find } = props;
   const { onReplayTour, onWhatsNew, updates } = props;
-  const { sync } = props;
-  const [syncNow, setSyncNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setSyncNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const syncAct = (action: Parameters<typeof window.flintMain.syncAct>[0]): void =>
-    void window.flintMain.syncAct(action);
-  /** Settings → Sync's rows for the state sync is in (D-161, mockup 13). */
-  const syncRows = (): ReactNode => {
-    const words = 'sync google drive cloud account devices backup';
-    const cloudTile = (
-      <span className="tile sync-settings-tile">
-        <CloudIcon size={18} width={1.9} />
-      </span>
-    );
-    if (
-      sync.phase === 'unavailable' ||
-      sync.phase === 'disconnected' ||
-      sync.phase === 'signing-in'
-    ) {
-      const note =
-        sync.phase === 'unavailable'
-          ? 'Not set up in this build.'
-          : sync.phase === 'signing-in'
-            ? 'Waiting for Google… Finish signing in in your browser.'
-            : sync.connectError
-              ? `Couldn't connect to Google Drive (${sync.connectError}). Try again; if it keeps failing, the log has the details.`
-              : 'Keep chosen lists and notes in step across your devices, through your own Drive.';
-      return [
-        <Row
-          key="connect"
-          name="Sync with Google Drive"
-          note={note}
-          lead={cloudTile}
-          filter={filter}
-          words={words}
-        >
-          {sync.phase === 'disconnected' && (
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => syncAct({ kind: 'connect' })}
-            >
-              Connect Google Drive
-            </button>
-          )}
-          {sync.phase === 'signing-in' && (
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() => syncAct({ kind: 'cancel-connect' })}
-            >
-              Cancel
-            </button>
-          )}
-        </Row>,
-      ];
-    }
-    const letter = (sync.email ?? '?').slice(0, 1).toUpperCase();
-    const state =
-      sync.phase === 'syncing'
-        ? 'syncing…'
-        : sync.phase === 'offline'
-          ? "offline · changes sync when you're back"
-          : sync.phase === 'attention'
-            ? `needs attention · ${sync.problem?.message ?? ''}`
-            : `last synced ${syncedAgo(sync.lastSync, syncNow)}`;
-    return [
-      <Row
-        key="account"
-        name="Google Drive"
-        note={`Connected as ${sync.email ?? ''} · ${state}`}
-        lead={<span className="sync-account">{letter}</span>}
-        filter={filter}
-        words={words}
-      >
-        <span className="settings-buttons">
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={sync.phase === 'syncing'}
-            onClick={() => syncAct({ kind: 'sync-now' })}
-          >
-            Sync now
-          </button>
-          <button type="button" className="quiet-button" onClick={props.onSyncDisconnect}>
-            Disconnect
-          </button>
-        </span>
-      </Row>,
-      // SYNC-02 (D-166): the devices that sync with this Drive folder.
-      ...(sync.devices.length > 0
-        ? [
-            <Row
-              key="devices"
-              name="Devices"
-              note={
-                <span className="sync-devices">
-                  {sync.devices.map((entry) => (
-                    <span key={entry.device} className="sync-device">
-                      <span className="sync-device-name">{entry.device}</span>
-                      {' · '}
-                      {entry.app}
-                      {entry.device === sync.device ? ' · this PC' : ''}
-                      {' · '}
-                      {entry.behind
-                        ? "can't sync until it's updated"
-                        : syncedAgo(entry.seen > 0 ? entry.seen : null, syncNow)}
-                    </span>
-                  ))}
-                </span>
-              }
-              filter={filter}
-              words={`${words} devices pc phone android version`}
-            />,
-          ]
-        : []),
-      ...(sync.problem
-        ? [
-            <Row
-              key="problem"
-              name="Needs attention"
-              note={props.syncProblem}
-              filter={filter}
-              words={words}
-            />,
-          ]
-        : []),
-      <Row
-        key="what"
-        name="What syncs"
-        note="Everything, or only the lists, notes and groups you choose. Turn sync on or off for one item from its right-click menu."
-        filter={filter}
-        words={`${words} everything chosen`}
-      >
-        <Choice
-          label="What syncs"
-          value={sync.mode ?? 'chosen'}
-          options={[
-            { value: 'everything', label: 'Everything' },
-            { value: 'chosen', label: 'Chosen items' },
-          ]}
-          onChange={(mode) => {
-            if (mode !== sync.mode) props.onSyncMode(mode);
-          }}
-        />
-      </Row>,
-      ...(sync.mode === 'chosen'
-        ? [
-            <Row
-              key="chosen"
-              name="Chosen items"
-              note={
-                props.syncSummary === 'Nothing'
-                  ? 'Nothing chosen yet. Turn sync on for a list, note or group from its right-click menu, or here.'
-                  : `${props.syncSummary}: ${props.syncChosen}`
-              }
-              filter={filter}
-              words={`${words} chosen choose`}
-            >
-              <button type="button" className="secondary-button" onClick={props.onSyncChoose}>
-                Choose…
-              </button>
-            </Row>,
-          ]
-        : []),
-      <Row
-        key="folder"
-        name="Drive folder"
-        note={
-          <>
-            <span className="sync-folder-path">{sync.folderPath ?? 'My Drive › Flint'}</span>
-            <br />
-            Plain markdown files. Flint can only see files it created there.
-          </>
-        }
-        filter={filter}
-        words={`${words} folder my drive open`}
-      >
-        <button
-          type="button"
-          className="secondary-button"
-          disabled={sync.folderId === null}
-          onClick={() => syncAct({ kind: 'open-drive' })}
-        >
-          Open in Drive
-        </button>
-      </Row>,
-    ];
-  };
   // DATA-07, D-104: a folder chosen to become the Flint folder (asked in its row).
   const [folderChoice, setFolderChoice] = useState<(FolderChoice & { at: number }) | null>(null);
   // NOTE-07, D-104: the link-pattern editor open.
@@ -936,50 +669,86 @@ export function SettingsScreen(props: {
         </Row>
       </Section>
 
-      {/* SYNC-01, D-161 (mockup 13): Google Drive sync. */}
-      <Section id="sync" filter={filter}>
-        {syncRows()}
-      </Section>
+      {/* SYNC-01, SPACE-10 (mockup 19): your own lists' sync, sharing, and the accounts. */}
+      <SyncAccounts
+        filter={filter}
+        sync={props.sync}
+        syncSummary={props.syncSummary}
+        syncChosen={props.syncChosen}
+        spaces={props.spaces}
+        accounts={props.accounts}
+        adding={props.adding}
+        onStart={props.onSyncStart}
+        onStartAgain={props.onSyncStartAgain}
+        onStop={props.onSyncStop}
+        onMode={props.onSyncMode}
+        onChoose={props.onSyncChoose}
+        onShare={props.onShare}
+        onSignInAgain={props.onSignInAgain}
+        onDisconnect={props.onDisconnect}
+      />
 
-      {/* SPACE-10 (S3a; mockup 18's Settings): the spaces, your other devices' ones, the accounts. */}
+      {/* SPACE-10 (S3a; mockup 18's Settings): the spaces, and your other devices' ones. */}
       <Section id="spaces" filter={filter}>
-        {props.spaces.map((space) => (
-          <Row
-            key={space.id}
-            filter={filter}
-            name={space.name}
-            lead={<SpaceTile space={space} size="menu" />}
-            note={spaceNote(space)}
-          >
-            {space.kind === 'local' && (
-              <button
-                type="button"
-                className="quiet-button"
-                onClick={() => props.onSyncSpace(space)}
-              >
-                Sync to your devices…
-              </button>
-            )}
-            {space.kind !== 'personal' && !space.ended && (
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => props.onInviteSpace(space)}
-              >
-                Invite…
-              </button>
-            )}
-            {space.kind !== 'personal' && (
-              <button
-                type="button"
-                className="quiet-button"
-                onClick={() => props.onLeaveSpace(space)}
-              >
-                {space.kind === 'local' ? 'Remove…' : 'Leave…'}
-              </button>
-            )}
-          </Row>
-        ))}
+        {props.spaces.map((space) => {
+          // Its account asks to be signed in again (Sync & accounts has the button).
+          const account = props.accounts.find(
+            (each) => each.signedOut && spacesWith(each, [space]).length > 0,
+          );
+          const note = spaceNote(space, props.personalNote);
+          return (
+            <Row
+              key={space.id}
+              filter={filter}
+              name={space.name}
+              words={note}
+              lead={
+                <span className="account-lead">
+                  <SpaceTile space={space} size="menu" />
+                  {account && <span className="sync-dot" />}
+                </span>
+              }
+              note={
+                account ? (
+                  <span className="sync-changing" key="out">
+                    {space.kind === 'people' ? `With ${names(othersIn(space))}` : 'Your devices'} ·{' '}
+                    <b>not syncing until you sign in to {providerOf(account).account} again</b>
+                  </span>
+                ) : (
+                  note
+                )
+              }
+            >
+              {space.kind === 'local' && (
+                <button
+                  type="button"
+                  className="quiet-button"
+                  onClick={() => props.onSyncSpace(space)}
+                >
+                  Sync to your devices…
+                </button>
+              )}
+              {space.kind !== 'personal' && !space.ended && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => props.onInviteSpace(space)}
+                >
+                  Invite…
+                </button>
+              )}
+              {space.kind !== 'personal' && (
+                <button
+                  type="button"
+                  className="quiet-button"
+                  onClick={() => props.onLeaveSpace(space)}
+                >
+                  {space.kind === 'local' ? 'Remove…' : 'Leave…'}
+                </button>
+              )}
+            </Row>
+          );
+        })}
         {props.spaceOffers.map((offer) => (
           <Row
             key={`offer-${offer.space}`}
@@ -1001,6 +770,11 @@ export function SettingsScreen(props: {
         <Row
           filter={filter}
           name="Add a space"
+          lead={
+            <span className="tile settings-tile">
+              <PlusIcon size={15} />
+            </span>
+          }
           words="new shared space join"
           note="Make a space for this PC, your devices or other people. To join one, click the link in its invite; if it can’t be clicked, paste it here."
         >
@@ -1010,74 +784,6 @@ export function SettingsScreen(props: {
           <button type="button" className="secondary-button" onClick={props.onJoinLink}>
             Join with a link…
           </button>
-        </Row>
-      </Section>
-
-      <Section id="accounts" filter={filter}>
-        {props.accounts.map((account) => (
-          <Row
-            key={account.key}
-            filter={filter}
-            name={`${providerOf(account).account} · ${account.email}`}
-            note={
-              [account.personal ? 'Personal sync' : '', ...account.spaces]
-                .filter(Boolean)
-                .join(', ') || 'Not used yet'
-            }
-          >
-            {!account.personal && (
-              <button
-                type="button"
-                className="quiet-button"
-                onClick={() => props.onRemoveAccount(account.key)}
-              >
-                Disconnect
-              </button>
-            )}
-          </Row>
-        ))}
-        <Row
-          filter={filter}
-          name="Add an account"
-          words="google microsoft onedrive drive sign in"
-          note={
-            <span
-              className="space-account-note"
-              key={props.addingAccount ?? props.accountProblem ?? 'none'}
-            >
-              {props.addingAccount === null && props.accountProblem !== null && (
-                <span className="space-problem" role="alert">
-                  {props.accountProblem}
-                </span>
-              )}
-              {props.addingAccount === null
-                ? 'A space lives with one account; everyone in it needs an account there.'
-                : signInNote(props.addingAccount)}
-            </span>
-          }
-        >
-          {props.addingAccount === null ? (
-            <>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => props.onAddAccount('google')}
-              >
-                Add Google…
-              </button>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => props.onAddAccount('microsoft')}
-              >
-                Add Microsoft…
-              </button>
-            </>
-          ) : (
-            <button type="button" className="secondary-button" onClick={props.onCancelAccount}>
-              Cancel
-            </button>
-          )}
         </Row>
       </Section>
 

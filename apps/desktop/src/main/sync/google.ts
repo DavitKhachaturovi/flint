@@ -25,7 +25,6 @@ export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
 export const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const TOKEN_URL = 'https://oauth2.googleapis.com/token';
-export const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 export const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 export const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 

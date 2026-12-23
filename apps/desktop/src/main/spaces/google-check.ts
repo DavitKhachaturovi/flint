@@ -102,7 +102,7 @@ export async function createAndInvite(deps: SpacesCheckDeps, check: InviteCheck)
   if (!account) {
     deps.say(
       'Connect Google Drive first',
-      'The check space is made in the Drive connected in Settings → Sync.',
+      'The check space is made in the Drive your own lists sync with (Settings → Sync & accounts).',
     );
     return;
   }

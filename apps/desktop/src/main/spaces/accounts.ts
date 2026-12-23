@@ -8,9 +8,9 @@
  * `accountKey` names it everywhere accounts are told apart; a Google account's key is its address,
  * as it was when there were no others.
  */
-import { mkdir, readdir, readFile, unlink } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { writeFileAtomic } from '../storage/atomic.js';
+import { removeFile, writeFileAtomic } from '../storage/atomic.js';
 import type { SpaceProvider } from '@flint/core/spaces';
 import type { Account, Cipher } from '../sync/store.js';
 
@@ -64,6 +64,15 @@ export class AccountStore {
   private readonly cipher: Cipher;
   private readonly personal: () => Promise<Account | null>;
 
+  /** Writes and deletes in the order asked: a renewed sign-in never lands after its Disconnect. */
+  private turn: Promise<unknown> = Promise.resolve();
+
+  private inTurn(work: () => Promise<void>): Promise<void> {
+    const next = this.turn.then(work);
+    this.turn = next.catch(() => undefined);
+    return next;
+  }
+
   constructor(folder: string, cipher: Cipher, personal: () => Promise<Account | null>) {
     this.folder = folder;
     this.cipher = cipher;
@@ -111,6 +120,25 @@ export class AccountStore {
   async add(account: SpaceAccount): Promise<void> {
     const personal = await this.personal();
     if (personal && keyOf(personal) === keyOf(account)) return;
+    await this.keep(account);
+  }
+
+  /** Written here whatever personal sync has: it is about to let go of it (`stop-syncing`). */
+  keep(account: SpaceAccount): Promise<void> {
+    return this.inTurn(() => this.write(account));
+  }
+
+  /** A sign-in replaced by its provider: stored, unless the account was disconnected meanwhile. */
+  async renew(account: SpaceAccount): Promise<boolean> {
+    let known = false;
+    await this.inTurn(async () => {
+      known = (await this.get(keyOf(account))) !== null;
+      if (known) await this.write(account);
+    });
+    return known;
+  }
+
+  private async write(account: SpaceAccount): Promise<void> {
     await mkdir(this.folder, { recursive: true });
     await writeFileAtomic(
       join(this.folder, fileOf(keyOf(account))),
@@ -122,12 +150,16 @@ export class AccountStore {
 
   private async dropFirstName(key: string): Promise<void> {
     const name = firstNameOf(key);
-    if (name !== null) await unlink(join(this.folder, name)).catch(() => undefined);
+    if (name !== null) await removeFile(join(this.folder, name));
   }
 
-  /** Disconnect: the account's file goes (personal sync's is Settings → Sync's to disconnect). */
-  async remove(key: string): Promise<void> {
-    await unlink(join(this.folder, fileOf(key))).catch(() => undefined);
+  /** The account's file goes (personal sync's own copy is `SyncService`'s to forget). */
+  remove(key: string): Promise<void> {
+    return this.inTurn(() => this.erase(key));
+  }
+
+  private async erase(key: string): Promise<void> {
+    await removeFile(join(this.folder, fileOf(key)));
     await this.dropFirstName(key);
   }
 }

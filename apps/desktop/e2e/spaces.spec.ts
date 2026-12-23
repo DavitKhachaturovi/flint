@@ -312,18 +312,18 @@ const spacesNow = (): Promise<void> =>
     await (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.spacesNow?.();
   });
 
-test('S3a: an account added in Settings → Accounts; New space With people shares it and offers the share sheet (SPACE-05, SPACE-10, D-190 Q18, Q19)', async () => {
+test('S3a: an account added in Settings → Sync & accounts; New space With people shares it and offers the share sheet (SPACE-05, SPACE-10, D-190 Q18, Q19)', async () => {
   await app.evaluate(() => {
     const cloud = (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.spaceCloud;
     cloud?.person('you@gmail.com', 'You');
     cloud?.person('sam@example.com', 'Sam');
   });
-  // Settings → Accounts: Add… (the test sign-in answers at once).
+  // Settings → Sync & accounts: Add Google… (the test sign-in answers at once).
   await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
-  const accounts = main.locator('#settings-accounts');
+  const accounts = main.locator('#settings-sync');
   await accounts.scrollIntoViewIfNeeded();
   await accounts.locator('button', { hasText: 'Add Google…' }).click();
-  await expect(accounts.locator('.settings-row', { hasText: 'you@gmail.com' })).toBeVisible();
+  await expect(accounts.locator('.sync-account-row', { hasText: 'you@gmail.com' })).toBeVisible();
 
   // New space… With people: where it lives (the account), people, then Create and invite.
   await main.keyboard.press('Control+k');
@@ -381,10 +381,10 @@ test('S3a: once synced, the people line says who is in it; its card shows the sy
       .locator('#settings-spaces .settings-row', { hasText: 'Trip crew' })
       .locator('.settings-note'),
   ).toContainText('Google Drive, in your Drive');
-  // Settings → Accounts names the spaces the account syncs.
+  // Settings → Sync & accounts names the spaces the account syncs.
   await expect(
-    main.locator('#settings-accounts .settings-row', { hasText: 'you@gmail.com' }),
-  ).toContainText('Trip crew');
+    main.locator('#settings-sync .sync-account-row', { hasText: 'you@gmail.com' }),
+  ).toContainText('Syncs the space Trip crew.');
 });
 
 test('S3a: an On this PC space synced to your devices from Ctrl+K; its own cloud in the switcher (D-190 Q14, SPACE-02)', async () => {
@@ -694,9 +694,9 @@ test('S5: with an account that can open it, the link goes straight to the questi
 
 test('S5: Settings names both providers’ accounts; a Microsoft one from Ctrl+K waits, can be cancelled, or needs approval; New space lives in OneDrive (SPACE-05, SPACE-10)', async () => {
   await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
-  const accounts = main.locator('#settings-accounts');
+  const accounts = main.locator('#settings-sync');
   await expect(
-    accounts.locator('.settings-row', { hasText: 'Microsoft · you@outlook.com' }),
+    accounts.locator('.sync-account-row', { hasText: 'Microsoft · you@outlook.com' }),
   ).toContainText('Unicorn');
   await expect(
     main
@@ -705,7 +705,7 @@ test('S5: Settings names both providers’ accounts; a Microsoft one from Ctrl+K
   ).toContainText('With Alex · Microsoft OneDrive, in another member’s OneDrive (you@outlook.com)');
   await signIns(['wait', 'needs-admin']);
   await accounts.locator('button', { hasText: 'Add Microsoft…' }).click();
-  await expect(accounts.locator('.space-account-note')).toContainText('Waiting for Microsoft…');
+  await expect(accounts.locator('.sync-waiting')).toContainText('Waiting for Microsoft.');
   await accounts.locator('button', { hasText: 'Cancel' }).click();
   await expect(accounts.locator('button', { hasText: 'Add Microsoft…' })).toBeVisible();
   await main.keyboard.press('Control+k');
@@ -745,11 +745,12 @@ test('S5: Settings names both providers’ accounts; a Microsoft one from Ctrl+K
 
 test('S5: a sign-in or a join that fails says so where it was asked for, until it is tried again', async () => {
   await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
-  const accounts = main.locator('#settings-accounts');
+  const accounts = main.locator('#settings-sync');
   await signIns(['fails', 'you@outlook.com']);
   await accounts.locator('button', { hasText: 'Add Microsoft…' }).click();
   await expect(accounts.locator('.space-problem')).toContainText('Microsoft wasn’t connected');
-  await accounts.locator('button', { hasText: 'Add Microsoft…' }).click();
+  await expect(main.locator('.toast', { hasText: 'Microsoft' })).toHaveCount(0);
+  await accounts.locator('button', { hasText: 'Try again' }).click();
   await expect(accounts.locator('.space-problem')).toHaveCount(0);
 
   const link = await oneDriveSpace('Picnic', 'Food', 'foo1');
@@ -771,9 +772,9 @@ test('S5: a sign-in or a join that fails says so where it was asked for, until i
 
 test('S5: one address with Google and with Microsoft: both connected, each space with its own (SPACE-10)', async () => {
   await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
-  const accounts = main.locator('#settings-accounts');
-  const google = accounts.locator('.settings-row', { hasText: 'Google · you@gmail.com' });
-  const microsoft = accounts.locator('.settings-row', { hasText: 'Microsoft · you@gmail.com' });
+  const accounts = main.locator('#settings-sync');
+  const google = accounts.locator('.sync-account-row', { hasText: 'Google · you@gmail.com' });
+  const microsoft = accounts.locator('.sync-account-row', { hasText: 'Microsoft · you@gmail.com' });
   await signIns(['you@gmail.com']);
   await accounts.locator('button', { hasText: 'Add Microsoft…' }).click();
   await expect(microsoft).toBeVisible();
@@ -781,6 +782,9 @@ test('S5: one address with Google and with Microsoft: both connected, each space
   await accounts.locator('button', { hasText: 'Add Google…' }).click();
   await expect(google).toBeVisible();
   await expect(microsoft).toBeVisible();
+  await expect(accounts.locator('.sync-same-address')).toContainText(
+    'Two accounts with one address',
+  );
   await main.keyboard.press('Control+k');
   await main.keyboard.type('New space');
   await main.locator('.palette-item', { hasText: 'New space…' }).first().click();

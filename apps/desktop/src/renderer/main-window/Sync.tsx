@@ -18,6 +18,7 @@ import {
   syncedAgo,
   type SyncAction,
   type SyncEverythingPreview,
+  type SyncMode,
   type SyncStatusView,
 } from '../../shared/sync.js';
 import type { ListSummary, SidebarItem } from '../../shared/ipc.js';
@@ -178,7 +179,7 @@ export function useDismiss(ref: React.RefObject<HTMLElement | null>, onClose: ()
 
 /**
  * The sync status button, left of the sort and + buttons: a click opens the popover; before Drive
- * is connected it opens Settings → Sync.
+ * is connected it opens Settings → Sync & accounts.
  */
 export function SyncButton(props: {
   readonly status: SyncStatusView;
@@ -416,16 +417,51 @@ function sizeText(bytes: number): string {
   return `${unit === 0 ? value : value >= 10 ? Math.round(value) : Math.round(value * 10) / 10} ${units[unit]}`;
 }
 
+/**
+ * What had the focus when a dialog opened gets it back when the dialog goes; when that is gone too
+ * (its row now shows other buttons), the first button of its row, or of its settings section.
+ */
+function useGiveBack(card: React.RefObject<HTMLElement | null>, on: boolean): void {
+  useLayoutEffect(() => {
+    const own = card.current;
+    const from = document.activeElement;
+    if (!on || !own || !(from instanceof HTMLElement) || from === document.body) return;
+    const places = [
+      from.closest<HTMLElement>('.settings-row'),
+      from.closest<HTMLElement>('.settings-section'),
+    ];
+    return () => {
+      const now = document.activeElement;
+      // Someone moved the focus on purpose meanwhile: it stays there.
+      if (now !== null && now !== document.body && !own.contains(now)) return;
+      const usable = (element: HTMLElement | null | undefined): element is HTMLElement =>
+        element?.isConnected === true && element.closest('[inert]') === null;
+      const to = usable(from)
+        ? from
+        : places
+            .filter(usable)
+            .map((place) => place.querySelector<HTMLElement>('button:not(:disabled)'))
+            .find(usable);
+      to?.focus({ preventScroll: true });
+    };
+  }, [card, on]);
+}
+
 /** A dialog over a dim, as the palette's layer is (it closes on Esc or a click outside). */
 export function SyncDialog(props: {
   readonly label: string;
   readonly className?: string;
   readonly onClose: () => void;
+  /** Enter before anything in it was reached: its main button. */
+  readonly onEnter?: (close: () => void) => void;
+  /** The focus goes back to the button that opened it. */
+  readonly giveBack?: boolean;
   readonly children: (close: () => void) => ReactNode;
 }): ReactElement {
   const { label, onClose, children } = props;
   const [leaving, setLeaving] = useState(false);
   const card = useRef<HTMLDivElement>(null);
+  useGiveBack(card, props.giveBack === true);
   useLayoutEffect(() => card.current?.focus(), []);
   const close = (): void => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) onClose();
@@ -453,11 +489,62 @@ export function SyncDialog(props: {
           if (event.key === 'Escape') {
             event.preventDefault();
             close();
+          } else if (
+            event.key === 'Enter' &&
+            props.onEnter &&
+            !leaving &&
+            // Not the Enter that opened it, still held down.
+            !event.repeat &&
+            event.target === event.currentTarget
+          ) {
+            event.preventDefault();
+            props.onEnter(close);
           }
         }}
       >
         {children(close)}
       </div>
+    </div>
+  );
+}
+
+const MODES: readonly { readonly mode: SyncMode; readonly name: string; readonly text: string }[] =
+  [
+    {
+      mode: 'everything',
+      name: 'Everything',
+      text: 'All lists, notes and groups, and new ones too. Simplest if this is your own computer.',
+    },
+    {
+      mode: 'chosen',
+      name: 'Only what I choose',
+      text: 'Nothing syncs until you turn it on for a list, note or group. Good for a work PC.',
+    },
+  ];
+
+/** What should sync?'s two answers (after a sign-in, and in Start syncing…). */
+export function ModeOptions(props: {
+  readonly mode: SyncMode;
+  readonly onMode: (mode: SyncMode) => void;
+}): ReactElement {
+  return (
+    <div className="sync-options" role="radiogroup" aria-label="What should sync?">
+      {MODES.map(({ mode, name, text }) => (
+        <button
+          key={mode}
+          type="button"
+          role="radio"
+          aria-checked={props.mode === mode}
+          className={props.mode === mode ? 'sync-option on' : 'sync-option'}
+          onClick={() => props.onMode(mode)}
+        >
+          <span className="sync-option-name">
+            <span className={props.mode === mode ? 'radio on' : 'radio'} />
+            {name}
+          </span>
+          <span className="sync-caption">{text}</span>
+        </button>
+      ))}
     </div>
   );
 }
@@ -468,9 +555,19 @@ export function SetupDialog(props: {
   readonly onClose: () => void;
 }): ReactElement {
   const { status, onClose } = props;
-  const [mode, setMode] = useState<'everything' | 'chosen'>('chosen');
+  const [mode, setMode] = useState<SyncMode>('chosen');
+  const answer = (close: () => void): void => {
+    void act({ kind: 'mode', mode });
+    close();
+  };
   return (
-    <SyncDialog label="What should sync?" className="sync-setup" onClose={onClose}>
+    <SyncDialog
+      label="What should sync?"
+      className="sync-setup"
+      onClose={onClose}
+      onEnter={answer}
+      giveBack
+    >
       {(close) => (
         <>
           <div className="sync-dialog-head">
@@ -485,47 +582,12 @@ export function SetupDialog(props: {
             </div>
           </div>
           <span className="sync-question">What should sync?</span>
-          <div className="sync-options" role="radiogroup" aria-label="What should sync?">
-            {(
-              [
-                [
-                  'everything',
-                  'Everything',
-                  'All lists, notes and groups, and new ones too. Simplest if this is your own computer.',
-                ],
-                [
-                  'chosen',
-                  'Only what I choose',
-                  'Nothing syncs until you turn it on for a list, note or group (right-click → Sync with Google Drive). Good for a work PC.',
-                ],
-              ] as const
-            ).map(([value, name, text]) => (
-              <button
-                key={value}
-                type="button"
-                role="radio"
-                aria-checked={mode === value}
-                className={mode === value ? 'sync-option on' : 'sync-option'}
-                onClick={() => setMode(value)}
-              >
-                <span className="sync-option-name">
-                  <span className={mode === value ? 'radio on' : 'radio'} />
-                  {name}
-                </span>
-                <span className="sync-caption">{text}</span>
-              </button>
-            ))}
-          </div>
-          <span className="sync-caption">You can change this any time in Settings → Sync.</span>
+          <ModeOptions mode={mode} onMode={setMode} />
+          <span className="sync-caption">
+            You can change this any time in Settings → Sync & accounts.
+          </span>
           <div className="sync-dialog-foot">
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => {
-                void act({ kind: 'mode', mode });
-                close();
-              }}
-            >
+            <button type="button" className="primary-button" onClick={() => answer(close)}>
               Continue
             </button>
           </div>
@@ -759,7 +821,7 @@ export function StopDialog(props: {
   );
 }
 
-/** A question with two buttons (Disconnect, Chosen → Everything). */
+/** A question with two buttons (Chosen → Everything). */
 export function SyncQuestion(props: {
   readonly title: string;
   readonly text: string;
@@ -768,8 +830,12 @@ export function SyncQuestion(props: {
   readonly onClose: () => void;
 }): ReactElement {
   const { title, text, confirm, onConfirm, onClose } = props;
+  const answer = (close: () => void): void => {
+    onConfirm();
+    close();
+  };
   return (
-    <SyncDialog label={title} className="sync-stop" onClose={onClose}>
+    <SyncDialog label={title} className="sync-stop" onClose={onClose} onEnter={answer} giveBack>
       {(close) => (
         <>
           <span className="sync-stop-title">{title}</span>
@@ -778,14 +844,7 @@ export function SyncQuestion(props: {
             <button type="button" className="quiet-button" onClick={close}>
               Cancel
             </button>
-            <button
-              type="button"
-              className="primary-button"
-              onClick={() => {
-                onConfirm();
-                close();
-              }}
-            >
+            <button type="button" className="primary-button" onClick={() => answer(close)}>
               {confirm}
             </button>
           </div>

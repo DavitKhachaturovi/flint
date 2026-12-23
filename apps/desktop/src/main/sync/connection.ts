@@ -12,15 +12,7 @@ import {
   folderUrl,
 } from './google.js';
 import { GoogleDrive } from './google-drive.js';
-import {
-  AuthExpired,
-  refresh,
-  revoke,
-  signIn,
-  type Client,
-  type Fetch,
-  type Tokens,
-} from './oauth.js';
+import { AuthExpired, refresh, signIn, type Client, type Fetch, type Tokens } from './oauth.js';
 
 const CLIENT: Client = { id: GOOGLE_CLIENT_ID, secret: GOOGLE_CLIENT_SECRET };
 import type { SyncConnection } from './service.js';
@@ -61,8 +53,8 @@ export function googleConnection(fetch: Fetch, open: (url: string) => void): Syn
   return {
     // Both halves, or the build says "Not set up in this build".
     available: CLIENT.id !== '' && CLIENT.secret !== '',
-    signIn() {
-      const pending = signIn(CLIENT, open, fetch);
+    signIn(hint) {
+      const pending = signIn(CLIENT, open, fetch, undefined, hint);
       const result = pending.result.then(async (tokens) => {
         const drive = new GoogleDrive({ fetch, token: () => Promise.resolve(tokens.accessToken) });
         return { email: await drive.email(), refreshToken: tokens.refreshToken };
@@ -85,8 +77,8 @@ export function googleConnection(fetch: Fetch, open: (url: string) => void): Syn
       });
       return { result, cancel: () => pending.cancel() };
     },
-    drive: (refreshToken) => googleDriveFor(fetch, refreshToken),
-    revoke: (refreshToken) => revoke(refreshToken, fetch),
+    drive: (refreshToken, signal) =>
+      googleDriveFor(signal ? (url, init) => fetch(url, { ...init, signal }) : fetch, refreshToken),
     open,
     folderUrl,
     fileUrl,
@@ -109,7 +101,8 @@ export function testConnection(
   };
   return {
     available: true,
-    signIn() {
+    signIn(hint) {
+      if (hint !== undefined) open(`sign in again: ${hint}`);
       return {
         result: answered({ email: 'you@gmail.com', refreshToken: 'test-token' }),
         cancel: () => undefined,
@@ -127,11 +120,6 @@ export function testConnection(
       };
     },
     drive: () => fake.as(),
-    // Recorded with what was opened, as the guard would have answered it.
-    revoke: () => {
-      open(allowed() ? 'google: access ended' : 'google: request blocked');
-      return Promise.resolve();
-    },
     open,
     folderUrl,
     fileUrl,

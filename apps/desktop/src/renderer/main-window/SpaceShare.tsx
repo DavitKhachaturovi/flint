@@ -102,20 +102,35 @@ function PeopleField(props: {
   );
 }
 
-/** Adding an account from a dialog or Settings (SPACE-10): the sign-in waiting in the browser. */
+/**
+ * Adding an account from a dialog or Settings (SPACE-10): the sign-in waiting in the browser, and
+ * how the last one failed, until the next one. `account` is the one being signed in again.
+ */
 export interface AddingAccount {
   readonly provider: Provider | null;
+  readonly account: string | null;
   readonly add: (provider: Provider) => void;
   readonly cancel: () => void;
-  /** Why the last sign-in failed, until the next one. */
+  /** The last one's failure as a dialog says it, and what Settings says it from. */
   readonly problem: string | null;
+  readonly failed: {
+    readonly provider: Provider;
+    readonly account: string | null;
+    /** "the sign-in wasn’t finished within 2 minutes". */
+    readonly reason: string;
+  } | null;
+  readonly dismiss: () => void;
 }
 
-/** What a sign-in waiting in the browser says; Microsoft's asks for more than Flint uses. */
+/** Why Microsoft's page asks for more than Flint uses. */
+export const MICROSOFT_ACCESS =
+  'It asks to open and change your OneDrive files: Microsoft has no narrower permission that allows sharing. Flint only uses its “Flint spaces” folder and the spaces you join.';
+
+/** What a sign-in waiting in the browser says in a dialog. */
 export function signInNote(provider: Provider): string {
   return provider === 'google'
     ? 'Waiting for Google… Finish signing in in your browser.'
-    : 'Waiting for Microsoft… It asks whether Flint may open and change your OneDrive files: it has no narrower permission that lets people share. Flint only uses its own “Flint spaces” folder and the spaces you join.';
+    : `Waiting for Microsoft… ${MICROSOFT_ACCESS}`;
 }
 
 /** The accounts as option cards ("Where it lives"), then adding one with either provider. */
@@ -221,13 +236,15 @@ const KINDS: readonly { kind: Kind; name: string; note: string; icon: ReactEleme
  * (Your devices, With people) and people (With people). `onCreate` answers a problem or null.
  */
 export function NewSpaceDialog(props: {
+  /** Who it's for as it opens (Settings' New shared space…: With people). */
+  readonly kind?: Kind;
   readonly accounts: readonly AccountView[];
   readonly adding: AddingAccount;
   readonly onCreate: (request: NewSpaceRequest) => Promise<string | null>;
   readonly onClose: () => void;
 }): ReactElement {
   const [name, setName] = useState('');
-  const [kind, setKind] = useState<Kind>('local');
+  const [kind, setKind] = useState<Kind>(props.kind ?? 'local');
   const [account, setAccount] = useAccountChoice(props.accounts);
   const [people, setPeople] = useState<string[]>([]);
   const [problem, setProblem] = useState<string | null>(null);

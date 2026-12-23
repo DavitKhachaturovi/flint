@@ -87,6 +87,23 @@ export async function renameRetrying(
   }
 }
 
+/** Deletes a file, retried while Windows reports it held; one that isn't there is fine. */
+export async function removeFile(
+  path: string,
+  wait: (ms: number) => Promise<void> = sleep,
+): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(path, { force: true });
+      return;
+    } catch (error) {
+      const delay = RETRY_DELAYS_MS[attempt];
+      if (delay === undefined || !TRANSIENT.has(code(error) ?? '')) throw error;
+      await wait(delay);
+    }
+  }
+}
+
 export type ReadResult =
   | { readonly kind: 'text'; readonly text: string }
   /** Not valid UTF-8: opened read-only so nothing is destroyed (docs/04 §6). */

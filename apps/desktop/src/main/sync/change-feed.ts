@@ -27,6 +27,8 @@ export interface ChangeFeedOptions {
   readonly onChanges: (account: string, fileIds: ReadonlySet<string>) => void;
   /** The feed lost track of an account for a while (offline, a refused call): sync it whole. */
   readonly onGap: (account: string) => void;
+  /** An account's sign-in no longer works, or works again. */
+  readonly onSignedOut?: (account: string, signedOut: boolean) => void;
   readonly log: (message: string) => void;
   readonly timers?: FeedTimers;
 }
@@ -57,6 +59,8 @@ export class ChangeFeed {
   private readonly failing = new Map<string, { times: number; skip: number }>();
   /** What was last logged about an account: the same again isn't. */
   private readonly said = new Map<string, string>();
+  /** Counts `fresh`: a failure from before it is about an old sign-in. */
+  private asked = 0;
   private timer: unknown = null;
   private polling: Promise<void> | null = null;
   private again = false;
@@ -79,6 +83,7 @@ export class ChangeFeed {
 
   /** An account was connected or signed in again: asked at once, whatever failed before. */
   fresh(): Promise<void> {
+    this.asked++;
     this.failing.clear();
     this.said.clear();
     return this.now();
@@ -109,6 +114,7 @@ export class ChangeFeed {
   }
 
   private async poll(): Promise<void> {
+    const { asked: since } = this;
     const sources = this.options.sources();
     // An account disconnected: its token goes (connected again, it starts afresh).
     for (const account of [...this.tokens.keys()])
@@ -127,6 +133,7 @@ export class ChangeFeed {
         const token = this.tokens.get(account);
         if (token === undefined) {
           this.tokens.set(account, await source.changesStart());
+          this.options.onSignedOut?.(account, false);
           if (this.broken.delete(account)) this.options.onGap(account);
           continue;
         }
@@ -137,6 +144,11 @@ export class ChangeFeed {
         this.tokens.set(account, changed.token);
         if (changed.fileIds.length > 0) this.options.onChanges(account, new Set(changed.fileIds));
       } catch (error) {
+        if (this.asked !== since) {
+          this.tokens.delete(account);
+          this.broken.add(account);
+          continue;
+        }
         // Offline or refused: the next call starts afresh, and the account syncs whole once it
         // answers again (what changed meanwhile isn't lost).
         const text = `change feed (${account}): ${String(error)}`;
@@ -146,6 +158,7 @@ export class ChangeFeed {
         this.broken.add(account);
         // Signed out: only signing in again helps, and that asks at once (`fresh`).
         const signedOut = (error as { problem?: unknown } | null)?.problem === 'auth';
+        if (signedOut) this.options.onSignedOut?.(account, true);
         if (asked || signedOut) {
           const times = (failing?.times ?? 0) + 1;
           this.failing.set(account, { times, skip: Math.min(2 ** (times - 1) - 1, MOST_SKIPPED) });

@@ -36,9 +36,11 @@ The plan is in `docs/06` §8 (R-S4 and S5) and D-190 Q17. In short:
 
 ## 3. Open items to raise with Davit
 
+- **Starting again after Stop syncing is a first meeting:** a task whose title was changed on this PC while stopped comes back twice (the old and the new one), as after Disconnect since 1.5.0; nothing is lost. Now that stopping is a button of its own it may happen more. Keeping the merge bases while stopped would avoid it, but a list deleted while stopped must then not be deleted in Drive on the restart: to decide with Davit.
+
 - **Electron deprecates `safeStorage`'s synchronous calls** (`encryptString`, `decryptString`, `isEncryptionAvailable`; a warning in the terminal): move to the asynchronous ones before the Electron version that removes them.
 
-- **Disconnect and Google (23 Dec 2026), to decide:** since `onAccount` (`7deb361`) the revoke request is blocked when no other Google account is connected (`blocked network request` in the log). Reports say revoking one token ends the user’s sign-in on every PC with Flint (not in Google’s own documentation as far as found), so forgetting the sign-in on this PC only may be the better behaviour; 02 and the privacy page say it revokes.
+- **One task moved on one PC and edited on another at the same moment** can lose the edit when an upload is cut off or refused (in 1.9.1 too; found by the note merge's reviews): next, as its own change.
 
 
 - **The note merge's older weakness** (`docs/06` §0): beside repeated or blank lines, the second PC merging the first one's upload can show a line twice (never a loss; in personal sync too). A fix would make the merge notice that the other copy already holds this side's change. Davit wanted to discuss before anything is built.

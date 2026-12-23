@@ -568,12 +568,20 @@ export const main = {
   accounts(): Promise<readonly AccountView[]> {
     return invoke(Channels.mainAccounts) as Promise<readonly AccountView[]>;
   },
-  addAccount(provider: 'google' | 'microsoft'): Promise<AddAccountOutcome | null> {
-    return invoke(Channels.mainAddAccount, provider) as Promise<AddAccountOutcome | null>;
+  /** `address`: signing in to that account again. */
+  addAccount(
+    provider: 'google' | 'microsoft',
+    address?: string,
+  ): Promise<AddAccountOutcome | null> {
+    return invoke(Channels.mainAddAccount, provider, address) as Promise<AddAccountOutcome | null>;
   },
   addAccountCancel(): Promise<void> {
     return invoke(Channels.mainAddAccountCancel) as Promise<void>;
   },
+  /**
+   * Disconnect, on this PC only: also the account your own lists sync with (they stop here).
+   * Nothing in the Flint folder or the provider's drive changes; other devices stay signed in.
+   */
   removeAccount(key: string): Promise<boolean | null> {
     return invoke(Channels.mainRemoveAccount, key) as Promise<boolean | null>;
   },
