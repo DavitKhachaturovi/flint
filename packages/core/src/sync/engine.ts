@@ -15,9 +15,10 @@ import {
   type AgentFlag,
   type TaskTimes,
 } from './drive.js';
+import { comesFrom } from './landing.js';
 import { mergeLists, type ListVersions } from './merge.js';
 import { madeAtOnce, mergeJson, writtenOver, type SideBySide, type WriteMark } from './replaced.js';
-import type { LinkedFile, SyncState, SyncedGroup } from './state.js';
+import type { LinkedFile, SyncState, SyncedGroup, SyncedItem } from './state.js';
 import {
   allTasks,
   documentLines,
@@ -307,6 +308,9 @@ export class SyncEngine {
   /** Waiting versions this PC can't merge now (refused by Drive, or a newer Flint's): how often. */
   private readonly refused = new Map<string, number>();
 
+  /** Lists this run can't tell whether an earlier write of this PC is in Drive's file. */
+  private readonly unsure = new Set<string>();
+
   /** Whether a waiting version is worth asking for in this session. */
   private readonly askable = (version: SideBySide): boolean =>
     (this.refused.get(version.id) ?? 0) < LOOK_TRIES;
@@ -383,11 +387,13 @@ export class SyncEngine {
         throw error;
       }
     };
-    const versions = (await ask(() => this.drive.versions(file))) ?? [];
+    const listed = await ask(() => this.drive.versions(file));
+    const versions = listed ?? [];
     const last = versions.length - 1;
     const holds = (written ?? file).version;
     const behind =
       holds !== undefined && versions.length > 0 && !versions.some((each) => each.id === holds);
+    if (!written && (!listed || behind)) this.unsure.add(key);
     const left: WriteMark[] = [];
     const replaced: SideBySide[] = [];
     let newest: OwnVersion | null = null;
@@ -400,6 +406,7 @@ export class SyncEngine {
       let own = -1;
       let content: Uint8Array | null = null;
       const over = writtenOver(versions, mark);
+      if (!written && over < 0) this.unsure.add(key);
       // The last version, the one Drive named, right after the one written over: nothing between.
       const plain =
         written !== undefined &&
@@ -415,6 +422,7 @@ export class SyncEngine {
         for (let at = wait ? -1 : until; over >= 0 && at > over; at--) {
           const id = versions[at]?.id ?? '';
           content = await ask(() => this.drive.readVersion(file, id));
+          if (!written && !content) this.unsure.add(key);
           if (!content || sha256(content) !== mark.hash) continue;
           own = at;
           break;
@@ -534,6 +542,7 @@ export class SyncEngine {
       when: () => conflictTime(new Date(now)),
       touched: () => null,
       isTaken: () => false,
+      combine: 'agreed',
       ...(this.random ? { random: this.random } : {}),
     }).texts.get(version.listId);
   }
@@ -550,6 +559,49 @@ export class SyncEngine {
     if (had === start || had === theirs) return theirs;
     if ([had, start, theirs].some((text) => isNewerFormat(parseDocument(text)))) return theirs;
     return this.mergeOne({ listId, base: start, mine: had, theirs, known: had }, now) ?? theirs;
+  }
+
+  /**
+   * Writes a merged text here. From then on the list is made from Drive's copy that was merged into
+   * it, before anything goes up: an upload cut off (offline, a full Drive, Flint closed) leaves the
+   * next run with the right base, so what arrived is never taken for typed here.
+   */
+  private async land(
+    listId: string,
+    name: string,
+    text: string,
+    before: string | null,
+    theirs: string | null,
+    item: Omit<SyncedItem, 'localName'> | null,
+  ): Promise<string> {
+    const { local, bases, state } = this;
+    let localName = name;
+    if (before !== text) {
+      if (before !== null && theirs !== null && item !== null) {
+        state.landing = { listId, before, text, theirs, item: { ...item, localName } };
+        await this.save().catch(() => undefined);
+      }
+      localName = await local.write(listId, text, name);
+    }
+    if (theirs !== null && item !== null) {
+      await bases.set(listId, theirs);
+      state.items[listId] = { ...item, localName };
+    }
+    state.landing = null;
+    return localName;
+  }
+
+  /** A text that was being written here when the last run stopped: its base, if it landed. */
+  private async landed(): Promise<void> {
+    const { landing } = this.state;
+    if (!landing) return;
+    const { listId, before, text, theirs, item } = landing;
+    const now = await this.local.read(listId);
+    if (now !== null && comesFrom(now, text, before)) {
+      await this.bases.set(listId, theirs);
+      this.state.items[listId] = item;
+    }
+    this.state.landing = null;
   }
 
   /** These versions are in Drive's file now; one Drive refused this time waits on. */
@@ -631,6 +683,8 @@ export class SyncEngine {
     });
     if (this.state.mode === null) return report('synced');
     try {
+      // Before Drive is asked (it may be offline): the less was typed since, the surer the answer.
+      await this.landed();
       const once = (): Promise<SyncReport> =>
         this.runOnce(
           { downloaded, uploaded, conflicts, didNotFit },
@@ -692,6 +746,7 @@ export class SyncEngine {
       state.groups = [];
       state.writes = {};
       state.replaced = {};
+      state.landing = null;
     }
     state.folderId = folder.id;
     state.folderPath = folder.path;
@@ -773,6 +828,7 @@ export class SyncEngine {
     const groupsBefore = JSON.stringify(groupsFile);
     const itemsBefore = JSON.stringify(itemsFile);
     const removedBefore = JSON.stringify(removedFile);
+    this.unsure.clear();
     // D-190 Q9: writes of a run that stopped before its check, then what replaced versions held.
     for (const key of Object.keys(state.writes)) {
       const file = key.startsWith('meta:')
@@ -786,6 +842,7 @@ export class SyncEngine {
         continue;
       }
       const own = await this.settle(key, file);
+      if (own && !own.first) this.unsure.add(key);
       const item = state.items[key];
       // What is here was made from that write. Found later than at the first look, the list has
       // moved on since: its base then says what is known, and the file is read as any other.
@@ -1115,7 +1172,18 @@ export class SyncEngine {
         for (const word of words) taken.add(word.replace(/^\[id::\s*|\]$/g, ''));
       }
     }
+    // D-190 Q9: while writes made side by side are merged back, other PCs may be doing the same
+    // with the same copies: all have to build the same then. So too when it isn't known whether
+    // this PC's last write is in Drive's copy.
+    const sideBySide = versions.some(
+      ({ listId }) =>
+        mergingBack.has(listId) ||
+        returning.has(listId) ||
+        state.replaced[listId] ||
+        this.unsure.has(listId),
+    );
     const merged = mergeLists(versions, {
+      combine: sideBySide ? 'agreed' : 'arrival',
       mineDevice: device,
       theirsDevice: (listId) =>
         (mergingBack.has(listId) ? null : texts.get(listId)?.file?.device) ?? 'another PC',
@@ -1139,11 +1207,15 @@ export class SyncEngine {
       const mineItem = localById.get(id);
       const file = known?.file ?? null;
       out.conflicts.set(id, merged.conflicts.get(id) ?? 0);
-      let localName = mineItem?.name ?? file?.name ?? id;
-      if (known?.mine !== text) {
-        localName = await local.write(id, text, mineItem?.name ?? file?.name ?? id);
-        out.downloaded.push(id);
-      }
+      const localName = await this.land(
+        id,
+        mineItem?.name ?? file?.name ?? id,
+        text,
+        known?.mine ?? null,
+        known?.theirs ?? null,
+        file && { fileId: file.id, revision: file.revision, name: file.name },
+      );
+      if (known?.mine !== text) out.downloaded.push(id);
       let written = file;
       if (!file) {
         written = await drive.create(
@@ -1163,13 +1235,6 @@ export class SyncEngine {
           if (error instanceof DriveError && error.problem === 'changed') {
             // Another PC wrote it meanwhile: this PC keeps its merged text; the next run merges again.
             setAgain(`${id}: changed in Drive (${error.message})`);
-            await bases.set(id, known?.theirs ?? text);
-            state.items[id] = {
-              fileId: file.id,
-              revision: state.items[id]?.revision ?? '',
-              name: file.name,
-              localName,
-            };
             continue;
           }
           throw error;

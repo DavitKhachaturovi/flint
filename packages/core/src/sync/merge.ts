@@ -126,6 +126,7 @@ export function mergeLists(
 ): MergeResult {
   const texts = new Map<string, string>();
   const conflicts = new Map<string, number>();
+  const combine = context.combine ?? 'arrival';
   const isTasks = (value: string | null): boolean =>
     value !== null && documentMode(parseDocument(value)) === 'tasks';
   const taskLists = versions.filter(
@@ -167,11 +168,11 @@ export function mergeLists(
           when: context.when(listId),
           ...((person) => (person ? { person } : {}))(context.theirsPerson?.(listId) ?? null),
         },
-        version.known != null ? 'agreed' : 'arrival',
+        combine,
       );
       // Writes made side by side, merged back by several devices at once (D-190 Q9): a side that
       // already holds the other's changes is no conflict.
-      if (result.conflicts > 0 && version.known != null && rests.base !== null) {
+      if (result.conflicts > 0 && combine === 'agreed' && rests.base !== null) {
         const holding = holdingSide(
           rests.base.split(/\r?\n/),
           rests.mine.split(/\r?\n/),

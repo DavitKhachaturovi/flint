@@ -20,6 +20,8 @@
  * 4. The next base, per list ID: the merged space, except what was left alone this round, whose
  *    base stays what its local text was made from. Your fields on tasks that couldn't be put in
  *    place this round (moved into a list left alone) are kept for the next (`carried`).
+ * A round may stop anywhere (an error, a crash): what was sent and what is being put in place is
+ * noted first (`RoundStage`), so the next one starts from the right base, list by list.
  * Nothing is written locally before the provider has the merged space. The app runs each local
  * check and write in the workspace's queue (none of its own saves lands between them), and a note
  * being typed in with nothing saved yet counts as changed (`changedSince`), so it waits a round.
@@ -33,6 +35,7 @@ import {
 } from '../format/document.js';
 import { ID_PATTERN } from '../format/fields.js';
 import { attachmentNames } from '../sync/engine.js';
+import { comesFrom } from '../sync/landing.js';
 import type { ListsMergeContext } from '../sync/merge.js';
 import { applyPersonal, splitPersonal, type PersonalFields } from './personal.js';
 import {
@@ -45,6 +48,7 @@ import {
 } from './space-archive.js';
 import { withSpaceDevice, type SpaceDevice } from './space-compat.js';
 import { readSpaceRemoved, type SpaceRemoval } from './space-removed.js';
+import { sha256 } from './sha256.js';
 import { listIdOf, spaceMerge3 } from './space-merge.js';
 import type { SpaceStore } from './store.js';
 import { windowsKeys } from './untrusted-names.js';
@@ -94,13 +98,34 @@ export interface SpaceBase {
   write(content: Uint8Array): Promise<void>;
   /**
    * The round's state as JSON: your fields on tasks it couldn't put in place yet, whether a round
-   * stopped half-way through renames, and a write whose gap check didn't run.
+   * stopped half-way through renames, a write whose gap check didn't run, and how far a round that
+   * stopped had come (`RoundStage`).
    */
   readState(): Promise<string | null>;
   writeState(text: string): Promise<void>;
 }
 
+/** Lists by ID as a round had them; null: not there any more. */
+type Lists = Record<string, { readonly name: string; readonly text: string } | null>;
+
+/**
+ * How far a round has come, kept until its base is written: whatever stops it (an error, a crash),
+ * the next one knows what each list here was made from, and never takes what this side sent, or
+ * what arrived, for typed since.
+ */
+interface RoundStage {
+  /** The base it started from (its hash): of any other, this says nothing. */
+  readonly base: string;
+  /** The lists sent up that differ from that base. */
+  readonly sent: Lists;
+  /** Whether the provider surely has them. */
+  readonly up: boolean;
+  /** The merged lists being put in place here, where they differ from what was sent. */
+  readonly here: Lists;
+}
+
 interface RoundState {
+  stage: RoundStage | null;
   carried: Map<string, PersonalFields>;
   /** A round set lists aside under temporary names and may not have finished. */
   moving: boolean;
@@ -156,6 +181,24 @@ export interface SpaceRoundOptions {
 /** One key per file name as Windows sees it. */
 const nameKey = (name: string): string => windowsKeys(name)[0] ?? name;
 
+interface Named {
+  readonly name: string;
+  readonly text: string;
+}
+
+/** Lists by name for a base, the names told apart where two are one to Windows. */
+function listsOf(lists: readonly Named[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const { name, text } of lists) {
+    let key = name;
+    for (let n = 2; taken.has(nameKey(key)); n++) key = `${name} (${n})`;
+    taken.add(nameKey(key));
+    out.set(key, text);
+  }
+  return out;
+}
+
 /** A task's own text (its line, body and subtasks), as Trash keeps it. */
 function taskBlock(document: FlintDocument, key: string): string | null {
   for (const { task } of allTasks(document))
@@ -174,12 +217,48 @@ function writeState(state: RoundState): string {
     if (each.pinned) entry['pinned'] = each.pinned.raw?.value ?? 'true';
     out[id] = entry;
   }
-  return JSON.stringify({ carried: out, moving: state.moving, pending: state.pending });
+  return JSON.stringify({
+    carried: out,
+    moving: state.moving,
+    pending: state.pending,
+    ...(state.stage && { stage: state.stage }),
+  });
+}
+
+function readLists(value: unknown): Lists | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const out: Lists = {};
+  for (const [id, each] of Object.entries(value as Record<string, unknown>)) {
+    const { name, text } = (each ?? {}) as Record<string, unknown>;
+    if (each === null) out[id] = null;
+    else if (typeof name === 'string' && typeof text === 'string') out[id] = { name, text };
+    else return null;
+  }
+  return out;
+}
+
+function readStage(value: unknown): RoundStage | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { base, sent, up, here } = value as Record<string, unknown>;
+  const [sentLists, hereLists] = [readLists(sent), readLists(here)];
+  if (typeof base !== 'string' || !sentLists || !hereLists) return null;
+  return { base, sent: sentLists, up: up === true, here: hereLists };
+}
+
+/** The lists of `to` that differ from `from`, by ID; those `to` lacks as null. */
+function differing(from: ReadonlyMap<string, Named>, to: ReadonlyMap<string, Named>): Lists {
+  const out: Lists = {};
+  for (const [id, { name, text }] of to) {
+    const was = from.get(id);
+    if (was?.name !== name || was.text !== text) out[id] = { name, text };
+  }
+  for (const id of from.keys()) if (!to.has(id)) out[id] = null;
+  return out;
 }
 
 function readState(text: string | null): RoundState {
   const out = new Map<string, PersonalFields>();
-  const state: RoundState = { carried: out, moving: false, pending: null };
+  const state: RoundState = { carried: out, moving: false, pending: null, stage: null };
   if (text === null) return state;
   let data: unknown;
   try {
@@ -191,6 +270,7 @@ function readState(text: string | null): RoundState {
   const record = data as Record<string, unknown>;
   state.moving = record['moving'] === true;
   state.pending = readPendingWrite(record['pending']);
+  state.stage = readStage(record['stage']);
   const carried = record['carried'];
   if (typeof carried !== 'object' || carried === null) return state;
   for (const [id, value] of Object.entries(carried as Record<string, unknown>)) {
@@ -218,13 +298,14 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
   const { store, fileId, local, base, codec, context } = options;
   const lists = await local.lists();
   const metaBefore = await local.meta();
-  const before = await base.read();
+  let before = await base.read();
   const baseArchive: SpaceArchive | null = before ? readSpaceArchive(before, codec) : null;
-  const baseNames = new Map<string, string>();
-  for (const [name, text] of baseArchive?.lists ?? []) baseNames.set(listIdOf(name, text), name);
+  let baseById = new Map<string, Named>();
+  for (const [name, text] of baseArchive?.lists ?? [])
+    baseById.set(listIdOf(name, text), { name, text });
 
   // 1. This side's space, your fields kept apart; refused while IDs are doubled or unsaved.
-  const localById = new Map<string, { name: string; text: string }>();
+  const localById = new Map<string, Named>();
   const sharedById = new Map<string, string>();
   const state = readState(await base.readState());
   const saveState = (): Promise<void> => base.writeState(writeState(state));
@@ -249,6 +330,43 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
     for (const [task, fields] of split.mine) mine.set(task, fields);
     sharedById.set(id, serializeDocument(split.shared));
   }
+  // A round that stopped: what the lists here were made from by then is the base now.
+  const baseHash = (): string => (before ? sha256(before) : '');
+  const { stage } = state;
+  const stopped = stage !== null && stage.base === baseHash() ? stage : null;
+  const withLists = (by: ReadonlyMap<string, Named>, changed: Lists): Map<string, Named> => {
+    const out = new Map(by);
+    for (const [id, each] of Object.entries(changed))
+      if (each) out.set(id, each);
+      else out.delete(id);
+    return out;
+  };
+  const baseOf = (by: ReadonlyMap<string, Named>): Uint8Array =>
+    writeSpaceArchive(
+      { lists: listsOf([...by.values()]), meta: baseArchive?.meta ?? metaBefore },
+      codec,
+    );
+  const rebase = async (by: Map<string, Named>): Promise<void> => {
+    const content = baseOf(by);
+    await base.write(content);
+    [before, baseById] = [content, by];
+  };
+  if (stopped?.up) {
+    const now = withLists(baseById, stopped.sent);
+    for (const [id, each] of Object.entries(stopped.here)) {
+      const here = localById.get(id);
+      if (!each && !here) now.delete(id);
+      if (!each || !here) continue;
+      const was = now.get(id);
+      const landed = !was || comesFrom(sharedById.get(id) ?? '', each.text, was.text);
+      now.set(id, {
+        // Renames that stopped half-way are all done again (below).
+        name: !was || (here.name === each.name && !state.moving) ? each.name : was.name,
+        text: landed ? each.text : was.text,
+      });
+    }
+    await rebase(now);
+  }
   // The names going up: after a round stopped half-way through renames (its state says so, not
   // a file's name), the base's.
   const recovering = state.moving;
@@ -264,7 +382,7 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
   // Names from the base first (they are unique), then the rest.
   if (recovering)
     for (const [id] of order) {
-      const was = baseNames.get(id);
+      const was = baseById.get(id)?.name;
       if (was !== undefined) claim(id, was);
     }
   for (const [id, here] of order)
@@ -288,6 +406,31 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
       ),
     );
   const ours = writeSpaceArchive({ lists: shared, meta: metaUp }, codec);
+  const sentById = new Map<string, Named>();
+  for (const [id, text] of sharedById) sentById.set(id, { name: upNames.get(id) ?? '', text });
+  // What the last round had when its write, still in the journal, was made: noted beside the base it
+  // started from, or that base already (it stopped again once the write was found).
+  const holdsSent = (from: RoundStage): boolean =>
+    Object.entries(from.sent).every(([id, each]) => {
+      const was = baseById.get(id);
+      return each === null ? !was : was?.name === each.name && was.text === each.text;
+    });
+  const sentBefore =
+    stage === null || stage.up
+      ? null
+      : stopped
+        ? withLists(baseById, stopped.sent)
+        : holdsSent(stage)
+          ? baseById
+          : null;
+  /** Notes how far the round is (saved by the caller); nothing while all is as in the base. */
+  const reached = (up: boolean, here: Lists = {}): void => {
+    const sent = differing(baseById, sentById);
+    state.stage =
+      Object.keys(sent).length + Object.keys(here).length > 0
+        ? { base: baseHash(), sent, up, here }
+        : null;
+  };
 
   // 2. Up, merged with the provider's.
   const written = await writeSafely(
@@ -301,16 +444,26 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
         read: () => Promise.resolve(state.pending),
         write: (pending) => {
           state.pending = pending;
+          reached(pending === null);
           return saveState();
         },
       },
       // A replaced copy that is no space file at all has nothing to give back.
       unreadable: (error) => error instanceof ZipError || error instanceof SpaceArchiveError,
+      ...(sentBefore && {
+        sent: { content: baseOf(sentBefore), landed: () => rebase(sentBefore) },
+      }),
     },
   );
   const merged = readSpaceArchive(written.content, codec);
-  const mergedById = new Map<string, { name: string; text: string }>();
+  const mergedById = new Map<string, Named>();
   for (const [name, text] of merged.lists) mergedById.set(listIdOf(name, text), { name, text });
+  // Before anything here changes: what was sent is up, and what is about to be written.
+  const landing = differing(sentById, mergedById);
+  if (Object.keys(landing).length > 0 || state.pending !== null) {
+    reached(true, landing);
+    await saveState();
+  }
 
   // 3. Back to the local files, by ID.
   const report = {
@@ -493,27 +646,21 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
   }
 
   // 4. The next base, per list ID; your fields still to place carried.
-  const baseLists = new Map<string, string>();
-  const baseTaken = new Set<string>();
-  const put = (name: string, text: string): void => {
-    let key = name;
-    for (let n = 2; baseTaken.has(nameKey(key)); n++) key = `${name} (${n})`;
-    baseTaken.add(nameKey(key));
-    baseLists.set(key, text);
-  };
-  for (const [id, target] of mergedById) if (!skipped.has(id)) put(target.name, target.text);
+  const next = [...mergedById].filter(([id]) => !skipped.has(id)).map(([, target]) => target);
   for (const id of skipped) {
     if (detached.has(id)) continue;
     const text = sharedById.get(id);
     const name = upNames.get(id);
-    if (text !== undefined && name !== undefined) put(name, text);
+    if (text !== undefined && name !== undefined) next.push({ name, text });
   }
+  const baseLists = listsOf(next);
   const baseMeta = new Map(merged.meta);
   for (const name of metaKept) {
     const kept = metaBefore.get(name);
     if (kept !== undefined) baseMeta.set(name, kept);
   }
   await base.write(writeSpaceArchive({ lists: baseLists, meta: baseMeta }, codec));
+  state.stage = null;
   const kept = new Set<string>();
   for (const id of skipped) {
     const here = localById.get(id);

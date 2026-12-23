@@ -23,7 +23,7 @@ import type { Line } from '../format/lines.js';
 import { formatTaskLine, isCompletedStatus, type TaskLine } from '../format/task-line.js';
 import { childIndent, shiftTask } from '../model/tree.js';
 import type { ConflictLabels } from './conflict.js';
-import { holdingSide, mergeLines } from './text-merge.js';
+import { holdingSide, mergeLines, type Combine } from './text-merge.js';
 
 /** One list as each side has it; null where that side doesn't have the list. */
 export interface ListVersions {
@@ -32,7 +32,7 @@ export interface ListVersions {
   readonly mine: string | null;
   readonly theirs: string | null;
   /**
-   * D-190 Q9, writes made side by side: a copy both sides may have tasks from that the base lacks.
+   * D-190 Q9: a copy both sides may have tasks from that the base lacks.
    * Such a task is the same one on both sides and is compared with this copy.
    */
   readonly known?: string | null;
@@ -49,6 +49,12 @@ export interface ListsMergeContext {
   readonly theirsPerson?: (listId: string) => string | null;
   /** A task's `lastTouched` on a side (already clamped, D-161 Q4), in ms; null when unknown. */
   readonly touched: (side: 'mine' | 'theirs', key: string) => number | null;
+  /**
+   * How the whole merge puts together what both sides added at one place: `arrival` (the default)
+   * when only this device merges these two copies, `agreed` when others may merge them at the same
+   * time (writes made side by side, D-190 Q9). Every list and task of a merge has the same.
+   */
+  readonly combine?: Exclude<Combine, 'callout'>;
   /** Whether a task ID is taken anywhere in the Flint folder (for re-IDing a collision). */
   readonly isTaken: (id: string) => boolean;
   readonly random?: () => number;
@@ -393,6 +399,7 @@ export function mergeTaskLists(
   versions: readonly ListVersions[],
   context: ListsMergeContext,
 ): ListsMergeResult {
+  const repair = context.combine === 'agreed';
   const base = new Index();
   const mine = new Index();
   const theirs = new Index();
@@ -523,7 +530,7 @@ export function mergeTaskLists(
       let node: TaskNode;
       if (m && t && contentOf(m) !== contentOf(t)) {
         const document = mine.docs.get(mine.tasks.get(key)?.list ?? list) ?? skeleton;
-        const merged = mergeContent(b, m, t, document, labels, later(key), version.known != null);
+        const merged = mergeContent(b, m, t, document, labels, later(key), repair);
         count += merged.conflicts;
         const text: TextChunk[] =
           merged.body === null

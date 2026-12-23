@@ -8,6 +8,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { FakeDrive } from './fake-drive.js';
 import { SyncEngine } from './engine.js';
+import { additions, edits, START, Typing, type Edit } from '../../test/outline-typing.js';
 import { conflictTime } from './conflict.js';
 import { emptyState, readState, type SyncMode, type SyncState } from './state.js';
 import { DriveError } from './drive.js';
@@ -1539,4 +1540,261 @@ describe('What each device can read (SYNC-02, D-166)', () => {
     await laptop.sync();
     expect(laptop.text('groc')).toContain('Bread');
   });
+});
+
+describe('a sync cut off once the merged text is written here (SYNC-01, 23 Dec 2026)', () => {
+  const note = (...lines: string[]): string => head('trip', 'note') + lines.join('\n') + '\n';
+  const two = async (start: string) => {
+    const drive = new FakeDrive();
+    const [a, b] = [new Pc('A-PC', drive), new Pc('B-PC', drive)];
+    a.add('trip', 'Trip', start);
+    await a.sync();
+    await b.sync();
+    return { drive, a, b };
+  };
+  /** The next upload of a list fails with `problem`, everything before it done. */
+  const failUpload = (drive: FakeDrive, problem: 'offline' | 'quota' | 'auth'): void => {
+    drive.gap = async (file) => {
+      if (file.kind !== 'list') return;
+      drive.gap = null;
+      throw new DriveError(problem);
+    };
+  };
+  const settle = async (...pcs: Pc[]): Promise<void> => {
+    for (let round = 0; round < 2; round++) for (const pc of pcs) await pc.sync();
+  };
+
+  it('what arrived isn’t taken for typed here: edited, added to or repeated, it is there once', async () => {
+    for (const problem of ['offline', 'quota', 'auth'] as const) {
+      const cases: [string[], (a: Pc, b: Pc) => Promise<void> | void, string[]][] = [
+        [
+          ['zebra 1', 'zebra 2'],
+          (_a, b) => b.edit('trip', (text) => text.replace('zebra 1', 'zebra 1!')),
+          ['one', 'zebra 1!', 'zebra 2', 'apple'],
+        ],
+        [
+          ['zebra 1', 'zebra 2'],
+          async (a) => {
+            a.edit('trip', (text) => text.replace('zebra 1', 'new above\nzebra 1'));
+            await a.sync();
+          },
+          ['one', 'new above', 'zebra 1', 'zebra 2', 'apple'],
+        ],
+        [
+          ['Milan', '---', 'Rome', '---', 'Bari'],
+          () => undefined,
+          ['one', 'Milan', '---', 'Rome', '---', 'Bari', 'apple'],
+        ],
+      ];
+      for (const [arrived, then, wanted] of cases) {
+        const { drive, a, b } = await two(note('one'));
+        a.edit('trip', (text) => `${text}${arrived.join('\n')}\n`);
+        await a.sync();
+        b.edit('trip', (text) => `${text}apple\n`);
+        failUpload(drive, problem);
+        expect((await b.sync()).status).toBe(problem);
+        await then(a, b);
+        await settle(b, a);
+        for (const pc of [a, b]) expect(pc.text('trip')).toBe(note(...wanted));
+      }
+    }
+  });
+
+  it('a full Drive: every run leaves the note as it is', async () => {
+    const { drive, a, b } = await two(note('one'));
+    a.edit('trip', (text) => `${text}Milan\n---\nRome\n---\nBari\n`);
+    await a.sync();
+    b.edit('trip', (text) => `${text}apple\n`);
+    drive.quota = 0;
+    for (let run = 0; run < 4; run++) expect((await b.sync()).status).toBe('quota');
+    expect(b.text('trip')).toBe(note('one', 'Milan', '---', 'Rome', '---', 'Bari', 'apple'));
+  });
+
+  it('a list deleted, renamed or moved from then on counts as ever', async () => {
+    const cut = async () => {
+      const { drive, a, b } = await two(note('one'));
+      a.edit('trip', (text) => `${text}zebra\n`);
+      await a.sync();
+      b.edit('trip', (text) => `${text}apple\n`);
+      failUpload(drive, 'offline');
+      await b.sync();
+      return { drive, a, b };
+    };
+    const deleted = await cut();
+    // B has seen what A wrote, so its delete stands…
+    deleted.b.lists.delete('trip');
+    await settle(deleted.b, deleted.a);
+    expect(deleted.drive.fileNamed('Trip')).toBeUndefined();
+    expect(deleted.a.trash).toEqual(['trip']);
+    // …but not over an edit it hasn't seen.
+    const edited = await cut();
+    edited.b.lists.delete('trip');
+    edited.a.edit('trip', (text) => `${text}later\n`);
+    await edited.a.sync();
+    await settle(edited.b, edited.a);
+    expect(edited.b.text('trip')).toContain('later');
+    const renamed = await cut();
+    const list = renamed.b.lists.get('trip');
+    if (list) list.name = 'Kazbegi';
+    await settle(renamed.b, renamed.a);
+    expect(renamed.a.lists.get('trip')).toEqual({
+      name: 'Kazbegi',
+      text: note('one', 'zebra', 'apple'),
+    });
+  });
+
+  /**
+   * Stops a PC at its `at`-th step (a request, a file, a base or the state written), before or after
+   * it: offline, or closed (what is on disk stays, and a new Flint starts from it).
+   */
+  const stopAt = (
+    pc: Pc,
+    drive: FakeDrive,
+    at: number,
+    after: boolean,
+    how: 'offline' | 'closed',
+  ): { now: () => Pc } => {
+    let count = 0;
+    let closed: Pc | null = null;
+    const step = async <T>(call: () => Promise<T>): Promise<T> => {
+      if (closed) throw new Error('closed');
+      count++;
+      const here = count === at;
+      const stop = (): never => {
+        if (how === 'offline') throw new DriveError('offline');
+        closed = pc.restarted(drive);
+        closed.saved = pc.saved;
+        throw new Error('closed');
+      };
+      if (here && !after) stop();
+      const answer = await call();
+      if (here) stop();
+      return answer;
+    };
+    const engine = pc.engine as unknown as {
+      drive: Drive;
+      local: LocalSide;
+      bases: BaseStore;
+      save: () => Promise<void>;
+    };
+    const { drive: real, bases, save } = engine;
+    pc.intercept(step);
+    const local = how === 'closed';
+    // Only a crash stops between two files written here.
+    if (local) {
+      engine.local = Object.assign(Object.create(pc) as Pc, {
+        write: (...args: Parameters<Pc['write']>) => step(() => pc.write(...args)),
+      });
+      engine.bases = {
+        get: (id) => bases.get(id),
+        set: (id, text) => step(() => bases.set(id, text)),
+        delete: (id) => step(() => bases.delete(id)),
+      };
+      engine.save = () => step(save);
+    }
+    return {
+      now: () => {
+        Object.assign(engine, { drive: real, local: pc, bases, save });
+        return closed ?? pc;
+      },
+    };
+  };
+
+  it('closed at any step, what was typed since included: nothing is there twice', async () => {
+    for (let at = 1; at <= 30; at++)
+      for (const after of [false, true])
+        for (const then of ['nothing', 'edit', 'above'] as const) {
+          const { drive, a, b } = await two(note('one'));
+          a.edit('trip', (text) => `${text}zebra 1\nzebra 2\n`);
+          await a.sync();
+          b.edit('trip', (text) => `${text}apple\npear\n`);
+          const stop = stopAt(b, drive, at, after, 'closed');
+          await b.sync();
+          const pc = stop.now();
+          if (then === 'edit') pc.edit('trip', (text) => text.replace('pear', 'pears'));
+          if (then === 'above') {
+            a.edit('trip', (text) => text.replace('zebra 1', 'new above\nzebra 1'));
+            await a.sync();
+          }
+          await settle(pc, a);
+          const lines = ['one', ...(then === 'above' ? ['new above'] : []), 'zebra 1', 'zebra 2'];
+          const where = `${then}, ${after ? 'after' : 'before'} step ${at}`;
+          for (const each of [pc, a])
+            expect(each.text('trip'), where).toBe(
+              note(...lines, 'apple', then === 'edit' ? 'pears' : 'pear'),
+            );
+        }
+  });
+
+  const RUNS = Number(process.env['FLINT_FUZZ_RUNS'] ?? 300);
+  const turns = (edit: fc.Arbitrary<Edit>) =>
+    fc.array(
+      fc.record({
+        pc: fc.nat({ max: 2 }),
+        edits: fc.array(edit, { maxLength: 3 }),
+        others: fc.array(edit, { maxLength: 2 }),
+        stop: fc.option(
+          fc.record({
+            at: fc.integer({ min: 1, max: 14 }),
+            after: fc.boolean(),
+            how: fc.constantFrom('offline' as const, 'closed' as const),
+          }),
+          { nil: null },
+        ),
+      }),
+      { minLength: 2, maxLength: 9 },
+    );
+
+  for (const [name, edit, mode] of [
+    ['a note, only added to', additions, 'note'],
+    ['a note, any edit', edits, 'note'],
+    ['a task’s body, any edit', edits, 'tasks'],
+  ] as const)
+    it(`${name}, syncs cut off at any step: nothing lost or doubled, every PC the same`, async () => {
+      await fc.assert(
+        fc.asyncProperty(fc.integer({ min: 2, max: 3 }), turns(edit), async (count, script) => {
+          const top = head('trip', mode) + (mode === 'tasks' ? '- [ ] Pack [id:: aaaaaa]\n' : '');
+          const indent = mode === 'tasks' ? '  ' : '';
+          const join = (lines: readonly string[]): string =>
+            top + lines.map((line) => (line === '' ? '\n' : `${indent}${line}\n`)).join('');
+          const linesOf = (text: string): string[] =>
+            text
+              .slice(top.length)
+              .split('\n')
+              .slice(0, -1)
+              .map((line) => line.slice(line === '' ? 0 : indent.length));
+          const drive = new FakeDrive();
+          const pcs = Array.from({ length: count }, (_, n) => new Pc(`PC-${n}`, drive));
+          pcs[0]?.add('trip', 'Trip', join(START));
+          for (const pc of pcs) await pc.sync();
+          const typing = new Typing();
+          const type = (who: number, some: readonly Edit[]): void => {
+            for (const each of some)
+              pcs[who]?.edit('trip', (text) => join(typing.apply(linesOf(text), each, who)));
+          };
+          for (const { pc, edits: some, others, stop } of script) {
+            const who = pc % count;
+            type(who, some);
+            type((who + 1) % count, others);
+            drive.clock += 200_000;
+            const here = pcs[who] as Pc;
+            const cut = stop ? stopAt(here, drive, stop.at, stop.after, stop.how) : null;
+            await here.sync();
+            if (cut) pcs[who] = cut.now();
+          }
+          for (let round = 0; round < 3; round++)
+            for (const pc of pcs) {
+              drive.clock += 200_000;
+              await pc.sync();
+            }
+          const text = pcs[0]?.text('trip') ?? '';
+          const conflicts = text.split('[!conflict]').length - 1;
+          for (const pc of pcs) expect(pc.text('trip')).toBe(text);
+          expect(drive.contents().get('Trip')).toBe(text);
+          typing.check(linesOf(text), conflicts);
+          if (edit === additions) expect(conflicts).toBe(0);
+        }),
+        { numRuns: RUNS },
+      );
+    }, 120_000);
 });

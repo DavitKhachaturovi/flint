@@ -80,8 +80,11 @@ export function mergeSpaceLists(
   mine: ReadonlyMap<string, string>,
   theirs: ReadonlyMap<string, string>,
   context: ListsMergeContext,
-  /** Writes made side by side: see `MergeHistory`. */
-  history: { readonly known: ReadonlyMap<string, string>; readonly older: boolean } | null = null,
+  /** See `MergeHistory`. */
+  history: {
+    readonly known: ReadonlyMap<string, string> | null;
+    readonly older: boolean;
+  } | null = null,
 ): SpaceListsMerge {
   const b = byId(base);
   const m = byId(mine);
@@ -259,6 +262,7 @@ export function spaceMerge3(
     const fallback = writer?.person ? nameOf(writer.person.toLowerCase()) : null;
     const named: ListsMergeContext = {
       ...context,
+      combine: history?.combine ?? 'arrival',
       ...(writer && { when: () => conflictTime(new Date(uploaded)) }),
       theirsDevice: (listId) => {
         const address = changer(listId);
@@ -287,7 +291,7 @@ export function spaceMerge3(
       named,
       history
         ? {
-            known: kept(readSpaceArchive(history.known, codec).lists),
+            known: history.known ? kept(readSpaceArchive(history.known, codec).lists) : null,
             older: history.older === true,
           }
         : null,

@@ -29,6 +29,17 @@ export interface SyncedGroup {
   readonly lists: readonly string[];
 }
 
+/** Kept from before a merged text is written here until its base is (a PC may stop in between). */
+export interface Landing {
+  readonly listId: string;
+  /** What was here, and what is written over it. */
+  readonly before: string;
+  readonly text: string;
+  /** Drive's copy merged into it, which is then its base, and its place in Drive. */
+  readonly theirs: string;
+  readonly item: SyncedItem;
+}
+
 export interface SyncState {
   readonly flint: 1;
   /** The Drive folder's ID, null until the first sync made or found it. */
@@ -57,6 +68,8 @@ export interface SyncState {
   lastSync: number | null;
   /** D-190 Q9: writes whose check isn't done, by list ID or `meta:<file>`. */
   writes: Record<string, readonly WriteMark[]>;
+  /** A merged text being written here: whether it landed decides what the list is made from. */
+  landing: Landing | null;
   /** D-190 Q9: other PCs' versions this PC's writes replaced, still to be merged back, likewise. */
   replaced: Record<string, Replaced>;
 }
@@ -77,6 +90,7 @@ export function emptyState(): SyncState {
     removals: [],
     pending: [],
     lastSync: null,
+    landing: null,
     writes: {},
     replaced: {},
   };
@@ -109,6 +123,10 @@ export function readState(text: string | null): SyncState {
     state.removals = list(value.removals);
     state.pending = list(value.pending);
     // Anything not in this form (another build's) is left out, never a reason to stop syncing.
+    const landing = record<unknown>(value.landing);
+    const texts = [landing['listId'], landing['before'], landing['text'], landing['theirs']];
+    if (texts.every((each) => typeof each === 'string') && landing['item'])
+      state.landing = value.landing ?? null;
     state.writes = Object.fromEntries(
       Object.entries(record<unknown>(value.writes)).filter(([, marks]) => Array.isArray(marks)),
     ) as SyncState['writes'];

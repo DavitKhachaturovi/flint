@@ -24,13 +24,19 @@ import {
   type SpaceStore,
 } from './store.js';
 
-/** What the two sides of a merge have in common beyond its base (writes made side by side). */
+/** How two copies came to be, beyond their base. */
 export interface MergeHistory {
+  /**
+   * `arrival` (the default): only this device merges these two copies, as its write lands only over
+   * the one it read. `agreed`: writes made side by side, which other devices may merge right now
+   * too, so all of them have to build the same.
+   */
+  readonly combine?: 'arrival' | 'agreed';
   /**
    * A copy both sides may have things from that the base lacks: a task it holds is the same task on
    * both sides, compared with this copy, never two that happen to share an ID.
    */
-  readonly known: Uint8Array;
+  readonly known?: Uint8Array;
   /** `mine` is the older copy, only being brought up to date: nothing in it was changed here. */
   readonly older?: boolean;
 }
@@ -112,6 +118,12 @@ export interface WriteOptions {
    * otherwise the error ends the write, and would again on every run.
    */
   readonly unreadable?: (error: unknown) => boolean;
+  /**
+   * What this device had when it made the write still in the journal. When that write landed with
+   * nothing beside it, the file has all of this: it is then the merge's base, and `landed` is called
+   * (its caller keeps it as the base) before anything else is written.
+   */
+  readonly sent?: { readonly content: Uint8Array; landed(): Promise<void> };
 }
 
 /** A file's revisions as listed, with their contents read when needed. */
@@ -190,7 +202,7 @@ export async function writeSafely(
   ): Uint8Array =>
     baseless || start === null || same(start, had)
       ? theirs
-      : merge(start, had, theirs, uploaded, { known: had, older: true });
+      : merge(start, had, theirs, uploaded, { known: had, older: true, combine: 'agreed' });
 
   /** Merges in what a write (`own`) over `from` replaced; `had`: the content it was made over. */
   const mergeReplaced = async (
@@ -209,7 +221,7 @@ export async function writeSafely(
       const theirs = await history.read(index);
       try {
         const caught = caughtUp(start, had, theirs, uploaded);
-        out = merge(had, out, caught, uploaded, { known: late ? caught : out });
+        out = merge(had, out, caught, uploaded, { known: late ? caught : out, combine: 'agreed' });
       } catch (error) {
         if (!options.unreadable?.(error)) throw error;
       }
@@ -249,33 +261,56 @@ export async function writeSafely(
   let current = await store.read(fileId);
   const pending = store.conditionalWrites ? null : ((await journal?.read()) ?? null);
   let content: Uint8Array;
+  /** Whether no other device can be merging the same copies: nothing of ours was side by side. */
+  let alone = true;
   if (pending) {
     // Writes the last run didn't settle: what they replaced is merged in first.
     const { earlier, ...last } = pending;
     unsettled = [...(earlier ?? []), last];
     const history = new History(store, fileId, await store.revisions(fileId));
-    const found: { from: number; own: number }[] = [];
+    const found: { from: number; own: number; last: boolean }[] = [];
+    // Whether the list shows for sure which of them landed: it goes back to the revisions they were
+    // made over and holds the newest one.
+    let sure = history.find(current.ref.revision) >= 0;
     let written: Uint8Array | null = null;
     for (const each of unsettled) {
       const from = history.find(each.revision);
-      if (from < 0) continue;
+      if (from < 0) {
+        sure = false;
+        continue;
+      }
       try {
         const own = await history.own(from, (data) => hash(data) === each.hash, each.size);
         if (own < 0) continue;
         written = await history.read(own);
-        found.push({ from, own });
+        found.push({ from, own, last: each === unsettled.at(-1) });
       } catch (error) {
         // A revision no longer stored: nothing can be read back from it any more.
         if (!(error instanceof SpaceStoreError) || error.problem !== 'gone') throw error;
+        sure = false;
       }
     }
-    content = merge(
-      base,
-      mine,
-      current.content,
-      current.ref.modifiedTime,
-      written ? { known: written } : undefined,
-    );
+    // None landed, or the last run's did, with nothing written beside it.
+    alone = sure && found.length === 0;
+    const [only] = found;
+    const plain =
+      sure &&
+      only !== undefined &&
+      found.length === 1 &&
+      only.own === only.from + 1 &&
+      only.last &&
+      startedFrom(history.list, only.own) === only.own;
+    let from = base;
+    if (plain && options.sent) {
+      await options.sent.landed();
+      from = options.sent.content;
+      alone = true;
+      unsettled = [];
+    }
+    content = merge(from, mine, current.content, current.ref.modifiedTime, {
+      ...(written && { known: written }),
+      combine: alone ? 'arrival' : 'agreed',
+    });
     for (const { from, own } of found) {
       // Ours may itself have been replaced at that moment: then it counts as one of them.
       const next = history.list[own + 1];
@@ -318,8 +353,12 @@ export async function writeSafely(
       content = sideBySide
         ? merge(had, content, caughtUp(start, had, current.content, uploaded), uploaded, {
             known: content,
+            combine: 'agreed',
           })
-        : merge(had, content, current.content, uploaded, { known: content });
+        : merge(had, content, current.content, uploaded, {
+            known: content,
+            combine: alone ? 'arrival' : 'agreed',
+          });
       continue;
     }
     wrote = true;
@@ -385,9 +424,7 @@ export async function writeSafely(
         content,
         caughtUp(start ?? had, ours, current.content, uploaded),
         uploaded,
-        {
-          known: content,
-        },
+        { known: content, combine: 'agreed' },
       );
   }
   throw new SpaceStoreError('changed', 'the file kept changing while it was written');

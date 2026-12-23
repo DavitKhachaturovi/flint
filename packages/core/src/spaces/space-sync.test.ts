@@ -1,6 +1,8 @@
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { additions, edits, START, Typing, type Edit } from '../../test/outline-typing.js';
+import { countConflicts } from '../sync/conflict.js';
 import type { ListsMergeContext } from '../sync/merge.js';
 import { FakeSpaceStore } from './fake-store.js';
 import { readSpaceArchive, writeSpaceArchive, type SpaceMetaName } from './space-archive.js';
@@ -975,4 +977,240 @@ describe('a list taken out of a space (D-190 Q15)', () => {
     expect(alex.folder.detached.get('Repairs')).toBe(repairs);
     expect(sam.folder.detached.get('Groceries')).toBeDefined();
   });
+});
+
+describe('a round that stops once its text went up (SPACE-02, 23 Dec 2026)', () => {
+  const top = '---\nflint: 1\nid: trip\nmode: note\n---\n';
+  const note = (...lines: string[]): string => `${top}${lines.map((line) => `${line}\n`).join('')}`;
+  const linesOf = (text: string | undefined): string[] =>
+    (text ?? '').slice(top.length).split('\n').slice(0, -1);
+  const pack = (text: string): Uint8Array =>
+    writeSpaceArchive(
+      { lists: new Map([['Trip', text]]), meta: new Map([['space.json', spaceJson]]) },
+      codec,
+    );
+
+  /** Members with one note, synced; `cut` stops one member's round at its `at`-th step. */
+  async function sharing(start: string, count: number) {
+    const cloud = new FakeSpaceStore();
+    const real = cloud.as('alex@example.com');
+    const { id } = await real.create('Home.flintspace', 'x/y', pack(start));
+    const people = Array.from({ length: count }, (_, who) => {
+      const folder = new Folder();
+      folder.files.set('Trip', start);
+      const base = new Base();
+      base.content = pack(start);
+      /** `error`: that step fails, the round ends; `closed`: nothing after it lands either. */
+      const cut = async (at: number, after: boolean, how: 'error' | 'closed'): Promise<number> => {
+        let steps = 0;
+        let closed = false;
+        const step = async <T>(call: () => Promise<T>): Promise<T> => {
+          if (closed) throw new Error('closed');
+          const here = ++steps === at;
+          const stop = (): never => {
+            closed = how === 'closed';
+            throw new Error('stopped');
+          };
+          if (here && !after) stop();
+          const answer = await call();
+          if (here) stop();
+          return answer;
+        };
+        /** The same object, every call of it a step. */
+        const stepped = <T extends object>(of: T): T =>
+          new Proxy(of, {
+            get: (target, key) => {
+              const value: unknown = Reflect.get(target, key);
+              if (typeof value !== 'function') return value;
+              return (...args: unknown[]): unknown =>
+                step(() => (value as (...all: unknown[]) => Promise<unknown>).apply(target, args));
+            },
+          });
+        await spaceRound({
+          store: stepped(real),
+          fileId: id,
+          local: stepped<LocalSpace>(folder),
+          base: stepped<SpaceBase>(base),
+          codec,
+          context: context(`PC-${who}`),
+        }).catch(() => undefined);
+        return steps;
+      };
+      const round = () =>
+        spaceRound({
+          store: real,
+          fileId: id,
+          local: folder,
+          base,
+          codec,
+          context: context(`PC-${who}`),
+        });
+      return { folder, base, round, cut };
+    });
+    return { cloud, id, people };
+  }
+
+  it('a file here that can’t be written: the round is tried again, nothing goes up twice', async () => {
+    const { cloud, id, people } = await sharing(note('one'), 2);
+    const [alex, sam] = people;
+    if (!alex || !sam) throw new Error('two members');
+    alex.folder.files.set('Trip', note('one', 'zebra'));
+    await alex.round();
+    sam.folder.files.set('Trip', note('one', 'apple'));
+    const write = sam.folder.write.bind(sam.folder);
+    sam.folder.write = () => Promise.reject(new Error('EBUSY'));
+    for (let round = 0; round < 5; round++) await expect(sam.round()).rejects.toThrow('EBUSY');
+    const shared = readSpaceArchive(cloud.content(id) ?? new Uint8Array(), codec);
+    expect(linesOf(shared.lists.get('Trip'))).toEqual(['one', 'zebra', 'apple']);
+    // Typed on meanwhile, and what arrived edited by the other member.
+    sam.folder.files.set('Trip', note('one', 'apple pie'));
+    alex.folder.files.set('Trip', note('one', 'zebra!'));
+    await alex.round();
+    sam.folder.write = write;
+    for (const each of [sam, alex, sam]) await each.round();
+    for (const each of [alex, sam])
+      expect(linesOf(each.folder.files.get('Trip'))).toEqual(['one', 'zebra!', 'apple pie']);
+  });
+
+  it('stopped or closed at any step, with more typed after: every line there once', async () => {
+    const whole = await sharing(note('one', 'zebra'), 1);
+    whole.people[0]?.folder.files.set('Trip', note('one', 'zebra', 'apple'));
+    let steps = (await whole.people[0]?.cut(0, false, 'error')) ?? 0;
+    expect(steps).toBeGreaterThan(8);
+    for (let at = 1; at <= steps; at++)
+      for (const after of [false, true])
+        for (const how of ['error', 'closed'] as const)
+          for (const then of ['nothing', 'here', 'there'] as const) {
+            const { people } = await sharing(note('one'), 2);
+            const [alex, sam] = people;
+            if (!alex || !sam) throw new Error('two members');
+            alex.folder.files.set('Trip', note('one', 'zebra 1', 'zebra 2'));
+            await alex.round();
+            sam.folder.files.set('Trip', note('one', 'apple', 'pear'));
+            steps = Math.max(steps, await sam.cut(at, after, how));
+            const typed = (who: typeof sam, from: string, to: string): void =>
+              void who.folder.files.set(
+                'Trip',
+                (who.folder.files.get('Trip') ?? '').replace(from, to),
+              );
+            if (then === 'here') typed(sam, 'pear\n', 'pear\nplum\n');
+            if (then === 'there') {
+              await alex.round();
+              typed(alex, 'zebra 1\n', 'new above\nzebra 1\n');
+              await alex.round();
+            }
+            for (const each of [sam, alex, sam, alex]) await each.round();
+            const where = `${then}, ${how} ${after ? 'after' : 'before'} step ${at}`;
+            const text = sam.folder.files.get('Trip');
+            expect(alex.folder.files.get('Trip'), where).toBe(text);
+            const plain = linesOf(text).filter((line) => !line.startsWith('>'));
+            expect([...plain].sort(), where).toEqual(
+              [
+                'one',
+                ...(then === 'there' ? ['new above'] : []),
+                'zebra 1',
+                'zebra 2',
+                'apple',
+                'pear',
+                ...(then === 'here' ? ['plum'] : []),
+              ].sort(),
+            );
+          }
+  }, 60_000);
+
+  it('a write refused because another landed first: Drive’s lines first, no conflict beside an edit', async () => {
+    const cases: [string[], string[], string[], string[], string[]][] = [
+      [
+        ['one'],
+        ['one', 'mine'],
+        ['one', 'sam 1'],
+        ['one', 'sam 1', 'sam 2'],
+        ['one', 'sam 1', 'sam 2', 'mine'],
+      ],
+      [['one'], ['one!'], ['one'], ['one', 'sam 1'], ['one!', 'sam 1']],
+      [
+        ['one'],
+        ['one', 'milk', 'bread'],
+        ['one'],
+        ['one', 'milk', 'eggs'],
+        ['one', 'milk', 'eggs', 'bread'],
+      ],
+    ];
+    for (const [start, mine, first, second, wanted] of cases) {
+      const cloud = new FakeSpaceStore();
+      const real = cloud.as('alex@example.com');
+      const { id } = await real.create('Home.flintspace', 'x/y', pack(note(...start)));
+      cloud.writeNow(id, pack(note(...first)));
+      const folder = new Folder();
+      folder.files.set('Trip', note(...mine));
+      const base = new Base();
+      base.content = pack(note(...start));
+      let writes = 0;
+      const store: SpaceStore = {
+        ...real,
+        conditionalWrites: false,
+        write: (file, content, expected) => {
+          if (writes++ === 0) cloud.writeNow(id, pack(note(...second)));
+          return real.write(file, content, expected);
+        },
+      };
+      await spaceRound({ store, fileId: id, local: folder, base, codec, context: context('PC') });
+      expect(writes).toBe(2);
+      expect(linesOf(folder.files.get('Trip'))).toEqual(wanted);
+    }
+  });
+
+  const RUNS = Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 300) / 3);
+  for (const [name, edit] of [
+    ['only adding', additions],
+    ['any edit', edits],
+  ] as const)
+    it(`${name}, rounds cut off at any step: nothing lost or doubled, everyone the same`, async () => {
+      await fc.assert(
+        fc.asyncProperty(
+          fc.integer({ min: 2, max: 3 }),
+          fc.array(
+            fc.record({
+              who: fc.nat({ max: 2 }),
+              edits: fc.array(edit, { maxLength: 3 }),
+              others: fc.array(edit, { maxLength: 2 }),
+              stop: fc.option(
+                fc.record({
+                  at: fc.integer({ min: 1, max: 24 }),
+                  after: fc.boolean(),
+                  how: fc.constantFrom('error' as const, 'closed' as const),
+                }),
+                { nil: null },
+              ),
+            }),
+            { minLength: 2, maxLength: 8 },
+          ),
+          async (count, script) => {
+            const { cloud, people } = await sharing(note(...START), count);
+            const typing = new Typing();
+            const type = (who: number, some: readonly Edit[]): void => {
+              const files = people[who]?.folder.files;
+              for (const each of some)
+                files?.set('Trip', note(...typing.apply(linesOf(files.get('Trip')), each, who)));
+            };
+            for (const { who: any, edits: some, others, stop } of script) {
+              const who = any % count;
+              type(who, some);
+              type((who + 1) % count, others);
+              cloud.clock += 200_000;
+              if (stop) await people[who]?.cut(stop.at, stop.after, stop.how);
+              else await people[who]?.round();
+            }
+            for (let round = 0; round < 3; round++) for (const each of people) await each.round();
+            const text = people[0]?.folder.files.get('Trip');
+            for (const each of people) expect(each.folder.files.get('Trip')).toBe(text);
+            const writes = cloud.calls.filter((call) => call.includes('write')).length;
+            for (const each of people) await each.round();
+            expect(cloud.calls.filter((call) => call.includes('write')).length).toBe(writes);
+            typing.check(linesOf(text), countConflicts(text ?? ''));
+          },
+        ),
+        { numRuns: RUNS },
+      );
+    }, 120_000);
 });

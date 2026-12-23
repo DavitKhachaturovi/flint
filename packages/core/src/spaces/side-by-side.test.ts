@@ -381,3 +381,62 @@ describe('fuzzed with the real merge', () => {
     );
   }, 120_000);
 });
+
+describe('a task moved to a list only its mover has, at the moment the other adds to it', () => {
+  // The same two writes, merged back by both devices, whoever's lands first.
+  const taskA = '- [ ] Report [id:: rep01]\n  s1\n';
+  const listOf = (id: string, body: string): string => head(id, 'tasks') + body;
+  const before = { A: listOf('a1', `${taskA}${eggs}\n`) };
+  const moved = { A: listOf('a1', `${eggs}\n`), B: listOf('b1', `${taskA}  from mover\n`) };
+  const typed = { A: listOf('a1', `${taskA}  by other\n${eggs}\n`) };
+
+  it('each line of its body is there once, on every device the same', async () => {
+    for (const [first, second] of [
+      [moved, typed],
+      [typed, moved],
+    ] as const)
+      for (const slow of [false, true]) {
+        const cloud = new FakeSpaceStore();
+        const real = cloud.as('alex@example.com');
+        const { id } = await real.create('Home.flintspace', 'x/y', pack(before));
+        cloud.clock += 60 * 60 * 1000;
+        // Both checked the revision before either write landed.
+        let checked = 0;
+        let release = (): void => undefined;
+        const both = new Promise<void>((resolve) => (release = resolve));
+        const pause = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 1));
+        const write = async (lists: Lists, who: number): Promise<void> => {
+          let writes = 0;
+          const store: SpaceStore = {
+            ...real,
+            conditionalWrites: false,
+            write: async (file, content, expected) => {
+              if ((await real.info(file)).revision !== expected)
+                throw new SpaceStoreError('changed');
+              if (writes++ === 0) {
+                if (++checked === 2) release();
+                await both;
+                for (let turn = 0; turn < who * 3; turn++) await Promise.resolve();
+              }
+              cloud.writeNow(file, content);
+              if (slow) await pause();
+              return real.info(file);
+            },
+          };
+          await writeSafely(
+            store,
+            id,
+            pack(before),
+            pack(lists),
+            spaceMerge3(codec, context(`PC-${who}`)),
+          );
+        };
+        await Promise.all([write(first, 0), write(second, 1)]);
+        const result = unpack(cloud.content(id));
+        expect(result['A']).not.toContain('rep01');
+        const body = (result['B'] ?? '').split('\n').map((line) => line.trim());
+        for (const line of ['s1', 'from mover', 'by other'])
+          expect(body.filter((each) => each === line)).toHaveLength(1);
+      }
+  });
+});

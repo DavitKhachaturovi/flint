@@ -4,6 +4,7 @@
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { additions, edits, START, Typing, type Edit } from '../../test/outline-typing.js';
 import { mergeLines, mergeText } from './text-merge.js';
 
 const RUNS = Number(process.env.FLINT_FUZZ_RUNS ?? 2000);
@@ -103,6 +104,69 @@ describe('two PCs in one note', () => {
       '[!conflict]',
     );
     expect(merge('one', 'one\n```\ncode\n```', 'one\nnew').join('\n')).toContain('[!conflict]');
+  });
+
+  it('a nested line stays under its parent when the other PC adds an item there', () => {
+    expect(merge('- A\n- B', '- A\n- B\n  - of B', '- A\n- B\n- C')).toEqual([
+      '- A',
+      '- B',
+      '  - of B',
+      '- C',
+    ]);
+    // Drive's own nested lines first, then this PC's, then Drive's next item.
+    expect(merge('- A', '- A\n  - mine', '- A\n  - drive\n    - deep\n- C')).toEqual([
+      '- A',
+      '  - drive',
+      '    - deep',
+      '  - mine',
+      '- C',
+    ]);
+    // Drive edited the parent and added an item under it, all one change.
+    expect(merge('- A\n- B', '- A\n- B\n  - of B', '- A\n- B!\n- C')).toEqual([
+      '- A',
+      '- B!',
+      '  - of B',
+      '- C',
+    ]);
+    // This PC added under A and edited B, where Drive added an item between them.
+    expect(merge('- A\n- B', '- A\n  - of A\n- B!', '- A\n- New\n- B')).toEqual([
+      '- A',
+      '  - of A',
+      '- New',
+      '- B!',
+    ]);
+  });
+
+  it('a line added right under one the other side deleted keeps the callout', () => {
+    const cases = [
+      // An item with a line added under it; the last line of a section; the last line of the note.
+      ['- A\n- B\n- C', '- A\n- B\n  - on B\n- C', '- A\n- C', 'on B'],
+      ['# T\n## Old\n- x\n## Next', '# T\n## Old\n- x\n- y\n## Next', '# T\n## Next', 'y'],
+      ['- A\n- B\n- C', '- A\n- B\n  - on B\n- C', '- A\n- C\n- D', 'on B'],
+    ] as const;
+    for (const [base, mine, theirs, added] of cases)
+      for (const [here, there] of [
+        [mine, theirs],
+        [theirs, mine],
+      ] as const) {
+        const result = mergeText(base, here, there, labels);
+        expect(result.conflicts).toBe(1);
+        expect(result.text).toContain(added);
+      }
+    // A blank line taken out above it is no reason for one.
+    expect(merge('one\n\n', 'one\n\ntwo', 'one\n')).toEqual(['one', 'two']);
+  });
+
+  it('the same line moved, or added beside a change, on both sides is there once', () => {
+    expect(merge('call Bob\nq', 'q\ncall Bob', 'q\ncall Bob\nz')).toEqual(['q', 'call Bob', 'z']);
+    expect(merge('a\nb', 'a\nb\nmilk', 'a\nb2\nmilk')).toEqual(['a', 'b2', 'milk']);
+    expect(merge('a\nb', 'a\nb2\nmilk', 'a\nb\nmilk\neggs')).toEqual(['a', 'b2', 'milk', 'eggs']);
+    // The end of Drive's changed lines is what this PC added.
+    expect(merge('a\nb', 'a\nb\nmilk', 'a\nb2\neggs\nmilk')).toEqual(['a', 'b2', 'eggs', 'milk']);
+    expect(merge('a\nb', 'a\nmilk\nb', 'a\nmilk\nb2')).toEqual(['a', 'milk', 'b2']);
+    // Two copies in the note, each side moving another one: both stay.
+    const two = merge('P\nq\nP\nr', 'q\nP\nr\nP', 'P\nq\nr\nP');
+    expect(two.filter((line) => line === 'P').length).toBeGreaterThanOrEqual(2);
   });
 
   it('undo of an agent’s change keeps the callout for lines added at one place (D-185)', () => {
@@ -281,4 +345,51 @@ describe('several PCs in one note, merging at any moment', () => {
     },
     TIMEOUT,
   );
+});
+
+describe('an outline several PCs type in: nested lines, repeated ones, moves', () => {
+  const play = (pcs: number, script: readonly { pc: number; edits: readonly Edit[] }[]): void => {
+    const typing = new Typing();
+    let drive = [...START];
+    let conflicts = 0;
+    const sides = Array.from({ length: pcs }, () => ({ base: [...START], note: [...START] }));
+    const sync = (index: number): void => {
+      const side = sides[index];
+      if (!side) return;
+      const merged = mergeLines(side.base, side.note, drive, labels);
+      conflicts += merged.conflicts;
+      drive = side.note = side.base = merged.lines;
+    };
+    for (const { pc, edits: some } of script) {
+      const side = sides[pc % pcs];
+      if (!side) continue;
+      for (const edit of some) side.note = typing.apply(side.note, edit, pc % pcs);
+      sync((pc >> 2) % pcs);
+    }
+    for (let round = 0; round < 2; round++) for (let pc = 0; pc < pcs; pc++) sync(pc);
+    for (const side of sides) expect(side.note).toEqual(sides[0]?.note);
+    typing.check(sides[0]?.note ?? [], conflicts);
+    if (script.every(({ edits: some }) => some.every((edit) => ADDING.includes(edit.kind))))
+      expect(conflicts).toBe(0);
+  };
+  const ADDING: readonly string[] = ['append', 'item', 'child', 'repeat'];
+  const script = (edit: fc.Arbitrary<Edit>) =>
+    fc.array(
+      fc.record({ pc: fc.nat({ max: 15 }), edits: fc.array(edit, { minLength: 1, maxLength: 3 }) }),
+      { minLength: 2, maxLength: 12 },
+    );
+
+  for (const [name, edit] of [
+    ['only adding', additions],
+    ['any edit', edits],
+  ] as const)
+    it(
+      `${name}: nothing lost or doubled, every nested line under its own parent`,
+      () => {
+        fc.assert(fc.property(fc.integer({ min: 2, max: 3 }), script(edit), play), {
+          numRuns: RUNS,
+        });
+      },
+      TIMEOUT,
+    );
 });
