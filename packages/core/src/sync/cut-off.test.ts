@@ -685,6 +685,130 @@ describe('a list deleted on one PC, edited on another that hadn’t seen its lat
   });
 });
 
+describe('an edit this PC’s write replaced, and the list deleted before it was merged back', () => {
+  /** B's write lands over A's of the same moment, and B stops at `at`. */
+  const replaced = async (at: number): Promise<[CutPc, CutPc]> => {
+    const [a, b] = await pair({ n1: noteOf('n1', 'one', '', 'end') });
+    a.edit('n1', (text) => text.replace('one', 'one\nfrom A'));
+    b.edit('n1', (text) => `${text}from B\n`);
+    const { drive } = b;
+    drive.gap = async (_file, device) => {
+      if (device !== b.device) return;
+      drive.gap = null;
+      await a.sync();
+    };
+    await b.sync({ how: 'closed', at });
+    drive.gap = null;
+    drive.clock += 20_000;
+    return [a, b];
+  };
+  const expectBoth = (pcs: readonly CutPc[], lines: readonly string[], where: string): void => {
+    for (const pc of pcs) {
+      const body = bodyOf(pc.text('n1')).filter((line) => !line.startsWith('> [!conflict]'));
+      for (const line of lines)
+        expect(
+          body.filter((each) => each.replace(/^> /, '') === line),
+          `${where}: ${line}`,
+        ).toEqual([expect.any(String)]);
+    }
+  };
+
+  it('deleted by the other PC, edited here: it comes back with both, wherever each sync stops', async () => {
+    for (let at = 1; at <= 16; at++)
+      for (const again of [null, 2, 4, 6, 8, 10, 12, 14, 16, 18]) {
+        const [a, b] = await replaced(at);
+        await a.sync();
+        a.leave('n1', 'deleted');
+        await a.sync();
+        b.edit('n1', (text) => `${text}typed\n`);
+        if (again !== null) await b.sync({ how: 'closed', at: again });
+        await settle(b, a);
+        expectBoth([a, b], ['from A', 'from B', 'typed'], `stops ${at} and ${again}`);
+      }
+  });
+
+  it('so too when Drive’s version list lags, or refuses for a while', async () => {
+    for (let at = 1; at <= 16; at++)
+      for (const trouble of ['behind', 'refused'] as const) {
+        const [a, b] = await replaced(at);
+        await a.sync();
+        a.leave('n1', 'deleted');
+        await a.sync();
+        const { drive } = b;
+        if (trouble === 'behind') drive.behind = 1;
+        else drive.trashedVersions = false;
+        b.edit('n1', (text) => `${text}typed\n`);
+        for (let run = 0; run < 2; run++) await b.sync();
+        drive.behind = 0;
+        drive.trashedVersions = true;
+        await settle(b, a);
+        expectBoth([a, b], ['from A', 'from B', 'typed'], `stop ${at}, ${trouble}`);
+      }
+  });
+
+  it('a task both moved there in that moment, one edited it: the edit is there', async () => {
+    for (const deleter of ['here', 'there']) {
+      const [a, b] = await pair(lists);
+      move(b);
+      a.edit('k1', (text) => text.replace(`${report}\n`, ''));
+      a.edit('k2', (text) => `${text}${edited}\n`);
+      const { drive } = b;
+      drive.gap = async (file, device) => {
+        if (device !== b.device || file.flintId !== 'k2') return;
+        drive.gap = null;
+        await a.sync();
+      };
+      drive.behind = 1;
+      await b.sync();
+      drive.clock += 20_000;
+      if (deleter === 'there') {
+        await a.sync();
+        a.leave('k2', 'deleted');
+        await a.sync();
+        b.edit('k2', (text) => text.replace(milk, ticked(milk)));
+      } else b.leave('k2', 'deleted');
+      drive.behind = 0;
+      await settle(b, a);
+      for (const pc of [a, b]) expect(pc.text('k2'), deleter).toContain('Report due Friday');
+    }
+  });
+
+  it('Drive gives no versions of a file in its trash: it comes back without them, nothing else waits', async () => {
+    const [a, b] = await replaced(8);
+    await a.sync();
+    a.leave('n1', 'deleted');
+    await a.sync();
+    a.drive.trashedVersions = false;
+    b.edit('n1', (text) => `${text}typed\n`);
+    b.set('k1', taskList('k1', eggs));
+    expect(await b.sync()).toBe('synced');
+    expect(a.drive.contents().get('k1')).toContain('Eggs');
+    for (let run = 0; run < 3; run++) await settle(b, a);
+    expectBoth([a, b], ['one', 'from B', 'typed'], 'refused');
+    for (const pc of [a, b]) expect([pc.state.writes, pc.state.replaced]).toEqual([{}, {}]);
+  });
+
+  it('deleted here while Drive’s version list lags: it comes back with the other PC’s edit', async () => {
+    for (let at = 1; at <= 16; at++) {
+      const [a, b] = await replaced(at);
+      b.leave('n1', 'deleted');
+      b.drive.behind = 1;
+      for (let run = 0; run < 3; run++) await b.sync();
+      b.drive.behind = 0;
+      await settle(b, a);
+      expectBoth([a, b], ['from A'], `stop ${at}`);
+    }
+  });
+
+  it('deleted here, and Drive’s list never catches up: the delete goes through in the end', async () => {
+    const [, b] = await replaced(8);
+    b.leave('n1', 'deleted');
+    b.drive.behind = 1;
+    for (let run = 0; run < 25; run++) await b.sync();
+    expect(b.drive.fileNamed('n1')).toBeUndefined();
+  });
+});
+
 it('two lists that swap tasks: both edits are in a list here, wherever it stops', async () => {
   const tea = '- [ ] Tea [id:: tea01]';
   const poured = '- [ ] Tea poured [id:: tea01]';

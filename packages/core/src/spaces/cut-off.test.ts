@@ -241,6 +241,40 @@ describe('a list one member deleted, edited by another who hadn’t seen its lat
   });
 });
 
+it(
+  'a pinned task another member moved to another list: the pin goes with it, wherever that round stops',
+  { timeout: 30_000 },
+  async () => {
+    const pinned = '- [ ] Eggs [reminder:: 2026-03-12T09:00] [pinned:: true] [id:: egg01]';
+    for (const [from, to] of [
+      ['A', 'B'],
+      ['B', 'A'],
+      ['A', 'C'],
+    ] as const)
+      for (let at = 1; at <= 14; at++)
+        for (const after of at === 14 ? [false, true] : [false]) {
+          const [alex, sam] = await pair({
+            A: taskList('A', from === 'A' ? eggs : milk),
+            B: taskList('B', from === 'B' ? eggs : milk.replace('mil01', 'mil02')),
+          });
+          sam.edit(from, (text) => text.replace(eggs, pinned));
+          await sam.round();
+          alex.edit(from, (text) => text.replace(`${eggs}\n`, ''));
+          alex.edit(to, (text) => `${text === '' ? taskList(to) : text}${eggs}\n`);
+          await alex.round();
+          await sam.round({ how: 'closed', at, after });
+          await settleRounds(sam, alex);
+          const where = `${from} to ${to}, ${after ? 'after' : 'before'} step ${at}`;
+          expect(sam.files.get(to), where).toContain(pinned);
+          expect(alex.files.get(to), where).not.toContain('pinned');
+          // Cleared where it is now, it stays cleared.
+          sam.edit(to, (text) => text.replace(pinned, eggs));
+          await settleRounds(sam, alex);
+          expect(sam.files.get(to), where).not.toContain('pinned');
+        }
+  },
+);
+
 const RUNS = Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 300) / 3);
 for (const leaving of [false, true])
   it(`several lists and a note, rounds cut off at any step${leaving ? ', lists that leave and come back' : ''}: no word or tick lost, everyone the same`, async () => {

@@ -20,7 +20,7 @@ import { mergeLists, type ListVersions } from './merge.js';
 import { taskIds, withoutTasks } from './tasks-of.js';
 import type { Combine } from './text-merge.js';
 import { madeAtOnce, mergeJson, writtenOver, type SideBySide, type WriteMark } from './replaced.js';
-import type { Landing, LinkedFile, SyncState, SyncedGroup } from './state.js';
+import type { Landing, LinkedFile, SyncState, SyncedGroup, SyncedItem } from './state.js';
 import { documentLines, isNewerFormat, parseDocument, type TaskNode } from '../format/document.js';
 import { sha256 } from '../spaces/sha256.js';
 import { decodeUtf8, encodeUtf8 } from './utf8.js';
@@ -151,6 +151,9 @@ const REPAIR_RUNS = 4;
 /** How often a write is looked for among the versions, and a waiting version asked for. */
 const LOOK_TRIES = 5;
 
+/** Runs a deleted list waits for Drive's version list to say what this PC's last write replaced. */
+const HOLD_RUNS = 20;
+
 /** What a look counts while Drive's list is behind the file (it lacks the version it holds). */
 const BEHIND_TRY = 0.05;
 
@@ -209,6 +212,18 @@ export function attachmentNames(text: string): string[] {
 export function linkedTargets(text: string): string[] {
   return [...new Set([...text.matchAll(LINKED_FILE)].map((match) => match[1] ?? ''))];
 }
+
+/** A list's file in Drive's trash, as this PC last knew it. */
+const inTrash = (listId: string, { fileId, revision, name }: SyncedItem): RemoteFile => ({
+  id: fileId,
+  name,
+  kind: 'list',
+  flintId: listId,
+  revision,
+  size: 0,
+  modifiedTime: 0,
+  device: null,
+});
 
 function json<T>(bytes: Uint8Array | null, fallback: T): T {
   if (bytes === null) return fallback;
@@ -286,6 +301,20 @@ export class SyncEngine {
 
   /** Lists this run can't tell whether an earlier write of this PC is in Drive's file. */
   private readonly unsure = new Set<string>();
+
+  /** How many runs a deleted list has waited. */
+  private readonly held = new Map<string, number>();
+
+  /** Whether it isn't known yet what this PC's last write to a deleted list replaced; not for good. */
+  private holds(listId: string): boolean {
+    if (!this.state.writes[listId] || !this.unsure.has(listId)) {
+      this.held.delete(listId);
+      return false;
+    }
+    const runs = (this.held.get(listId) ?? 0) + 1;
+    this.held.set(listId, runs);
+    return runs < HOLD_RUNS;
+  }
 
   /** Whether a waiting version is worth asking for in this session. */
   private readonly askable = (version: SideBySide): boolean =>
@@ -367,8 +396,17 @@ export class SyncEngine {
     const versions = listed ?? [];
     const last = versions.length - 1;
     const holds = (written ?? file).version;
-    const behind =
+    let behind =
       holds !== undefined && versions.length > 0 && !versions.some((each) => each.id === holds);
+    if (!written && holds === undefined && last >= 0) {
+      // A file in the trash: whether the list has what it holds is told by its content.
+      const [now, newest] = [
+        await ask(() => this.drive.read(file)),
+        await ask(() => this.drive.readVersion(file, versions[last]?.id ?? '')),
+      ];
+      if (!now || !newest) this.unsure.add(key);
+      else behind = sha256(now) !== sha256(newest);
+    }
     if (!written && (!listed || behind)) this.unsure.add(key);
     const left: WriteMark[] = [];
     const replaced: SideBySide[] = [];
@@ -492,21 +530,29 @@ export class SyncEngine {
 
   /**
    * A list's text in Drive with every waiting version merged in, for a list this PC no longer has
-   * or syncs: what its write replaced isn't left out of Drive (D-190 Q9).
+   * or syncs, or that Drive has in its trash: what its write replaced isn't left out (D-190 Q9).
    */
-  private async withWaiting(listId: string, file: RemoteFile, now: number): Promise<string> {
-    let text = decoder.decode(await this.drive.read(file));
-    for (const version of this.state.replaced[listId]?.versions ?? []) {
+  private async withWaiting(
+    listId: string,
+    file: RemoteFile,
+    now: number,
+    last?: string,
+  ): Promise<string> {
+    const drives = last ?? decoder.decode(await this.drive.read(file));
+    let text = drives;
+    // The one that landed on this PC's write first: it is what the file holds, the others go in it.
+    const waiting = [...(this.state.replaced[listId]?.versions ?? [])];
+    for (const version of waiting.sort((a, b) => Number(!a.landed) - Number(!b.landed))) {
       const read = await this.textsOf(file, version);
       if (typeof read === 'string') continue;
       const theirs = this.caughtUp(listId, read, now);
       if (version.landed) {
-        if (version.revision === file.revision) text = theirs;
+        if (read.theirs === drives) text = theirs;
         continue;
       }
       if ([text, theirs].some((each) => isNewerFormat(parseDocument(each)))) continue;
-      text =
-        this.mergeOne({ listId, base: read.had, mine: text, theirs, known: theirs }, now) ?? text;
+      // (Neither copy was made from the other: a task both got in that moment stays as both have it.)
+      text = this.mergeOne({ listId, base: read.had, mine: text, theirs }, now) ?? text;
     }
     return text;
   }
@@ -1088,12 +1134,16 @@ export class SyncEngine {
     this.unsure.clear();
     // D-190 Q9: writes of a run that stopped before its check, then what replaced versions held.
     for (const key of Object.keys(state.writes)) {
+      const isIt = (id: string | undefined): boolean =>
+        state.writes[key]?.some((mark) => mark.fileId === id) === true;
+      const gone = state.items[key];
       const file = key.startsWith('meta:')
         ? meta(key.slice(5))
-        : files.find(
-            (each) =>
-              each.kind === 'list' && state.writes[key]?.some((mark) => mark.fileId === each.id),
-          );
+        : (files.find((each) => each.kind === 'list' && isIt(each.id)) ??
+          // Deleted since on another PC: Drive's trash may still tell what the write replaced.
+          (gone && isIt(gone.fileId) && removedFile.removed[key]?.how === 'deleted'
+            ? inTrash(key, gone)
+            : undefined));
       if (!file) {
         delete state.writes[key];
         continue;
@@ -1252,6 +1302,17 @@ export class SyncEngine {
               base === null ? null : await this.lastText(id, [record.file, previous.fileId]);
             // (Not again at once: Drive's trouble may take minutes.)
             if (last === 'later') continue;
+            const waits = state.replaced[id]?.fileId === previous.fileId;
+            const theirs =
+              last !== null && waits
+                ? await this.withWaiting(id, inTrash(id, previous), now, last)
+                : last;
+            // What this PC's last write replaced isn't found yet, or refused this time: likewise.
+            // (Kept until the list has its new file: a stop before that merges the same again.)
+            const later = (state.replaced[id]?.versions ?? []).some(
+              (each) => this.refused.has(each.id) && this.askable(each),
+            );
+            if (last !== null && (this.holds(id) || (waits && later))) continue;
             delete removedFile.removed[id];
             if (last === null) delete state.items[id];
             else
@@ -1260,7 +1321,7 @@ export class SyncEngine {
                 revision: previous.revision,
                 name: previous.name,
               });
-            versions.push({ listId: id, base: last === null ? null : base, mine, theirs: last });
+            versions.push({ listId: id, base: last === null ? null : base, mine, theirs });
             texts.set(id, { mine, theirs: null, file: null });
             continue;
           }
@@ -1281,6 +1342,9 @@ export class SyncEngine {
             delete state.items[id];
             continue;
           }
+          // What this PC's last write replaced isn't known yet (Drive's version list may lag): the
+          // delete waits, as another PC's edit wins over it.
+          if (file.revision === previous.revision && this.holds(id)) continue;
           if (file.revision === previous.revision) {
             await drive.trash(file);
             removedFile.removed[id] = { how: 'deleted', at: now, device, file: file.id };

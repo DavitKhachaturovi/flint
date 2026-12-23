@@ -493,6 +493,9 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
   const landing = differing(sentById, mergedById);
   if (Object.keys(landing).length > 0 || state.pending !== null) {
     reached(true, landing);
+    // Your fields on every task: one on its way to another list is in no file here for a moment.
+    // (A file that holds the task goes before this, so a pin cleared there stays cleared.)
+    state.carried = new Map(mine);
     await saveState();
   }
 

@@ -43,6 +43,13 @@ export class FakeDrive {
   /** Bytes left; Infinity by default. */
   quota = Number.POSITIVE_INFINITY;
   offline = false;
+  /**
+   * Whether a file in the trash still gives its versions. Drive's guides say that such a file can be
+   * accessed until it is deleted for good, and nothing of its versions.
+   */
+  trashedVersions = true;
+  /** How many of a file's newest versions Drive's list lacks (it may lag). */
+  behind = 0;
   signedOut = false;
   /** Called before every write; a test can change Drive in between (a race with another PC). */
   beforeWrite: ((file: RemoteFile) => void) | null = null;
@@ -180,11 +187,19 @@ export class FakeDrive {
     };
   }
 
+  private withVersions(file: RemoteFile): Stored {
+    const stored = this.files.get(file.id);
+    if (!stored) throw new DriveError('other', `Drive answered 404: no file ${file.id}`);
+    if (stored.trashed && !this.trashedVersions)
+      throw new DriveError('other', `Drive answered 403: ${file.id} is in the trash`);
+    return stored;
+  }
+
   versions(file: RemoteFile): RemoteVersion[] {
     this.check('versions');
-    const stored = this.files.get(file.id);
-    if (!stored || stored.trashed) throw new DriveError('other', `no file ${file.id}`);
-    return stored.versions.map(({ id, revision, modifiedTime }) => ({
+    const stored = this.withVersions(file);
+    const listed = stored.versions.slice(0, stored.versions.length - this.behind);
+    return listed.map(({ id, revision, modifiedTime }) => ({
       id,
       revision,
       modifiedTime,
@@ -193,7 +208,7 @@ export class FakeDrive {
 
   readVersion(file: RemoteFile, version: string): Uint8Array {
     this.check('readVersion');
-    const found = this.files.get(file.id)?.versions.find((each) => each.id === version);
+    const found = this.withVersions(file).versions.find((each) => each.id === version);
     if (!found) throw new DriveError('other', `Drive answered 404: no version ${version}`);
     return found.content.slice();
   }

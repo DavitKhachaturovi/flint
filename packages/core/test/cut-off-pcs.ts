@@ -292,6 +292,20 @@ export async function cutOffPcs(
       await pc.sync(how === 'locked' ? { how, list } : { how, at, after: people.below(2) === 0 });
       stopped?.(pc);
       if (people.below(3) > 0) people.act(lists(pc));
+    } else if (kind === 5 && races) {
+      // The other PC's write is replaced: this one's lands right on it (Drive only checks before).
+      // Drive's version list may lag, and Flint be closed before it was looked at.
+      const { drive } = first;
+      drive.gap = async (_file, device) => {
+        if (device !== pc.device) return;
+        drive.gap = null;
+        await other.sync();
+      };
+      drive.behind = people.below(2);
+      await pc.sync(people.below(2) === 0 ? { how: 'closed', at: 5 + people.below(12) } : null);
+      drive.gap = null;
+      if (people.below(2) === 0) await other.sync();
+      drive.behind = 0;
     } else if (kind < 8 && races) {
       const at = ['drive update', 'write ', 'drive versions'][people.below(3)] ?? '';
       pc.before = async (step) => {

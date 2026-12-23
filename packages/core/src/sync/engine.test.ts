@@ -1109,7 +1109,8 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       addTask(a, 'first');
       await a.sync();
       a.lists.delete('groc');
-      for (const pc of [a, b, a, b, a]) await pc.sync();
+      // (The delete waits for the list: it could tell of another PC's edit.)
+      for (const pc of [a, b, a, b, a, b]) await pc.sync();
       for (const pc of [a, b]) expect(pc.text('groc'), `${looks} looks`).toBeUndefined();
       expect(drive.fileNamed('Groceries')).toBeUndefined();
     }
