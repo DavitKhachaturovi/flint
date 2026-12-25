@@ -2846,7 +2846,12 @@ async function start(): Promise<void> {
     app.on('before-quit', () => void sync.close());
     if (syncHooks && syncFake) {
       syncHooks.syncDrive = syncFake;
-      if (syncFakeOneDrive) syncHooks.syncOneDrive = syncFakeOneDrive;
+      if (syncFakeOneDrive) {
+        syncHooks.syncOneDrive = syncFakeOneDrive;
+        const places = { google: syncFake, microsoft: syncFakeOneDrive };
+        syncHooks.moveListsAway = async (to, account) =>
+          (await import('./sync/other-device.js')).moveListsAway(places, to, account);
+      }
       // Twice: a run already under way may have started before what the test just did; the one
       // queued behind it (or a new one) has it.
       syncHooks.syncNow = async () => {
@@ -3312,6 +3317,7 @@ async function start(): Promise<void> {
       email: account.email,
       provider: account.provider ?? 'google',
       personal: accountKey(account.provider, account.email) === personal,
+      folderOnly: account.access === 'own',
       signedOut:
         signedOut.has(accountKey(account.provider, account.email)) ||
         (accountKey(account.provider, account.email) === personal &&
@@ -3332,6 +3338,9 @@ async function start(): Promise<void> {
     moving: null,
     moved: null,
     switchError: null,
+    switchOther: false,
+    signing: null,
+    left: null,
     email: null,
     lastSync: null,
     folderId: null,

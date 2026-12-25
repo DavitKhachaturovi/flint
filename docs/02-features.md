@@ -853,7 +853,7 @@ Settings live in app data, not in the Flint folder (04). They include at least:
 
 ### SYNC-01 — Google Drive sync (1.5.0, D-161; was Later in D-78)
 **D-189:** this is the **personal space's** sync, unchanged; shared spaces sync with other people by SPACE-* (04 §9).
-Opt-in sync of chosen lists, notes and groups between your PCs through **your own Google Drive**. Look and wording: `design/mockups/13-google-drive-sync.html` (eight states). OneDrive (Microsoft Graph) stays Later; no iCloud.
+Opt-in sync of chosen lists, notes and groups between your PCs through **your own Google Drive**. Look and wording: `design/mockups/13-google-drive-sync.html` (eight states). **OneDrive too since D-197** (after 1.10.0, below); no iCloud.
 
 **Principles**
 - The local Flint folder stays the **source of truth**; everything works offline as before. Sync is a second copy in Drive that Flint merges with, never a replacement.
@@ -866,6 +866,14 @@ Opt-in sync of chosen lists, notes and groups between your PCs through **your ow
 - **Choose…** (D-161 Q1, Proposed design, mockup state "Choose items"): "Choose what syncs", two sections grouped as in the sidebar: **On this PC** (Inbox, groups with their lists indented, ungrouped lists and notes, quick notes last) and **In Drive, not on this PC** (what other PCs sync that this one doesn't have). A ticked group ticks its lists (shown as implied). Cancel / Save; the footer counts what will sync.
 - **The sync status button** in the sidebar, left of the sort and + buttons: a cloud icon for **synced** (cloud with a check), **syncing** (cloud with an arrow), **offline** (cloud crossed out) and **needs attention** (cloud with "!" and a dot). A click opens the **popover**: the state ("Synced · 2 min ago · you@gmail.com"), what syncs ("3 lists, 1 note and 1 group sync with Google Drive. Everything else stays on this PC."), unresolved conflicts ("1 conflict in Trip ideas", each opening that place, D-161 Q5), the problem and its action when one needs attention (Q8), **Sync settings…** and **Sync now**. It shows only the current state (the mockup's "Other states" block is a legend). Before Drive is connected the button is a plain cloud and opens Settings → Sync.
 - **Palette (D-106):** Sync now; Sync settings; Connect Google Drive (before connecting); Choose what syncs…; for the open list or note, **Sync "<name>" with Google Drive** or **Stop syncing "<name>"…** (Proposed). No shortcuts.
+
+**Google Drive or OneDrive (D-197, after 1.10.0; mockup 19, 4b, 4c, 8–9b)**
+- Your own lists sync with **one place at a time**. **Start syncing…** asks **Where?** (each place with its connected account, or "Sign in in your browser"; "Another account…" under it), then **What should sync?**. OneDrive says beforehand that Microsoft will ask for one folder of Flint's own.
+- **Where** (was "Drive folder"), under Sync your own lists: the place and its folder, **Open in Drive / OneDrive**, and **Switch to OneDrive… / Google Drive…**. Its question says what is copied and where to, that what is in the old place stays but is no longer updated, which devices pause, and that spaces don't move; for a place your lists were at before, first of all that what it has is replaced (**Switch and replace**).
+- **While it moves** the row counts the files and says that you can go on working; **Cancel** leaves everything as it was. Offline it waits and says why. Once the other devices know, it can't be cancelled and says that it finishes by itself. A switch that failed says why in the row, until **Try again** or **Not now**.
+- **Another device moved them:** "Paused: your lists moved to OneDrive on DESKTOP, today at 10:02. Changes you make here wait, and go along when you switch." with **Switch this PC too…** (also in the popover); signed in with an account that doesn't have them: "Your lists aren’t in this OneDrive." and **Try another account**.
+- An account that gave its folder only says so ("Can open only its folder Apps › Flint.") and isn't offered for spaces: adding it there asks Microsoft for the rest.
+- **Palette (D-106):** Switch your own lists to <place>…; Cancel switching to <place>; Switch this PC to <place> too…. Everything that named Google Drive names the place your lists are in.
 
 **The sidebar and Today**
 - One sidebar with everything on this PC. ~~Synced lists, notes and groups carry a small cloud icon after their name~~ **D-163 (1.5.1):** a synced item carries no mark in the sidebar (with everything synced, every row had a cloud); only a list or note with an unresolved conflict shows the cloud with "!" after its name (a group's header too, while one of its lists has one), titled "1 sync conflict". Which items sync: the header line below, the sort menu's Show filter and the status popover. A synced list's header says "Synced with Google Drive · 2 min ago" under the title, a synced note "Synced · 2 min ago" under its title (with the conflict chip when it has one).
@@ -907,7 +915,7 @@ Opt-in sync of chosen lists, notes and groups between your PCs through **your ow
 - A run that has to run again (another PC wrote meanwhile, a note being typed in) runs again 5 s later; **D-181:** the log says why (which note, list or bookkeeping file, the revision expected and found, which device wrote it and when). **D-183:** a run that changes nothing here asks for no other run (synced groups are applied only when they differ).
 - **Changing the Flint folder** (DATA-07) while connected: the account stays, the new folder syncs nothing until What should sync? is answered for it (Proposed).
 
-**Privacy (APP-09):** notes go only to the user's own Google Drive, only for what they choose to sync; Flint has no server. The network guard allows Google's sign-in and API hosts only from sync's own session and only while Drive is connected or a sign-in is under way (05 §5).
+**Privacy (APP-09):** notes go only to the user's own Google Drive or OneDrive, only for what they choose to sync; Flint has no server. The network guard allows Google's sign-in and API hosts only from sync's own session and only while Drive is connected or a sign-in is under way (05 §5).
 
 ### SYNC-02 — Sync checks what each device can read (next desktop release, D-166)
 Future-proofing for devices on different versions (separate desktop and phone versions, D-165). The check compares **what each app can read**, never app version numbers.

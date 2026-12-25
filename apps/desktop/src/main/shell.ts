@@ -156,6 +156,8 @@ export interface E2EHooks {
   syncDrive?: import('@flint/core/sync').FakeDrive;
   /** The OneDrive your own lists can be moved to (D-197). */
   syncOneDrive?: import('@flint/core/sync').FakeDrive;
+  /** Another PC of yours (LAPTOP) moves your lists there. */
+  moveListsAway?: (to: 'google' | 'microsoft', account: string) => Promise<void>;
   syncNow?: () => Promise<void>;
   /** The accounts whose changes elsewhere are asked for (the change feeds'). */
   watchedAccounts?: () => readonly string[];

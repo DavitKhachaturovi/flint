@@ -198,35 +198,46 @@ test.afterAll(async () => {
 });
 
 test('before connecting, the status button opens Settings → Sync & accounts, which starts from syncing your own lists', async () => {
-  await expect(statusButton()).toHaveAttribute('aria-label', 'Sync with Google Drive');
+  await expect(statusButton()).toHaveAttribute('aria-label', 'Sync your own lists');
   await statusButton().click();
   const section = main.locator('#settings-sync');
   await expect(section).toBeVisible();
   await expect(section).toContainText('Sync your own lists');
   await expect(section).toContainText(
-    'The same lists and notes on all your devices, through your Google Drive. Only you see them.',
+    'Lists and notes outside your spaces, the same on all your devices, through Google Drive or OneDrive. Only you see them.',
   );
   await expect(section).toContainText('Share lists with people');
   await expect(section).toContainText('No accounts yet');
   await expect(section.getByRole('button', { name: 'Start syncing…' })).toBeVisible();
 });
 
-test('connecting asks What should sync?, Only what I choose preselected', async () => {
+test('Start syncing… asks where, then what: Google Drive and Only what I choose preselected (D-197)', async () => {
   await main.locator('#settings-sync').getByRole('button', { name: 'Start syncing…' }).click();
   await expect(dialog()).toBeVisible();
-  await expect(dialog()).toContainText('Connected to Google Drive');
-  await expect(dialog()).toContainText('you@gmail.com · folder My Drive › Flint (development)');
+  await expect(dialog().getByRole('radio', { name: /Google Drive/ })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  // OneDrive says beforehand what Microsoft's page will ask for.
+  await dialog()
+    .getByRole('radio', { name: /OneDrive/ })
+    .click();
+  await expect(dialog()).toContainText('Microsoft asks for one folder of Flint’s own.');
+  await expect(dialog()).toContainText(
+    'Goes to OneDrive › Apps › Flint. You can switch at any time.',
+  );
+  await dialog()
+    .getByRole('radio', { name: /Google Drive/ })
+    .click();
+  await expect(dialog().locator('.sync-folder-note')).toHaveCount(0);
   await expect(dialog().getByRole('radio', { name: /Only what I choose/ })).toHaveAttribute(
     'aria-checked',
     'true',
   );
-  await expect(dialog()).toContainText(
-    'You can change this any time in Settings → Sync & accounts.',
-  );
-  await dialog().getByRole('button', { name: 'Continue' }).click();
+  await dialog().getByRole('button', { name: 'Sign in and start' }).click();
   await expect(dialog()).toHaveCount(0);
   const section = main.locator('#settings-sync');
-  await expect(section).toContainText('On, with Google · you@gmail.com.');
+  await expect(section).toContainText('On, with Google Drive · you@gmail.com.');
   await expect(section.locator('.sync-account-row')).toContainText('Syncs your own lists.');
   await expect(section.getByRole('radio', { name: 'Chosen items' })).toHaveAttribute(
     'aria-checked',
@@ -606,7 +617,7 @@ test('an account that is signed out says so in its row; Sign in again goes to th
   await signedOut([]);
   await expect(account().locator('.space-problem')).toHaveCount(0);
   await expect(account().getByRole('button', { name: 'Sign in again' })).toHaveCount(0);
-  await expect(own()).toContainText('On, with Google · you@gmail.com.');
+  await expect(own()).toContainText('On, with Google Drive · you@gmail.com.');
 });
 
 test('Stop syncing keeps the account, and every list here and in Drive; starting again needs no sign-in', async () => {
@@ -629,7 +640,7 @@ test('Stop syncing keeps the account, and every list here and in Drive; starting
   await expect(own().getByRole('button', { name: 'Stop syncing…' })).toBeFocused();
   await own().getByRole('button', { name: 'Stop syncing…' }).click();
   await dialog().getByRole('button', { name: 'Stop syncing', exact: true }).click();
-  await expect(own()).toContainText('Uses you@gmail.com, already connected.');
+  await expect(own()).toContainText('Google · you@gmail.com is already connected.');
   await expect(account()).not.toContainText('your own lists');
   await expect
     .poll(() => main.evaluate(() => (window as unknown as { moved: string[] }).moved.length))
@@ -643,11 +654,194 @@ test('Stop syncing keeps the account, and every list here and in Drive; starting
     .getByRole('radio', { name: /Everything/ })
     .click();
   await dialog().getByRole('button', { name: 'Start syncing', exact: true }).click();
-  await expect(own()).toContainText('On, with Google · you@gmail.com.');
+  await expect(own()).toContainText('On, with Google Drive · you@gmail.com.');
   await syncNow();
   // Nothing was read as deleted on the way.
   expect(Object.keys(await drive())).toEqual(expect.arrayContaining(Object.keys(before)));
   expect(await file('Groceries.md')).toContain('Light bulbs');
+});
+
+/** OneDrive's lists by name, and a change to the fake OneDrive. */
+const oneDrive = (): Promise<Record<string, string>> =>
+  app.evaluate(() => {
+    type E2E = { __flintE2E: { syncOneDrive: { contents(): Map<string, string> } } };
+    return Object.fromEntries((globalThis as unknown as E2E).__flintE2E.syncOneDrive.contents());
+  });
+const setOneDrive = (values: { offline?: boolean; quota?: number }): Promise<void> =>
+  app.evaluate((_electron, changes) => {
+    type E2E = { __flintE2E: { syncOneDrive: object } };
+    Object.assign((globalThis as unknown as E2E).__flintE2E.syncOneDrive, changes);
+  }, values);
+const signsIn = (answer: string): Promise<void> =>
+  app.evaluate((_electron, next) => {
+    type E2E = { __flintE2E: { microsoftSignIns?: string[] } };
+    (globalThis as unknown as E2E).__flintE2E.microsoftSignIns = [next];
+  }, answer);
+/** Another PC of yours moves your lists. */
+const movedAway = (to: 'google' | 'microsoft', email: string): Promise<void> =>
+  app.evaluate(
+    async (_electron, args) => {
+      type E2E = { __flintE2E: { moveListsAway(to: string, email: string): Promise<void> } };
+      await (globalThis as unknown as E2E).__flintE2E.moveListsAway(args.to, args.email);
+    },
+    { to, email },
+  );
+const where = () => main.locator('#settings-sync .settings-row', { hasText: /^Where/ });
+/** Pictures for a look at it (`FLINT_SHOTS`: a folder). */
+const picture = async (name: string): Promise<void> => {
+  const folder = process.env['FLINT_SHOTS'];
+  if (folder === undefined) return;
+  await main.waitForTimeout(500);
+  await main.screenshot({ path: join(folder, `${name}.png`) });
+};
+
+test('D-197: Switch to OneDrive… says what happens; a sign-in given up, or no way through, changes nothing', async () => {
+  await openSettings();
+  await expect(where()).toContainText('Google Drive · My Drive › Flint (development)');
+  await where().getByRole('button', { name: 'Switch to OneDrive…' }).click();
+  await expect(dialog()).toContainText('Switch your own lists to OneDrive?');
+  await expect(dialog()).toContainText('Sign in in your browser');
+  await expect(dialog()).toContainText('Microsoft asks for one folder of Flint’s own.');
+  await expect(dialog().locator('.sync-fact')).toHaveCount(4);
+  await expect(dialog()).toContainText('Your spaces stay where they are. Cabin goes on syncing.');
+  await picture('switch');
+  await main.keyboard.press('Escape');
+  await expect(dialog()).toHaveCount(0);
+  await expect(where().getByRole('button', { name: 'Switch to OneDrive…' })).toBeFocused();
+
+  await signsIn('wait');
+  await where().getByRole('button', { name: 'Switch to OneDrive…' }).click();
+  await dialog().getByRole('button', { name: 'Switch to OneDrive', exact: true }).click();
+  await expect(own()).toContainText('Waiting for Microsoft. Finish signing in in your browser.');
+  await expect(own()).toContainText('It asks for one folder of Flint’s own, Apps › Flint.');
+  await picture('switch-waiting');
+  await own().getByRole('button', { name: 'Cancel' }).click();
+  await expect(own()).toContainText('On, with Google Drive · you@gmail.com.');
+
+  // OneDrive can't be reached: it waits, says so, and Cancel leaves all as it was.
+  await setOneDrive({ offline: true });
+  await where().getByRole('button', { name: 'Switch to OneDrive…' }).click();
+  await dialog().getByRole('button', { name: 'Switch to OneDrive', exact: true }).click();
+  await expect(own()).toContainText('Moving to OneDrive waits: OneDrive can’t be reached.');
+  await expect(own()).toContainText('Google Drive stays in use until everything has arrived.');
+  await expect(statusButton()).toHaveAttribute('aria-label', 'Moving your lists to OneDrive');
+  await expect(where().getByRole('button')).toHaveCount(0);
+  await picture('moving');
+  await setOneDrive({ offline: false });
+  await own().getByRole('button', { name: 'Cancel' }).click();
+  await expect(own()).toContainText('On, with Google Drive · you@gmail.com.');
+  await expect(statusButton()).toHaveAttribute('aria-label', 'Synced with Google Drive');
+  expect(await oneDrive()).toEqual({});
+
+  // No room: said in its row, until it is put away.
+  await setOneDrive({ quota: 60 });
+  await where().getByRole('button', { name: 'Switch to OneDrive…' }).click();
+  await expect(dialog()).toContainText('you@outlook.com');
+  await dialog().getByRole('button', { name: 'Switch to OneDrive', exact: true }).click();
+  await expect(own().locator('.space-problem')).toHaveText(
+    'Your lists didn’t move. Your OneDrive is full. Nothing changed: your lists still sync with Google Drive.',
+  );
+  await picture('switch-failed');
+  await own().getByRole('button', { name: 'Not now' }).click();
+  await expect(own().locator('.space-problem')).toHaveCount(0);
+  await expect(own().getByRole('button', { name: 'Sync now' })).toBeVisible();
+  expect(await oneDrive()).toEqual({});
+  await setOneDrive({ quota: 1e9 });
+});
+
+test('D-197: your own lists go to OneDrive, and everything that names the place says so', async () => {
+  const before = await drive();
+  await openSettings();
+  await main.evaluate(() => {
+    const page = window as unknown as { moved: string[] };
+    page.moved = [];
+    document.addEventListener('animationstart', (event) => {
+      const target = event.target as HTMLElement;
+      if (target.closest('#settings-sync .sync-own')) page.moved.push(target.className);
+    });
+  });
+  await typeInPalette(main, 'Switch your own lists');
+  await main.locator('.palette-item', { hasText: 'Switch your own lists to OneDrive…' }).click();
+  await dialog().getByRole('button', { name: 'Switch to OneDrive', exact: true }).click();
+  await expect(own()).toContainText('On, with OneDrive · you@outlook.com.');
+  await expect(where()).toContainText('OneDrive · My files › Apps › Flint › Flint (development)');
+  await expect(where().getByRole('button', { name: 'Switch to Google Drive…' })).toBeVisible();
+  expect(await oneDrive()).toEqual(before);
+  // Its states come in with motion (D-89).
+  expect(
+    await main.evaluate(() => (window as unknown as { moved: string[] }).moved.length),
+  ).toBeGreaterThan(0);
+  const microsoft = account().filter({ hasText: 'you@outlook.com' });
+  await expect(microsoft).toContainText(
+    'Syncs your own lists. Can open only its folder Apps › Flint.',
+  );
+  await expect(account().filter({ hasText: 'you@gmail.com' })).toContainText(
+    'Syncs the space Cabin.',
+  );
+  await picture('onedrive');
+  await syncNow();
+  await expect(statusButton()).toHaveAttribute('aria-label', 'Synced with OneDrive');
+  await nav('Groceries').click({ button: 'right' });
+  await expect(menu().getByRole('menuitemradio', { name: /Sync with OneDrive/ })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  await main.keyboard.press('Escape');
+  // A change made here goes there, not to Google Drive.
+  const groceries = await file('Groceries.md');
+  await writeFile(join(flint, 'Groceries.md'), `${groceries}- [ ] Rice [id:: ffffff]\n`);
+  await expect
+    .poll(async () => {
+      await syncNow();
+      return (await oneDrive())['Groceries'];
+    })
+    .toContain('Rice');
+  expect((await drive())['Groceries']).not.toContain('Rice');
+  // An account that gave its folder only can't hold a space yet: it is asked for more first.
+  await typeInPalette(main, 'New space');
+  await main.locator('.palette-item', { hasText: 'New space…' }).first().click();
+  const made = main.locator('.space-new');
+  await made.locator('.sync-option', { hasText: 'Your devices' }).click();
+  await expect(made.locator('.space-account')).toHaveText(['you@gmail.com']);
+  await main.keyboard.press('Escape');
+  await expect(made).toHaveCount(0);
+});
+
+test('D-197: another PC moves your lists: this one pauses, says where, and goes along', async () => {
+  await movedAway('google', 'you@gmail.com');
+  await syncNow();
+  await expect(statusButton()).toHaveAttribute('aria-label', 'Sync is paused: your lists moved');
+  await openSettings();
+  await expect(own()).toContainText('Paused: your lists moved to Google Drive on LAPTOP, today at');
+  await expect(own()).toContainText('Changes you make here wait, and go along when you switch.');
+  await expect(main.locator('#settings-sync .sync-under')).toHaveCount(0);
+  await picture('moved');
+  const reading = await file('Reading.md');
+  await writeFile(join(flint, 'Reading.md'), `${reading}- [ ] Refactoring [id:: gggggg]\n`);
+  await statusButton().click();
+  const popover = main.locator('.sync-popover');
+  await expect(popover).toContainText('Your lists moved to Google Drive');
+  await popover.getByRole('button', { name: 'Switch this PC too…' }).click();
+  // Its account is connected already: no sign-in.
+  await expect(own()).toContainText('On, with Google Drive · you@gmail.com.');
+  await syncNow();
+  await expect.poll(async () => (await drive())['Reading']).toContain('Refactoring');
+  expect(await file('Groceries.md')).toContain('Rice');
+  // Going back replaces what OneDrive still has: said first.
+  await where().getByRole('button', { name: 'Switch to OneDrive…' }).click();
+  await expect(dialog().locator('.space-problem')).toContainText(
+    'OneDrive still has your lists from when you left it today at',
+  );
+  await expect(dialog().getByRole('button', { name: 'Switch and replace' })).toBeVisible();
+  await picture('switch-back');
+  await main.keyboard.press('Escape');
+  await expect(dialog()).toHaveCount(0);
+  await account()
+    .filter({ hasText: 'you@outlook.com' })
+    .getByRole('button', { name: 'Disconnect…' })
+    .click();
+  await dialog().getByRole('button', { name: 'Disconnect on this PC' }).click();
+  await expect(account()).toHaveCount(1);
 });
 
 test('Disconnect, on this PC only: it says what stops here, and keeps everything here and in Drive', async () => {

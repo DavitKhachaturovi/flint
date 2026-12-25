@@ -122,7 +122,7 @@ test('Settings → About: the status line, Check for updates, the switch and the
   const about = main.locator('#settings-about');
   await expect(about.locator('.settings-row').first()).toContainText(
     // D-161, D-190: the row says what syncs or is shared, and where.
-    'Your notes stay on this PC unless you sync or share them. Your own lists sync through your Google Drive; a space through the Google Drive or OneDrive of the person who made it, where everyone in it can read it. Flint has no server of its own. Flint sends no telemetry and only contacts GitHub to check for updates, which you can turn off.',
+    'Your notes stay on this PC unless you sync or share them. Your own lists sync through your Google Drive or OneDrive; a space through the Google Drive or OneDrive of the person who made it, where everyone in it can read it. Flint has no server of its own. Flint sends no telemetry and only contacts GitHub to check for updates, which you can turn off.',
   );
   const version = about.locator('.settings-row', { hasText: /^Flint \d/ });
   const status = version.locator('.update-status');

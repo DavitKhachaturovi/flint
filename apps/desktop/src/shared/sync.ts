@@ -121,6 +121,19 @@ export interface SyncStatusView {
   } | null;
   /** Why the last switch (or going along with one) failed: nothing changed. */
   readonly switchError: string | null;
+  /** Going along failed as your lists aren't in that account: another one may have them. */
+  readonly switchOther: boolean;
+  /** Phase `signing-in`: whose page is open in the browser, and what for. */
+  readonly signing: {
+    readonly provider: SyncProvider;
+    readonly why: 'start' | 'again' | 'switch' | 'follow';
+  } | null;
+  /** The other place, when your lists were there before: going back replaces what it has. */
+  readonly left: {
+    readonly provider: SyncProvider;
+    readonly account: string;
+    readonly at: number;
+  } | null;
   /** Why the last Connect failed (Google's words), shown in Settings → Sync until the next try. */
   readonly connectError: string | null;
   /** SYNC-02: the devices that sync with this Drive folder, this PC first. */
@@ -158,7 +171,10 @@ export type SyncAction =
    * sign-in opens in the browser.
    */
   | { readonly kind: 'switch'; readonly to: SyncProvider; readonly account?: string }
-  /** Until the other devices know (`SyncStatusView.moving.settled`): all stays as it was. */
+  /**
+   * Until the other devices know (`SyncStatusView.moving.settled`): all stays as it was. After a
+   * switch that failed: what it said goes.
+   */
   | { readonly kind: 'cancel-switch' }
   /** Phase `moved`: this PC goes along. `other`: with another account than the one it says. */
   | { readonly kind: 'follow'; readonly other?: boolean }

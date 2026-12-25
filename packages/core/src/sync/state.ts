@@ -86,6 +86,11 @@ export interface Moving {
   dropped?: boolean;
 }
 
+/** A place your lists were at before. */
+export interface Left extends MovePlace {
+  readonly at: number;
+}
+
 export interface SyncState {
   readonly flint: 1;
   /** The Drive folder's ID, null until the first sync made or found it. */
@@ -121,6 +126,8 @@ export interface SyncState {
   /** Where they are; not said: Google Drive (before D-197 there was no other). */
   provider: 'google' | 'microsoft';
   moving: Moving | null;
+  /** The place they left, as this device knows: going back replaces what is there (D-197 Q2). */
+  left: Left | null;
 }
 
 export function emptyState(): SyncState {
@@ -144,6 +151,7 @@ export function emptyState(): SyncState {
     replaced: {},
     provider: 'google',
     moving: null,
+    left: null,
   };
 }
 
@@ -218,6 +226,13 @@ export function readState(text: string | null): SyncState {
     ) as SyncState['replaced'];
     state.provider = value.provider === 'microsoft' ? 'microsoft' : 'google';
     state.moving = readMoving(value.moving);
+    const { left } = value;
+    if (left && typeof left.account === 'string' && typeof left.at === 'number')
+      state.left = {
+        provider: left.provider === 'microsoft' ? 'microsoft' : 'google',
+        account: left.account,
+        at: left.at,
+      };
     state.lastSync = typeof value.lastSync === 'number' ? value.lastSync : null;
   } catch {
     // An unreadable state file is a new connection (docs/04 §7).

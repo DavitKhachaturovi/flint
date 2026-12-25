@@ -216,6 +216,10 @@ export function SettingsScreen(props: {
   readonly onSyncStart: () => void;
   readonly onSyncStartAgain: () => void;
   readonly onSyncStop: () => void;
+  readonly onSyncSwitch: () => void;
+  readonly onSyncSwitchAgain: () => void;
+  /** Whose sign-in the last start of your own lists was. */
+  readonly syncStartedWith: 'google' | 'microsoft';
   readonly onSyncChoose: () => void;
   readonly onSyncMode: (mode: SyncMode) => void;
   readonly onShare: () => void;
@@ -681,6 +685,9 @@ export function SettingsScreen(props: {
         onStart={props.onSyncStart}
         onStartAgain={props.onSyncStartAgain}
         onStop={props.onSyncStop}
+        onSwitch={props.onSyncSwitch}
+        onSwitchAgain={props.onSyncSwitchAgain}
+        startedWith={props.syncStartedWith}
         onMode={props.onSyncMode}
         onChoose={props.onSyncChoose}
         onShare={props.onShare}
@@ -1019,7 +1026,7 @@ export function SettingsScreen(props: {
         {/* APP-09, D-16, D-132, D-136: stated plainly, first in About. */}
         <Row
           name="Privacy"
-          note="Your notes stay on this PC unless you sync or share them. Your own lists sync through your Google Drive; a space through the Google Drive or OneDrive of the person who made it, where everyone in it can read it. Flint has no server of its own. Flint sends no telemetry and only contacts GitHub to check for updates, which you can turn off. Give to Claude only hands a task to the Claude app on this computer; nothing leaves your machine unless you send it from Claude. AI agents you turn on in Settings → AI agents can read your lists and notes; what they read goes to their AI provider, not through Flint."
+          note="Your notes stay on this PC unless you sync or share them. Your own lists sync through your Google Drive or OneDrive; a space through the Google Drive or OneDrive of the person who made it, where everyone in it can read it. Flint has no server of its own. Flint sends no telemetry and only contacts GitHub to check for updates, which you can turn off. Give to Claude only hands a task to the Claude app on this computer; nothing leaves your machine unless you send it from Claude. AI agents you turn on in Settings → AI agents can read your lists and notes; what they read goes to their AI provider, not through Flint."
           filter={filter}
           words="privacy telemetry network data account offline github updates claude agents"
         />

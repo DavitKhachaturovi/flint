@@ -1436,3 +1436,15 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 50 | S3c, ending and agents: Space settings (people with Remove, Leave or Remove, Agents can change), the Leave dialog, an ended space's notice, line, card and cloud, Share again with the old people filled in, Leave on the Joined toast, members who left marked left, ended or left spaces never offered back; agents per space (read-only by default once shared, refused before anything changes, `space` on results with the shared note) | SPACE-05, SPACE-08 · Proposed details · S3c | 02 §15 |
 | 51 | S3c, moving out: `removed.json`'s unshared records (merged per list, kept), the merge dropping such a list and each member keeping theirs detached (never in Trash), the move-out question, the detached row and line with Move to Personal and Remove, a list moved back in as a fresh copy (Davit) | SPACE-07, SPACE-08 · Decided (D-190 Q15) with Proposed details · S3c | 02 §15, 04 §9 |
 | 52 | S5, OneDrive in the app: adding a Microsoft account (Settings, New space, Ctrl+K; waiting, Cancel, the approval link), joining on OneDrive (sign-in, no access, work account, the question before anything is made), New space and Invite on OneDrive, each space's lines naming its provider | SPACE-05, SPACE-06, SPACE-10 · Decided (D-190 Q17) with Proposed details · S5 | 02 §15 |
+
+## CJ. Your own lists in Google Drive or OneDrive (25 Dec 2026, D-197)
+
+| # | Item | Where it is | Docs |
+|---|---|---|---|
+| 1 | One place at a time, chosen when syncing starts; the folder-only Microsoft permission; which access each account gave | SYNC-01 · Built (on `next`) | 02, 04 §7, D-197 Q3 |
+| 2 | Switching: copied and checked, the old place marked, late writes; Cancel; offline, closed and full; going on after a restart | SYNC-01 · Built (on `next`) | 04 §7, D-197 |
+| 3 | The other devices pause and go along; an older Flint pauses by the sync version; another account; a move left half-way taken over after an hour | SYNC-01, SYNC-02 · Built (on `next`) | 04 §7, D-197 Q1 |
+| 4 | Going back replaces what the place still has, said first; a place in use is merged, never emptied | SYNC-01 · Built (on `next`) | D-197 Q2 |
+| 5 | The screens, the palette commands, the motion; the place named everywhere | SYNC-01, SPACE-10 · Built (on `next`) | 02, mockup 19 |
+| 6 | On real accounts: a switch there and back, two PCs, a list deleted and edited | SYNC-01 · To try (Davit) | handoff §0 |
+| 7 | The privacy page says OneDrive for your own lists too | WEB-01 · Waits for Davit's OK on the wording | D-197 |

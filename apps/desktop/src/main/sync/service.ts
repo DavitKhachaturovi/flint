@@ -174,6 +174,7 @@ export class SyncService {
   private newer: SyncNewerItem[] = [];
   private signing: { cancel(): void } | null = null;
   private signingAt: SyncProvider = 'google';
+  private signingWhy: 'start' | 'again' | 'switch' | 'follow' = 'start';
   /** D-197: where another device moved your lists, as last read. */
   private moved: Moved | null = null;
   /** The move under way here, and how far it is. */
@@ -181,6 +182,7 @@ export class SyncService {
   private giveUp = false;
   /** Why the last switch, or going along with one, failed. */
   private switchError: string | null = null;
+  private switchOther = false;
   /** Why the last sign-in failed, for Settings → Sync (cleared by the next try). */
   private connectError: string | null = null;
   private running: Promise<void> | null = null;
@@ -528,7 +530,13 @@ export class SyncService {
     const report = this.lastReport;
     return {
       // A sign-in open in the browser is what the windows show, whatever a sync does meanwhile.
-      phase: this.signing ? 'signing-in' : this.move ? 'moving' : this.phase,
+      phase: this.signing
+        ? 'signing-in'
+        : this.move
+          ? this.state.moving
+            ? 'moving'
+            : 'syncing'
+          : this.phase,
       provider: providerOf(this.account),
       moving:
         this.move && this.state.moving
@@ -549,6 +557,9 @@ export class SyncService {
           }
         : null,
       switchError: this.switchError,
+      switchOther: this.switchOther,
+      signing: this.signing ? { provider: this.signingAt, why: this.signingWhy } : null,
+      left: this.state.left,
       email: this.account?.email ?? null,
       lastSync: this.state.lastSync,
       folderId: this.state.folderId,
@@ -654,6 +665,12 @@ export class SyncService {
       case 'switch':
         return this.switchTo(action.to, action.account);
       case 'cancel-switch':
+        if (!this.move) {
+          this.switchError = null;
+          this.switchOther = false;
+          this.emit();
+          return;
+        }
         // (Too late once the other devices know: the move is only finished then.)
         this.giveUp = true;
         this.wakeMove?.();
@@ -741,6 +758,7 @@ export class SyncService {
     this.connectError = null;
     // Signed out: the same account again, unless another one is chosen on Google's page.
     this.signingAt = provider;
+    this.signingWhy = this.account ? 'again' : 'start';
     const signIn = place.signIn(this.account?.email);
     this.signing = signIn;
     this.emit();
@@ -851,12 +869,14 @@ export class SyncService {
   /** The account to use there: a connected one, or whoever signs in; null when nobody did. */
   private async accountAt(
     provider: SyncProvider,
+    why: 'switch' | 'follow',
     key: string | null,
     hint?: string,
   ): Promise<Account | null> {
     const known = key === null ? null : await this.options.accounts.get(key);
     if (known && providerOf(known) === provider) return known;
     this.signingAt = provider;
+    this.signingWhy = why;
     const signIn = this.place(provider).signIn(hint);
     this.signing = signIn;
     this.emit();
@@ -883,8 +903,9 @@ export class SyncService {
     if (!this.account || this.state.mode === null || this.signing || this.move) return;
     if (to === providerOf(this.account) || !this.place(to).available) return;
     this.switchError = null;
+    this.switchOther = false;
     const from = this.account;
-    const account = await this.accountAt(to, key ?? null);
+    const account = await this.accountAt(to, 'switch', key ?? null);
     // Stopped, disconnected or moved in another way while the browser was open.
     if (!account || this.account !== from || this.move) return;
     // One given up before is taken away first; one the other devices know of is finished.
@@ -1084,11 +1105,16 @@ export class SyncService {
     const { moved, engine } = this;
     if (!moved || !engine || this.signing || this.move) return;
     this.switchError = null;
+    this.switchOther = false;
     const key = other ? null : accountKey(moved.provider, moved.account);
-    const account = await this.accountAt(moved.provider, key, other ? undefined : moved.account);
+    const account = await this.accountAt(
+      moved.provider,
+      'follow',
+      key,
+      other ? undefined : moved.account,
+    );
     if (!account || this.engine !== engine || this.move) return;
     this.move = { done: 0, total: 0, waits: null, tries: 0 };
-    this.phase = 'syncing';
     this.emit();
     await this.running?.catch(() => undefined);
     try {
@@ -1101,6 +1127,7 @@ export class SyncService {
       if (this.engine !== engine) return;
       this.options.log(`not switched: ${error instanceof Error ? error.message : String(error)}`);
       this.switchError = this.movedNot(error, moved.provider);
+      this.switchOther = error instanceof MoveError && error.problem === 'not-there';
       this.move = null;
       this.phase = 'moved';
       this.emit();
@@ -1120,7 +1147,15 @@ export class SyncService {
     // Both sign-ins are where they are needed before, and tidied up after.
     await this.options.accounts.keep(before);
     await this.options.store.writeAccount(account);
-    const state: SyncState = { ...next, provider: providerOf(account) };
+    const state: SyncState = {
+      ...next,
+      provider: providerOf(account),
+      left: {
+        provider: providerOf(before),
+        account: before.email,
+        at: this.moved?.at ?? this.options.local.now(),
+      },
+    };
     await this.options.store.writeState(state);
     this.state = state;
     this.account = account;
@@ -1130,6 +1165,7 @@ export class SyncService {
     this.move = null;
     this.problem = null;
     this.switchError = null;
+    this.switchOther = false;
     await this.options.onAccount?.();
     this.makeEngine();
     this.phase = 'synced';

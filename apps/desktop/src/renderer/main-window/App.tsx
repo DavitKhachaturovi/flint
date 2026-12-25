@@ -88,7 +88,7 @@ import {
 import { CloudIcon, FocusIcon, MoreIcon, SettingsIcon as GearIcon } from './icons.js';
 import { FOCUS_ID, type FocusAction } from '../../shared/focus.js';
 import { NewSpaceDialog, PERSONAL_SPACE, SpaceHead, SpaceMenu } from './Spaces.js';
-import { PROVIDERS, type Provider } from '../../shared/providers.js';
+import { otherPlace, PROVIDERS, providerOf, type Provider } from '../../shared/providers.js';
 import {
   type AddingAccount,
   ApprovalDialog,
@@ -137,7 +137,8 @@ import {
   type SyncEverythingPreview,
   type SyncStatusView,
 } from '../../shared/sync.js';
-import { DisconnectDialog, StartDialog, StopOwnDialog } from './SyncAccounts.js';
+import { DisconnectDialog, StopOwnDialog } from './SyncAccounts.js';
+import { StartDialog, SwitchDialog } from './SyncPlaces.js';
 import {
   accountLabel,
   isPaused,
@@ -808,30 +809,41 @@ export function App(): ReactElement {
   // SPACE-10: the accounts, for Ctrl+K's commands too: at the start, and when your own lists start
   // or stop syncing, or their account asks to be signed in again.
   const ownSyncs = isConnected(sync);
+  /** Where your own lists sync, as Flint says it: "Google Drive", "OneDrive" (D-197). */
+  const { cloud } = providerOf(sync);
   const ownPaused = isPaused(sync);
   useEffect(() => {
     void window.flintMain.accounts().then(setAccounts);
-  }, [ownSyncs, ownPaused, sync.email]);
+  }, [ownSyncs, ownPaused, sync.email, sync.provider]);
+  /** Accounts a space can live with: not one that lets Flint open its own folder only (D-197). */
+  const spaceAccounts = useMemo(
+    () => accounts.filter((account) => !account.folderOnly),
+    [accounts],
+  );
   /** SYNC-01: how your own lists were last asked to start, for Try again. */
   const lastStart = useRef<Extract<SyncAction, { kind: 'connect' }> | null>(null);
   const connectOwn = (action: Extract<SyncAction, { kind: 'connect' }>): void => {
     lastStart.current = action;
     void syncAct(action);
   };
-  /**
-   * SYNC-01 (mockup 19): Start syncing… asks which account and what, when a Google account is
-   * connected; with none, Google's sign-in opens at once and What should sync? follows it.
-   */
+  /** SYNC-01 (mockup 19, D-197): Start syncing… asks where (Google Drive or OneDrive), then what. */
   const startSyncing = async (): Promise<void> => {
     if (sync.phase === 'setup') {
       setSyncDialog({ kind: 'setup' });
       return;
     }
-    const known = await window.flintMain.accounts();
-    setAccounts(known);
-    if (known.some((account) => account.provider === 'google' && !account.signedOut))
-      setSyncDialog({ kind: 'start' });
-    else connectOwn({ kind: 'connect' });
+    setAccounts(await window.flintMain.accounts());
+    setSyncDialog({ kind: 'start' });
+  };
+  /** D-197: your own lists go to the other place; how it was last asked, for Try again. */
+  const lastSwitch = useRef<Extract<SyncAction, { kind: 'switch' }> | null>(null);
+  const switchPlace = (action: Extract<SyncAction, { kind: 'switch' }>): void => {
+    lastSwitch.current = action;
+    void syncAct(action);
+  };
+  const askSwitch = async (): Promise<void> => {
+    setAccounts(await window.flintMain.accounts());
+    setSyncDialog({ kind: 'switch' });
   };
   const startSyncingAgain = (): void => {
     const last = lastStart.current;
@@ -879,7 +891,7 @@ export function App(): ReactElement {
     return [
       'divider',
       {
-        label: 'Sync with Google Drive',
+        label: `Sync with ${cloud}`,
         checked: on,
         action: () => {
           if (on) setSyncDialog({ kind: 'stop', id, name, mode, lists: count ?? 0 });
@@ -891,7 +903,7 @@ export function App(): ReactElement {
       ...(on && mode !== 'group'
         ? [
             {
-              label: 'Open in Google Drive',
+              label: `Open in ${cloud}`,
               action: () => void syncAct({ kind: 'open-drive', id }),
             },
           ]
@@ -5680,6 +5692,44 @@ export function App(): ReactElement {
                 keywords: 'sync google drive cloud turn off disconnect',
                 run: () => setSyncDialog({ kind: 'stop-own' }),
               },
+              // D-197: from one place to the other, and along with another PC's switch.
+              ...(sync.moving !== null
+                ? sync.moving.settled
+                  ? []
+                  : [
+                      {
+                        id: 'sync:cancel-switch',
+                        label: `Cancel switching to ${PROVIDERS[sync.moving.to].cloud}`,
+                        keywords: 'sync stop moving google drive onedrive cancel',
+                        run: () => void syncAct({ kind: 'cancel-switch' }),
+                      },
+                    ]
+                : sync.moved !== null
+                  ? [
+                      {
+                        id: 'sync:follow',
+                        label: `Switch this PC to ${PROVIDERS[sync.moved.provider].cloud} too…`,
+                        keywords: 'sync moved google drive onedrive paused follow',
+                        run: () => {
+                          // Where the sign-in waits, and says so if it fails.
+                          openSettings('sync');
+                          void syncAct({ kind: 'follow' });
+                        },
+                      },
+                    ]
+                  : sync.mode === null || ownPaused
+                    ? []
+                    : [
+                        {
+                          id: 'sync:switch',
+                          label: `Switch your own lists to ${PROVIDERS[otherPlace(sync.provider)].cloud}…`,
+                          keywords: 'sync move change google drive onedrive microsoft place',
+                          run: () => {
+                            openSettings('sync');
+                            void askSwitch();
+                          },
+                        },
+                      ]),
               ...(sync.mode === 'chosen'
                 ? [
                     {
@@ -5708,7 +5758,7 @@ export function App(): ReactElement {
                         }
                       : {
                           id: 'sync:start',
-                          label: `Sync "${view.name}" with Google Drive`,
+                          label: `Sync "${view.name}" with ${cloud}`,
                           keywords: 'sync google drive cloud start',
                           run: () => void syncAct({ kind: 'start', id: view.id }),
                         },
@@ -5716,7 +5766,7 @@ export function App(): ReactElement {
                       ? [
                           {
                             id: 'sync:open-file',
-                            label: `Open "${view.name}" in Google Drive`,
+                            label: `Open "${view.name}" in ${cloud}`,
                             keywords: 'sync google drive open browser file web',
                             run: () => void syncAct({ kind: 'open-drive', id: view.id }),
                           },
@@ -6173,7 +6223,7 @@ export function App(): ReactElement {
     return (
       <span className="sync-line">
         <CloudIcon size={13} />
-        {kind === 'list' ? `Synced with Google Drive · ${ago}` : `Synced · ${ago}`}
+        {kind === 'list' ? `Synced with ${cloud} · ${ago}` : `Synced · ${ago}`}
         {conflicts > 0 && (
           <button
             type="button"
@@ -6759,6 +6809,13 @@ export function App(): ReactElement {
                       onSyncStart={() => void startSyncing()}
                       onSyncStartAgain={startSyncingAgain}
                       onSyncStop={() => setSyncDialog({ kind: 'stop-own' })}
+                      onSyncSwitch={() => void askSwitch()}
+                      onSyncSwitchAgain={() => {
+                        const last = lastSwitch.current;
+                        if (last) switchPlace(last);
+                        else void askSwitch();
+                      }}
+                      syncStartedWith={lastStart.current?.provider ?? 'google'}
                       onSyncChoose={() => setSyncDialog({ kind: 'choose' })}
                       onShare={() => {
                         loadAccounts();
@@ -7575,7 +7632,7 @@ export function App(): ReactElement {
           {newSpace !== null && (
             <NewSpaceDialog
               kind={newSpace}
-              accounts={accounts}
+              accounts={spaceAccounts}
               adding={adding}
               onClose={() => setNewSpace(null)}
               onCreate={async (request) => {
@@ -7596,7 +7653,7 @@ export function App(): ReactElement {
             <InviteDialog
               space={inviteTo}
               {...(invitePeople && { people: invitePeople })}
-              accounts={accounts}
+              accounts={spaceAccounts}
               adding={adding}
               onClose={() => {
                 setInviteTo(null);
@@ -7712,7 +7769,7 @@ export function App(): ReactElement {
           {syncTo && (
             <SyncSpaceDialog
               space={syncTo}
-              accounts={accounts}
+              accounts={spaceAccounts}
               adding={adding}
               onClose={() => setSyncTo(null)}
               onSync={async (account) => {
@@ -7779,15 +7836,35 @@ export function App(): ReactElement {
               name={syncDialog.name}
               mode={syncDialog.mode}
               lists={syncDialog.lists}
+              provider={sync.provider}
               onClose={() => setSyncDialog(null)}
             />
           )}
           {syncDialog?.kind === 'start' && (
             <StartDialog
               accounts={accounts}
-              folderPath={sync.folderPath}
-              onStart={(account, mode) =>
-                connectOwn({ kind: 'connect', mode, ...(account !== null && { account }) })
+              onStart={(provider, account, mode) =>
+                connectOwn({
+                  kind: 'connect',
+                  provider,
+                  mode,
+                  ...(account !== null && { account }),
+                })
+              }
+              onClose={() => setSyncDialog(null)}
+            />
+          )}
+          {syncDialog?.kind === 'switch' && (
+            <SwitchDialog
+              sync={sync}
+              accounts={accounts}
+              count={ownLists(sync, lists).synced}
+              spaces={spaces
+                .filter((space) => space.kind !== 'local' && space.kind !== 'personal')
+                .filter((space) => !space.ended)
+                .map((space) => space.name)}
+              onSwitch={(to, account) =>
+                switchPlace({ kind: 'switch', to, ...(account !== null && { account }) })
               }
               onClose={() => setSyncDialog(null)}
             />
@@ -7795,6 +7872,7 @@ export function App(): ReactElement {
           {syncDialog?.kind === 'stop-own' && (
             <StopOwnDialog
               email={sync.email}
+              provider={sync.provider}
               spaces={accounts
                 .filter((account) => account.personal)
                 .flatMap((account) => spacesWith(account, spaces).map((each) => each.name))}
@@ -7815,7 +7893,7 @@ export function App(): ReactElement {
           {syncDialog?.kind === 'everything' && (
             <SyncQuestion
               title="Sync everything on this PC?"
-              text={everythingText(syncDialog.preview)}
+              text={everythingText(syncDialog.preview, sync.provider)}
               confirm="Sync everything"
               onConfirm={() => void syncAct({ kind: 'mode', mode: 'everything' })}
               onClose={() => setSyncDialog(null)}
@@ -7836,6 +7914,7 @@ type SyncDialogState =
   | { readonly kind: 'setup' }
   | { readonly kind: 'choose' }
   | { readonly kind: 'start' }
+  | { readonly kind: 'switch' }
   | { readonly kind: 'stop-own' }
   | { readonly kind: 'disconnect'; readonly account: AccountView }
   | { readonly kind: 'everything'; readonly preview: SyncEverythingPreview }

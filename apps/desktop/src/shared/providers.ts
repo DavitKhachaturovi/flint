@@ -5,6 +5,8 @@ export const PROVIDERS: Readonly<
   Record<
     Provider,
     {
+      /** Where your own lists can be, as sync says it. */
+      readonly cloud: string;
       /** Its drive in full, and as "your …" and "another member’s …" say it. */
       readonly drive: string;
       readonly short: string;
@@ -15,8 +17,15 @@ export const PROVIDERS: Readonly<
     }
   >
 > = {
-  google: { drive: 'Google Drive', short: 'Drive', account: 'Google', trash: 'Drive’s trash' },
+  google: {
+    cloud: 'Google Drive',
+    drive: 'Google Drive',
+    short: 'Drive',
+    account: 'Google',
+    trash: 'Drive’s trash',
+  },
   microsoft: {
+    cloud: 'OneDrive',
     drive: 'Microsoft OneDrive',
     short: 'OneDrive',
     account: 'Microsoft',
@@ -36,3 +45,13 @@ export function driveWhere(space: {
   const { short } = providerOf(space);
   return space.owned === false ? `in another member’s ${short}` : `in your ${short}`;
 }
+
+/** The other place your own lists can go to (D-197). */
+export const otherPlace = (provider: Provider): Provider =>
+  provider === 'google' ? 'microsoft' : 'google';
+
+/** Where in it they are kept. */
+export const PLACE_PATHS: Readonly<Record<Provider, string>> = {
+  google: 'My Drive › Flint',
+  microsoft: 'OneDrive › Apps › Flint',
+};
