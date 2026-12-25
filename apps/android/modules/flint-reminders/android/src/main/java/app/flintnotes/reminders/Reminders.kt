@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import java.util.TimeZone
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -23,6 +24,8 @@ data class Reminder(
   val text: String,
   /** The task's list, shown after Flint's name. */
   val list: String,
+  /** The phone's offset from UTC at that time: a reminder is a local time (docs/04 §3). */
+  val offset: Long = TimeZone.getDefault().getOffset(at).toLong(),
 )
 
 object Reminders {
@@ -52,6 +55,7 @@ object Reminders {
           entry.optString("title"),
           entry.optString("text"),
           entry.optString("list"),
+          entry.optLong("offset", TimeZone.getDefault().getOffset(entry.getLong("at")).toLong()),
         )
     }
     return out
@@ -66,7 +70,8 @@ object Reminders {
           .put("at", reminder.at)
           .put("title", reminder.title)
           .put("text", reminder.text)
-          .put("list", reminder.list),
+          .put("list", reminder.list)
+          .put("offset", reminder.offset),
       )
     }
     // On disk before the receiver ends: Android may stop the process right after it.
@@ -127,9 +132,19 @@ object Reminders {
     context.getSystemService(NotificationManager::class.java).cancel(id, NOTIFICATION)
   }
 
-  /** After a reboot, an update or a clock change: every reminder armed again. */
+  /**
+   * After a reboot, an update or a clock change: every reminder armed again, at the same local time
+   * when the phone is in another time zone now (15:00 stays 15:00).
+   */
   fun rearmAll(context: Context) {
-    for (reminder in all(context).values) arm(context, reminder)
+    val zone = TimeZone.getDefault()
+    val reminders = all(context).mapValues { (_, reminder) ->
+      val local = reminder.at + reminder.offset
+      val offset = zone.getOffset(local - zone.getOffset(reminder.at)).toLong()
+      reminder.copy(at = local - offset, offset = offset)
+    }
+    save(context, reminders)
+    for (reminder in reminders.values) arm(context, reminder)
   }
 
   /** It rang: no longer scheduled (a snooze schedules it again). */

@@ -259,7 +259,7 @@ export class Workspace {
   task(key: string, now: Date): TaskRow | null {
     for (const list of this.taskLists()) {
       const found = findTask(list.file.document, key);
-      if (found) return taskRow(found.task, this.home(list), now);
+      if (found) return taskRow(found.task, this.home(list), now, found.parent !== null);
     }
     return null;
   }
@@ -555,6 +555,22 @@ export class Workspace {
         duplicateTask(file.document, file.path, key, () => this.newId()),
         'Task duplicated',
       ],
+      now,
+    );
+  }
+
+  /** TASK-04: a subtask at the end of a task's own, shorthand read as in a title. */
+  addSubtask(key: string, text: string, now: Date): Promise<Done | null> {
+    return this.onTask(
+      key,
+      ({ file }) => {
+        const { title, priority, reminder } = parseCapture(text, { now, lists: [] });
+        const parent = findTask(file.document, key)?.parent;
+        if (title.trim() === '' || parent) return [null, ''];
+        const task = { id: this.newId(), title, priority, reminder };
+        const where = { at: 'child', parent: key, index: 'last' } as const;
+        return [addTask(file.document, file.path, task, where), 'Subtask added'];
+      },
       now,
     );
   }

@@ -30,6 +30,8 @@ export interface TaskRow {
   } | null;
   readonly body: string;
   readonly images: number;
+  /** A subtask has none of its own (TASK-04: one level). */
+  readonly isSubtask: boolean;
   readonly subtasks: readonly TaskRow[];
 }
 
@@ -100,6 +102,7 @@ export function taskRow(
   task: TaskNode,
   home: { readonly listId: string; readonly listName: string },
   now: Date,
+  isSubtask = false,
 ): TaskRow {
   const { line } = task;
   const body = getBody(task);
@@ -124,8 +127,9 @@ export function taskRow(
       : null,
     body,
     images: body.match(IMAGE)?.length ?? 0,
+    isSubtask,
     subtasks: task.children.flatMap((child) =>
-      child.kind === 'task' ? [taskRow(child, home, now)] : [],
+      child.kind === 'task' ? [taskRow(child, home, now, true)] : [],
     ),
   };
 }

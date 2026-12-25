@@ -123,6 +123,18 @@ describe('a list (MOB-05)', () => {
     expect(await flint.editTitle('cc11', '  ', NOW)).toBeNull();
   });
 
+  it('adds a subtask after the others, one level deep (TASK-04)', async () => {
+    const { flint, text } = await open();
+    await flint.addSubtask('aa11', 'Ask Alex !l', NOW);
+    expect(text('Unicorn.md')).toMatch(
+      /\[id:: aa13\]\n {4}- \[ \] Ask Alex \[priority:: low\] \[id:: \w+\]\n- \[ \] Review/,
+    );
+    expect(await flint.addSubtask('aa13', 'Deeper', NOW)).toBeNull();
+    expect(flint.task('aa13', NOW)?.isSubtask).toBe(true);
+    await flint.undo(NOW);
+    expect(text('Unicorn.md')).toBe(UNICORN);
+  });
+
   it('moves a task to another list and back (TASK-11)', async () => {
     const { flint, text } = await open();
     expect(await flint.moveTo('aa11', INBOX, NOW)).toMatchObject({ label: 'Moved to Inbox' });

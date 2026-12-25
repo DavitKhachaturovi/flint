@@ -20,6 +20,7 @@ export function TaskDetails(props: {
   const { workspace, now, act } = useFlint();
   const task = workspace.task(props.taskKey, now);
   const [title, setTitle] = useState(task?.title ?? '');
+  const [subtask, setSubtask] = useState('');
   const shown = task?.title;
   useEffect(() => {
     if (shown !== undefined) setTitle(shown);
@@ -44,6 +45,12 @@ export function TaskDetails(props: {
     if (title.trim() === task.title) return;
     void act((flint, at) => flint.editTitle(key, title, at)).then((done) => {
       if (!done) setTitle(task.title);
+    });
+  };
+  const add = (): void => {
+    if (subtask.trim() === '') return;
+    void act((flint, at) => flint.addSubtask(key, subtask, at)).then((done) => {
+      if (done) setSubtask('');
     });
   };
   return (
@@ -130,33 +137,47 @@ export function TaskDetails(props: {
             <Text style={styles.editText}>Tap to edit</Text>
           </View>
         </Pressable>
-        {subtasks.length > 0 && (
+        {!task.isSubtask && (
           <View style={styles.subtasks}>
             <View style={styles.subtasksLabel}>
               <Label>
-                Subtasks · {subtasks.filter(({ done }) => done).length} of {subtasks.length}
+                {subtasks.length === 0
+                  ? 'Subtasks'
+                  : `Subtasks · ${subtasks.filter(({ done }) => done).length} of ${subtasks.length}`}
               </Label>
             </View>
             <View style={styles.subtasksCard}>
-              {subtasks.map((subtask, index) => (
+              {subtasks.map((each, index) => (
                 <Animated.View
-                  key={subtask.key}
+                  key={each.key}
                   entering={FadeIn.duration(duration.state)}
                   exiting={FadeOut.duration(duration.fast)}
                   layout={LinearTransition.duration(duration.state)}
                   style={[styles.subtask, index > 0 && styles.subtaskLine]}
                 >
-                  <Check
-                    on={subtask.done}
-                    size={22}
-                    label={subtask.title}
-                    onPress={() => toggle(subtask)}
-                  />
-                  <Text style={[styles.subtaskText, subtask.done && styles.subtaskDone]}>
-                    {subtask.title}
+                  <Check on={each.done} size={22} label={each.title} onPress={() => toggle(each)} />
+                  <Text style={[styles.subtaskText, each.done && styles.subtaskDone]}>
+                    {each.title}
                   </Text>
                 </Animated.View>
               ))}
+              <View style={[styles.subtask, subtasks.length > 0 && styles.subtaskLine]}>
+                <Icon name="plus" size={22} color={color.textMuted} weight={1.8} />
+                <TextInput
+                  accessibilityLabel="Add a subtask"
+                  placeholder="Add a subtask"
+                  placeholderTextColor={color.textFaint}
+                  cursorColor={color.accent}
+                  selectionColor={color.accent}
+                  returnKeyType="done"
+                  submitBehavior="submit"
+                  value={subtask}
+                  onChangeText={setSubtask}
+                  onSubmitEditing={add}
+                  onBlur={add}
+                  style={[styles.subtaskText, styles.subtaskField]}
+                />
+              </View>
             </View>
           </View>
         )}
@@ -237,6 +258,7 @@ const styles = StyleSheet.create({
   },
   subtaskLine: { borderTopWidth: 1, borderTopColor: color.edgeDivider },
   subtaskText: { flex: 1, fontFamily: font.regular, fontSize: 15, color: color.textBody },
+  subtaskField: { minHeight: 40, padding: 0 },
   subtaskDone: {
     color: color.textFaint,
     textDecorationLine: 'line-through',
