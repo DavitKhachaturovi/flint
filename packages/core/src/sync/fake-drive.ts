@@ -108,6 +108,7 @@ export class FakeDrive {
       folder: (knownId, name) => this.later(() => this.folder(knownId, name)),
       list: (folderId) => this.later(() => this.list(folderId)),
       read: (file) => this.later(() => this.read(file)),
+      ...(!this.one && { holds: (file, content) => file.revision === checksum(content) }),
       create: (folderId, kind, name, flintId, content, device) =>
         this.later(() => this.create(folderId, kind, name, flintId, content, device)),
       update: async (file, content, options) => {

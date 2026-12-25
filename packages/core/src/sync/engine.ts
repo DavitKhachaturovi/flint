@@ -1283,11 +1283,14 @@ export class SyncEngine {
       const cached = this.metaCache.get(file.flintId);
       if (cached && cached.revision === file.revision) return encoder.encode(cached.text);
       const content = await drive.read(file);
-      this.metaCache.set(file.flintId, {
-        id: file.id,
-        revision: file.revision,
-        text: decoder.decode(content),
-      });
+      // (Written meanwhile: read again next time, or it would stay for that revision.)
+      if (drive.holds?.(file, content) === false) this.metaCache.delete(file.flintId);
+      else
+        this.metaCache.set(file.flintId, {
+          id: file.id,
+          revision: file.revision,
+          text: decoder.decode(content),
+        });
       return content;
     };
 
@@ -1553,6 +1556,8 @@ export class SyncEngine {
     ]);
     // D-199: what the decisions below will read is read before them, side by side.
     const ahead = new Map<string, Uint8Array>();
+    /** Lists written by another PC between the listing and the reading: they wait for the next run. */
+    const overtaken = new Set<string>();
     const toRead = [...ids].flatMap((id) => {
       const file = remote.get(id);
       if (!file || !wanted(id) || local.busy?.(id) || held.has(id)) return [];
@@ -1562,7 +1567,9 @@ export class SyncEngine {
     });
     await atOnce(toRead, READS_AT_ONCE, async (file) => {
       try {
-        ahead.set(file.id, await drive.read(file));
+        const content = await drive.read(file);
+        if (drive.holds?.(file, content) === false) overtaken.add(file.flintId);
+        else ahead.set(file.id, content);
       } catch (error) {
         // Refused: asked again where it is needed, which says what that means.
         if (!(error instanceof DriveError) || error.problem !== 'other') throw error;
@@ -1576,6 +1583,10 @@ export class SyncEngine {
         continue;
       }
       if (held.has(id)) continue;
+      if (overtaken.has(id)) {
+        setAgain(`${id}: written in Drive while it was read`);
+        continue;
+      }
       let previous = state.items[id];
       const mineItem = localById.get(id);
       const file = remote.get(id) ?? null;

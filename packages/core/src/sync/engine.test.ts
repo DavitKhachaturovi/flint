@@ -23,7 +23,7 @@ import type {
   LocalSide,
   TaskTimes,
 } from './drive.js';
-import { encodeUtf8 } from './utf8.js';
+import { decodeUtf8, encodeUtf8 } from './utf8.js';
 
 class Pc implements LocalSide {
   readonly device: string;
@@ -98,6 +98,7 @@ class Pc implements LocalSide {
       folder: (...args) => through(() => real.folder(...args)),
       list: (...args) => through(() => real.list(...args)),
       read: (...args) => through(() => real.read(...args)),
+      ...(real.holds && { holds: real.holds }),
       create: (...args) => through(() => real.create(...args)),
       update: (...args) => through(() => real.update(...args)),
       versions: (...args) => through(() => real.versions(...args)),
@@ -1642,6 +1643,38 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       for (const line of ['Tents', 'Stove']) expect(pc.text('trip')).toContain(line);
   });
 
+  it('a note overwritten just while it is read, and put back since: not taken for the one listed (D-199)', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    b.edit('trip', (text) => `${text}\nTents\n`);
+    const [before, after] = [a.text('trip') ?? '', b.text('trip') ?? ''];
+    await b.sync();
+    const put = async (text: string): Promise<void> => {
+      const file = drive.fileNamed('Trip ideas') ?? expect.fail();
+      await drive.as().update(file, encodeUtf8(text), { device: 'THIRD-PC' });
+    };
+    const read = drive.read.bind(drive);
+    const trip = drive.fileNamed('Trip ideas')?.id;
+    await put(`${after}\nStove\n`);
+    drive.read = (file) => {
+      if (file.id !== trip) return read(file);
+      // Another PC's older text lands right before, and what it replaced is put back right after.
+      drive.read = read;
+      const listed = decodeUtf8(read(file));
+      const now = drive.fileNamed('Trip ideas') ?? expect.fail();
+      drive.update(now, encodeUtf8(before), { device: 'THIRD-PC' });
+      const content = read(file);
+      drive.update(drive.fileNamed('Trip ideas') ?? now, encodeUtf8(listed), {
+        device: 'THIRD-PC',
+      });
+      return content;
+    };
+    await a.sync();
+    a.edit('groc', (text) => `${text}- [ ] Later [id:: llllll]\n`);
+    for (const pc of [a, b, a]) await pc.sync();
+    for (const pc of [a, b])
+      for (const line of ['Tents', 'Stove']) expect(pc.text('trip')).toContain(line);
+  });
+
   it('a write not listed at first, the other PC writing the very same later: nothing is undone', async () => {
     const { drive, laptop: a, work: b } = await twoPcs();
     const before = a.text('trip') ?? '';
@@ -1735,6 +1768,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
               folder: async (...args) => (await step(), real.folder(...args)),
               list: async (...args) => (await step(), real.list(...args)),
               read: async (...args) => (await step(), real.read(...args)),
+              ...(real.holds && { holds: real.holds }),
               create: async (...args) => (await step(), real.create(...args)),
               update: async (...args) => (await step(), real.update(...args)),
               versions: async (...args) => (await step(), real.versions(...args)),

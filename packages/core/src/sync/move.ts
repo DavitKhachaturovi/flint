@@ -117,7 +117,8 @@ function told(drive: Drive, side: Side): Drive {
   return new Proxy(drive, {
     get(of, key) {
       const value: unknown = Reflect.get(of, key, of);
-      if (typeof value !== 'function') return value;
+      // (`holds` asks nobody.)
+      if (typeof value !== 'function' || key === 'holds') return value;
       return async (...args: unknown[]): Promise<unknown> => {
         try {
           return await (Reflect.apply(value, of, args) as Promise<unknown>);
@@ -838,6 +839,12 @@ async function copyAll(
         }
       } else if (known || !taken.has(`${file.kind} ${file.flintId}`)) {
         const content = await from.drive.read(file);
+        if (from.drive.holds?.(file, content) === false) {
+          // Written there meanwhile: copied in the next round, by what is listed then.
+          if (attempt >= TRIES * 4) throw new MoveError('unsettled');
+          copies++;
+          return;
+        }
         await stillHeld(from, to, options, moving, held);
         const written = copy
           ? await to.drive.update(copy, content, {

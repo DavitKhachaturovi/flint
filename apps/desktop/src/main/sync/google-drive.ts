@@ -5,6 +5,7 @@
  * the PC that wrote it), so nothing is matched by name alone. Requests go through sync's own
  * session (`fetch`), with the access token from `token()`.
  */
+import { createHash } from 'node:crypto';
 import { FILES_MIME_TYPE, MINE_MIME_TYPE, SPACE_MIME_TYPE } from '@flint/core/spaces';
 import {
   DriveError,
@@ -384,6 +385,12 @@ export class GoogleDrive implements Drive {
       `${DRIVE_API}/files/${encodeURIComponent(file.id)}?alt=media`,
     );
     return new Uint8Array(await response.arrayBuffer());
+  }
+
+  /** A list's revision is its content's MD5 (`remote`). */
+  holds(file: RemoteFile, content: Uint8Array): boolean {
+    if (!/^[0-9a-f]{32}$/.test(file.revision)) return true;
+    return createHash('md5').update(content).digest('hex') === file.revision;
   }
 
   private async upload(

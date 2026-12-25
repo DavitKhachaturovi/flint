@@ -100,6 +100,7 @@ export class CutPc {
         this.step(drive.isTrashed(file.id) ? 'drive read trashed' : 'drive read', () =>
           real.read(file),
         ),
+      ...(real.holds && { holds: real.holds }),
       create: (...args) => this.step('drive create', () => real.create(...args)),
       update: (file, ...rest) =>
         this.step(`drive update ${file.flintId}`, () => {

@@ -51,6 +51,19 @@ describe('GoogleDrive.versions', () => {
     expect(urls[0]?.searchParams.get('fields')).toContain('md5Checksum');
   });
 
+  it('tells whether what was read is what was listed, by the content’s MD5 (D-199)', () => {
+    const drive = new GoogleDrive({
+      token: async () => 'token',
+      fetch: async () => new Response(),
+    });
+    const text = new TextEncoder().encode('hello');
+    const listed = { ...file, revision: '5d41402abc4b2a76b9719d911017c592' };
+    expect(drive.holds(listed, text)).toBe(true);
+    expect(drive.holds(listed, new TextEncoder().encode('other'))).toBe(false);
+    // No MD5 given: nothing to tell it by.
+    expect(drive.holds({ ...file, revision: 'r-17' }, text)).toBe(true);
+  });
+
   it('reads one version’s content', async () => {
     const urls: string[] = [];
     const drive = new GoogleDrive({
