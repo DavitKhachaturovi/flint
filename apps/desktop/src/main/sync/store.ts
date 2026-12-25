@@ -5,12 +5,31 @@
  */
 import { mkdir, readFile, rm, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { SpaceProvider } from '@flint/core/spaces';
 import { readState, type BaseStore, type SyncState } from '@flint/core/sync';
 import { removeFile, writeFileAtomic } from '../storage/atomic.js';
 
 export interface Account {
   readonly email: string;
   readonly refreshToken: string;
+  /** Not said: Google's. */
+  readonly provider?: SpaceProvider;
+  /** A Microsoft account that lets Flint open its own folder only (D-197); not said: all its files. */
+  readonly access?: 'own';
+}
+
+/** An account as it was stored, by any version; null when it isn't one. */
+export function readAccount(text: string): Account | null {
+  const value = JSON.parse(text) as Partial<Account> | null;
+  if (typeof value?.refreshToken !== 'string' || typeof value.email !== 'string') return null;
+  const { email, refreshToken } = value;
+  if (value.provider !== 'microsoft') return { email, refreshToken };
+  return {
+    email,
+    refreshToken,
+    provider: 'microsoft',
+    ...(value.access === 'own' && { access: 'own' }),
+  };
 }
 
 /** What encrypts the account (`signInCipher`; a plain stand-in in tests). It rejects when it can't. */
@@ -37,8 +56,9 @@ export class SyncStore {
     return join(this.folder, 'state.json');
   }
 
-  private get accountPath(): string {
-    return join(this.folder, 'account.bin');
+  /** (Not `account.bin` for Microsoft's: a Flint from before D-197 would offer it to Google.) */
+  private accountPath(provider: SpaceProvider = 'google'): string {
+    return join(this.folder, provider === 'microsoft' ? 'account.microsoft' : 'account.bin');
   }
 
   /** Temporary files beside the state, on the same volume (atomic writes, DATA-01). */
@@ -59,13 +79,17 @@ export class SyncStore {
     await writeFileAtomic(this.statePath, JSON.stringify(state, null, 2), this.temp);
   }
 
+  /**
+   * The account your own lists sync with: the one of the place the state is about. So the state's
+   * own file is what switches this PC from one to the other (D-197).
+   */
   async readAccount(): Promise<Account | null> {
+    const { provider } = await this.readState();
     try {
-      const data = await readFile(this.accountPath);
-      const value = JSON.parse(await this.cipher.decrypt(data)) as Partial<Account>;
-      return typeof value.refreshToken === 'string' && typeof value.email === 'string'
-        ? { email: value.email, refreshToken: value.refreshToken }
-        : null;
+      const account = readAccount(
+        await this.cipher.decrypt(await readFile(this.accountPath(provider))),
+      );
+      return (account?.provider ?? 'google') === provider ? account : null;
     } catch {
       return null;
     }
@@ -74,16 +98,22 @@ export class SyncStore {
   async writeAccount(account: Account): Promise<void> {
     await mkdir(this.folder, { recursive: true });
     await writeFileAtomic(
-      this.accountPath,
+      this.accountPath(account.provider),
       await this.cipher.encrypt(JSON.stringify(account)),
       this.temp,
     );
   }
 
+  /** The sign-in of the place your lists left. */
+  async dropAccount(provider: SpaceProvider): Promise<void> {
+    await removeFile(this.accountPath(provider));
+  }
+
   /** Disconnect: the account, the state and the bases go; nothing in the Flint folder or Drive. */
   async forget(): Promise<void> {
     // The sign-in for certain (it throws when it can't): Flint must not go on with it later.
-    await removeFile(this.accountPath);
+    await removeFile(this.accountPath('google'));
+    await removeFile(this.accountPath('microsoft'));
     // Without the sign-in these are only left-overs, and the next connection starts them afresh.
     await removeFile(this.statePath).catch(() => undefined);
     await this.forgetBases().catch(() => undefined);

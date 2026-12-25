@@ -93,7 +93,8 @@ import type { AgentSpace } from './agents/api.js';
 import { AgentService } from './agents/service.js';
 import { ChangeFeed, type FeedSource } from './sync/change-feed.js';
 import { fetchWithoutPassingAuth } from './sync/download.js';
-import { oneDriveFeed } from './sync/onedrive-feed.js';
+import { bothFeeds, oneDriveFeed, oneDriveFolderFeed } from './sync/onedrive-feed.js';
+import { oneDriveFiles } from './sync/onedrive-files.js';
 import type { GoogleDrive } from './sync/google-drive.js';
 import { agentSpacesOf } from './agents/spaces.js';
 import {
@@ -220,6 +221,7 @@ import {
   isMicrosoftRequest,
   refreshMicrosoft,
   signInMicrosoft,
+  type MicrosoftAccess,
   type MicrosoftTokens,
 } from './sync/microsoft.js';
 import {
@@ -251,7 +253,7 @@ import { isSyncRequest, SYNC_SESSION } from './sync/google.js';
 import { deviceName, WorkspaceSide } from './sync/local.js';
 import { signInCipher } from './sync/cipher.js';
 import { SyncService } from './sync/service.js';
-import { SyncStore } from './sync/store.js';
+import { SyncStore, type Account } from './sync/store.js';
 import { isSyncAction, type SyncStatusView } from '../shared/sync.js';
 
 /**
@@ -1555,11 +1557,9 @@ async function start(): Promise<void> {
   });
   ipcMain.handle(Channels.mainRemoveAccount, async (event, key: unknown) => {
     if (!owns(event.sender) || !spaceAccounts || typeof key !== 'string') return null;
-    const { provider, address } = readAccountKey(key);
     try {
       // The account your own lists sync with too: they stop here, and it goes with them.
-      if (!(provider === 'google' && (await sync?.disconnect(address))))
-        await spaceAccounts.remove(key);
+      if (!(await sync?.disconnect(key))) await spaceAccounts.remove(key);
       oneDrives.delete(key);
       return true;
     } catch (error) {
@@ -2748,6 +2748,8 @@ async function start(): Promise<void> {
     if (syncHooks) syncHooks.opened.push(url);
     else void shell.openExternal(url);
   };
+  /** Test runs: the OneDrive your own lists can go to (D-197). */
+  const syncFakeOneDrive = syncFake ? FakeDrive.oneDrive() : null;
   const syncConnection = syncFake
     ? testConnection(syncFake, openExternal, () => syncNetworkAllowed())
     : googleConnection((url, init) => syncSession.fetch(url, init), openExternal);
@@ -2764,6 +2766,27 @@ async function start(): Promise<void> {
       : new SyncService({
           store: syncStore,
           connection: syncConnection,
+          // OneDrive, the other place your own lists can be in (D-197).
+          microsoft: {
+            available: true,
+            signIn: (hint) => {
+              const pending = microsoftSignIn(hint, 'own');
+              return {
+                result: pending.result.then(microsoftAccount),
+                cancel: () => pending.cancel(),
+              };
+            },
+            drive: (account) =>
+              syncFakeOneDrive
+                ? syncFakeOneDrive.as()
+                : oneDriveFiles(
+                    oneDriveOf(accountKey('microsoft', account.email), account.refreshToken),
+                  ),
+            open: openExternal,
+            folderUrl: (id, account) => oneDrivePage(id, account),
+            fileUrl: (id, account) => oneDrivePage(id, account),
+            trashUrl: 'https://onedrive.live.com/',
+          },
           local: new WorkspaceSide({
             workspace: () => workspace,
             busy: (listId) => noteEditors.busy(listId),
@@ -2790,15 +2813,9 @@ async function start(): Promise<void> {
               mainWindow.webContents.send(Channels.mainSyncChanged, view);
           },
           accounts: {
-            get: async (key) =>
-              readAccountKey(key).provider === 'google'
-                ? ((await spaceAccounts?.get(key)) ?? null)
-                : null,
+            get: async (key) => (await spaceAccounts?.get(key)) ?? null,
             keep: async (account) => {
-              await spaceAccounts?.keep({
-                email: account.email,
-                refreshToken: account.refreshToken,
-              });
+              await spaceAccounts?.keep(account);
             },
             remove: async (key) => {
               await spaceAccounts?.remove(key);
@@ -2829,6 +2846,7 @@ async function start(): Promise<void> {
     app.on('before-quit', () => void sync.close());
     if (syncHooks && syncFake) {
       syncHooks.syncDrive = syncFake;
+      if (syncFakeOneDrive) syncHooks.syncOneDrive = syncFakeOneDrive;
       // Twice: a run already under way may have started before what the test just did; the one
       // queued behind it (or a new one) has it.
       syncHooks.syncNow = async () => {
@@ -2858,6 +2876,11 @@ async function start(): Promise<void> {
   };
   /** S5: one OneDrive client per Microsoft account, renewing its sign-in. */
   const oneDrives = new Map<string, { token: string; drive: OneDrive }>();
+  const oneDrivePage = async (id: string, account: Account): Promise<string> => {
+    if (syncFakeOneDrive) return `https://onedrive.live.com/?id=${id}`;
+    const drive = oneDriveOf(accountKey('microsoft', account.email), account.refreshToken);
+    return drive.webUrl(await drive.ownFile(id));
+  };
   const oneDriveOf = (key: string, refreshToken: string): OneDrive => {
     const known = oneDrives.get(key);
     if (known?.token === refreshToken) return known.drive;
@@ -2865,17 +2888,27 @@ async function start(): Promise<void> {
     let current: Tokens | null = null;
     let renewing: Promise<Tokens> | null = null;
     const renew = async (): Promise<Tokens> => {
-      const tokens = await refreshMicrosoft(entry.token, (url, init) =>
-        syncSession.fetch(url, init),
+      const stored = await spaceAccounts?.get(key);
+      // Asked for no more than the account gave, or Microsoft refuses (D-197).
+      const tokens = await refreshMicrosoft(
+        entry.token,
+        (url, init) => syncSession.fetch(url, init),
+        stored?.access ?? 'all',
       );
       // Microsoft replaces the refresh token each time: kept at once, or the next start signs out.
-      if (tokens.refreshToken !== entry.token) {
-        const email = (await spaceAccounts?.get(key))?.email ?? readAccountKey(key).address;
-        const { refreshToken } = tokens;
+      if (tokens.refreshToken !== entry.token || (stored?.access ?? 'all') !== tokens.access) {
+        const { refreshToken, access } = tokens;
+        const account = microsoftAccount({
+          address: stored?.email ?? readAccountKey(key).address,
+          refreshToken,
+          access,
+        });
         entry.token = refreshToken;
         // Not for an account disconnected meanwhile: it would come back.
-        if (await spaceAccounts?.renew({ email, refreshToken, provider: 'microsoft' }))
-          if (accountTokens.has(key)) accountTokens.set(key, refreshToken);
+        const kept = (await sync?.renewed(account)) || (await spaceAccounts?.renew(account));
+        if (kept && accountTokens.has(key)) accountTokens.set(key, refreshToken);
+        // It gave Flint all its files on another device: spaces can use it here too.
+        if (kept && access === 'all' && stored?.access === 'own') void refreshAccounts();
       }
       return tokens;
     };
@@ -2899,9 +2932,22 @@ async function start(): Promise<void> {
     oneDrives.set(key, entry);
     return entry.drive;
   };
+  const microsoftAccount = ({
+    address,
+    refreshToken,
+    access,
+  }: Pick<MicrosoftTokens, 'address' | 'refreshToken' | 'access'>): Account => ({
+    email: address,
+    refreshToken,
+    provider: 'microsoft',
+    ...(access === 'own' && { access }),
+  });
   /** S5: Microsoft's sign-in (test runs: it answers at once, reaching nothing). */
   let microsoftSigning = 0;
-  const microsoftSignIn = (hint?: string): SignIn<MicrosoftTokens> => {
+  const microsoftSignIn = (
+    hint?: string,
+    access: MicrosoftAccess = 'all',
+  ): SignIn<MicrosoftTokens> => {
     // Test runs: the next answer a test gave, else the account every OneDrive test signs in with.
     if (syncHooks) {
       openExternal('https://login.microsoftonline.com/');
@@ -2923,6 +2969,7 @@ async function start(): Promise<void> {
             : Promise.resolve({
                 address: next,
                 personal: true,
+                access,
                 refreshToken: `test-${next}`,
                 accessToken: 'test',
                 expires: Date.now() + 3_600_000,
@@ -2935,6 +2982,7 @@ async function start(): Promise<void> {
       openExternal,
       (url, init) => syncSession.fetch(url, init),
       hint,
+      access,
     );
     void pending.result.catch(() => undefined).finally(() => microsoftSigning--);
     return pending;
@@ -2945,13 +2993,12 @@ async function start(): Promise<void> {
     await refreshAccounts();
   };
   const connectMicrosoft = async (tokens: MicrosoftTokens): Promise<void> => {
-    await spaceAccounts?.add({
-      email: tokens.address,
-      refreshToken: tokens.refreshToken,
-      provider: 'microsoft',
-    });
+    const account = microsoftAccount(tokens);
+    if (!(await sync?.signedInAgain(account))) await spaceAccounts?.add(account);
     await refreshAccounts();
   };
+  /** Microsoft accounts that let Flint open its own folder only (D-197): no spaces with them yet. */
+  let ownOnly = new Set<string>();
   /** Personal sync's account (the change feed's other changes there are its). */
   let personalAccount: string | null = null;
   /** Accounts whose sign-in no longer works, as the change feeds found it (Settings says so). */
@@ -2963,7 +3010,13 @@ async function start(): Promise<void> {
       list.map((account) => [accountKey(account.provider, account.email), account.refreshToken]),
     );
     for (const key of [...signedOut]) if (!accountTokens.has(key)) signedOut.delete(key);
-    personalAccount = (await syncStore.readAccount())?.email.toLowerCase() ?? null;
+    ownOnly = new Set(
+      list
+        .filter((account) => account.access === 'own')
+        .map((account) => accountKey(account.provider, account.email)),
+    );
+    const personal = await syncStore.readAccount();
+    personalAccount = personal && accountKey(personal.provider, personal.email);
     mainWindowSend(Channels.mainSpacesChanged);
     // At once: what changes elsewhere from here on is seen, also with an account signed in again;
     // and its spaces go on (or say that they can't).
@@ -2979,13 +3032,13 @@ async function start(): Promise<void> {
     spaceHub = new SpaceHub({
       userData: app.getPath('userData'),
       workspace: () => workspace,
-      accounts: () => Promise.resolve([...accountTokens.keys()]),
+      accounts: () => Promise.resolve([...accountTokens.keys()].filter((key) => !ownOnly.has(key))),
       storeFor: (account) => {
         const key = account.toLowerCase();
         if (spaceCloud)
           return accountTokens.has(key) ? spaceCloud.as(readAccountKey(key).address) : null;
         const token = accountTokens.get(key);
-        if (token === undefined) return null;
+        if (token === undefined || ownOnly.has(key)) return null;
         const folderName = BUILD === 'installed' ? 'Flint spaces' : 'Flint spaces (development)';
         return readAccountKey(key).provider === 'microsoft'
           ? oneDriveSpaceStore({ drive: oneDriveOf(key, token), folderName })
@@ -3022,6 +3075,12 @@ async function start(): Promise<void> {
       changesStart: () => Promise.reject(new DriveError('auth')),
       changes: () => Promise.reject(new DriveError('auth')),
     };
+    const microsoftFeed = (account: string, drive: OneDrive): FeedSource => {
+      const own = oneDriveFolderFeed(drive, () => sync?.status().folderId ?? null);
+      const spaces = oneDriveFeed(drive, () => hub.service.spaceFileIds(account));
+      if (ownOnly.has(account)) return own;
+      return account === personalAccount ? bothFeeds(spaces, own) : spaces;
+    };
     // A feed per provider: one that is slow or busy never holds up the other's (S5).
     const sourceOf = (account: string, token: string): FeedSource =>
       spaceCloud
@@ -3029,7 +3088,7 @@ async function start(): Promise<void> {
           ? signedOutFeed
           : spaceCloud.feed(readAccountKey(account).address)
         : readAccountKey(account).provider === 'microsoft'
-          ? oneDriveFeed(oneDriveOf(account, token), () => hub.service.spaceFileIds(account))
+          ? microsoftFeed(account, oneDriveOf(account, token))
           : driveOf(account, token);
     const feedOf = (provider: SpaceProvider): ChangeFeed =>
       new ChangeFeed({
@@ -3245,17 +3304,17 @@ async function start(): Promise<void> {
         }
       : outcome;
   const accountViews = async (): Promise<AccountView[]> => {
-    const personal = (await syncStore.readAccount())?.email.toLowerCase();
+    const mine = await syncStore.readAccount();
+    const personal = mine && accountKey(mine.provider, mine.email);
     const spaces = await spaceViews();
     return ((await spaceAccounts?.list()) ?? []).map((account) => ({
       key: accountKey(account.provider, account.email),
       email: account.email,
       provider: account.provider ?? 'google',
-      personal: account.provider === undefined && account.email.toLowerCase() === personal,
+      personal: accountKey(account.provider, account.email) === personal,
       signedOut:
         signedOut.has(accountKey(account.provider, account.email)) ||
-        (account.provider === undefined &&
-          account.email.toLowerCase() === personal &&
+        (accountKey(account.provider, account.email) === personal &&
           sync?.status().problem?.kind === 'auth'),
       spaces: spaces
         .filter(
@@ -3269,6 +3328,10 @@ async function start(): Promise<void> {
   };
   const syncOff: SyncStatusView = {
     phase: 'unavailable',
+    provider: 'google',
+    moving: null,
+    moved: null,
+    switchError: null,
     email: null,
     lastSync: null,
     folderId: null,

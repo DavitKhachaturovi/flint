@@ -19,7 +19,7 @@ export interface RemoteFile {
   readonly size: number;
   /** When it was last written, by Google's clock (ms). */
   readonly modifiedTime: number;
-  /** The PC that wrote it last (`appProperties.device`), when known. */
+  /** The PC that wrote it last (`appProperties.device`), when known (OneDrive can't say). */
   readonly device: string | null;
   /** Which stored version it is (`RemoteVersion.id`), when Drive says so. */
   readonly version?: string;
@@ -97,6 +97,11 @@ export interface Drive {
   readVersion(file: RemoteFile, version: string): Promise<Uint8Array>;
   /** Moves a file to Drive's trash (Google keeps it 30 days). */
   trash(file: RemoteFile): Promise<void>;
+  /**
+   * Only where a file in the trash can't be read (OneDrive, D-197): takes it out again, as it was,
+   * its versions too. Null when it is gone for good; one that isn't in the trash is answered as it is.
+   */
+  restore?(file: Pick<RemoteFile, 'id' | 'kind' | 'flintId'>): Promise<RemoteFile | null>;
 }
 
 export interface LocalItem {

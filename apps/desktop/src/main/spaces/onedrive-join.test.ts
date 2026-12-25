@@ -31,6 +31,7 @@ const no = (reason: 'no-access' | 'signed-out' | 'other'): SpaceLook => ({
 const tokens = (address: string): MicrosoftTokens => ({
   address,
   personal: true,
+  access: 'all',
   refreshToken: 'r',
   accessToken: 'a',
   expires: 0,

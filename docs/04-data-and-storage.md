@@ -272,11 +272,19 @@ My Drive/Flint/                 ← found by its Drive ID, so renaming or moving
 ```
 %APPDATA%\Flint\sync\
   account.bin                   ← the refresh token and account e-mail, encrypted with Electron safeStorage (DPAPI)
+  account.microsoft             ← the same for OneDrive, instead of it (D-197)
   state.json                    ← the Drive folder ID, the mode (everything | chosen), the chosen items (list and group IDs), the items stopped on this PC, the Drive-side IDs and revisions last seen, the last sync time and status; while merged lists are being written here, each one’s text before, the text written over it and Drive’s copy that went into it (`landing`)
   base\<list ID>.md             ← what each synced list or note here was last made from (the last synced version, or Drive's copy just merged into it): the base of the three-way merge
 ```
 - Losing `base\` turns the next merge into a first meeting (02 SYNC-01: union by ID, both versions kept), never into lost data. Losing `state.json` is like a new connection. Snapshots, Trash, the archive, `today.json`'s order, the sidebar's order and `ui-state.json` stay per PC.
 - **Device name:** the Windows computer name (`os.hostname()`), upper case, used in conflict callouts and for linked files.
+
+### In OneDrive, and from one place to the other (D-197; as built on `next`, the screens still to come)
+
+- **One place at a time:** Google Drive or OneDrive; `state.json` says which (`provider`), and with it which sign-in is read: `account.bin` (Google's) or `account.microsoft`. Writing `state.json` is the moment a PC switches.
+- **OneDrive:** the app's own folder, `Apps/Flint` (a development build: a folder in it), laid out as in Drive. A list's ID is in its file's description (`Flint list: <id>`), or, for one cut off before that was set, in its text. A name is taken once per folder: a second "Trip" is "Trip 1". A revision is the content's tag (cTag). A file in the recycle bin can't be read: a list deleted elsewhere and edited here is taken out of it first, and then merged like any other.
+- **Moving (`move.ts`):** (1) this PC syncs the old place to the end; (2) a new place nobody uses, or one left before, is claimed (`compat.json`: `filling`), and what it still has goes to its trash; (3) every file is copied and checked, texts by reading them back; (4) the old place's `compat.json` gets `moved` (provider, account, folder, device, time) and sync version 2, so that older Flints pause; (5) what others wrote until then is copied too; (6) the new place gets `.flint-sync/moved.json` (what was copied, at which revision and hash) and is open; (7) this PC takes its merge bases over and goes on there. Cancelled or failed before (4), nothing has changed; stopped after it, the move is finished at the next start, or by another PC after an hour. A place another PC syncs with is never emptied: only what it lacks is copied, the rest is merged.
+- **The others pause** and go along when asked. Each keeps its merge bases; a list it wrote at the old place after it was copied gets what was copied as its base, so its edit isn't taken for a deletion; one it made too late goes up as new.
 
 ### Merge rules (core, `packages/core/src/sync/`)
 - **Task lists:** three-way by task ID (D-161 Q4); the rules are in 02 SYNC-01. The result is written by the canonical writer, so lines nobody changed stay byte for byte. A **title conflict** keeps the other title as the body's first line: `Other version (DAVIT-LAPTOP): <title>` (indented as body text).

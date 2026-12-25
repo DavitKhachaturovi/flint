@@ -3,10 +3,14 @@
  * accounts before the space store for it is built (S5). Run it, open the address it prints in the
  * browser profile with the personal accounts, and sign in twice: the owner, then the member.
  *
- *   node scripts/onedrive-check.mjs [--gap] [--out <results.json>]
+ *   node scripts/onedrive-check.mjs [--gap | --own [--outside | --names]] [--out <results.json>]
  *
  * `--gap`: only the write gap, closer: many races between the two accounts, and whether a write that
  * was accepted and then replaced can still be read back from the file's versions.
+ *
+ * `--own` (D-197): one account and one sign-in, asking only for Flint's own folder
+ * (`Files.ReadWrite.AppFolder`): whether that is enough for personal sync; `--outside`: only what
+ * it reaches outside that folder; `--names`: names, version numbers and marks, as the client needs them.
  *
  * It makes one folder of its own in the owner's OneDrive, works only on the files in it, shares them
  * with the member (no e-mail is sent) and moves the folder to the recycle bin at the end. Tokens
@@ -29,6 +33,7 @@ const PORT = Number(process.env.FLINT_CHECK_PORT ?? 53682);
 const REDIRECT = `http://localhost:${PORT}`;
 const NARROW = 'openid email offline_access Files.ReadWrite';
 const WIDE = 'openid email offline_access Files.ReadWrite.All';
+const OWN = 'openid email offline_access Files.ReadWrite.AppFolder';
 const RACES = 10;
 
 const outAt = process.argv.indexOf('--out');
@@ -383,7 +388,399 @@ async function gapCheck(owner, member, drive, folder) {
 
 // ── The check ──────────────────────────────────────────────────────────────────────────────────
 
+// ── Only Flint's own folder (--own) ────────────────────────────────────────────────────────────
+
+/**
+ * What the client for personal sync is built on and Microsoft doesn't document (`--own --names`):
+ * what a rename does to the tags and versions, names that are taken or unusual, a mark set while a
+ * file is made, bringing a file back when its name is taken. Works with the wider access too.
+ */
+async function names(who, own) {
+  const number = (tag) => /,(\d+)"?$/.exec(tag ?? '')?.[1] ?? '?';
+  const folder = await must(
+    graph(who, 'POST', `/me/drive/items/${own.id}/children`, {
+      body: {
+        name: `Flint check ${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}`,
+        folder: {},
+        '@microsoft.graph.conflictBehavior': 'rename',
+      },
+    }),
+    'making the test folder',
+  );
+  const inside = `/me/drive/items/${folder.id}`;
+  const at = (item) => `/me/drive/items/${item.id}`;
+  const create = (name, content, behavior, parent = inside) =>
+    graph(
+      who,
+      'PUT',
+      `${parent}:/${encodeURIComponent(name)}:/content?@microsoft.graph.conflictBehavior=${behavior}`,
+      { body: text(content), headers: { 'Content-Type': 'application/octet-stream' } },
+    );
+  const state = async (item) => {
+    const now = await must(graph(who, 'GET', at(item)), 'reading');
+    const versions = (await must(graph(who, 'GET', `${at(item)}/versions`), 'listing')).value ?? [];
+    return `eTag ${number(now.eTag)}, cTag ${number(now.cTag)}, versions ${versions.map((each) => each.id).join(' ')}`;
+  };
+  try {
+    console.log('\nNumbers');
+    const list = await must(create('Groceries.md', 'one', 'fail'), 'making a file');
+    await ask('What each change does to the tags and versions', async () => {
+      const seen = [`made: ${await state(list)}`];
+      await must(graph(who, 'PATCH', at(list), { body: { description: 'list l-1' } }), 'marking');
+      seen.push(`marked: ${await state(list)}`);
+      await must(graph(who, 'PATCH', at(list), { body: { name: 'Shopping.md' } }), 'renaming');
+      seen.push(`renamed: ${await state(list)}`);
+      await must(put(who, at(list), text('two')), 'writing');
+      seen.push(`written: ${await state(list)}`);
+      return ['INFO', seen.join('; ')];
+    });
+    await ask('A new version is listed right after its write (10 writes)', async () => {
+      let late = 0;
+      for (let index = 0; index < 10; index++) {
+        const written = await must(put(who, at(list), text(`write ${index}`)), 'writing');
+        const listed = await must(graph(who, 'GET', `${at(list)}/versions`), 'listing');
+        if (listed.value?.[0]?.id !== `${number(written.eTag)}.0`) late++;
+      }
+      return [late === 0 ? 'YES' : 'NO', `${late} of 10 late`];
+    });
+
+    console.log('\nNames');
+    const other = await must(create('Trip.md', 'trip', 'fail'), 'making another');
+    await ask('Making a file with a taken name, told to fail', async () => [
+      'INFO',
+      said(await create('trip.md', 'x', 'fail')),
+    ]);
+    await ask('Making a file with a taken name, told to rename', async () => {
+      const answer = await create('Trip.md', 'x', 'rename');
+      return ['INFO', `${said(answer)}: “${answer.body?.name}”`];
+    });
+    await ask('Two files made with one name at once, told to fail', async () => {
+      const both = await Promise.all(
+        ['a', 'b'].map((content) => create('groups.json', content, 'fail')),
+      );
+      const same = both[0].body?.id !== undefined && both[0].body.id === both[1].body?.id;
+      return ['INFO', `${both.map(said).join(' and ')}${same ? ', the same file' : ''}`];
+    });
+    await ask('Renaming to a taken name', async () => {
+      const answer = await graph(who, 'PATCH', at(other), { body: { name: 'shopping.md' } });
+      return ['INFO', `${said(answer)}${answer.body?.name ? `: “${answer.body.name}”` : ''}`];
+    });
+    await ask('Changing only the case of a name', async () => {
+      const answer = await graph(who, 'PATCH', at(other), { body: { name: 'TRIP.md' } });
+      return [answer.body?.name === 'TRIP.md' ? 'YES' : 'NO', said(answer)];
+    });
+    for (const name of [
+      'A#1 100% + & (x), it’s ქართული.md',
+      'Ends with a dot..md',
+      '.starts with a dot.md',
+      `${'long '.repeat(40)}name.md`,
+    ])
+      await ask(`The name “${name.slice(0, 40)}” is kept`, async () => {
+        const answer = await create(name, 'x', 'fail');
+        return [
+          answer.body?.name === name ? 'YES' : 'NO',
+          `${said(answer)}: “${String(answer.body?.name).slice(0, 60)}”`,
+        ];
+      });
+    await ask('A folder “.flint-sync”, and a file in it', async () => {
+      const made = await graph(who, 'POST', `${inside}/children`, {
+        body: { name: '.flint-sync', folder: {}, '@microsoft.graph.conflictBehavior': 'fail' },
+      });
+      if (made.status >= 300) return ['NO', said(made)];
+      const again = await graph(who, 'POST', `${inside}/children`, {
+        body: { name: '.flint-sync', folder: {}, '@microsoft.graph.conflictBehavior': 'fail' },
+      });
+      const file = await create('items.json', '{}', 'fail', at(made.body));
+      return [
+        made.body.name === '.flint-sync' && file.status < 300 ? 'YES' : 'NO',
+        `${said(made)}, its file ${said(file)}, made again ${said(again)}`,
+      ];
+    });
+
+    console.log('\nMade with its mark');
+    await ask('An upload session takes the mark with the content', async () => {
+      const begun = await graph(
+        who,
+        'POST',
+        `${inside}:/${encodeURIComponent('Marked.md')}:/createUploadSession`,
+        {
+          body: {
+            item: { '@microsoft.graph.conflictBehavior': 'rename', description: 'list l-2' },
+          },
+        },
+      );
+      if (!begun.body?.uploadUrl)
+        return ['NO', `${said(begun)} ${begun.body?.error?.message ?? ''}`];
+      const content = text('- [ ] marked\n');
+      // The upload address carries its own permission: never the account's token to another host.
+      const sent = await fetch(begun.body.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Range': `bytes 0-${content.length - 1}/${content.length}` },
+        body: content,
+      });
+      const made = await sent.json().catch(() => null);
+      if (!made?.id) return ['NO', `begun ${said(begun)}, sent ${sent.status}`];
+      const now = await must(graph(who, 'GET', at(made)), 'reading');
+      return [
+        now.description === 'list l-2' ? 'YES' : 'NO',
+        `${sent.status}; ${await state(made)}; host ${new URL(begun.body.uploadUrl).host.replace(/^[^.]+/, '…')}`,
+      ];
+    });
+
+    console.log('\nBack from the recycle bin');
+    await ask('Its name taken meanwhile by another file', async () => {
+      const first = await graph(who, 'GET', `${inside}/delta?token=latest`);
+      await must(graph(who, 'DELETE', at(list)), 'deleting');
+      const seen = await graph(who, 'GET', first.body?.['@odata.deltaLink']);
+      const entry = (seen.body?.value ?? []).find((each) => each.id === list.id);
+      await must(create('Shopping.md', 'another', 'fail'), 'taking the name');
+      const back = await graph(who, 'POST', `${at(list)}/restore`, { body: {} });
+      const now = await graph(who, 'GET', at(list));
+      return [
+        'INFO',
+        `${said(back)}, now “${now.body?.name ?? said(now)}”, mark ${now.body?.description === 'list l-1' ? 'kept' : 'lost'}, ${now.status < 300 ? await state(list) : ''}; the delete in the feed: ${entry ? (entry.deleted ? 'told' : 'without its mark') : 'not at once'}`,
+      ];
+    });
+    await ask('Restoring a file that isn’t deleted', async () => [
+      'INFO',
+      said(await graph(who, 'POST', `${at(other)}/restore`, { body: {} })),
+    ]);
+  } finally {
+    const gone = await graph(who, 'DELETE', inside).catch(() => null);
+    console.log(
+      gone?.status === 204
+        ? `\nThe test folder “${folder.name}” is in the recycle bin.`
+        : `\nThe test folder “${folder.name}” could NOT be removed (${gone ? said(gone) : 'no answer'}): delete it by hand.`,
+    );
+  }
+}
+
+/**
+ * What the narrow access reaches outside the app's folder. Nothing of the account's own is
+ * downloaded, changed or shown: items are only counted, a file's content is asked for without
+ * following the download link, and the one file written there is the check's own, removed at once.
+ */
+async function outside(who, own) {
+  let others = [];
+  await ask('The top of the OneDrive lists nothing of the account’s own', async () => {
+    const root = await graph(who, 'GET', '/me/drive/root?$select=id,folder');
+    const listed = await graph(
+      who,
+      'GET',
+      '/me/drive/root/children?$select=id,folder,file,specialFolder&$top=200',
+    );
+    const all = listed.body?.value ?? [];
+    others = all.filter((each) => each.id !== own.id && each.id !== own.parentReference?.id);
+    return [
+      others.length === 0 ? 'YES' : 'NO',
+      `${said(listed)}; ${all.length} listed, ${others.length} besides the app’s own; the folder says it holds ${root.body?.folder?.childCount ?? '?'}`,
+    ];
+  });
+  await ask('The content of a file outside is refused', async () => {
+    const file = others.find((each) => each.file);
+    if (!file) return ['INFO', 'no file outside was listed, so none could be asked for'];
+    const response = await fetch(`${GRAPH}/me/drive/items/${file.id}/content`, {
+      headers: { Authorization: `Bearer ${who.tokens.access_token}` },
+      redirect: 'manual',
+    });
+    await response.body?.cancel();
+    return [response.status >= 400 ? 'YES' : 'NO', String(response.status)];
+  });
+  await ask('Writing outside is refused', async () => {
+    const name = `flint-check-${randomBytes(6).toString('hex')}.txt`;
+    const answer = await put(who, `/me/drive/root:/${name}:`, text('Flint check: safe to delete'));
+    if (answer.status >= 300) return ['YES', said(answer)];
+    const gone = await graph(who, 'DELETE', `/me/drive/items/${answer.body.id}`);
+    return [
+      'NO',
+      `${said(answer)}; removed again: ${said(gone)}${gone.status === 204 ? '' : `, delete ${name} by hand`}`,
+    ];
+  });
+}
+
+/**
+ * D-197 Q3: whether `Files.ReadWrite.AppFolder` is enough for personal sync (your own lists): one
+ * account, everything a provider has to do for it (`packages/core/src/sync/drive.ts`), in a folder
+ * of its own inside the app's folder.
+ */
+async function ownCheck() {
+  const who = await signIn(
+    'Sign in: Flint’s own folder',
+    'Sign in with the account to check. Microsoft asks for access to one folder of Flint’s only.',
+    OWN,
+  );
+  const files = (scope) =>
+    String(scope ?? '')
+      .split(' ')
+      .filter((one) => /files/i.test(one))
+      .join(' ') || 'nothing for files';
+  note('What Microsoft granted', 'INFO', files(who.granted));
+  // An account that gave Flint the wider access before gets both back: it would prove nothing.
+  const naming = process.argv.includes('--names');
+  if (!naming && /files\.readwrite(?!\.appfolder)/i.test(who.granted ?? ''))
+    throw new Error(
+      'this account already gave Flint the wider access, so the narrow one can’t be checked with it. Remove Flint at https://account.live.com/consent/Manage and run this again.',
+    );
+
+  console.log('\nThe folder, and nothing else');
+  const own = await must(graph(who, 'GET', '/me/drive/special/approot'), 'opening the app folder');
+  note('The app’s folder opens', 'YES', `“${own.name}”, in “${own.parentReference?.name ?? '?'}”`);
+  if (naming) return names(who, own);
+  await outside(who, own);
+  if (process.argv.includes('--outside')) return;
+
+  const folder = await must(
+    graph(who, 'POST', `/me/drive/items/${own.id}/children`, {
+      body: {
+        name: `Flint check ${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}`,
+        folder: {},
+        '@microsoft.graph.conflictBehavior': 'rename',
+      },
+    }),
+    'making the test folder',
+  );
+  const inside = `/me/drive/items/${folder.id}`;
+  const at = (item) => `/me/drive/items/${item.id}`;
+  const make = (name, content) =>
+    must(put(who, `${inside}:/${encodeURIComponent(name)}:`, content), `making ${name}`);
+  try {
+    console.log('\nFiles');
+    const list = await make('Groceries.md', text('- [ ] milk\n'));
+    const drive = list.parentReference?.driveId;
+    note(
+      'A new file, and what identifies its content',
+      'INFO',
+      `hashes: ${Object.keys(list.file?.hashes ?? {}).join(', ') || 'none'}; drive ID ${drive ? 'given' : 'missing'}`,
+    );
+    await ask('A file is reachable by its drive and ID', async () => {
+      const answer = await graph(who, 'GET', `/drives/${drive}/items/${list.id}`);
+      return [answer.status === 200 ? 'YES' : 'NO', said(answer)];
+    });
+    await ask('A 6 MB file goes up in one request and comes back whole', async () => {
+      const big = randomBytes(6 * 1024 * 1024);
+      const made = await make('photo.jpg', big);
+      const back = await graph(who, 'GET', `${at(made)}/content`, { raw: true });
+      return [
+        Buffer.from(back.body).equals(big) ? 'YES' : 'NO',
+        `${said(back)}, ${back.body.length} bytes`,
+      ];
+    });
+    await ask('A description (which list a file is) is kept', async () => {
+      const answer = await graph(who, 'PATCH', at(list), { body: { description: 'list l-1' } });
+      const now = await must(graph(who, 'GET', at(list)), 'reading');
+      return [now.description === 'list l-1' ? 'YES' : 'NO', said(answer)];
+    });
+    await ask('The folder lists its files with their descriptions', async () => {
+      const answer = await graph(
+        who,
+        'GET',
+        `${inside}/children?$select=id,name,description,eTag,file&$top=200`,
+      );
+      const found = (answer.body?.value ?? []).find((each) => each.id === list.id);
+      return [found?.description === 'list l-1' ? 'YES' : 'NO', said(answer)];
+    });
+    await ask('Renaming', async () => {
+      const answer = await graph(who, 'PATCH', at(list), { body: { name: 'Shopping.md' } });
+      return [answer.body?.name === 'Shopping.md' ? 'YES' : 'NO', said(answer)];
+    });
+
+    console.log('\nVersions');
+    const old = (await must(graph(who, 'GET', at(list)), 'reading')).eTag;
+    await must(put(who, at(list), text('- [x] milk\n'), old), 'writing over a known version');
+    await ask('A write over an outdated version is refused', async () => {
+      const answer = await put(who, at(list), text('- [ ] lost\n'), old);
+      return [answer.status === 412 ? 'YES' : 'NO', said(answer)];
+    });
+    await ask('Earlier versions are listed and can be read', async () => {
+      const versions = await history(who, at(list), 5);
+      return [
+        versions.some((each) => each.content === '- [ ] milk\n') ? 'YES' : 'NO',
+        `${versions.length} versions`,
+      ];
+    });
+
+    console.log('\nNoticing changes');
+    for (const [name, from] of [
+      ['the whole drive', '/me/drive/root'],
+      ['the app’s folder', '/me/drive/special/approot'],
+      ['a folder inside it', inside],
+    ])
+      await ask(`A change is noticed by asking about ${name}`, async () => {
+        const first = await graph(who, 'GET', `${from}/delta?token=latest`);
+        const link = first.body?.['@odata.deltaLink'];
+        if (!link) return ['NO', said(first)];
+        const start = Date.now();
+        await must(put(who, at(list), text(`- [x] milk ${start}\n`)), 'writing');
+        for (;;) {
+          const next = await graph(who, 'GET', link);
+          if ((next.body?.value ?? []).some((each) => each.id === list.id))
+            return ['YES', `after ${((Date.now() - start) / 1000).toFixed(1)} s`];
+          if (next.status >= 400 || Date.now() - start > 12_000)
+            return ['NO', `${said(next)} after ${((Date.now() - start) / 1000).toFixed(1)} s`];
+          await wait(1000);
+        }
+      });
+
+    console.log('\nThe recycle bin');
+    const last = await readText(who, at(list));
+    await ask('Deleting moves a file to the recycle bin', async () => {
+      const answer = await graph(who, 'DELETE', at(list));
+      return [answer.status === 204 ? 'YES' : 'NO', said(answer)];
+    });
+    await ask('A deleted file can still be read by its ID', async () => {
+      const facts = await graph(who, 'GET', at(list));
+      const content = await graph(who, 'GET', `${at(list)}/content`, { raw: true });
+      return [content.status === 200 ? 'YES' : 'NO', `${said(facts)}; content ${content.status}`];
+    });
+    await ask('Its versions can still be listed', async () => {
+      const answer = await graph(who, 'GET', `${at(list)}/versions`);
+      return [answer.status === 200 ? 'YES' : 'NO', said(answer)];
+    });
+    await ask('It can be brought back, with its content and versions', async () => {
+      const answer = await graph(who, 'POST', `${at(list)}/restore`, { body: {} });
+      if (answer.status >= 300) return ['NO', said(answer)];
+      const back = answer.body?.id ? answer.body : list;
+      const same = (await readText(who, at(back))) === last;
+      const versions = await graph(who, 'GET', `${at(back)}/versions`);
+      return [
+        same ? 'YES' : 'NO',
+        `${said(answer)}; ID ${back.id === list.id ? 'the same' : 'new'}; ${versions.body?.value?.length ?? 0} versions`,
+      ];
+    });
+
+    console.log('\nStaying signed in');
+    const renew = (scope) =>
+      tokenRequest({
+        grant_type: 'refresh_token',
+        refresh_token: who.tokens.refresh_token,
+        scope,
+      });
+    await ask('Renewing the sign-in keeps the narrow access', async () => {
+      const next = await renew(OWN);
+      return [/files\.readwrite\.appfolder/i.test(next.scope) ? 'YES' : 'NO', files(next.scope)];
+    });
+    await ask(
+      'The wider access without asking again (an account that gave it before)',
+      async () => {
+        try {
+          return ['INFO', `given: ${files((await renew(NARROW)).scope)}`];
+        } catch (error) {
+          return ['INFO', `refused: ${error instanceof Error ? error.message.slice(0, 120) : ''}`];
+        }
+      },
+    );
+  } finally {
+    const gone = await graph(who, 'DELETE', inside).catch(() => null);
+    console.log(
+      gone?.status === 204
+        ? `\nThe test folder “${folder.name}” is in the recycle bin; the empty app folder “${own.name}” stays.`
+        : `\nThe test folder “${folder.name}” could NOT be removed (${gone ? said(gone) : 'no answer'}): delete it by hand.`,
+    );
+  }
+}
+
 async function run() {
+  if (process.argv.includes('--own')) return ownCheck();
   const owner = await signIn(
     'Step 1 of 2: the owner',
     'Sign in with the personal Microsoft account that will own the test space.',

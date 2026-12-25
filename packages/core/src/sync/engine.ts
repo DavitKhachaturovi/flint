@@ -19,10 +19,12 @@ import { madeFrom } from './diff.js';
 import { mergeLists, type ListVersions } from './merge.js';
 import { taskIds, withoutTasks } from './tasks-of.js';
 import type { Combine } from './text-merge.js';
+import { JUST_MOVED } from './state.js';
 import { madeAtOnce, mergeJson, writtenOver, type SideBySide, type WriteMark } from './replaced.js';
 import type { Landing, LinkedFile, SyncState, SyncedGroup, SyncedItem } from './state.js';
 import { documentLines, isNewerFormat, parseDocument, type TaskNode } from '../format/document.js';
 import { sha256 } from '../spaces/sha256.js';
+import { readMoved, SYNC_VERSION, type CompatFile, type Moved, type SyncApp } from './compat.js';
 import { decodeUtf8, encodeUtf8 } from './utf8.js';
 
 /**
@@ -30,20 +32,20 @@ import { decodeUtf8, encodeUtf8 } from './utf8.js';
  * nothing was read, merged or written.
  */
 export type SyncStatus =
-  'synced' | 'offline' | 'auth' | 'quota' | 'folder-gone' | 'error' | 'update';
-
-/** SYNC-02 (D-166): the highest sync version (the layout of Drive's folder) this code handles. */
-export const SYNC_VERSION = 1;
+  | 'synced'
+  | 'offline'
+  | 'auth'
+  | 'quota'
+  | 'folder-gone'
+  | 'error'
+  | 'update'
+  /** D-197: your lists are somewhere else now (`SyncReport.moved`): nothing was read or written. */
+  | 'moved'
+  /** D-197: another device is copying them here right now: nothing was read or written. */
+  | 'filling';
 
 /** A device's own entry is rewritten at most this often when nothing else about it changed. */
 const SEEN_EVERY_MS = 60 * 60 * 1000;
-
-/** The app a device runs, as recorded in `compat.json`. */
-export interface SyncApp {
-  /** `Flint` (Windows) or `Flint for Android`. */
-  readonly name: string;
-  readonly version: string;
-}
 
 /** A device that syncs with this Drive folder (Settings → Sync's devices, SYNC-02). */
 export interface SyncDevice extends SyncApp {
@@ -87,6 +89,9 @@ export interface SyncReport {
   /** SYNC-02, status `update`: Drive's sync version and who raised it, when known. */
   readonly driveSync?: number;
   readonly raisedBy?: SyncRaise | null;
+  /** Status `moved` (D-197): where your lists are now. Status `filling`: the device copying them. */
+  readonly moved?: Moved;
+  readonly filling?: string;
   /**
    * SYNC-02: synced lists and notes written by a newer Flint (04 §3) that changed on both sides:
    * never merged; left as they are on both sides until this PC's Flint is updated.
@@ -113,14 +118,6 @@ interface RemovedFile {
     { how: 'deleted' | 'unsynced'; at: number; device: string; file?: string }
   >;
 }
-/** SYNC-02 (D-166, docs/04 §7): what Drive's folder needs, and who syncs with it. */
-interface CompatFile {
-  flint: 1;
-  sync: number;
-  raisedBy?: { device: string; app: string; version: string } | null;
-  devices: Record<string, { app: string; version: string; sync: number; seen: string }>;
-}
-
 /** Task-time fields this code knows; any other a newer Flint added is carried along (SYNC-02). */
 const TASK_TIME_KEYS = new Set(['c', 't', 'cb', 'tb']);
 
@@ -247,6 +244,11 @@ function blockText(node: TaskNode): string {
     .join('\n');
 }
 
+/** The ID a list's or note's text says it has; null when it says none. */
+export function listIdOf(content: Uint8Array): string | null {
+  return parseDocument(decoder.decode(content)).frontmatter?.id ?? null;
+}
+
 /** A merge base as noted: told apart, not kept twice. */
 const baseMark = (base: string | null): string | null =>
   base === null ? null : sha256(encodeUtf8(base));
@@ -304,6 +306,33 @@ export class SyncEngine {
 
   /** Deleted lists whose versions Drive refuses to give: nothing says others are at them now. */
   private readonly withheld = new Set<string>();
+
+  /**
+   * D-197, before this device follows a move: what its last writes at the old place replaced is
+   * brought into its lists here, reading only. False: a list couldn't be written now, or Drive
+   * refused; asked again later.
+   */
+  async gather(): Promise<boolean> {
+    const { drive, local, state } = this;
+    if (!(await this.land([], () => undefined, 'callout'))) return false;
+    const keys = new Set([...Object.keys(state.writes), ...Object.keys(state.replaced)]);
+    if (state.folderId === null || keys.size === 0) return true;
+    const files = await drive.list(state.folderId);
+    for (const id of keys) {
+      const file = files.find((each) => each.kind === 'list' && each.flintId === id);
+      if (!file || !state.items[id]) continue;
+      if (local.busy?.(id)) return false;
+      await this.settle(id, file);
+      const mine = await local.read(id);
+      if (!state.replaced[id] || mine === null) continue;
+      const text = await this.withWaiting(id, file, local.now(), mine);
+      if (text !== mine) await local.write(id, text, state.items[id].localName);
+      delete state.replaced[id];
+      delete state.writes[id];
+      await this.save();
+    }
+    return true;
+  }
 
   /** How many runs a deleted list has waited. */
   private readonly held = new Map<string, number>();
@@ -927,6 +956,34 @@ export class SyncEngine {
     return null;
   }
 
+  /**
+   * Takes the first of these files out of the trash again; null when none is there any more, or it
+   * is refused again and again. `later`: refused this time, and this list waits.
+   */
+  private async putBack(
+    listId: string,
+    files: readonly unknown[],
+  ): Promise<RemoteFile | 'later' | null> {
+    for (const id of new Set(files)) {
+      if (typeof id !== 'string') continue;
+      try {
+        const file = await this.drive.restore?.({ id, kind: 'list', flintId: listId });
+        this.refused.delete(id);
+        if (!file) continue;
+        // Another list's file (a broken record) says nothing about this one.
+        if ((listIdOf(await this.drive.read(file)) ?? listId) === listId) return file;
+        await this.drive.trash(file);
+      } catch (error) {
+        if (!(error instanceof DriveError) || error.problem !== 'other') throw error;
+        if (isGone(error)) continue;
+        const times = (this.refused.get(id) ?? 0) + 1;
+        this.refused.set(id, times);
+        if (times < LOOK_TRIES) return 'later';
+      }
+    }
+    return null;
+  }
+
   /** These versions are in Drive's file now; one Drive refused this time waits on. */
   private returned(key: string, versions: readonly SideBySide[]): void {
     for (const version of versions)
@@ -1018,7 +1075,7 @@ export class SyncEngine {
       let result = await once();
       // Another PC's write was replaced by one of this run's (D-190 Q9): merged back at once, before
       // that PC reads the file and takes its own change for deleted.
-      for (let run = 0; run < REPAIR_RUNS && result.status !== 'update'; run++) {
+      for (let run = 0; run < REPAIR_RUNS && ['synced', 'quota'].includes(result.status); run++) {
         const waiting = this.waiting();
         if (waiting === 0) break;
         result = await once();
@@ -1117,6 +1174,10 @@ export class SyncEngine {
         message: `Drive's folder is at sync version ${compat.sync}; this Flint handles ${SYNC_VERSION}`,
       });
     }
+    // D-197: your lists moved from here, or are being copied here: this device waits.
+    const moved = readMoved(compatRead);
+    if (moved) return report('moved', { moved, devices: compatDevices(compat) });
+    if (compatRead?.filling) return report('filling', { filling: compatRead.filling.device });
     const compatBefore = compatFileRemote ? JSON.stringify(compatRead) : '';
     const mineEntry = compat.devices[device];
     const seenAt = Date.parse(String(mineEntry?.seen ?? ''));
@@ -1152,6 +1213,27 @@ export class SyncEngine {
     const removedBefore = JSON.stringify(removedFile);
     this.unsure.clear();
     this.withheld.clear();
+    // D-197: where a file in the trash can't be read, a list deleted elsewhere and edited here is
+    // taken out of it first; from here on it is a list changed on both sides, like any other.
+    const putBack = new Map<string, { file: RemoteFile; record: RemovedFile['removed'][string] }>();
+    /** Not given back this time: these lists wait. */
+    const held = new Set<string>();
+    if (drive.restore) {
+      const here = new Set((await local.items()).map((item) => item.listId));
+      for (const [id, item] of Object.entries(state.items)) {
+        const record = removedFile.removed[id];
+        if (record?.how !== 'deleted' || !here.has(id) || local.busy?.(id)) continue;
+        if (files.some((file) => file.kind === 'list' && file.flintId === id)) continue;
+        const base = await bases.get(id);
+        if (base === null || (await local.read(id)) === base) continue;
+        const back = await this.putBack(id, [record.file, item.fileId]);
+        if (back === 'later') held.add(id);
+        if (!back || back === 'later') continue;
+        files.push(back);
+        delete removedFile.removed[id];
+        putBack.set(id, { file: back, record });
+      }
+    }
     // D-190 Q9: writes of a run that stopped before its check, then what replaced versions held.
     for (const key of Object.keys(state.writes)) {
       const isIt = (id: string | undefined): boolean =>
@@ -1177,6 +1259,16 @@ export class SyncEngine {
         await bases.set(key, decoder.decode(own.content));
         state.items[key] = { ...item, revision: own.revision };
       }
+    }
+    // What was edited here had been written after all, and seen by the PC that deleted the list.
+    for (const [id, { file, record }] of putBack) {
+      const item = state.items[id];
+      if (state.replaced[id] || this.unsure.has(id) || item?.revision !== file.revision) continue;
+      if ((await local.read(id)) !== (await bases.get(id))) continue;
+      await drive.trash(file);
+      files.splice(files.indexOf(file), 1);
+      removedFile.removed[id] = record;
+      putBack.delete(id);
     }
     /** Bookkeeping versions Drive refused this time: they wait on. */
     const unread = new Set<string>();
@@ -1283,6 +1375,7 @@ export class SyncEngine {
         setAgain(`${id}: being typed in`);
         continue;
       }
+      if (held.has(id)) continue;
       let previous = state.items[id];
       const mineItem = localById.get(id);
       const file = remote.get(id) ?? null;
@@ -1296,7 +1389,8 @@ export class SyncEngine {
         const base = await bases.get(id);
         // This PC's last write wasn't among Drive's versions yet (`write`). The file still holds it:
         // nothing changed there, and a list deleted or a task moved here counts as ever.
-        if (file && previous.revision === '' && decoder.decode(await drive.read(file)) === base) {
+        const unknown = previous.revision === '' || previous.revision === JUST_MOVED;
+        if (file && unknown && decoder.decode(await drive.read(file)) === base) {
           previous = { ...previous, revision: file.revision };
           state.items[id] = previous;
         }
@@ -1476,16 +1570,17 @@ export class SyncEngine {
     // A task in another list of Drive's was moved there before its list was deleted: what that list
     // last said doesn't have it any more.
     const lastOf = new Map<string, string>();
-    if (revived.size > 0) {
+    const comesBack = (id: string): boolean => revived.has(id) || putBack.has(id);
+    if (revived.size + putBack.size > 0) {
       const elsewhere = new Set<string>();
       for (const id of ids) {
-        if (revived.has(id)) continue;
+        if (comesBack(id)) continue;
         const version = versions.find((each) => each.listId === id);
         const text = version ? version.theirs : await bases.get(id);
         for (const task of taskIds(text)) elsewhere.add(task);
       }
       for (const [index, version] of versions.entries()) {
-        if (!revived.has(version.listId) || version.theirs === null) continue;
+        if (!comesBack(version.listId) || version.theirs === null) continue;
         const has = [...taskIds(version.theirs)].some((task) => elsewhere.has(task));
         const theirs = has ? withoutTasks(version.theirs, elsewhere) : version.theirs;
         versions[index] = { ...version, theirs };
@@ -1557,11 +1652,15 @@ export class SyncEngine {
         state.replaced[listId] ||
         (this.unsure.has(listId) && !(revived.has(listId) && this.withheld.has(listId))),
     );
+    // OneDrive doesn't say which PC wrote a file: with two of them, it was the other one.
+    const others = Object.keys(compat.devices).filter((each) => each !== device);
+    const theOther = others.length === 1 ? (others[0] ?? null) : null;
     const merged = mergeLists(versions, {
       combine: sideBySide ? 'agreed' : 'arrival',
       mineDevice: device,
       theirsDevice: (listId) =>
-        (mergingBack.has(listId) ? null : texts.get(listId)?.file?.device) ?? 'another PC',
+        (mergingBack.has(listId) ? null : (texts.get(listId)?.file?.device ?? theOther)) ??
+        'another PC',
       when: (listId) => {
         const file = texts.get(listId)?.file;
         return conflictTime(new Date(file ? file.modifiedTime : now));
@@ -1913,6 +2012,7 @@ export class SyncEngine {
       remoteOnly,
       remoteGroups: groupsFile.groups,
       devices: compatDevices(compat),
+      driveSync: compat.sync,
       newer,
     });
   }

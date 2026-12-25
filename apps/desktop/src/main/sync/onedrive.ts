@@ -33,12 +33,20 @@ export function unpackRef(text: string): DriveRef | null {
 export interface ItemFacts {
   readonly ref: DriveRef;
   readonly name: string;
-  /** Changes with the content (and a description): `If-Match` takes it as it is. */
+  /** Changes with anything: the content, the name, a description, a way back from the recycle bin. */
   readonly eTag: string;
+  /** Changes with the content only, one number per write: `If-Match` takes it as it is. */
+  readonly cTag: string;
   readonly size: number;
   readonly modifiedTime: number;
   readonly createdTime: number;
   readonly description: string;
+}
+
+/** A folder, and the names from the top of the OneDrive down to it. */
+export interface PlacedFolder {
+  readonly ref: DriveRef;
+  readonly path: readonly string[];
 }
 
 /** One item of a change feed's answer. */
@@ -49,8 +57,26 @@ export interface ItemChange {
   readonly deleted: boolean;
 }
 
+/** A stored content of a file: its version, and the cTag the file had with it. */
+export interface ItemRevision extends ItemVersion {
+  readonly cTag: string;
+}
+
+/** `"c:{4F…},14"` → its number, and the same tag with another: a file's tags share the rest. */
+export function numbered(
+  tag: string,
+): { readonly number: number; readonly with: (number: number) => string } | null {
+  const found = /^(.*,)(\d+)("?)$/.exec(tag);
+  return found
+    ? {
+        number: Number(found[2]),
+        with: (number) => `${found[1] ?? ''}${number}${found[3] ?? ''}`,
+      }
+    : null;
+}
+
 export interface ItemVersion {
-  /** `14.0`: the number the eTag had (`"{…},14"`, R-S4). */
+  /** `14.0`: one more than the last one's, for each write and each description (`revisions`). */
   readonly id: string;
   readonly size: number;
   readonly modifiedTime: number;
@@ -92,11 +118,17 @@ interface GraphItem {
   readonly id: string;
   readonly name?: string;
   readonly eTag?: string;
+  readonly cTag?: string;
   readonly size?: number;
   readonly description?: string;
   readonly createdDateTime?: string;
   readonly lastModifiedDateTime?: string;
-  readonly parentReference?: { readonly driveId?: string };
+  readonly parentReference?: {
+    readonly driveId?: string;
+    readonly name?: string;
+    /** `/drives/{id}/root:/Apps/Flint` */
+    readonly path?: string;
+  };
   readonly folder?: object;
 }
 
@@ -112,7 +144,11 @@ interface GraphPermission {
   readonly invitation?: { readonly email?: string };
 }
 
-const FACTS = 'id,name,eTag,size,description,createdDateTime,lastModifiedDateTime,parentReference';
+const FACTS =
+  'id,name,eTag,cTag,size,description,createdDateTime,lastModifiedDateTime,parentReference';
+const ONEDRIVE_PAGE = /^https:\/\/(?:onedrive\.live\.com|1drv\.ms|[a-z0-9-]+\.sharepoint\.com)\//i;
+/** The app's own folder (`Apps/Flint`), made by the first request for it. */
+const APP_FOLDER = '/me/drive/special/approot';
 /** Requests tried again when Graph is busy, and how long each wait may be. */
 const TRIES = 4;
 const LONGEST_WAIT_MS = 30_000;
@@ -135,6 +171,8 @@ export class OneDrive {
   private readonly options: OneDriveOptions;
   /** The account's own drive, asked once. */
   private own: string | null = null;
+  /** How far a file's version numbers are ahead of its cTag's, by `packRef` (`revisions`). */
+  private readonly ahead = new Map<string, number>();
 
   constructor(options: OneDriveOptions) {
     this.options = options;
@@ -210,6 +248,7 @@ export class OneDrive {
       ref: { drive: item.parentReference?.driveId ?? drive, item: item.id },
       name: item.name ?? '',
       eTag: item.eTag ?? '',
+      cTag: item.cTag ?? '',
       size: item.size ?? 0,
       modifiedTime: time(item.lastModifiedDateTime),
       createdTime: time(item.createdDateTime),
@@ -218,7 +257,18 @@ export class OneDrive {
   }
 
   private async ownDrive(): Promise<string> {
-    this.own ??= (await this.json<{ id: string }>('/me/drive?$select=id')).id;
+    if (this.own !== null) return this.own;
+    try {
+      this.own = (await this.json<{ id: string }>('/me/drive?$select=id')).id;
+    } catch (error) {
+      // With access to the app's folder only, Graph may not tell of the drive around it.
+      const drive =
+        error instanceof GraphError && (error.status === 403 || error.status === 404)
+          ? (await this.json<GraphItem>(APP_FOLDER)).parentReference?.driveId
+          : undefined;
+      if (drive === undefined) throw error;
+      this.own = drive;
+    }
     return this.own;
   }
 
@@ -242,14 +292,14 @@ export class OneDrive {
   }
 
   /**
-   * Writes a file whole, over the version `eTag` names: refused (`changed`) when it is no longer
-   * that, though not always (R-S4: both of two writes at once were accepted in 8 of 70 races).
+   * Writes a file whole, over the content `tag` names (its cTag or eTag): refused (`changed`) when
+   * it is no longer that, though not always (R-S4: both of two writes at once were accepted in 8 of 70 races).
    */
-  async write(ref: DriveRef, content: Uint8Array, eTag: string): Promise<ItemFacts> {
+  async write(ref: DriveRef, content: Uint8Array, tag: string): Promise<ItemFacts> {
     return this.facts(
       await this.json<GraphItem>(`${this.path(ref)}/content`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/octet-stream', 'If-Match': eTag },
+        headers: { 'Content-Type': 'application/octet-stream', 'If-Match': tag },
         body: content as BodyInit,
       }),
       ref.drive,
@@ -271,6 +321,60 @@ export class OneDrive {
       path = next?.startsWith(GRAPH) ? next.slice(GRAPH.length) : null;
     }
     return out.reverse();
+  }
+
+  /**
+   * The stored contents, oldest first, each with the cTag the file had: the last one's is the file's
+   * own, unless the list is behind. A version has a number of its own (measured, D-197): a write
+   * moves the version, the cTag and the eTag; a description the version and the eTag; a rename or a
+   * way back from the recycle bin the eTag alone. So versions run ahead of the cTag by the
+   * descriptions there were: known from a file that nobody wrote to in between, and never less than
+   * the one its mark took (else a list still lacking the newest version would pass for a whole one).
+   */
+  async revisions(ref: DriveRef): Promise<ItemRevision[]> {
+    const key = packRef(ref);
+    for (let attempt = 1; ; attempt++) {
+      const known = this.ahead.get(key);
+      const before = known === undefined ? (await this.info(ref)).cTag : null;
+      const versions = await this.versions(ref);
+      const now = await this.info(ref);
+      const tag = numbered(now.cTag);
+      const newest = Number.parseInt(versions.at(-1)?.id ?? '', 10);
+      // Not Graph's numbers: nothing to go by but the versions themselves.
+      if (!tag || !(newest > 0)) return versions.map((each) => ({ ...each, cTag: each.id }));
+      if (before !== null && before !== now.cTag && attempt < TRIES) continue;
+      const ahead = Math.max(known ?? (now.description === '' ? 0 : 1), newest - tag.number);
+      this.ahead.set(key, ahead);
+      return versions.map((each) => ({
+        ...each,
+        cTag: tag.with(Number.parseInt(each.id, 10) - ahead),
+      }));
+    }
+  }
+
+  /** The content the file had with this cTag: the file itself, or the newest version that had it. */
+  async readRevision(ref: DriveRef, cTag: string): Promise<Uint8Array> {
+    for (let attempt = 1; ; attempt++) {
+      // The newest version is only to be had as the file itself: the tag is asked again after
+      // reading, as someone may write in between (it is then an older version, read as one).
+      if ((await this.info(ref)).cTag === cTag) {
+        const content = await this.read(ref);
+        if ((await this.info(ref)).cTag === cTag) return content;
+      }
+      const known = this.ahead.get(packRef(ref));
+      const number = numbered(cTag)?.number;
+      const version =
+        known !== undefined && number !== undefined
+          ? `${number + known}.0`
+          : (await this.revisions(ref)).findLast((each) => each.cTag === cTag)?.id;
+      if (version === undefined) throw new GraphError('other', 404, 'itemNotFound', 'a version');
+      try {
+        return await this.readVersion(ref, version);
+      } catch (error) {
+        // The newest after all: its write was only just listed.
+        if (!(error instanceof GraphError) || error.status !== 400 || attempt >= 2) throw error;
+      }
+    }
   }
 
   /** An older version's content (the newest one answers 400 here: it is the file itself). */
@@ -318,16 +422,7 @@ export class OneDrive {
 
   /** The files in a folder of this account. */
   async files(folder: DriveRef): Promise<ItemFacts[]> {
-    const out: ItemFacts[] = [];
-    let path: string | null = `${this.path(folder)}/children?$select=${FACTS},folder&$top=200`;
-    while (path !== null) {
-      const page: { value?: GraphItem[]; '@odata.nextLink'?: string } = await this.json(path);
-      for (const item of page.value ?? [])
-        if (!item.folder) out.push(this.facts(item, folder.drive));
-      const next = page['@odata.nextLink'];
-      path = next?.startsWith(GRAPH) ? next.slice(GRAPH.length) : null;
-    }
-    return out;
+    return (await this.children(folder)).files;
   }
 
   /**
@@ -348,11 +443,126 @@ export class OneDrive {
         body: content as BodyInit,
       },
     );
-    const ref = { drive: folder.drive, item: made.id };
+    return this.describe({ drive: folder.drive, item: made.id }, description);
+  }
+
+  // ── Your own lists (SYNC-01, D-197): the app's own folder, its files made, renamed, put back. ──
+
+  /** How far this file's version numbers are ahead of its cTag's, as far as is known (`revisions`). */
+  aheadOf({ ref, description }: Pick<ItemFacts, 'ref' | 'description'>): number {
+    return this.ahead.get(packRef(ref)) ?? (description === '' ? 0 : 1);
+  }
+
+  /** A folder and where it is, from the top: `['Apps', 'Flint']`. */
+  private placed(item: GraphItem, drive: string): PlacedFolder {
+    const { path, name } = item.parentReference ?? {};
+    const above = /root:\/?(.*)$/.exec(path ?? '')?.[1];
+    const parents =
+      above === undefined
+        ? name === undefined
+          ? []
+          : [name]
+        : above.split('/').filter((each) => each !== '');
+    const plain = (text: string): string => {
+      try {
+        return decodeURIComponent(text);
+      } catch {
+        return text;
+      }
+    };
+    return { ref: this.facts(item, drive).ref, path: [...parents.map(plain), item.name ?? ''] };
+  }
+
+  /** The app's own folder, or the one named `child` in it; made when there is none. */
+  async appFolder(child: string | null): Promise<PlacedFolder> {
+    const app = await this.json<GraphItem>(APP_FOLDER);
+    this.own ??= app.parentReference?.driveId ?? null;
+    const placed = this.placed(app, await this.ownDrive());
+    if (child === null) return placed;
+    return { ref: await this.childFolder(placed.ref, child), path: [...placed.path, child] };
+  }
+
+  async folderAt(ref: DriveRef): Promise<PlacedFolder> {
+    return this.placed(await this.json<GraphItem>(`${this.path(ref)}?$select=${FACTS}`), ref.drive);
+  }
+
+  /** A file's or folder's page on OneDrive's site. */
+  async webUrl(ref: DriveRef): Promise<string> {
+    const { webUrl } = await this.json<{ webUrl?: string }>(`${this.path(ref)}?$select=webUrl`);
+    // Opened in the browser: nothing but Microsoft's own sites.
+    if (!webUrl || !ONEDRIVE_PAGE.test(webUrl)) throw new DriveError('other', 'no page for it');
+    return webUrl;
+  }
+
+  /** A folder in a folder, made when there is none. */
+  async childFolder(parent: DriveRef, name: string): Promise<DriveRef> {
+    try {
+      const made = await this.send<GraphItem>(`${this.path(parent)}/children`, 'POST', {
+        name,
+        folder: {},
+        '@microsoft.graph.conflictBehavior': 'fail',
+      });
+      return { drive: parent.drive, item: made.id };
+    } catch (error) {
+      if (!(error instanceof GraphError) || error.status !== 409) throw error;
+      const found = await this.json<GraphItem>(
+        `${this.path(parent)}:/${encodeURIComponent(name)}?$select=id`,
+      );
+      return { drive: parent.drive, item: found.id };
+    }
+  }
+
+  /** What is in a folder. */
+  async children(
+    folder: DriveRef,
+  ): Promise<{ readonly files: ItemFacts[]; readonly folders: ItemFacts[] }> {
+    const files: ItemFacts[] = [];
+    const folders: ItemFacts[] = [];
+    let path: string | null = `${this.path(folder)}/children?$select=${FACTS},folder&$top=200`;
+    while (path !== null) {
+      const page: { value?: GraphItem[]; '@odata.nextLink'?: string } = await this.json(path);
+      for (const item of page.value ?? [])
+        (item.folder ? folders : files).push(this.facts(item, folder.drive));
+      const next = page['@odata.nextLink'];
+      path = next?.startsWith(GRAPH) ? next.slice(GRAPH.length) : null;
+    }
+    return { files, folders };
+  }
+
+  /** A new file under exactly this name: 409 `nameAlreadyExists` when it is taken. */
+  async createNamed(folder: DriveRef, name: string, content: Uint8Array): Promise<ItemFacts> {
+    return this.facts(
+      await this.json<GraphItem>(
+        `${this.path(folder)}:/${encodeURIComponent(name)}:/content?@microsoft.graph.conflictBehavior=fail`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: content as BodyInit,
+        },
+      ),
+      folder.drive,
+    );
+  }
+
+  /** Sets a file's description: a version more, the content's tag as it was. */
+  async describe(ref: DriveRef, description: string): Promise<ItemFacts> {
     return this.facts(
       await this.send<GraphItem>(this.path(ref), 'PATCH', { description }),
       ref.drive,
     );
+  }
+
+  /** Renames a file: 409 `nameAlreadyExists` when another in its folder has the name. */
+  async rename(ref: DriveRef, name: string): Promise<ItemFacts> {
+    return this.facts(await this.send<GraphItem>(this.path(ref), 'PATCH', { name }), ref.drive);
+  }
+
+  /**
+   * Takes a file out of the recycle bin (personal accounts), its ID, content and versions as they
+   * were: 404 when it is gone for good, 409 `nameAlreadyExists` when it isn't in it.
+   */
+  async restore(ref: DriveRef): Promise<void> {
+    await this.send<GraphItem>(`${this.path(ref)}/restore`, 'POST', {});
   }
 
   /** Where to ask for the changes from now on: the account's own drive (null) or one file. */

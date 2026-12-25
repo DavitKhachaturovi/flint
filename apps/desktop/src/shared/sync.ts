@@ -16,12 +16,20 @@ export type SyncPhase =
   | 'synced'
   | 'syncing'
   | 'offline'
+  /** Your lists are being moved to another place (D-197): `moving` says how far. */
+  | 'moving'
+  /** Another device moved them: paused until this one goes along (`moved`). */
+  | 'moved'
   /** Needs attention: `problem` says what. */
   | 'attention';
 
+/** Where your own lists sync: one place at a time (D-197). */
+export type SyncProvider = 'google' | 'microsoft';
+
 export interface SyncProblem {
   /** `update` (SYNC-02, D-166): Drive's folder needs a newer Flint; sync waits. */
-  readonly kind: 'auth' | 'quota' | 'folder-gone' | 'error' | 'update';
+  /** `filling` (D-197): another device is copying your lists here; sync goes on when it is done. */
+  readonly kind: 'auth' | 'quota' | 'folder-gone' | 'error' | 'update' | 'filling';
   readonly message: string;
   /** Drive full: what didn't fit. */
   readonly files?: readonly { readonly name: string; readonly size: number }[];
@@ -71,6 +79,7 @@ export interface SyncRemoteGroup {
 
 export interface SyncStatusView {
   readonly phase: SyncPhase;
+  readonly provider: SyncProvider;
   readonly email: string | null;
   /** When it last synced (ms), for "2 min ago". */
   readonly lastSync: number | null;
@@ -93,6 +102,25 @@ export interface SyncStatusView {
   readonly linked: Readonly<Record<string, Readonly<Record<string, SyncLinkedFile>>>>;
   /** This PC's name (Windows computer name). */
   readonly device: string;
+  /** Phase `moving`: where to, and how many files are there (`total` 0: not known yet). */
+  readonly moving: {
+    readonly to: SyncProvider;
+    readonly done: number;
+    readonly total: number;
+    /** It can't be cancelled any more: the other devices know. */
+    readonly settled: boolean;
+    /** Why it waits, when it does (tried again by itself). */
+    readonly waits: string | null;
+  } | null;
+  /** Phase `moved`: where they are now, and which device moved them. */
+  readonly moved: {
+    readonly provider: SyncProvider;
+    readonly account: string;
+    readonly device: string;
+    readonly at: number;
+  } | null;
+  /** Why the last switch (or going along with one) failed: nothing changed. */
+  readonly switchError: string | null;
   /** Why the last Connect failed (Google's words), shown in Settings → Sync until the next try. */
   readonly connectError: string | null;
   /** SYNC-02: the devices that sync with this Drive folder, this PC first. */
@@ -113,12 +141,27 @@ export interface SyncEverythingPreview {
 
 export type SyncAction =
   /**
-   * Start syncing your own lists. `account`: a connected Google account's key (`AccountView.key`),
-   * used without a new sign-in; without it Google's sign-in opens in the browser. `mode`: what syncs,
+   * Start syncing your own lists. `account`: a connected account's key (`AccountView.key`), used
+   * without a new sign-in; without it `provider`'s (Google's when not said) opens in the browser.
+   * `mode`: what syncs,
    * when it was asked already (without it the phase is `setup` until `mode` answers).
    */
-  | { readonly kind: 'connect'; readonly account?: string; readonly mode?: SyncMode }
+  | {
+      readonly kind: 'connect';
+      readonly provider?: SyncProvider;
+      readonly account?: string;
+      readonly mode?: SyncMode;
+    }
   | { readonly kind: 'cancel-connect' }
+  /**
+   * D-197: your own lists go to the other place. `account`: a connected account's key; without it its
+   * sign-in opens in the browser.
+   */
+  | { readonly kind: 'switch'; readonly to: SyncProvider; readonly account?: string }
+  /** Until the other devices know (`SyncStatusView.moving.settled`): all stays as it was. */
+  | { readonly kind: 'cancel-switch' }
+  /** Phase `moved`: this PC goes along. `other`: with another account than the one it says. */
+  | { readonly kind: 'follow'; readonly other?: boolean }
   /** Your own lists stop syncing on this PC; the account stays connected (its spaces go on). */
   | { readonly kind: 'stop-syncing' }
   | { readonly kind: 'sync-now' }
@@ -188,7 +231,13 @@ const ACTIONS = new Set([
   'restore-in-drive',
   'new-folder',
   'update-flint',
+  'switch',
+  'cancel-switch',
+  'follow',
 ]);
+
+const isProvider = (value: unknown): value is SyncProvider =>
+  value === 'google' || value === 'microsoft';
 
 /** What a window sent is one of the actions, with the fields it needs (main checks, D-34). */
 export function isSyncAction(value: unknown): value is SyncAction {
@@ -197,8 +246,16 @@ export function isSyncAction(value: unknown): value is SyncAction {
   if (typeof action['kind'] !== 'string' || !ACTIONS.has(action['kind'])) return false;
   const mode = action['mode'];
   switch (action['kind']) {
+    case 'switch':
+      return (
+        isProvider(action['to']) &&
+        (action['account'] === undefined || typeof action['account'] === 'string')
+      );
+    case 'follow':
+      return action['other'] === undefined || typeof action['other'] === 'boolean';
     case 'connect':
       return (
+        (action['provider'] === undefined || isProvider(action['provider'])) &&
         (action['account'] === undefined || typeof action['account'] === 'string') &&
         (mode === undefined || mode === 'everything' || mode === 'chosen')
       );

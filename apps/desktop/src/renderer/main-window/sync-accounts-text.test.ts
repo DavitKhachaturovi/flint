@@ -39,6 +39,10 @@ const list = (id: string, patch: Partial<ListSummary> = {}): ListSummary => ({
 });
 const sync = (patch: Partial<SyncStatusView> = {}): SyncStatusView => ({
   phase: 'synced',
+  provider: 'google',
+  moving: null,
+  moved: null,
+  switchError: null,
   email: 'you@example.com',
   lastSync: null,
   folderId: null,

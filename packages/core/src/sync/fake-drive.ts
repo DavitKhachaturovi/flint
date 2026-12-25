@@ -17,6 +17,8 @@ interface Stored {
   content: Uint8Array;
   folder: string;
   trashed: boolean;
+  /** Contents written, for a revision like OneDrive's. */
+  writes: number;
   /** Every content it had, oldest first. */
   versions: (RemoteVersion & { readonly content: Uint8Array })[];
 }
@@ -32,6 +34,24 @@ function checksum(content: Uint8Array): string {
 }
 
 export class FakeDrive {
+  /**
+   * Whose rules a new one follows. OneDrive's (measured, D-197): a revision is a number per write,
+   * not a checksum; a list's file has a version more from the start (its mark); a name is taken once
+   * per folder; a file in the trash can't be read, only put back; nothing says which PC wrote.
+   */
+  static like: 'google' | 'onedrive' = 'google';
+  private readonly one = FakeDrive.like === 'onedrive';
+
+  /** One with OneDrive's rules, whatever others follow. */
+  static oneDrive(): FakeDrive {
+    const { like } = FakeDrive;
+    FakeDrive.like = 'onedrive';
+    try {
+      return new FakeDrive();
+    } finally {
+      FakeDrive.like = like;
+    }
+  }
   private readonly files = new Map<string, Stored>();
   private readonly folders = new Map<
     string,
@@ -67,7 +87,8 @@ export class FakeDrive {
 
   private next(prefix: string): string {
     this.counter++;
-    return `${prefix}${this.counter}`;
+    // (No two Drives share an ID.)
+    return `${this.one ? 'one-' : ''}${prefix}${this.counter}`;
   }
 
   private check(call: string): void {
@@ -100,6 +121,7 @@ export class FakeDrive {
       versions: (file) => this.later(() => this.versions(file)),
       readVersion: (file, version) => this.later(() => this.readVersion(file, version)),
       trash: (file) => this.later(() => this.trash(file)),
+      ...(this.one && { restore: (file) => this.later(() => this.restore(file)) }),
     };
   }
 
@@ -139,8 +161,39 @@ export class FakeDrive {
     this.check('read');
     // One in the trash can be read until it is deleted for good (Drive's guide "Trash or delete").
     const stored = this.files.get(file.id);
-    if (!stored) throw new DriveError('other', `Drive answered 404: no file ${file.id}`);
+    if (!stored || (this.one && stored.trashed))
+      throw new DriveError('other', `Drive answered 404: no file ${file.id}`);
     return stored.content.slice();
+  }
+
+  private restore(file: Pick<RemoteFile, 'id'>): RemoteFile | null {
+    this.check('restore');
+    const stored = this.files.get(file.id);
+    if (!stored) return null;
+    stored.trashed = false;
+    return this.answer(stored);
+  }
+
+  private tag(id: string, content: Uint8Array, writes: number): string {
+    return this.one ? `"c:{${id}},${writes}"` : checksum(content);
+  }
+
+  /** OneDrive: a name taken in the folder gets a number; Google takes any. */
+  private free(name: string, folder: string, kind: RemoteFile['kind'], self = ''): string {
+    const taken = (wanted: string): boolean =>
+      [...this.files].some(
+        ([id, stored]) =>
+          id !== self &&
+          !stored.trashed &&
+          stored.folder === folder &&
+          stored.file.kind === kind &&
+          stored.file.name.toLowerCase() === wanted.toLowerCase(),
+      );
+    if (!this.one || !taken(name)) return name;
+    if (kind !== 'list') throw new DriveError('changed', `${name} was just made`);
+    let number = 1;
+    while (taken(`${name} ${number}`)) number++;
+    return `${name} ${number}`;
   }
 
   private used(): number {
@@ -159,15 +212,16 @@ export class FakeDrive {
   ): RemoteFile {
     this.check('create');
     if (this.used() + content.length > this.quota) throw new DriveError('quota');
+    const id = this.next('file-');
     const file: RemoteFile = {
-      id: this.next('file-'),
-      name,
+      id,
+      name: this.free(name, folderId, kind),
       kind,
       flintId,
-      revision: checksum(content),
+      revision: this.tag(id, content, 1),
       size: content.length,
       modifiedTime: this.clock,
-      device,
+      device: this.one ? null : device,
     };
     this.beforeWrite?.(file);
     this.files.set(file.id, {
@@ -175,7 +229,11 @@ export class FakeDrive {
       content: content.slice(),
       folder: folderId,
       trashed: false,
-      versions: [this.version(file, content)],
+      writes: 1,
+      versions: [
+        this.version(file, content),
+        ...(this.one && kind === 'list' ? [this.version(file, content)] : []),
+      ],
     });
     return this.answer(this.files.get(file.id) as Stored);
   }
@@ -192,8 +250,11 @@ export class FakeDrive {
   private withVersions(file: RemoteFile): Stored {
     const stored = this.files.get(file.id);
     if (!stored) throw new DriveError('other', `Drive answered 404: no file ${file.id}`);
-    if (stored.trashed && !this.trashedVersions)
-      throw new DriveError('other', `Drive answered ${this.refusal}: ${file.id} is in the trash`);
+    if (stored.trashed && (this.one || !this.trashedVersions))
+      throw new DriveError(
+        'other',
+        `Drive answered ${this.one ? 404 : this.refusal}: ${file.id} is in the trash`,
+      );
     return stored;
   }
 
@@ -244,16 +305,21 @@ export class FakeDrive {
     if (content && this.used() - current.content.length + content.length > this.quota) {
       throw new DriveError('quota');
     }
+    const writes = current.writes + (content ? 1 : 0);
     const updated: RemoteFile = {
       ...current.file,
-      name: options.name ?? current.file.name,
-      revision: checksum(next),
+      name:
+        options.name === undefined
+          ? current.file.name
+          : this.free(options.name, current.folder, current.file.kind, file.id),
+      revision: this.tag(file.id, next, writes),
       size: next.length,
       modifiedTime: content ? this.clock : current.file.modifiedTime,
-      device: content ? options.device : current.file.device,
+      device: content && !this.one ? options.device : current.file.device,
     };
     this.files.set(file.id, {
       ...current,
+      writes,
       file: updated,
       content: next.slice(),
       versions: content ? [...current.versions, this.version(updated, next)] : current.versions,
