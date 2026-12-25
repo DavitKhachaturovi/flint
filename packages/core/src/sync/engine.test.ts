@@ -375,9 +375,12 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
   it('removed in Drive itself counts as unsynced, never as deleted', async () => {
     const { drive, laptop } = await twoPcs();
     drive.trashInDrive('Groceries');
-    // Looked at once more first (D-199): an older Flint records a delete after its uploads.
-    expect((await laptop.sync()).again).toBe(true);
-    expect(laptop.engine.state.notices).toEqual([]);
+    // Looked at again for a minute first (D-199): an older Flint records a delete after its uploads.
+    for (let look = 0; look < 3; look++) {
+      expect((await laptop.sync()).again).toBe(true);
+      expect(laptop.engine.state.notices).toEqual([]);
+      laptop.clock += 20_000;
+    }
     await laptop.sync();
     expect(laptop.text('groc')).toBe(groceries);
     expect(laptop.engine.state.notices).toEqual(['groc']);
@@ -844,6 +847,28 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       b.groupList = [];
       await inTurn(b, a, b, a);
       expect([a.groupList, b.groupList]).toEqual([[], []]);
+    });
+
+    it('new lists with a picture each, cut off at any step: every picture goes up', async () => {
+      for (let step = 1; step <= 40; step++) {
+        const drive = new FakeDrive();
+        const pc = new Pc('A', drive);
+        const names = [1, 2, 3, 4, 5, 6].map((n) => `p${n}.png`);
+        for (const name of names) {
+          pc.attachments.set(name, new Uint8Array(20));
+          pc.add(
+            name,
+            name,
+            `${head(name)}- [ ] See [id:: ${name.slice(0, 2)}0000]\n![](attachments/${name})\n`,
+          );
+        }
+        let count = 0;
+        pc.intercept((call) =>
+          ++count === step ? Promise.reject(new DriveError('offline')) : call(),
+        );
+        await inTurn(pc, pc, pc);
+        expect([...drive.contents('attachment').keys()].sort(), `step ${step}`).toEqual(names);
+      }
     });
 
     it('an attachment cut off at any step goes up with the next run', async () => {

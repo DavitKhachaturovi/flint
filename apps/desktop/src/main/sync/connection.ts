@@ -12,6 +12,7 @@ import {
   folderUrl,
 } from './google.js';
 import { GoogleDrive } from './google-drive.js';
+import { RequestPace } from './request-pace.js';
 import { AuthExpired, refresh, signIn, type Client, type Fetch, type Tokens } from './oauth.js';
 
 const CLIENT: Client = { id: GOOGLE_CLIENT_ID, secret: GOOGLE_CLIENT_SECRET };
@@ -19,6 +20,9 @@ import type { SyncConnection } from './service.js';
 
 /** The Desktop client (spaces sign in and pick with the same one, SPACE-06). */
 export const GOOGLE_CLIENT: Client = CLIENT;
+
+/** One pace per sign-in: own lists, spaces and the change feed ask the same account (D-199). */
+const paces = new Map<string, RequestPace>();
 
 /** Whether this build can talk to Google at all (both halves of the client). */
 export const googleAvailable = (): boolean => CLIENT.id !== '' && CLIENT.secret !== '';
@@ -28,11 +32,14 @@ export const googleAvailable = (): boolean => CLIENT.id !== '' && CLIENT.secret 
  * with its refresh token afterwards. Spaces use it for the account that holds or joins a space.
  */
 export function googleDriveFor(fetch: Fetch, refreshToken: string, tokens?: Tokens): GoogleDrive {
+  const pace = paces.get(refreshToken) ?? new RequestPace();
+  paces.set(refreshToken, pace);
   let current: Tokens | null = tokens ?? null;
   // Requests go side by side (D-199): one renewal for all that ask for it.
   let renewing: Promise<Tokens> | null = null;
   return new GoogleDrive({
     fetch,
+    pace,
     token: async (fresh) => {
       if (!current || fresh || current.expires - Date.now() < 60_000) {
         renewing ??= refresh(CLIENT, refreshToken, fetch).finally(() => (renewing = null));

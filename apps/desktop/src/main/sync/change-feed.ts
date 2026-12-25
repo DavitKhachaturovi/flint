@@ -56,8 +56,9 @@ export interface ChangeFeedOptions {
   readonly clock?: () => number;
 }
 
-/** The most calls a feed that keeps failing sits out (3 min at the pace in front). */
-const MOST_SKIPPED = 180;
+/** How long a feed that keeps failing sits out: 3 s, 9 s, 21 s… and at most this. */
+const FAILING_MS = 3_000;
+const LONGEST_FAILING_MS = 180_000;
 
 const realTimers: FeedTimers = {
   setTimeout: (run, ms) => {
@@ -79,7 +80,7 @@ export class ChangeFeed {
    * Feeds that start but then don't answer, again and again (being offline is no such case): each
    * is asked less and less often, so its account isn't synced whole every few seconds.
    */
-  private readonly failing = new Map<string, { times: number; skip: number }>();
+  private readonly failing = new Map<string, { times: number; wait: number }>();
   /** When each account was last asked. */
   private readonly last = new Map<string, number>();
   /** What was last logged about an account: the same again isn't. */
@@ -147,7 +148,6 @@ export class ChangeFeed {
   /** `all`: also those whose turn it isn't yet. */
   private async poll(all: boolean): Promise<void> {
     const { asked: since } = this;
-    const clock = this.options.clock ?? Date.now;
     const sources = this.options.sources();
     // An account disconnected: its token goes (connected again, it starts afresh).
     for (const account of [...this.tokens.keys()])
@@ -155,59 +155,74 @@ export class ChangeFeed {
         this.tokens.delete(account);
         this.failing.delete(account);
       }
-    for (const [account, source] of sources) {
-      const pace = this.options.pace();
-      const every = source.every?.(pace) ?? pace;
-      const gone = clock() - (this.last.get(account) ?? -Infinity);
-      // (A timer may be early by a little; a clock set back counts as time gone by.)
-      if (!all && every > pace && gone >= 0 && gone < every - pace / 10) continue;
-      this.last.set(account, clock());
-      const failing = this.failing.get(account);
-      if (failing && failing.skip > 0) {
-        failing.skip--;
-        continue;
+    // Side by side: one that is slow or told to wait doesn't keep the others from being asked.
+    await Promise.all(
+      [...sources].map(([account, source]) => this.look(account, source, all, since)),
+    );
+  }
+
+  private async look(
+    account: string,
+    source: FeedSource,
+    all: boolean,
+    since: number,
+  ): Promise<void> {
+    const clock = this.options.clock ?? Date.now;
+    const pace = this.options.pace();
+    const every = source.every?.(pace) ?? pace;
+    const gone = clock() - (this.last.get(account) ?? -Infinity);
+    // (A timer may be early by a little; a clock set back counts as time gone by.)
+    if (!all && every > pace && gone >= 0 && gone < every - pace / 10) return;
+    this.last.set(account, clock());
+    const failing = this.failing.get(account);
+    if (failing && failing.wait > 0) {
+      // (By the time that went by at this pace, whatever it is.)
+      failing.wait -= pace;
+      return;
+    }
+    let asked = false;
+    try {
+      const token = this.tokens.get(account);
+      if (token === undefined) {
+        this.tokens.set(account, await source.changesStart());
+        this.options.onSignedOut?.(account, false);
+        if (this.broken.delete(account)) this.options.onGap(account);
+        return;
       }
-      let asked = false;
-      try {
-        const token = this.tokens.get(account);
-        if (token === undefined) {
-          this.tokens.set(account, await source.changesStart());
-          this.options.onSignedOut?.(account, false);
-          if (this.broken.delete(account)) this.options.onGap(account);
-          continue;
-        }
-        asked = true;
-        const changed = await source.changes(token);
-        this.failing.delete(account);
-        this.said.delete(account);
-        this.tokens.set(account, changed.token);
-        if (changed.fileIds.length > 0)
-          this.options.onChanges(
-            account,
-            new Set(changed.fileIds),
-            changed.spaces ?? true,
-            changed.contents ?? new Map(),
-          );
-      } catch (error) {
-        if (this.asked !== since) {
-          this.tokens.delete(account);
-          this.broken.add(account);
-          continue;
-        }
-        // Offline or refused: the next call starts afresh, and the account syncs whole once it
-        // answers again (what changed meanwhile isn't lost).
-        const text = `change feed (${account}): ${String(error)}`;
-        if (this.said.get(account) !== text) this.options.log(text);
-        this.said.set(account, text);
+      asked = true;
+      const changed = await source.changes(token);
+      this.failing.delete(account);
+      this.said.delete(account);
+      this.tokens.set(account, changed.token);
+      if (changed.fileIds.length > 0)
+        this.options.onChanges(
+          account,
+          new Set(changed.fileIds),
+          changed.spaces ?? true,
+          changed.contents ?? new Map(),
+        );
+    } catch (error) {
+      if (this.asked !== since) {
         this.tokens.delete(account);
         this.broken.add(account);
-        // Signed out: only signing in again helps, and that asks at once (`fresh`).
-        const signedOut = (error as { problem?: unknown } | null)?.problem === 'auth';
-        if (signedOut) this.options.onSignedOut?.(account, true);
-        if (asked || signedOut) {
-          const times = (failing?.times ?? 0) + 1;
-          this.failing.set(account, { times, skip: Math.min(2 ** (times - 1) - 1, MOST_SKIPPED) });
-        }
+        return;
+      }
+      // Offline or refused: the next call starts afresh, and the account syncs whole once it
+      // answers again (what changed meanwhile isn't lost).
+      const text = `change feed (${account}): ${String(error)}`;
+      if (this.said.get(account) !== text) this.options.log(text);
+      this.said.set(account, text);
+      this.tokens.delete(account);
+      this.broken.add(account);
+      // Signed out: only signing in again helps, and that asks at once (`fresh`).
+      const signedOut = (error as { problem?: unknown } | null)?.problem === 'auth';
+      if (signedOut) this.options.onSignedOut?.(account, true);
+      if (asked || signedOut) {
+        const times = (failing?.times ?? 0) + 1;
+        this.failing.set(account, {
+          times,
+          wait: Math.min((2 ** (times - 1) - 1) * FAILING_MS, LONGEST_FAILING_MS),
+        });
       }
     }
   }

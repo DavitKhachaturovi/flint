@@ -136,7 +136,7 @@ class CantSave extends Error {}
 const MOVE_TRIES = 5;
 
 /** What answers at once and changes nothing, whoever asks. */
-const ASKED = new Set<PropertyKey>(['now', 'busy', 'elsewhere']);
+const ASKED = new Set<PropertyKey>(['now', 'busy', 'elsewhere', 'holds']);
 
 /** `target`, refusing every call once `inCharge` says no (an engine that was replaced). */
 function whileInCharge<T extends object>(

@@ -186,6 +186,9 @@ const LARGE_FILE = 5 * 1024 * 1024;
 const isFull = (error: unknown): boolean =>
   error instanceof DriveError && error.problem === 'quota';
 
+/** How long a file may be missing with nothing saying why before its list stops syncing. */
+const MISSING_FOR_MS = 60_000;
+
 const KEEP_REMOVED_MS = 90 * 24 * 60 * 60 * 1000;
 const encoder = { encode: encodeUtf8 };
 const decoder = { decode: decodeUtf8 };
@@ -346,8 +349,8 @@ export class SyncEngine {
   /** Waiting versions this PC can't merge now (refused by Drive, or a newer Flint's): how often. */
   private readonly refused = new Map<string, number>();
 
-  /** Lists whose file was gone in the last run, with no record of a delete. */
-  private readonly missing = new Set<string>();
+  /** Lists whose file is gone with no record of a delete, and since when (this PC's clock). */
+  private readonly missing = new Map<string, number>();
 
   /** Lists this run can't tell whether an earlier write of this PC is in Drive's file. */
   private readonly unsure = new Set<string>();
@@ -471,6 +474,14 @@ export class SyncEngine {
     const runs = (this.held.get(listId) ?? 0) + 1;
     this.held.set(listId, runs);
     return runs < HOLD_RUNS;
+  }
+
+  /** A file's content at the revision it was listed with; `changed` when it was written meanwhile. */
+  private async readListed(file: RemoteFile): Promise<Uint8Array> {
+    const content = await this.drive.read(file);
+    if (this.drive.holds?.(file, content) === false)
+      throw new DriveError('changed', `${file.flintId} was written while it was read`);
+    return content;
   }
 
   /** Whether a waiting version is worth asking for in this session. */
@@ -1519,10 +1530,10 @@ export class SyncEngine {
       const file = remote.get(id);
       const entry = state.replaced[id];
       if (file && entry?.fileId === file.id) {
-        const text = await this.withWaiting(id, file, now);
+        const holds = decoder.decode(await this.readListed(file));
+        const text = await this.withWaiting(id, file, now, holds);
         try {
-          if (text !== decoder.decode(await drive.read(file)))
-            remote.set(id, await this.write(id, file, encoder.encode(text)));
+          if (text !== holds) remote.set(id, await this.write(id, file, encoder.encode(text)));
         } catch (error) {
           if (!isFull(error)) throw error;
           full = true;
@@ -1576,7 +1587,7 @@ export class SyncEngine {
       }
     });
     const contentOf = async (file: RemoteFile): Promise<Uint8Array> =>
-      ahead.get(file.id) ?? (await drive.read(file));
+      ahead.get(file.id) ?? (await this.readListed(file));
     for (const id of ids) {
       if (local.busy?.(id)) {
         setAgain(`${id}: being typed in`);
@@ -1698,9 +1709,10 @@ export class SyncEngine {
             continue;
           }
           // An older Flint puts a deleted list into the trash first and records it after its uploads:
-          // looked at once more before it counts as taken out (D-199).
-          if (!record && !this.missing.has(id)) {
-            this.missing.add(id);
+          // looked at again for a minute before it counts as taken out (D-199).
+          const since = this.missing.get(id);
+          if (!record && (since === undefined || now < since || now - since < MISSING_FOR_MS)) {
+            if (since === undefined || now < since) this.missing.set(id, now);
             setAgain(`${id}: its file is gone, and nothing says why`);
             continue;
           }
@@ -1715,9 +1727,10 @@ export class SyncEngine {
         if (!mineItem) {
           if (state.replaced[id]?.fileId === file.id) {
             // Another PC's edit, replaced by this PC's write, still waits: the edit wins, as below.
-            const theirs = await this.withWaiting(id, file, now);
+            const holds = decoder.decode(await contentOf(file));
+            const theirs = await this.withWaiting(id, file, now, holds);
             versions.push({ listId: id, base: null, mine: null, theirs });
-            texts.set(id, { mine: null, theirs: decoder.decode(await contentOf(file)), file });
+            texts.set(id, { mine: null, theirs: holds, file });
             returning.set(id, state.replaced[id]?.versions ?? []);
             delete state.items[id];
             continue;
@@ -1736,8 +1749,9 @@ export class SyncEngine {
             deleting.set(id, file);
             continue;
           }
-          // Deleted here, edited elsewhere: the edit wins, it comes back.
-          delete removedFile.removed[id];
+          // Deleted here, edited elsewhere: the edit wins, it comes back. (Another PC's record stays:
+          // it may be about to delete the file.)
+          if (removedFile.removed[id]?.device === device) delete removedFile.removed[id];
           const theirs = decoder.decode(await contentOf(file));
           versions.push({ listId: id, base: null, mine: null, theirs });
           texts.set(id, { mine: null, theirs, file });
@@ -2069,10 +2083,10 @@ export class SyncEngine {
     const alone = going.filter(
       ({ id, text }) => isNew(id) && ![...taskIds(text)].some((task) => there.has(task)),
     );
-    await atOnce(alone, WRITES_AT_ONCE, ({ id, text }) => upload(id, text));
-    const rest = going.filter((each) => !alone.includes(each));
     // Their attachments and linked files are looked at until all of it is up (a stop before that).
     state.pending = [...new Set([...state.pending, ...going.map(({ id }) => id)])];
+    await atOnce(alone, WRITES_AT_ONCE, ({ id, text }) => upload(id, text));
+    const rest = going.filter((each) => !alone.includes(each));
     /** Whether a task leaves the one for the other. */
     const goesTo = (one: { id: string; text: string }, other: { id: string; text: string }) => {
       const [stays, had, gets] = [taskIds(one.text), theirsOf(other.id), taskIds(other.text)];
