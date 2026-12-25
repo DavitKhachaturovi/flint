@@ -372,7 +372,9 @@ export class SyncService {
     if (this.state.moving?.dropped) await this.clearMove();
     // (It had been marked after all, and goes on now.)
     if (this.engine !== engine || this.move) return;
+    const began = performance.now();
     const report = await engine.run();
+    const took = ((performance.now() - began) / 1000).toFixed(1);
     // Stopped, or signed in again, while it ran: what it says is no longer about this.
     if (this.engine !== engine) return;
     this.lastReport = report;
@@ -463,7 +465,7 @@ export class SyncService {
     }
     if (report.downloaded.length > 0 || report.uploaded.length > 0) {
       this.options.log(
-        `sync: ${report.downloaded.length} written here, ${report.uploaded.length} to Drive`,
+        `sync: ${report.downloaded.length} written here, ${report.uploaded.length} to Drive, in ${took} s`,
       );
     }
     await this.countConflicts();
