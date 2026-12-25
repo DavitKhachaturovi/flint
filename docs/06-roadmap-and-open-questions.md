@@ -32,10 +32,6 @@ A fresh session can continue from this section, CLAUDE.md and the documents it p
 
 **How we work (Davit, 8 Nov 2026, D-145; also in CLAUDE.md):** full end-to-end runs on CI, split across parallel runners; locally only the specs and unit tests covering the change, one local end-to-end run at a time; the release gate is CI green on the release commit; work pushed to `next`, `main` fast-forwarded at a release; review rounds only for risky changes (data loss, file format, security, editor positions); one-off test failures go on the list below, rerun once, fixed later in a batch; one preview per round of feedback; short decision-log entries for small fixes.
 
-**Rare trouble in personal sync that random tests found, not fixed yet (25 Dec 2026; in 1.10.0 too, nothing to do with switching places; nothing is lost by it):**
-
-- **A deleted task that comes back** on every PC when syncs overlap: about 1 in 1,000 random runs of overlapping syncs.
-
 **Flaky or known failures (D-145; the batch of 9 Nov 2026 fixed each by waiting for what it checks, D-156):**
 - **Fixed (D-156), each its cause:** the linear-time checks (wall-clock limits: now growth from n to 4n, in a timing pass of their own, `*.timing.test.ts`); `table.test.ts`'s and `table-view.test.ts`'s lookups and the reveal rule (half-parsed documents: `parseFully`); `workspace.test.ts` (its folder removed while the workspace still wrote: `settled()` first); the D-153 property (a quarter of its runs); `smoke.spec.ts` M8 step 2 (an app fix: a list read while its file was held lost its ID, so the page was blank); `onboarding.spec.ts:101` (the pin's pop waited for as an animation); `mini.spec.ts:849` and `smoke.spec.ts` 2986 (test windows, off-screen, taken for occluded: frames and timers kept running in test runs); `editing.spec.ts`'s popup and `smoke.spec.ts` 643 (typed once the field or the editor has the keys); `tables.spec.ts` (the cell-focus race, D-152).
 - `editing.fuzz.test.ts` (D-141 Q13): failed once (8 Nov 2026, seed not kept); not reproduced in 4 × 20,000 runs since. If it fails again, keep the seed it prints.
