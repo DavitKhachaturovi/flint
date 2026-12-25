@@ -5,7 +5,7 @@
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { cutOffPcs, settle, synced, type CutPc, type Stop } from '../../test/cut-off-pcs.js';
+import { cutOffPcs, settle, synced, CutPc, type Stop } from '../../test/cut-off-pcs.js';
 import { SAME_RUNS } from '../../test/same-runs.js';
 import { DriveError } from './drive.js';
 import { FakeDrive } from './fake-drive.js';
@@ -986,4 +986,62 @@ it('a list deleted and brought back around a stop, or a task moved in it: words 
     expectKept(outcome);
     expect([outcome.agree, outcome.quiet]).toEqual([true, true]);
   }
+});
+
+describe('two PCs with the same lists that sync for the first time at once: a file each per list', () => {
+  const LIST = taskList('k1', '- [ ] Milk [id:: aaaa1]', '- [ ] Eggs [id:: bbbb1]');
+  const NOTE = noteOf('n1', 'one', '', 'two');
+  for (const third of [false, true])
+    it(`no line only one of them had is lost${third ? ', nor one of a third PC that knew the older file' : ''}`, async () => {
+      for (let at = 1; at <= 40; at++) {
+        const drive = new FakeDrive();
+        const [a, b, c] = ['A', 'B', 'C'].map((name) => new CutPc(name, drive)) as [
+          CutPc,
+          CutPc,
+          CutPc,
+        ];
+        for (const pc of [a, b, c]) {
+          pc.set('k1', LIST);
+          pc.set('n1', NOTE);
+        }
+        a.edit('k1', (text) => `${text}- [ ] from A [id:: aaaa2]\n`);
+        a.edit('n1', (text) => text.replace('one', 'one from A'));
+        b.edit('k1', (text) => `${text}- [ ] from B [id:: bbbb2]\n`);
+        b.edit('n1', (text) => text.replace('two', 'two from B'));
+        c.edit('k1', (text) => `${text}- [ ] from C [id:: cccc2]\n`);
+        let steps = 0;
+        a.before = async () => {
+          if (++steps !== at) return;
+          a.before = null;
+          drive.clock += 1_000;
+          await b.sync();
+          if (third) await c.sync();
+          drive.clock += 1_000;
+        };
+        await a.sync();
+        const reached = a.before === null;
+        a.before = null;
+        const pcs = third ? [a, b, c] : [a, b];
+        await settle(...pcs);
+        for (const pc of pcs) {
+          const all = pc.text('k1') + pc.text('n1');
+          for (const word of [
+            'from A',
+            'one from A',
+            '] from B',
+            'two from B',
+            ...(third ? ['from C'] : []),
+          ])
+            expect([at, pc.device, all.includes(word) ? word : 'lost']).toEqual([
+              at,
+              pc.device,
+              word,
+            ]);
+          expect(pc.text('k1')).toBe(a.text('k1'));
+          expect(pc.text('n1')).toBe(a.text('n1'));
+          expect(pc.text('k1').match(/Milk/g)).toHaveLength(1);
+        }
+        if (!reached) break;
+      }
+    });
 });
