@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
@@ -14,7 +14,8 @@ import {
 /**
  * D-198: the fixes after 1.10.0: nothing typed is lost by clicking somewhere else, the Completed
  * section stays as it was left, wide pictures are never cropped, mini keeps today's passed
- * reminders, and the shared space's card and its people field. Its own Flint on the suite's fixed
+ * reminders, and the shared space's card and its people field; and the requests with them: subtasks
+ * that fold, Copy ID, a note as a PDF, any note from mini's Note tab. Its own Flint on the suite's fixed
  * clock (D-107), off-screen, never focused.
  */
 test.describe.configure({ mode: 'serial' });
@@ -216,6 +217,71 @@ test('a row, a new row, a task’s page and a note’s title keep what was typed
   await expect(nav('Roadmap')).toBeVisible();
 });
 
+test('subtasks fold away and back with their button, remembered; a selected one shows (TASK-04, D-198)', async () => {
+  await open('Work');
+  const parent = row('Plan the next sprint');
+  const button = parent.locator('.subtasks-toggle');
+  await expect(row('Write the long report').locator('.subtasks-toggle')).toHaveCount(0);
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  await row('Book the room').click();
+  await button.click();
+  await expect(main.locator('.row.leaving.remove.subtask')).toHaveCount(1);
+  await expect(main.locator('.row.subtask')).toHaveCount(0);
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await expect(button).toHaveText('0/1');
+  // The selection went to the task; ↓ goes past the folded subtask.
+  await expect(parent).toHaveClass(/(^| )sel( |$)/);
+  await main.reload();
+  await open('Work');
+  await expect(main.locator('.row.subtask')).toHaveCount(0);
+  // Add subtask, from the menu, opens them.
+  await parent.click({ button: 'right' });
+  await main.locator('.fl-menu .fl-menu-item', { hasText: 'Add' }).first().hover();
+  await main.locator('.fl-menu .fl-menu-item', { hasText: 'Subtask' }).last().click();
+  await expect(row('Book the room')).toBeVisible();
+  await expect(main.locator('.row.editing.subtask')).toHaveCount(1);
+  await main.keyboard.press('Escape');
+  // The menu folds and opens them too (and so does Ctrl+K, which has the menu's entries).
+  await parent.click({ button: 'right' });
+  await main.locator('.fl-menu .fl-menu-item', { hasText: 'Hide subtasks' }).click();
+  await expect(row('Book the room')).toHaveCount(0);
+  await button.click();
+  await expect(row('Book the room')).toBeVisible();
+});
+
+test('Copy ID in the menus of a task, a list and a note (AGENT-01, D-198)', async () => {
+  const copied = (): Promise<string[]> =>
+    app.evaluate(
+      () => (globalThis as { __flintE2E?: { copied?: string[] } }).__flintE2E?.copied ?? [],
+    );
+  const copy = async (what: ReturnType<Page['locator']>): Promise<void> => {
+    await what.click({ button: 'right' });
+    await main.locator('.fl-menu .fl-menu-item', { hasText: 'Copy ID' }).click();
+  };
+  await copy(row('Plan the next sprint'));
+  await expect(main.locator('.toast', { hasText: 'Copied ID w2' })).toBeVisible();
+  await copy(nav('Errands'));
+  await copy(nav('Roadmap'));
+  await expect.poll(copied).toEqual(['w2', 'errands', 'plan']);
+});
+
+test('a note as a PDF: from its menu, with its pictures (DATA-05, D-198)', async () => {
+  const target = join(dataDirectory, 'Roadmap.pdf');
+  await app.evaluate((_electron, path) => {
+    const hooks = (globalThis as { __flintE2E?: { savePdfTo?: string } }).__flintE2E;
+    if (hooks) hooks.savePdfTo = path;
+  }, target);
+  await nav('Roadmap').click({ button: 'right' });
+  await main.locator('.fl-menu .fl-menu-item', { hasText: 'Export as PDF…' }).click();
+  await expect(main.locator('.toast', { hasText: 'Saved Roadmap.pdf' })).toBeVisible();
+  const pdf = await readFile(target);
+  expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+  // Its three pictures are in it.
+  expect(pdf.toString('latin1').match(/\/Subtype ?\/Image/g)?.length).toBe(3);
+  expect((await stat(target)).size).toBeGreaterThan(5000);
+  if (process.env.FLINT_KEEP_PDF) await writeFile(process.env.FLINT_KEEP_PDF, pdf);
+});
+
 test('Completed stays folded, or open, after a restart (TASK-06, D-198)', async () => {
   await open('Work');
   await row('Old thing').locator('.check').click();
@@ -284,9 +350,75 @@ test('mini’s Today keeps a reminder of today whose time has passed (MINI-01, D
   await rows.nth(0).locator('.check').click();
   await expect(rows).toHaveCount(1);
   await expect.poll(() => file('Errands')).toContain('- [x] Ring the vet');
+
+  // Its Note tab opens any note, as its list tab opens any list (MINI-01, MINI-03).
+  const tab = mini.locator('.mini-tab-note');
+  await tab.click();
+  await expect(mini.locator('.fl-picker')).toHaveCount(0);
+  await tab.click();
+  await mini.locator('.fl-picker .fl-picker-row', { hasText: 'Roadmap' }).click();
+  await expect(mini.locator('.quick-title-input')).toHaveValue('Roadmap');
+  await expect(mini.locator('.cm-content')).toContainText('Last line.');
+  await mini.locator('.trash-tab', { hasText: 'Today' }).click();
+  await tab.locator('.mini-tab-pick').click();
+  await expect(mini.locator('.fl-picker')).toBeVisible();
+  await mini.keyboard.press('Escape');
   await app.evaluate(() =>
     (globalThis as { __flintE2E?: { hideMini?: () => void } }).__flintE2E?.hideMini?.(),
   );
+});
+
+test('the capture popup’s Note mode: Ctrl+J, plain text, the latest quick note or the one picked (CAP-12, D-198)', async () => {
+  const popup = app.windows().find((page) => page.url().includes('capture-popup')) as Page;
+  const box = popup.locator('#capture');
+  const target = popup.locator('.target');
+  // The page alone (no window shows): what main sends when it opens.
+  const shown = (extra: object = {}): Promise<void> =>
+    app.evaluate(({ BrowserWindow }, more) => {
+      BrowserWindow.getAllWindows()
+        .find((window) => window.getTitle() === 'Flint capture')
+        ?.webContents.send('popup:shown', {
+          hotkeyAt: Date.now(),
+          draft: { title: '', blocks: [] },
+          previousDraft: false,
+          attachments: [],
+          notice: null,
+          lists: [{ id: 'work', name: 'Work', mode: 'tasks' }],
+          notes: [{ id: 'plan', label: 'Roadmap', quick: false, made: 1 }],
+          latestNote: null,
+          linkPatterns: [],
+          builtInLinksOff: [],
+          ...more,
+        });
+    }, extra);
+  await shown();
+  await expect(popup.getByRole('button', { name: 'Attach' })).toHaveCount(0);
+  await box.fill('ask Sam !h ##Work');
+  await expect(popup.locator('.chip')).toHaveText(['High', 'Work']);
+  await expect(target).toBeDisabled();
+  await box.press('Control+j');
+  await expect(popup.locator('.note-mode')).toHaveAttribute('aria-pressed', 'true');
+  await expect(popup.locator('.chip')).toHaveCount(0);
+  await expect(target).toHaveText('New quick note');
+  await expect(popup.locator('.tool[data-picker="list"]')).toBeDisabled();
+  await box.press('Enter');
+  const quick = async (): Promise<string> => {
+    const name = (await readdir(flint)).find((each) => each.startsWith('Quick note'));
+    return name ? readFile(join(flint, name), 'utf8') : '';
+  };
+  await expect.poll(quick).toMatch(/quick: true\n---\nask Sam !h ##Work$/);
+  // The next capture is a task again.
+  await expect(box).toHaveValue('');
+  await expect(popup.locator('.note-mode')).toHaveAttribute('aria-pressed', 'false');
+  // Another note, from its name.
+  await popup.locator('.note-mode').click();
+  await box.fill('one more thing');
+  await target.click();
+  await popup.locator('.fl-picker .fl-picker-row', { hasText: 'Roadmap' }).click();
+  await expect(target).toHaveText('Roadmap');
+  await expect(box).toBeFocused();
+  await box.press('Enter');
+  await expect.poll(() => file('Roadmap')).toMatch(/Last line\.\n\none more thing$/);
 });
 
 test('a shared space: Add beside the address, a click outside keeps what was typed, long names stay in the card, which stays in the window (SPACE-05, SPACE-08, D-198)', async () => {

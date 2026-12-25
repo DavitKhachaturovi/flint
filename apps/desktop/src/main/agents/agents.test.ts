@@ -182,6 +182,20 @@ describe('find and read (AGENT-01, AGENT-03)', () => {
     });
   });
 
+  it('finds an item by its ID, first and also when it is done (Copy ID, D-198)', async () => {
+    const first = async (query: string): Promise<unknown> => {
+      const result = await ok<FindResult>('find', { query });
+      return 'hits' in result ? result.hits[0] : null;
+    };
+    expect(await first('be01')).toMatchObject({ kind: 'task', id: 'be01' });
+    expect(await first('payroll')).toMatchObject({ kind: 'list', id: 'payroll' });
+    const notes = await ok<FindResult>('find', { type: 'note' });
+    const plan = 'hits' in notes ? (notes.hits[0]?.id ?? '') : '';
+    expect(await first(plan)).toMatchObject({ kind: 'note', name: 'Plan' });
+    await ok('update', { items: [{ ref: 'be01', done: true }] });
+    expect(await first('be01')).toMatchObject({ id: 'be01', done: true });
+  });
+
   it('finds titles, and matches inside bodies and notes with a line and snippet', async () => {
     const result = await ok<FindResult>('find', { query: 'gateway' });
     if (!('hits' in result)) throw new Error('no hits');

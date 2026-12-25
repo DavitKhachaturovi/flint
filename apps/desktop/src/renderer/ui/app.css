@@ -1489,6 +1489,18 @@ textarea:not([readonly], [disabled]) {
   color: var(--fl-text-primary);
 }
 
+/* TASK-04, D-198: the subtasks' button; folded, "1/3" fades in beside it. */
+.subtasks-toggle {
+  align-items: center;
+  gap: 4px;
+}
+
+.subtasks-count {
+  font-family: var(--fl-font-mono);
+  font-size: var(--fl-size-label);
+  animation: chip-in var(--fl-dur-base) var(--fl-ease-spring);
+}
+
 .code-row {
   cursor: default;
 }

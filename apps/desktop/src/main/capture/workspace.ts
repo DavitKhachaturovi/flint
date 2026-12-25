@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { SPACE_ID } from '@flint/core/spaces';
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import {
@@ -42,6 +42,7 @@ import {
 import {
   isValidListName,
   normalizeListName,
+  paragraphAfter,
   parseCapture,
   taskLabel,
   type CaptureParse,
@@ -2026,36 +2027,91 @@ export class Workspace {
    * header gets one now (D-23), so its ID may change: the outcome says which it is.
    */
   saveNote(id: string, text: string, now: Date): Promise<ListOutcome> {
-    return this.serial(async () => {
-      const list = this.find(id);
-      if (list) this.agentMayWrite(list.entry.space);
-      if (!list || list.entry.mode !== 'note' || list.file.readOnly)
-        return { ok: false, problem: "This note can't be edited" };
-      let current = serializeDocument(list.file.document);
-      let header = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(current)?.[0];
-      if (!header) {
-        // The header comes first, on its own and not undoable, so undoing an edit never takes the
-        // note's ID away while it is open.
-        const newId = generateId(this.isTaken);
-        header = NEW_LIST_HEADER(newId, 'note');
-        current = header + current;
-        await this.applyAndSave(
-          list,
-          { type: 'setText', list: list.file.path, text: current },
+    return this.serial(() => this.writeNote(id, () => text, 'Edited note', now));
+  }
+
+  /**
+   * CAP-12, D-198: a capture in Note mode: at the end of the note picked, of today's latest quick
+   * note (`''`), or of a new one (`'+'`, or when the note is gone or can't be changed: a capture
+   * always lands somewhere). Resolves when it is durably on disk; throws when it can't be written.
+   */
+  async captureToNote(
+    request: {
+      readonly text: string;
+      readonly note: string;
+      readonly attachments?: CaptureRequest['attachments'];
+    },
+    now: Date,
+  ): Promise<{ readonly kind: 'empty' } | { readonly kind: 'saved'; readonly noteId: string }> {
+    const attachments = request.attachments ?? [];
+    const typed = request.text.replace(/^\n+/, '').trimEnd();
+    if (typed === '' && attachments.length === 0) return { kind: 'empty' };
+    const add = (id: string): Promise<ListOutcome> =>
+      this.serial(async () => {
+        const list = this.find(id);
+        if (!list || list.entry.mode !== 'note' || list.file.readOnly)
+          return { ok: false, problem: 'gone' };
+        const links = await this.placePictures(attachments, list.entry.space, id, now);
+        const text = [typed, ...links].filter((part) => part !== '').join('\n\n');
+        return this.writeNote(
+          id,
+          (note) => {
+            const more = paragraphAfter(note, text);
+            return note.trim() === '' && note !== ''
+              ? more
+              : note + (note.includes('\r\n') ? more.replace(/\n/g, '\r\n') : more);
+          },
+          'Added to the note',
           now,
         );
-        list.entry = { ...list.entry, id: newId };
-      }
-      const full = header + text;
-      if (full !== current)
-        await this.record(
-          list,
-          { type: 'setText', list: list.file.path, text: full },
-          'Edited note',
-          now,
-        );
-      return { ok: true, listId: this.listId(list.entry), label: 'Edited note' };
-    });
+      });
+    const wanted = request.note === '' ? this.latestQuickNote(now) : request.note;
+    if (wanted !== null && wanted !== '+') {
+      const outcome = await add(wanted);
+      if (outcome.ok) return { kind: 'saved', noteId: outcome.listId };
+    }
+    const made = await this.newQuickNote(now);
+    if (!made) throw new Error('no quick note could be made');
+    const outcome = await add(made);
+    if (!outcome.ok) throw new Error(outcome.problem);
+    return { kind: 'saved', noteId: outcome.listId };
+  }
+
+  /** CAP-12: today's latest quick note, by when it was made; null when there is none today. */
+  latestQuickNote(now: Date, lists = this.summaries(now)): string | null {
+    const today = dayStamp(now);
+    const quick = lists
+      .filter((list) => list.quick && dayStamp(new Date(list.quick.at)) === today)
+      .sort((a, b) => (b.quick?.at ?? 0) - (a.quick?.at ?? 0));
+    return quick[0]?.id ?? null;
+  }
+
+  /** A note's text after its header, replaced by what `next` makes of it; one undo step. */
+  private async writeNote(
+    id: string,
+    next: (text: string) => string,
+    label: string,
+    now: Date,
+  ): Promise<ListOutcome> {
+    const list = this.find(id);
+    if (list) this.agentMayWrite(list.entry.space);
+    if (!list || list.entry.mode !== 'note' || list.file.readOnly)
+      return { ok: false, problem: "This note can't be edited" };
+    let current = serializeDocument(list.file.document);
+    let header = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(current)?.[0];
+    if (!header) {
+      // The header comes first, on its own and not undoable, so undoing an edit never takes the
+      // note's ID away while it is open.
+      const newId = generateId(this.isTaken);
+      header = NEW_LIST_HEADER(newId, 'note');
+      current = header + current;
+      await this.applyAndSave(list, { type: 'setText', list: list.file.path, text: current }, now);
+      list.entry = { ...list.entry, id: newId };
+    }
+    const full = header + next(current.slice(header.length));
+    if (full !== current)
+      await this.record(list, { type: 'setText', list: list.file.path, text: full }, label, now);
+    return { ok: true, listId: this.listId(list.entry), label };
   }
 
   private async add(
@@ -4086,16 +4142,7 @@ export class Workspace {
 
     // MEDIA-02: images go to `attachments/` and are linked relatively, so the folder can move;
     // SPACE-01: the target list's space's `attachments/`, so they travel with it.
-    const links: string[] = [];
-    if (attachments.length > 0) {
-      const folder = this.folderOf(target.entry.space);
-      await mkdir(join(folder, 'attachments'), { recursive: true });
-      for (const [index, attachment] of attachments.entries()) {
-        const name = `${stamp(now)}-${id}${index > 0 ? `-${index + 1}` : ''}.${attachment.extension}`;
-        await copyFile(attachment.file, join(folder, 'attachments', name));
-        links.push(`![](attachments/${name})`);
-      }
-    }
+    const links = await this.placePictures(attachments, target.entry.space, id, now);
     const body = [parsed.body.trim() !== '' ? parsed.body : '', ...links]
       .filter((part) => part !== '')
       .join('\n');
@@ -4117,6 +4164,28 @@ export class Workspace {
       taskId: id,
       createdList,
     };
+  }
+
+  /** A capture's pictures copied into a space's `attachments/`, as the links to them. */
+  private async placePictures(
+    attachments: NonNullable<CaptureRequest['attachments']>,
+    space: string | undefined,
+    id: string,
+    now: Date,
+  ): Promise<string[]> {
+    const links: string[] = [];
+    if (attachments.length === 0) return links;
+    const folder = join(this.folderOf(space), 'attachments');
+    await mkdir(folder, { recursive: true });
+    for (const attachment of attachments) {
+      // Never over another one: a note can get several captures within a second.
+      let name = '';
+      for (let count = 1; name === '' || existsSync(join(folder, name)); count++)
+        name = `${stamp(now)}-${id}${count > 1 ? `-${count}` : ''}.${attachment.extension}`;
+      await copyFile(attachment.file, join(folder, name));
+      links.push(`![](attachments/${name})`);
+    }
+    return links;
   }
 
   /** `Created list <name> · Undo` (CAP-05): the task moves to Inbox; the list goes if still empty. */

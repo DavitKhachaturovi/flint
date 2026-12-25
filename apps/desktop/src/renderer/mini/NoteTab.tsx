@@ -6,6 +6,40 @@ import { NoteEditor } from '../main-window/NoteEditor.js';
 import { QuickTitle } from '../ui/QuickTitle.js';
 
 /**
+ * D-122: Open a note…: every note and quick note, newest first, under `button`. D-198: also from
+ * the Note tab itself, as the list tab opens its lists (MINI-03).
+ */
+export function pickNote(
+  button: HTMLElement,
+  notes: readonly ListSummary[],
+  shown: string | null,
+  onPick: (id: string) => void,
+): void {
+  const today = new Date().toDateString();
+  const sorted = [...notes]
+    .filter((note) => note.id !== shown)
+    .sort((a, b) => (b.made ?? 0) - (a.made ?? 0));
+  openNotePicker(
+    { anchor: button.getBoundingClientRect(), returnFocus: null, trigger: button },
+    sorted.map((note) => {
+      const made = new Date(note.made ?? 0);
+      const when =
+        note.made === undefined
+          ? null
+          : made.toDateString() === today
+            ? made.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+            : made.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+      return {
+        id: note.id,
+        label: note.quick?.label ?? note.name,
+        hint: note.quick ? 'Quick note' : when,
+      };
+    }),
+    onPick,
+  );
+}
+
+/**
  * D-109, Q5: the Note tab: one quick note as a sticky note, with the main window's quick-note title
  * (`QuickTitle`: "Quick note · 15:30" over "Add a title") and editor, compact. With no quick note,
  * an empty editor: the note is made on the first keystroke, or when a title is given (D-110: the
@@ -95,30 +129,7 @@ export function NoteTab(props: {
   const more = useRef<HTMLButtonElement>(null);
   /** D-122: Open a note…: the picker under the ⋯ button; the note opens here. */
   const openNote = (): void => {
-    const button = more.current;
-    if (!button) return;
-    const today = new Date().toDateString();
-    const sorted = [...notes]
-      .filter((note) => note.id !== noteId)
-      .sort((a, b) => (b.made ?? 0) - (a.made ?? 0));
-    openNotePicker(
-      { anchor: button.getBoundingClientRect(), returnFocus: null, trigger: button },
-      sorted.map((note) => {
-        const made = new Date(note.made ?? 0);
-        const when =
-          note.made === undefined
-            ? null
-            : made.toDateString() === today
-              ? made.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-              : made.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-        return {
-          id: note.id,
-          label: note.quick?.label ?? note.name,
-          hint: note.quick ? 'Quick note' : when,
-        };
-      }),
-      onSwitch,
-    );
+    if (more.current) pickNote(more.current, notes, noteId, onSwitch);
   };
   const menu = (at: { x: number; y: number }): void => {
     const others = quickNotes.filter((list) => list.id !== noteId);

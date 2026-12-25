@@ -21,14 +21,19 @@ import {
 import flintIcon from '../../../../../assets/icon/flint-icon-16.svg';
 import {
   epochNow,
+  LATEST_NOTE,
+  NEW_NOTE,
   type AttachmentChip,
   type CaptureDraft,
+  type CaptureNote,
+  type PopupNote,
   type PopupNotice,
   type PopupShown,
 } from '../../shared/ipc.js';
 import { enableAutoPair } from '../auto-pair.js';
 import {
   openListPicker,
+  openNotePicker,
   openPriorityPicker,
   openTimePicker,
   type PickerHost,
@@ -72,7 +77,18 @@ const noticeClose = required<HTMLButtonElement>('.notice-close');
 const previousBox = required<HTMLElement>('.previous');
 required<HTMLImageElement>('.target-icon').src = flintIcon;
 
+const noteButton = required<HTMLButtonElement>('.note-mode');
+const targetButton = required<HTMLButtonElement>('.target');
+const TASK_PLACEHOLDER = input.placeholder;
+
 let lists: readonly ListInfo[] = [];
+/**
+ * CAP-12, D-198: Note mode: the capture is a paragraph for this note, and nothing in it is
+ * shorthand; null: a task, as always. Each new capture starts as a task.
+ */
+let noteTarget: CaptureNote | null = null;
+let notes: readonly PopupNote[] = [];
+let latestNote: string | null = null;
 /** The selection area (D-38). */
 let blocks: CaptureBlock[] = [];
 const expanded = new Set<number>();
@@ -106,7 +122,12 @@ let lastTitle = '';
 let toShown = (index: number): number => index;
 
 function draft(): CaptureDraft {
-  return { title: input.value, blocks, ...(inert.length > 0 ? { inert } : {}) };
+  return {
+    title: input.value,
+    blocks,
+    ...(inert.length > 0 ? { inert } : {}),
+    ...(noteTarget !== null ? { note: noteTarget } : {}),
+  };
 }
 
 /** The title as the parser reads it: inert stretches escaped (D-45). */
@@ -146,6 +167,7 @@ function reportContent(): void {
 
 /** The `##` token the caret is in (CAP-05), with its text. */
 function tokenAtCaret(): { start: number; end: number; typed: string; text: string } | null {
+  if (noteTarget !== null) return null;
   const token = listTokenAt(input.value, input.selectionStart ?? input.value.length);
   // A `##` from a selection or paste is plain text (D-45): no menu for it.
   if (!token || inert.some((range) => token.start >= range.start && token.start < range.end))
@@ -156,7 +178,10 @@ function tokenAtCaret(): { start: number; end: number; typed: string; text: stri
 /** Re-parses the title and redraws what depends on it (CAP-04: the chips are the truth). */
 function update(): void {
   const now = new Date();
-  const escaped = escapeInert(input.value, inert);
+  const escaped = escapeInert(
+    input.value,
+    noteTarget === null || input.value === '' ? inert : [{ start: 0, end: input.value.length }],
+  );
   toShown = escaped.toOriginal;
   let next = parseCapture(escaped.text, { now, lists });
   let flippedFrom: ListInfo | null = null;
@@ -174,7 +199,8 @@ function update(): void {
   if (!cardAccepted) cardAcceptedFor = null;
   renderChoice(choiceBox, parsed, flippedFrom);
   if (cardAccepted) choiceBox.hidden = true;
-  targetLabel.textContent = targetName(parsed);
+  const goesTo = noteTarget === null ? targetName(parsed) : noteName(noteTarget);
+  if (targetLabel.textContent !== goesTo) targetLabel.textContent = goesTo;
 
   const token = tokenAtCaret();
   if (token && token.text !== menuAcceptedFor) menuAcceptedFor = null;
@@ -188,6 +214,34 @@ function update(): void {
     acceptSuggestion(list);
     input.focus();
   });
+}
+
+/** CAP-12: what Note mode's target is called: the note's name, or the new note it will be. */
+function noteName(target: CaptureNote): string {
+  const id = target === LATEST_NOTE ? latestNote : target;
+  return notes.find((note) => note.id === id)?.label ?? 'New quick note';
+}
+
+/** CAP-12, D-198: Task or Note; what is typed stays, and is read as the one or the other. */
+function setNoteTarget(next: CaptureNote | null): void {
+  const switched = (next === null) !== (noteTarget === null);
+  noteTarget = next;
+  const noting = next !== null;
+  popupCard.classList.toggle('noting', noting);
+  popupCard.setAttribute('aria-label', noting ? 'Write a quick note' : 'Capture a task');
+  noteButton.setAttribute('aria-pressed', String(noting));
+  noteButton.title = noting ? 'Back to a task (Ctrl+J)' : 'Write a quick note instead (Ctrl+J)';
+  for (const tool of document.querySelectorAll<HTMLButtonElement>('.tool[data-picker]'))
+    tool.disabled = noting;
+  targetButton.disabled = !noting;
+  targetButton.title = noting ? 'Choose another note' : '';
+  input.placeholder = noting ? 'Write a note…' : TASK_PLACEHOLDER;
+  update();
+  if (switched && !motionOff())
+    targetButton.animate([{ opacity: 0, transform: 'translateY(3px)' }, { opacity: 1 }], {
+      duration: motionMs('--fl-dur-base', 200),
+      easing: 'ease-out',
+    });
 }
 
 /** `live`: the title edit was Flint's own (a token, a list's spelling), never inert (D-45). */
@@ -349,6 +403,8 @@ function showNotice(next: PopupNotice | null, hint?: string): void {
 /** Takes what the main process sends: the draft, its images and the previous-draft line. */
 function apply(state: Omit<PopupShown, 'hotkeyAt'>, replace: boolean): void {
   lists = state.lists;
+  notes = state.notes;
+  latestNote = state.latestNote;
   attachments = state.attachments;
   const draftHas =
     state.draft.title.trim() !== '' || state.draft.blocks.some((block) => block.text !== '');
@@ -360,6 +416,7 @@ function apply(state: Omit<PopupShown, 'hotkeyAt'>, replace: boolean): void {
     lastTitle = input.value;
     blocks = [...state.draft.blocks];
     expanded.clear();
+    setNoteTarget(state.draft.note ?? null);
   }
   previousBox.hidden = !state.previousDraft;
 }
@@ -384,7 +441,7 @@ function clear(): void {
   menuAcceptedFor = null;
   cardAcceptedFor = null;
   renderSelection();
-  update();
+  setNoteTarget(null);
   reportContent();
 }
 
@@ -393,7 +450,8 @@ function submit(): void {
   const keyAt = epochNow();
   const current = draft();
   // The title as the parser must read it: selected and pasted text escaped (D-45).
-  const text = composeCapture(parsedTitle(), current.blocks);
+  // CAP-12: a note takes it exactly as typed.
+  const text = composeCapture(noteTarget === null ? parsedTitle() : input.value, current.blocks);
   const chooseNewList = chooseNewFor !== null && parsed.target.kind === 'new';
   // SPACE-04: the picked list, while the `##` token still names it (the main process checks too).
   const picked =
@@ -712,6 +770,46 @@ for (const tool of document.querySelectorAll<HTMLButtonElement>('.tool[data-pick
       );
   });
 }
+
+// CAP-12, D-198: the note button (Ctrl+J) and, in Note mode, the note's name: the picker.
+const toggleNote = (): void => {
+  setNoteTarget(noteTarget === null ? LATEST_NOTE : null);
+  saveDraft();
+  input.focus();
+};
+noteButton.addEventListener('mousedown', (event) => event.preventDefault());
+noteButton.addEventListener('click', toggleNote);
+window.addEventListener('keydown', (event) => {
+  if (!event.ctrlKey || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'j') return;
+  event.preventDefault();
+  if (!event.repeat) toggleNote();
+});
+targetButton.addEventListener('mousedown', (event) => event.preventDefault());
+targetButton.addEventListener('click', () => {
+  const today = new Date().toDateString();
+  openNotePicker(
+    pickerHost(targetButton),
+    [
+      { id: NEW_NOTE, label: 'New quick note', hint: null },
+      ...notes.map((note) => {
+        const made = new Date(note.made ?? 0);
+        const when =
+          note.made === undefined
+            ? null
+            : made.toDateString() === today
+              ? made.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+              : made.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+        return { id: note.id, label: note.label, hint: note.quick ? 'Quick note' : when };
+      }),
+    ],
+    (id) => {
+      setNoteTarget(id);
+      saveDraft();
+      input.focus();
+    },
+    { placeholder: 'Add to a note…' },
+  );
+});
 
 required<HTMLButtonElement>('.send').addEventListener('click', submit);
 

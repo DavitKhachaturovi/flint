@@ -269,6 +269,16 @@ const tasksCount = (count: number): string => (count === 1 ? '1 task' : `${count
 const ARCHIVE_DAYS = 14;
 const ARCHIVE_OFFER_AT = 50;
 const ARCHIVE_DISMISSED = 'flint.archive.dismissed';
+/** TASK-04, D-198: the tasks whose subtasks are folded away (this machine's; the newest 500). */
+const SUBTASKS_FOLDED = 'flint.subtasks.folded';
+const foldedBefore = (): ReadonlySet<string> => {
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(SUBTASKS_FOLDED) ?? '[]');
+    return new Set(Array.isArray(stored) ? stored.filter((id) => typeof id === 'string') : []);
+  } catch {
+    return new Set();
+  }
+};
 /** TASK-06, D-198: the Completed section, open unless it was folded last. */
 const COMPLETED_OPEN = 'flint.completed.open';
 const completedWasOpen = (): boolean => {
@@ -492,12 +502,16 @@ function sortedItems(items: readonly ListItem[], sort: TempSort): ListItem[] {
     });
 }
 
-function visibleRows(view: ListView | null, completedOpen: boolean): TaskRow[] {
+function visibleRows(
+  view: ListView | null,
+  completedOpen: boolean,
+  folded: ReadonlySet<string> = NOTHING,
+): TaskRow[] {
   if (!view) return [];
   const rows: TaskRow[] = [];
   for (const item of view.items) {
     if (item.kind !== 'task') continue;
-    rows.push(item.task, ...item.task.subtasks);
+    rows.push(item.task, ...(folded.has(item.task.key) ? [] : item.task.subtasks));
   }
   if (completedOpen) for (const task of view.completed) rows.push(task, ...task.subtasks);
   return rows;
@@ -2158,7 +2172,56 @@ export function App(): ReactElement {
       ? view
       : { ...view, items };
   }, [view, tempSort, highAll]);
-  const rows = useMemo(() => visibleRows(shownView, completedOpen), [shownView, completedOpen]);
+  /** TASK-04, D-198: subtasks folded away, and those on their way (shown until they are gone). */
+  const [folded, setFolded] = useState<ReadonlySet<string>>(foldedBefore);
+  const [folding, setFolding] = useState<ReadonlySet<string>>(NOTHING);
+  const foldSubtasks = useCallback((task: TaskRow, fold: boolean): void => {
+    setFolded((current) => {
+      const next = new Set(current);
+      next.delete(task.key);
+      if (fold) next.add(task.key);
+      try {
+        window.localStorage.setItem(SUBTASKS_FOLDED, JSON.stringify([...next].slice(-500)));
+      } catch {
+        // A convenience: safe to lose.
+      }
+      return next;
+    });
+    const without = (keys: ReadonlySet<string>): Set<string> =>
+      new Set([...keys].filter((key) => key !== task.key));
+    if (!fold) return setFolding(without);
+    // The selection stays on something that shows.
+    const inside = new Set(task.subtasks.map((sub) => sub.key));
+    setSelected((current) => (current !== null && inside.has(current) ? task.key : current));
+    setMarked((current) =>
+      [...current].some((key) => inside.has(key))
+        ? new Set([...current].filter((key) => !inside.has(key)))
+        : current,
+    );
+    if (reducedMotion()) return;
+    setFolding((current) => new Set([...current, task.key]));
+    window.setTimeout(() => setFolding(without), durationMs('--fl-dur-complete', 360));
+  }, []);
+  // A subtask selected or typed under a folded task (opened from Today or search, Add subtask, a
+  // new row) shows: its task unfolds.
+  useEffect(() => {
+    if (folded.size === 0 || !view) return;
+    const keys = [selected, editing?.kind === 'new' ? editing.after : editing?.key].filter(
+      (key): key is string => typeof key === 'string',
+    );
+    for (const key of keys) {
+      const parent = findParent(view, key);
+      if (parent && folded.has(parent.key)) foldSubtasks(parent, false);
+    }
+    if (editing?.kind === 'new' && editing.level === 'in' && folded.has(editing.after)) {
+      const task = findRow(view, editing.after);
+      if (task) foldSubtasks(task, false);
+    }
+  }, [folded, view, selected, editing, foldSubtasks]);
+  const rows = useMemo(
+    () => visibleRows(shownView, completedOpen, folded),
+    [shownView, completedOpen, folded],
+  );
 
   // A row that went away hands the selection to the row now in its place; a task just added isn't
   // in the rows until the next refresh, so it is waited for.
@@ -2939,6 +3002,24 @@ export function App(): ReactElement {
     [showToast],
   );
 
+  /**
+   * AGENT-01, D-198: Copy ID, in a task's, list's and note's menu, to name it to an AI agent. A
+   * task or list another program just wrote has none until Flint saves it.
+   */
+  const copyIdEntry = useCallback(
+    (id: string): Exclude<MenuEntry, 'divider'> & { readonly action: () => void } => {
+      const none = id.startsWith('~') || id.startsWith('file:');
+      return {
+        label: 'Copy ID',
+        ...(none ? { hint: 'After its first change', disabled: true } : {}),
+        action: () =>
+          void window.flintMain.copyId(id).then((done) => {
+            if (done) showToast(`Copied ID ${id}`, false);
+          }),
+      };
+    },
+    [showToast],
+  );
   /** UI-08, D-55, D-106: a task's actions: its right-click menu, and the Ctrl+K palette's. */
   const taskEntries = useCallback(
     (row: TaskRow, at: Point): MenuEntry[] => {
@@ -2968,6 +3049,15 @@ export function App(): ReactElement {
         },
         ...(open ? [{ label: 'Edit', hint: 'Enter', action: () => edit(row.key) }] : []),
         { label: 'Open as page', hint: 'Shift+Enter', action: () => openPage(row.key) },
+        // TASK-04, D-198.
+        ...(open && topLevel && row.subtasks.length > 0
+          ? [
+              {
+                label: folded.has(row.key) ? 'Show subtasks' : 'Hide subtasks',
+                action: () => foldSubtasks(row, !folded.has(row.key)),
+              },
+            ]
+          : []),
         'divider',
         ...(open
           ? [
@@ -3052,6 +3142,7 @@ export function App(): ReactElement {
           : []),
         // TASK-18, D-151: hands the task to Claude Code in the Claude app.
         { label: 'Give to Claude', hint: 'G', action: () => setClaudeTask(row.key) },
+        copyIdEntry(row.key),
         'divider',
         {
           label: 'More',
@@ -3131,6 +3222,9 @@ export function App(): ReactElement {
       focusKeys,
       sendToFocus,
       focusOnThis,
+      copyIdEntry,
+      folded,
+      foldSubtasks,
     ],
   );
   /** UI-08, D-55: a task's right-click menu (also Shift+F10 and the Menu key). */
@@ -3414,6 +3508,15 @@ export function App(): ReactElement {
     },
     [claudeFolders, chooseClaudeFolderFor, forgetClaudeFolderFor],
   );
+  /** DATA-05, D-198: a note as a PDF, where the save dialog says. */
+  const exportPdf = useCallback(
+    (id: string): void => {
+      void window.flintMain.exportPdf(id).then((outcome) => {
+        if (outcome) showToast(outcome.message, false);
+      });
+    },
+    [showToast],
+  );
   const listMenu = useCallback(
     (list: ListSummary, at: Point): void => {
       const done = (outcome: ListActionOutcome | null): void => {
@@ -3494,6 +3597,7 @@ export function App(): ReactElement {
               action: () =>
                 void window.flintMain.listAction({ kind: 'duplicate', id: list.id }).then(done),
             },
+            copyIdEntry(list.id),
             'divider',
             claudeFolderEntry(list),
             ...syncMenu.current(list.id, 'Inbox', 'tasks'),
@@ -3590,6 +3694,10 @@ export function App(): ReactElement {
             action: () =>
               void window.flintMain.listAction({ kind: 'duplicate', id: list.id }).then(done),
           },
+          copyIdEntry(list.id),
+          ...(list.mode === 'note'
+            ? [{ label: 'Export as PDF…', action: () => exportPdf(list.id) }]
+            : []),
           {
             label: other === 'note' ? 'Convert to note' : 'Convert to task list',
             action: () =>
@@ -3638,6 +3746,8 @@ export function App(): ReactElement {
       tempSort,
       sortTo,
       claudeFolderEntry,
+      copyIdEntry,
+      exportPdf,
     ],
   );
 
@@ -4445,6 +4555,8 @@ export function App(): ReactElement {
     onReminder: (task, anchor) => changeReminder(task, anchor),
     expanded,
     onBody: (task) => showBody(task),
+    folded,
+    onFold: (task) => foldSubtasks(task, !folded.has(task.key)),
     onImages: (task) => showImage(bodyImages(task.body), 0),
     onHome: (task) => {
       if (task.home) reveal(task.home.listId, task.key);
@@ -4625,6 +4737,22 @@ export function App(): ReactElement {
           ),
         );
         cardRows.push(...ghostRows(ghosts, 'open', item.task.key, rowProps));
+        if (folded.has(item.task.key)) {
+          // D-198: folding away, they play the remove animation; then they are gone.
+          if (folding.has(item.task.key))
+            for (const subtask of item.task.subtasks)
+              cardRows.push(
+                <Row
+                  key={`folding-${subtask.key}`}
+                  task={subtask}
+                  subtask
+                  ghost="remove"
+                  {...rowProps}
+                />,
+              );
+          placeNew(item.task.key, false);
+          return;
+        }
         for (const subtask of item.task.subtasks) {
           cardRows.push(
             withBody(
@@ -5489,6 +5617,27 @@ export function App(): ReactElement {
               label: view.mono === true ? 'Monospace off' : 'Monospace',
               hint: 'Ctrl+Shift+M',
               run: () => void window.flintMain.noteMono(view.id, view.mono !== true),
+            },
+          ]
+        : []),
+      // DATA-05, AGENT-01 (D-198): the open note as a PDF; the open list's or note's ID.
+      ...(view?.mode === 'note'
+        ? [
+            {
+              id: 'note:pdf',
+              label: 'Export as PDF…',
+              keywords: 'print save',
+              run: () => exportPdf(view.id),
+            },
+          ]
+        : []),
+      ...(view && lists.some((list) => list.id === view.id) && !view.id.startsWith('file:')
+        ? [
+            {
+              id: 'list:copy-id',
+              label: view.mode === 'note' ? 'Copy this note’s ID' : 'Copy this list’s ID',
+              keywords: 'agent reference',
+              run: () => copyIdEntry(view.id).action(),
             },
           ]
         : []),
