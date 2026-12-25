@@ -197,3 +197,38 @@ it('a move cancelled after copies whose answers never came: nothing of it is lef
   expect([...a.lists.keys()]).toEqual(['k1', 'k2']);
   for (const id of ['k1', 'k2']) expect(bodyOf(a.text(id))).toHaveLength(1);
 });
+
+it('that move cut off twice, the lists moved back meanwhile: nothing is lost either', async () => {
+  const lost: string[] = [];
+  let cut = 0;
+  for (let first = 1; first < 60; first++)
+    for (let second = 1; second < 60; second++) {
+      const { both, tick, make, synced, together } = two();
+      const [a, tablet] = [make('A', 'google'), make('T', 'microsoft')];
+      for (const pc of [a, tablet]) pc.turns = () => (tick(50), 0);
+      for (const pc of [a, tablet]) pc.set('k1', taskList('k1', '- [ ] one [id:: one001]'));
+      await synced([a, tablet]);
+      a.edit('k1', (text) => `${text}- [ ] typed [id:: typ001]\n`);
+      await a.sync();
+      const has = (place: Where, name: string, what: string): boolean =>
+        both[place].contents('meta').get(name)?.includes(what) === true;
+      const cutAt = (at: number): Promise<void> =>
+        a.move('microsoft', { how: 'closed', at }).catch(() => a.restart());
+      await cutAt(first);
+      // Marked already, or this cut is of no interest whatever the second is.
+      if (a.state.provider !== 'google' || !has('google', 'compat.json', '"moved": {')) break;
+      await cutAt(second);
+      if (a.state.provider !== 'google') break;
+      if (!both.microsoft.contents('meta').has('moved.json')) continue;
+      cut++;
+      tick(200_000);
+      await tablet.sync();
+      await tablet.move('google').catch(() => undefined);
+      await together([a, tablet]);
+      for (const pc of [a, tablet])
+        if (!pc.text('k1').includes('typed'))
+          lost.push(`${first}, ${second}: on ${pc.device}, knew ${String(a.state.moving?.mine)}`);
+    }
+  expect(cut).toBeGreaterThan(40);
+  expect(lost).toEqual([]);
+}, 60_000);

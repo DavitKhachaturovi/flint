@@ -19,6 +19,8 @@ interface Made {
   /** When the search knows it (ms). */
   listed: number;
   content?: string;
+  modifiedTime?: string;
+  refused?: boolean;
 }
 
 /** Google Drive's files on a clock of its own: everyone's waits and requests move it. */
@@ -93,7 +95,7 @@ class Cloud {
           return answer(file);
         }
         if (id !== undefined && at.searchParams.get('alt') === 'media')
-          return new Response(file?.content ?? '');
+          return file?.refused ? answer({ error: {} }, 403) : new Response(file?.content ?? '');
         if (id === 'root') return answer({ id, name: 'My Drive' });
         if (id !== undefined) return file ? answer(file) : answer({}, 404);
         const query = at.searchParams.get('q') ?? '';
@@ -235,33 +237,56 @@ describe('the folder two PCs make in the same moment', () => {
 
   describe('two that were there before', () => {
     const DAY = 86_400_000;
-    /** A sync folder with what its `compat.json` says; `seen`: days ago. */
-    const folder = (
-      cloud: Cloud,
-      { seen, moved = false, lists = 0 }: { seen?: number; moved?: boolean; lists?: number },
-    ): string => {
+    interface Says {
+      /** Days ago: a device's last sync, and the mark of a move away. */
+      readonly seen?: number;
+      readonly moved?: number;
+      readonly lists?: number;
+      readonly how?: 'broken' | 'refused';
+      /** A second `compat.json`, made later and never written again. */
+      readonly twice?: boolean;
+    }
+    const folder = (cloud: Cloud, { seen, moved, lists = 0, how, twice = false }: Says): string => {
       const { id } = cloud.add('Flint', { appProperties: { flintFolder: '1' }, listed: 0 });
       const listed = 0;
-      if (seen !== undefined || moved) {
+      const ago = (days: number): number => cloud.now - days * DAY;
+      if (seen !== undefined || moved !== undefined) {
         const { id: inside } = cloud.add('.flint-sync', { parents: [id], listed });
         const devices =
           seen === undefined
             ? {}
-            : {
-                PC: { seen: new Date(cloud.now - seen * DAY).toISOString() },
-                OLD: { seen: 'never' },
-              };
+            : { PC: { seen: new Date(ago(seen)).toISOString() }, OLD: { seen: 'never' } };
+        const compat = {
+          flint: 1,
+          sync: 1,
+          devices,
+          ...(moved !== undefined && {
+            moved: {
+              provider: 'microsoft',
+              account: 'you@example.com',
+              id: 'm',
+              folder: 'f',
+              at: ago(moved),
+              device: 'PC',
+            },
+          }),
+        };
+        const file = { mimeType: 'application/json', parents: [inside], listed };
         cloud.add('compat.json', {
-          mimeType: 'application/json',
-          parents: [inside],
-          listed,
-          content: JSON.stringify({
+          ...file,
+          modifiedTime: new Date(ago(Math.min(seen ?? Infinity, moved ?? Infinity))).toISOString(),
+          content: how === 'broken' ? '{ "devices": ' : JSON.stringify(compat),
+          refused: how === 'refused',
+        });
+        if (twice) {
+          cloud.now += 1_000;
+          const stale = {
             flint: 1,
             sync: 1,
-            devices,
-            ...(moved && { moved: { id: 'm' } }),
-          }),
-        });
+            devices: { PC: { seen: new Date(ago(300)).toISOString() } },
+          };
+          cloud.add('compat.json', { ...file, content: JSON.stringify(stale) });
+        }
       }
       for (let n = 0; n < lists; n++)
         cloud.add(`List ${n}.md`, {
@@ -273,7 +298,7 @@ describe('the folder two PCs make in the same moment', () => {
       cloud.now += 1_000;
       return id;
     };
-    const cases: [string, Parameters<typeof folder>[1], Parameters<typeof folder>[1], 0 | 1][] = [
+    const cases: [string, Says, Says, 0 | 1][] = [
       [
         'one restored from the trash, and the one in use since',
         { seen: 40, lists: 9 },
@@ -282,14 +307,49 @@ describe('the folder two PCs make in the same moment', () => {
       ],
       ['the older one in use', { seen: 0, lists: 1 }, { seen: 40, lists: 9 }, 0],
       [
-        'one your lists moved away from, though synced later',
-        { seen: 0, moved: true, lists: 5 },
-        { seen: 9 },
+        'an abandoned one, and the one your lists moved away from last week',
+        { seen: 90, lists: 9 },
+        { seen: 8, moved: 7, lists: 3 },
+        1,
+      ],
+      [
+        'one your lists moved away from long ago, and the one in use',
+        { seen: 91, moved: 90, lists: 9 },
+        { seen: 0, lists: 3 },
+        1,
+      ],
+      [
+        'the mark of a move is the last thing that happened there',
+        { seen: 5, lists: 9 },
+        { seen: 30, moved: 1 },
+        1,
+      ],
+      [
+        'the one in use can’t be read: told by when it was written',
+        { seen: 40, lists: 9 },
+        { seen: 0, lists: 3, how: 'broken' },
+        1,
+      ],
+      [
+        'the one in use is refused',
+        { seen: 40, lists: 9 },
+        { seen: 0, lists: 3, how: 'refused' },
+        1,
+      ],
+      [
+        'the abandoned one is refused',
+        { seen: 40, lists: 9, how: 'refused' },
+        { seen: 0, lists: 3 },
+        1,
+      ],
+      [
+        'the one in use has a second, stale `compat.json`',
+        { seen: 40, lists: 9 },
+        { seen: 0, lists: 3, twice: true },
         1,
       ],
       ['lists, and nothing said', {}, { lists: 1 }, 1],
       ['both empty', {}, {}, 0],
-      ['alike in all', { seen: 2, lists: 1 }, { seen: 2.00001157, lists: 1 }, 0],
     ];
     it.each(cases)('%s', async (_what, first, second, which) => {
       const cloud = new Cloud();
@@ -299,13 +359,12 @@ describe('the folder two PCs make in the same moment', () => {
       expect(cloud.folders).toEqual(expect.arrayContaining(ids));
     });
 
-    it('a broken `compat.json` stops nothing; a request that fails is no answer', async () => {
+    it('offline while it chooses: no answer, rather than any', async () => {
       const cloud = new Cloud();
-      const ids = [folder(cloud, { seen: 3 }), folder(cloud, { seen: 1 })];
-      const broken = cloud.files.find((each) => each.content !== undefined);
-      if (broken) broken.content = '{ "devices": ';
-      expect((await cloud.run(cloud.pc().folder(null, 'Flint'))).id).toBe(ids[1]);
-      cloud.offline = (what) => what === `GET files/${broken?.id ?? ''}`;
+      folder(cloud, { seen: 3 });
+      folder(cloud, { seen: 1 });
+      const compat = cloud.files.find((each) => each.content !== undefined);
+      cloud.offline = (what) => what === `GET files/${compat?.id ?? ''}`;
       await expect(cloud.run(cloud.pc().folder(null, 'Flint'))).rejects.toMatchObject({
         problem: 'offline',
       });

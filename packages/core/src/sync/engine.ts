@@ -1393,6 +1393,25 @@ export class SyncEngine {
     removedFile.removed =
       removedFile.removed && typeof removedFile.removed === 'object' ? removedFile.removed : {};
     const groupsBefore = JSON.stringify(groupsFile);
+    // Two of them (made by two PCs at once; an older Flint used whichever Drive listed first): the
+    // other one's groups come along once, a group in both as last written, and then that file goes.
+    const moreGroups = files.filter(
+      ({ id, kind, flintId }) =>
+        kind === 'meta' && flintId === 'groups.json' && id !== groupsFileRemote?.id,
+    );
+    if (groupsFileRemote && moreGroups.length > 0) {
+      const all = new Map<string, SyncedGroup>();
+      const written = [groupsFileRemote, ...moreGroups];
+      for (const file of written.sort((one, other) => one.modifiedTime - other.modifiedTime)) {
+        const { groups } =
+          file === groupsFileRemote
+            ? groupsFile
+            : json<Partial<GroupsFile>>(await this.readListed(file), {});
+        for (const group of Array.isArray(groups) ? groups : [])
+          if (typeof group.id === 'string' && Array.isArray(group.lists)) all.set(group.id, group);
+      }
+      groupsFile.groups = [...all.values()];
+    }
     const itemsBefore = JSON.stringify(itemsFile);
     const removedBefore = JSON.stringify(removedFile);
     const removedAtFirst = { ...removedFile.removed };
@@ -2427,8 +2446,10 @@ export class SyncEngine {
     }
     // The base of the next group merge only once Drive has it: a group made here whose write was
     // refused would read as deleted there.
-    if (await writeMeta('groups.json', groupsBefore, groupsFile, groupsFileRemote))
+    if (await writeMeta('groups.json', groupsBefore, groupsFile, groupsFileRemote)) {
       state.groups = groupsFile.groups.map((group) => ({ ...group, lists: [...group.lists] }));
+      for (const file of moreGroups) await drive.trash(file);
+    }
     await writeMeta('items.json', itemsBefore, itemsFile, itemsFileRemote);
     await writeMeta('compat.json', compatBefore, compat, compatFileRemote);
 

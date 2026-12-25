@@ -837,6 +837,37 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       for (const pc of [a, b]) expect(pc.groupList[0]?.lists).toEqual(['aaaa', 'nnnn']);
     });
 
+    it('two `groups.json`, a group only in the newer one: kept, and one file is left', async () => {
+      for (const newestFirst of [false, true]) {
+        const { drive, a, b } = await start();
+        const folder = a.engine.state.folderId ?? '';
+        const list = drive.list.bind(drive);
+        const group = { id: 'g', name: 'Work', lists: ['aaaa', 'bbbb'] };
+        // As 1.11.0 may have left it: it read and wrote whichever Drive listed first.
+        drive.clock += 1_000;
+        drive.create(
+          folder,
+          'meta',
+          'groups.json',
+          'groups.json',
+          encodeUtf8(JSON.stringify({ flint: 1, groups: [group] })),
+          'B',
+        );
+        if (newestFirst) drive.list = (id) => list(id).reverse();
+        for (const pc of [a, b]) {
+          pc.groupList = [{ ...group }];
+          pc.engine.state.groups = [{ ...group }];
+        }
+        await inTurn(a, b, a, b);
+        for (const pc of [a, b]) expect(pc.groupList).toEqual([group]);
+        expect(drive.names().filter((name) => name === 'groups.json')).toHaveLength(1);
+        // Deleted later, it stays deleted.
+        a.groupList = [];
+        await inTurn(a, b, a, b);
+        for (const pc of [a, b]) expect(pc.groupList).toEqual([]);
+      }
+    });
+
     it('a list that only this PC has doesn’t keep a group deleted elsewhere', async () => {
       const { a, b } = await start();
       a.engine.stop(['bbbb'], false, () => []);

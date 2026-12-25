@@ -285,7 +285,8 @@ export async function movePlace(given: MoveOptions): Promise<SyncState> {
     // It was finished by another device, and your lists came back since: nothing is left of it.
     // (Into a place in use only what it lacked was taken along. The other lists' texts from here may
     // never have got there: this device meets them anew, or what it has more would read as deleted.)
-    if (moving.mine === false)
+    // (Not known yet whether it was in use, when it was cut off that early: as if it was.)
+    if (moving.mine !== true)
       for (const [id, item] of Object.entries(state.items))
         if (!moving.copied[item.fileId]) delete state.items[id];
     state.moving = null;

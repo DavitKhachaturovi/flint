@@ -9,6 +9,9 @@ import { createHash } from 'node:crypto';
 import { FILES_MIME_TYPE, MINE_MIME_TYPE, SPACE_MIME_TYPE } from '@flint/core/spaces';
 import {
   DriveError,
+  metaOf,
+  readMoved,
+  type CompatFile,
   type Drive,
   type RemoteFile,
   type RemoteFolder,
@@ -308,36 +311,38 @@ export class GoogleDrive implements Drive {
   }
 
   /**
-   * The one of several sync folders that every PC takes (D-199): not one your lists moved away from,
-   * the one a device synced with last, one with lists before an empty one, the oldest. There are two
-   * when PCs made one each in the same moment (both empty: the oldest), or when a folder that was
-   * replaced by a new one came back from Drive's trash (the one in use, not the old lines).
+   * The one of several sync folders that every PC takes (D-199): where something happened last (a
+   * device synced, or your lists moved away: a new PC has to hear that), one in use before one they
+   * left, one with lists before an empty one, the oldest. There are two when PCs made one each in the
+   * same moment (both empty: the oldest), or when a folder that was replaced by a new one came back
+   * from Drive's trash (the one in use, not the old lines).
    */
   private async chosen(all: readonly ApiFile[]): Promise<ApiFile | undefined> {
     if (all.length < 2) return all[0];
     const known = await Promise.all(
       all.map(async (folder) => {
         const files = await this.list(folder.id);
-        const file = files.find((each) => each.kind === 'meta' && each.flintId === 'compat.json');
-        let compat: { moved?: unknown; devices?: Record<string, { seen?: unknown } | null> } = {};
-        try {
-          if (file)
-            compat = JSON.parse(Buffer.from(await this.read(file)).toString('utf8')) as object;
-        } catch (error) {
-          // (Unreadable text says nothing; a failed request does stop this.)
-          if (!(error instanceof SyntaxError)) throw error;
-        }
-        const seen = Object.values(compat?.devices ?? {}).map(
-          (device) => Date.parse(String(device?.seen)) || 0,
-        );
-        return {
-          folder,
-          order: [
-            compat?.moved ? 1 : 0,
-            -Math.max(0, ...seen),
-            files.some((each) => each.kind === 'list') ? 0 : 1,
-          ],
-        };
+        const file = metaOf(files, 'compat.json');
+        let last = 0;
+        let left = false;
+        if (file)
+          try {
+            const text = Buffer.from(await this.read(file)).toString('utf8');
+            const compat = JSON.parse(text) as Partial<CompatFile> | null;
+            const moved = readMoved(compat);
+            const seen = Object.values(compat?.devices ?? {}).map(
+              (device) => Date.parse(String(device?.seen)) || 0,
+            );
+            last = Math.max(0, moved?.at ?? 0, ...seen);
+            left = moved !== null;
+          } catch (error) {
+            const refused = error instanceof DriveError && error.problem === 'other';
+            if (!refused && !(error instanceof SyntaxError)) throw error;
+            // It says nothing, but when it was written: each device writes in it at least hourly.
+            last = file.modifiedTime;
+          }
+        const lists = files.some((each) => each.kind === 'list');
+        return { folder, order: [-last, left ? 1 : 0, lists ? 0 : 1] };
       }),
     );
     known.sort((one, other) => {
