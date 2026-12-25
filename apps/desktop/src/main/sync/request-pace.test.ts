@@ -50,6 +50,19 @@ describe('how fast an account is asked (D-199)', () => {
     }
   });
 
+  it('held longer while it waits: waits for that too, and never spins on a clock that stands', async () => {
+    const waits: number[] = [];
+    const pace: RequestPace = new RequestPace({
+      now: () => 0,
+      wait: async (ms) => {
+        if (waits.push(ms) === 1) pace.hold(9_000);
+      },
+    });
+    pace.hold(5_000);
+    await pace.ready(false);
+    expect(waits).toEqual([5_000, 9_000]);
+  });
+
   it('reads Retry-After as seconds or a date', () => {
     const said = (value: string) => new Response('', { headers: { 'Retry-After': value } });
     expect(retryAfter(said('7'))).toBe(7_000);

@@ -41,9 +41,12 @@ export class RequestPace {
       this.turn = Math.max(this.turn + each, now - (WRITES_BURST - 1) * each);
       if (this.turn - now >= 1) await this.wait(this.turn - now);
     }
-    // (Held longer meanwhile: looked at again.)
-    for (let left = this.until - this.now(); left > 0; left = this.until - this.now())
-      await this.wait(left);
+    // Again only when it was held longer meanwhile, never by the clock alone.
+    for (let held = -Infinity; held !== this.until;) {
+      held = this.until;
+      const left = held - this.now();
+      if (left > 0) await this.wait(left);
+    }
   }
 }
 

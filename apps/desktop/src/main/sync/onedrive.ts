@@ -187,7 +187,18 @@ export class OneDrive {
 
   constructor(options: OneDriveOptions) {
     this.options = options;
-    this.pace = new RequestPace(options.wait && { wait: options.wait });
+    const { wait } = options;
+    // (With waits of its own, a clock that they move.)
+    let at = 0;
+    this.pace = new RequestPace(
+      wait && {
+        now: () => at,
+        wait: async (ms) => {
+          await wait(ms);
+          at += ms;
+        },
+      },
+    );
   }
 
   private path({ drive, item }: DriveRef): string {
