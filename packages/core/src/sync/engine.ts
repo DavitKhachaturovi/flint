@@ -346,7 +346,7 @@ export class SyncEngine {
       const own = {
         id: `cleared-${id}`,
         device: this.local.device,
-        at: now,
+        at: now - state.ahead,
         was: was ?? null,
         rescue,
         marked: false,
@@ -1498,6 +1498,16 @@ export class SyncEngine {
         await bases.delete(id);
         continue;
       }
+      if (previous?.leaving) {
+        // Stopped while another device's delete was taken over: done, or not begun.
+        const { fileId, revision, name, localName } = previous;
+        if (mineItem) state.items[id] = previous = { fileId, revision, name, localName };
+        else {
+          previous = undefined;
+          delete state.items[id];
+          await bases.delete(id);
+        }
+      }
       if (previous?.trashing) {
         // A run stopped while it deleted this list.
         const { fileId, revision, name, localName } = previous;
@@ -1539,6 +1549,8 @@ export class SyncEngine {
           const mine = await local.read(id);
           if (record?.how === 'deleted') {
             if (mine === base) {
+              state.items[id] = { ...previous, leaving: true };
+              await this.save();
               await local.trashList(id);
               delete state.items[id];
               await bases.delete(id);
@@ -1594,8 +1606,13 @@ export class SyncEngine {
           // What this PC's last write replaced isn't known yet (Drive's version list may lag): the
           // delete waits, as another PC's edit wins over it.
           if (file.revision === previous.revision && this.holds(id)) continue;
-          // (Another file: the list was deleted and is back, which this PC hasn't synced yet.)
-          if (file.id === previous.fileId && file.revision === previous.revision) {
+          // (Another file: the list was deleted and is back, or your lists were elsewhere for a while.
+          // With the very text this PC last synced, the delete here counts all the same.)
+          const same =
+            file.id === previous.fileId
+              ? file.revision === previous.revision
+              : base !== null && decoder.decode(await drive.read(file)) === base;
+          if (same) {
             state.items[id] = { ...previous, trashing: true };
             await this.save();
             await drive.trash(file);
