@@ -1476,7 +1476,8 @@ textarea:not([readonly], [disabled]) {
   color: var(--fl-text-faint);
 }
 
-.body-toggle {
+.body-toggle,
+.subtasks-toggle {
   display: flex;
   padding: 2px;
   border-radius: 6px;
@@ -1485,7 +1486,9 @@ textarea:not([readonly], [disabled]) {
 }
 
 .body-toggle:hover,
-.body-toggle.open {
+.body-toggle.open,
+.subtasks-toggle:hover,
+.subtasks-toggle.open {
   color: var(--fl-text-primary);
 }
 
