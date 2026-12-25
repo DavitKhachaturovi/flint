@@ -3,6 +3,7 @@
  * JSON; a missing or unreadable file is a new connection.
  */
 
+import type { Drive, RemoteFile } from './drive.js';
 import { readMoved, type Moved, type MovePlace } from './compat.js';
 import type { Replaced, WriteMark } from './replaced.js';
 
@@ -25,6 +26,8 @@ export interface SyncedItem {
   readonly name: string;
   /** Its name on this PC then. */
   readonly localName: string;
+  /** Deleted here, and its file is being put into Drive's trash: noted before, for a stop there. */
+  readonly trashing?: boolean;
 }
 
 export interface LinkedFile {
@@ -58,6 +61,8 @@ export interface Landing {
   readonly undo?: string | null;
   /** A list of the merge left: this is the way back, and no base moves after it. */
   readonly back?: boolean;
+  /** Tasks that were in it here before the merge, once that is no longer told by `before`. */
+  readonly had?: readonly string[];
 }
 
 /** A file copied to the new place, by its ID in the old one. */
@@ -69,11 +74,8 @@ export interface Copied {
   readonly revision: string;
   /** Its content's hash (lists and bookkeeping). */
   readonly hash: string | null;
-  /** Its file in the new place, and that one's revision then. */
+  /** Its file in the new place. */
   readonly to: string;
-  readonly toRevision?: string;
-  /** It was there already, the very same: not this move's to take away. */
-  readonly found?: boolean;
 }
 
 /** D-197: this device is moving your own lists to another place (`move.ts`). */
@@ -130,6 +132,10 @@ export interface SyncState {
   /** Where they are; not said: Google Drive (before D-197 there was no other). */
   provider: 'google' | 'microsoft';
   moving: Moving | null;
+  /** How far this device's clock is ahead of the provider's (ms), as its last write there showed. */
+  ahead: number;
+  /** A move being made to here that this device waits for, and since when it hasn't stirred (this clock). */
+  waiting: { readonly claim: string; readonly since: number } | null;
   /** Where they went from here, as last read: known also once the old folder is deleted. */
   moved: Moved | null;
   /** The place they left, as this device knows: going back replaces what is there (D-197 Q2). */
@@ -157,6 +163,8 @@ export function emptyState(): SyncState {
     replaced: {},
     provider: 'google',
     moving: null,
+    ahead: 0,
+    waiting: null,
     moved: null,
     left: null,
   };
@@ -235,7 +243,10 @@ export function readState(text: string | null): SyncState {
     state.provider = value.provider === 'microsoft' ? 'microsoft' : 'google';
     state.moving = readMoving(value.moving);
     state.moved = readMoved({ moved: value.moved ?? null });
-    const { left } = value;
+    if (typeof value.ahead === 'number') state.ahead = value.ahead;
+    const { left, waiting } = value;
+    if (typeof waiting?.claim === 'string' && typeof waiting.since === 'number')
+      state.waiting = { claim: waiting.claim, since: waiting.since };
     if (left && typeof left.account === 'string' && typeof left.at === 'number')
       state.left = {
         provider: left.provider === 'microsoft' ? 'microsoft' : 'google',
@@ -247,4 +258,25 @@ export function readState(text: string | null): SyncState {
     // An unreadable state file is a new connection (docs/04 §7).
   }
   return state;
+}
+
+/**
+ * A drive whose writes tell how far this device's clock is off: how old something of another
+ * device's is, is only ever judged by the provider's (D-197).
+ */
+export function timed(drive: Drive, state: SyncState, now: () => number): Drive {
+  return new Proxy(drive, {
+    get(of, key) {
+      const value: unknown = Reflect.get(of, key, of);
+      if (typeof value !== 'function') return value;
+      if (key !== 'create' && key !== 'update') return value.bind(of) as unknown;
+      return async (...args: unknown[]): Promise<unknown> => {
+        const written = (await Reflect.apply(value, of, args)) as RemoteFile;
+        // (A new name alone doesn't change the time.)
+        if ((key === 'create' || args[1] !== null) && written.modifiedTime > 0)
+          state.ahead = now() - written.modifiedTime;
+        return written;
+      };
+    },
+  });
 }

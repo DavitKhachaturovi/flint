@@ -43,6 +43,8 @@ export class CutPc {
   /** Called before each step: another PC may do something there. */
   before: ((step: string) => Promise<void>) | null = null;
   readonly busy = new Set<string>();
+  /** How far this PC's clock is off (ms). */
+  skew = 0;
   /** Lists sent to Drive. */
   uploads = 0;
 
@@ -113,7 +115,7 @@ export class CutPc {
     const { state, lists, bases, drive } = this;
     const local: LocalSide = {
       device: this.device,
-      now: () => drive.clock,
+      now: () => drive.clock + this.skew,
       busy: (id) => this.busy.has(id),
       elsewhere: (id) => this.away.has(id),
       items: () =>
@@ -197,7 +199,7 @@ export class CutPc {
       read: (id) => Promise.resolve(this.lists.get(id)?.text ?? null),
       device,
       app: { name: 'Flint', version: '1.11.0' },
-      now: () => this.drive.clock,
+      now: () => this.drive.clock + this.skew,
       folderName: 'Flint',
       cancelled: () => this.giveUp,
       gathered: () => this.engine.gather(),

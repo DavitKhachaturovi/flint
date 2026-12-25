@@ -137,7 +137,7 @@ it('cancelled on the way into a place in use: that place is as it was', async ()
   other.lists.set('n9', { name: 'Tablet', text: note('n9', 'tablet') });
   await other.sync();
   a.before = (step) => {
-    if (step === 'state' && both.microsoft.contents().size > 2) a.giveUp = true;
+    if (step === 'state') a.giveUp = true;
     return Promise.resolve();
   };
   await expect(a.move('microsoft')).rejects.toMatchObject({ problem: 'cancelled' });

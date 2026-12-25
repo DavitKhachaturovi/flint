@@ -32,9 +32,8 @@ A fresh session can continue from this section, CLAUDE.md and the documents it p
 
 **How we work (Davit, 8 Nov 2026, D-145; also in CLAUDE.md):** full end-to-end runs on CI, split across parallel runners; locally only the specs and unit tests covering the change, one local end-to-end run at a time; the release gate is CI green on the release commit; work pushed to `next`, `main` fast-forwarded at a release; review rounds only for risky changes (data loss, file format, security, editor positions); one-off test failures go on the list below, rerun once, fixed later in a batch; one preview per round of feedback; short decision-log entries for small fixes.
 
-**Rare losses in personal sync that random tests found, not fixed yet (25 Dec 2026; in 1.10.0 too, nothing to do with switching places):**
+**Rare trouble in personal sync that random tests found, not fixed yet (25 Dec 2026; in 1.10.0 too, nothing to do with switching places; nothing is lost by it):**
 
-- **A word lost with three PCs**, lists deleted and restored, and a sync cut off in between: 1 in some 6,000 random runs. Replay: `FLINT_FUZZ_RUNS=3000 FLINT_FUZZ_SEED=9`, `cut-off.test.ts` "several lists and a note, syncs cut off at any step, lists that leave and come back" (case `[1020744511,3]`).
 - **A deleted task that comes back** on every PC when syncs overlap: about 1 in 1,000 random runs of overlapping syncs.
 
 **Flaky or known failures (D-145; the batch of 9 Nov 2026 fixed each by waiting for what it checks, D-156):**

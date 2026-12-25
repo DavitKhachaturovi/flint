@@ -35,7 +35,7 @@ import {
   type RemoteVersion,
 } from './drive.js';
 import { mergeLists } from './merge.js';
-import { JUST_MOVED, type Moving, type SyncedItem, type SyncState } from './state.js';
+import { JUST_MOVED, type Moving, type SyncedItem, type SyncState, timed } from './state.js';
 import { decodeUtf8, encodeUtf8 } from './utf8.js';
 
 const COMPAT = 'compat.json';
@@ -215,12 +215,21 @@ export interface MoveOptions {
   readonly cancelled?: () => boolean;
 }
 
+/** Times as the provider has them, whatever this device's clock says: other devices compare them. */
+const byTheirClock = (options: MoveOptions): MoveOptions => ({
+  ...options,
+  now: () => options.now() - options.state.ahead,
+  from: timed(options.from, options.state, options.now),
+  to: timed(options.to, options.state, options.now),
+});
+
 /**
  * Moves your own lists. Answers this device's state at the new place, to be used from then on. A
  * `DriveError` (`sideOf` says whose) or a `MoveError` leaves everything as it was, until the old
  * place is marked; after that the same call goes on where it stopped (`state.moving.marked`).
  */
-export async function movePlace(options: MoveOptions): Promise<SyncState> {
+export async function movePlace(given: MoveOptions): Promise<SyncState> {
+  const options = byTheirClock(given);
   const { state, save, place, now } = options;
   const from: Place = { drive: told(options.from, 'from'), folder: state.folderId };
   const to: Place = { drive: told(options.to, 'to'), folder: null };
@@ -243,6 +252,13 @@ export async function movePlace(options: MoveOptions): Promise<SyncState> {
   if (mark && samePlace(mark, place)) moving.folderId ??= mark.folder;
   to.folder = await folderOf(to, options, moving);
   if (to.folder === from.folder) throw new MoveError('not-there', 'it is the same folder');
+  const gone = mark && (await onePlace(from, to, options.device));
+  if (gone === mark?.id && mark) {
+    // This place stays in use: the other one's lists come here.
+    moving.marked = false;
+    await undo(options, from, to);
+    throw new MoveError('moved');
+  }
   const compat = await compatOf(to);
   if (mark) {
     // All of it was done already: by this device, that stopped before it went over (others may be
@@ -277,7 +293,8 @@ export async function movePlace(options: MoveOptions): Promise<SyncState> {
       // Another device may have marked them while this one looked.
       if (readMoved(await compatOf(from))) throw new MoveError('moved');
     }
-    await copyAll(from, to, options, moving, held, stop);
+    // (In a place in use nothing is done before the mark: until then all is as it was.)
+    if (moving.mine || moving.marked) await copyAll(from, to, options, moving, held, stop);
     if (stop()) throw new MoveError('cancelled');
     if (!moving.marked) {
       await stillHeld(to, options, moving, held, true);
@@ -295,6 +312,11 @@ export async function movePlace(options: MoveOptions): Promise<SyncState> {
   // may have written over the mark in that moment.)
   for (let attempt = 1; ; attempt++) {
     await copyAll(from, to, options, moving, held, stop);
+    if ((await onePlace(from, to, options.device)) === moving.id) {
+      moving.marked = false;
+      await undo(options, from, to);
+      throw new MoveError('moved');
+    }
     const now = readMoved(await compatOf(from));
     if (now?.id === moving.id) break;
     if (now) {
@@ -338,7 +360,9 @@ function markMoved(
   const moved: Moved = { ...place, id, folder: to.folder ?? '', at: now(), device };
   return rewrite<CompatFile>(from, COMPAT, device, (compat) => {
     const other = readMoved(compat);
-    if (other && other.id !== id && other.id !== over) throw new MoveError('moved');
+    // (Being filled again: another device's lists are on their way back here.)
+    if (compat?.filling || (other && other.id !== id && other.id !== over))
+      throw new MoveError('moved');
     return {
       devices: {},
       ...compat,
@@ -381,6 +405,29 @@ const isOpen = (compat: CompatFile | null): boolean =>
   compat !== null && !compat.filling && readMoved(compat) === null;
 
 /**
+ * Both places in use, and a device of each moved its lists to the other one at the same time: both
+ * are marked, and every device would be sent back and forth. One mark goes; the ID of that one.
+ */
+async function onePlace(from: Place, to: Place, device: string): Promise<string | null> {
+  const [here, there] = [readMoved(await compatOf(from)), readMoved(await compatOf(to))];
+  if (!here || !there || here.folder !== to.folder || there.folder !== from.folder) return null;
+  // A whole move may have gone by between the two looks: both only count together.
+  if (readMoved(await compatOf(from))?.id !== here.id) return null;
+  // The same one for every device that looks.
+  const [place, mark] = here.id < there.id ? [to, there] : [from, here];
+  await unmark(place, mark.id, device);
+  return mark.id;
+}
+
+/** Takes the mark of a move away: the place is in use again. */
+const unmark = (place: Place, id: string, device: string): Promise<void> =>
+  rewrite<CompatFile>(place, COMPAT, device, (known) =>
+    readMoved(known)?.id === id
+      ? { ...known, flint: 1, sync: 1, moved: null, raisedBy: null }
+      : null,
+  );
+
+/**
  * Looks at the new place and, when nobody uses it (new, left before, or a copy begun and not
  * finished), claims it: whoever looks there waits. What a place left before still has goes to its
  * trash: it is out of date, and would come back as if it were new (D-197 Q2). What was written there
@@ -412,14 +459,25 @@ async function claim(
     const known = await movesIn(from);
     const left = known[lastIndex(known, (each) => each.from === folder)];
     const mark = readMoved(compat);
+    if (mark?.folder === from.folder && !known.some((each) => each.id === mark.id)) {
+      // Its lists were to come here, and that isn't finished: they may be there only. The device that
+      // moves them goes on; left half-way, the mark goes, and the place is one in use.
+      if (now() - mark.at <= LEFT_AFTER_MS) throw new MoveError('busy', mark.device);
+      await unmark(to, mark.id, device);
+      if (attempt >= TRIES) throw new MoveError('busy', mark.device);
+      continue;
+    }
     const late = files.filter((file) => !ours.has(file.id) && isLate(file, left, mark));
     let taken = false;
+    let wanted: readonly string[] = [];
     await rewrite<CompatFile>(to, COMPAT, device, (known) => {
       // Another device came to use it, or claimed it, in between.
       taken =
         (known !== null && isOpen(known) && !isOpen(compat)) ||
         (!!known?.filling && known.filling.id !== moving.id && known.filling.id !== filling?.id);
       if (taken) return null;
+      // Told once, when it is first claimed: what a move left here half-way isn't late, but old.
+      wanted = known?.filling ? (known.filling.rescue ?? []) : late.map((file) => file.id);
       return {
         flint: 1,
         sync: SYNC_VERSION,
@@ -430,8 +488,7 @@ async function claim(
           at: now(),
           // What it was marked with is kept, for a move that is cancelled.
           was: known?.filling?.was ?? readMoved(known),
-          // Told once, when it is first claimed: what a move left here half-way isn't late, but old.
-          rescue: known?.filling ? (known.filling.rescue ?? []) : late.map((file) => file.id),
+          rescue: wanted,
           marked: moving.marked,
         },
       };
@@ -443,7 +500,6 @@ async function claim(
     // Two claims at once on a place without conditional writes: the last one holds.
     await stillHeld(to, options, moving, held, true);
     files = await to.drive.list(folder);
-    const wanted = (await compatOf(to))?.filling?.rescue ?? [];
     const theirs = files.filter(
       (file) => !ours.has(file.id) && !(file.kind === 'meta' && file.flintId === COMPAT),
     );
@@ -636,6 +692,26 @@ async function withHash(
 
 const isText = (file: Pick<RemoteFile, 'kind'>): boolean => file.kind !== 'attachment';
 
+/**
+ * The old place's files. Throws `moved` when another device has moved the lists from there, or is
+ * filling it again: what it lacks then isn't deleted.
+ */
+async function stillThere({ drive, folder }: Place, { id, copied }: Moving): Promise<RemoteFile[]> {
+  let files = await drive.list(folder ?? '');
+  for (;;) {
+    const compat = await readMeta<CompatFile>(drive, files, COMPAT);
+    const mark = readMoved(compat);
+    if (compat?.filling || (mark && mark.id !== id)) throw new MoveError('moved');
+    const there = new Set(files.map((file) => file.id));
+    if (Object.keys(copied).every((each) => there.has(each))) return files;
+    // Something is gone: listed once more, as the place may have been emptied and filled in between.
+    const again = await drive.list(folder ?? '');
+    const same = again.length === files.length && again.every((file) => there.has(file.id));
+    if (same && metaOf(again, COMPAT)?.revision === metaOf(files, COMPAT)?.revision) return again;
+    files = again;
+  }
+}
+
 /** Copies what isn't there yet, or is another by now; every copy is looked at once. */
 async function copyAll(
   from: Place,
@@ -648,7 +724,8 @@ async function copyAll(
   const { device, save, progress } = options;
   for (let attempt = 1; ; attempt++) {
     await stillHeld(to, options, moving, held, true);
-    const files = (await from.drive.list(from.folder ?? '')).filter(
+    const all = await stillThere(from, moving);
+    const files = all.filter(
       // In a place that is in use, only what it lacks: the rest is merged by each device's sync.
       (file) =>
         file.kind !== 'meta' || (moving.mine === true && ![COMPAT, MOVES].includes(file.flintId)),
@@ -664,12 +741,12 @@ async function copyAll(
       if (!known || file.modifiedTime > known.modifiedTime) newest.set(key, file);
     }
     const wanted = new Set([...newest.values()].map((file) => file.id));
-    for (const [id, copy] of Object.entries(moving.copied)) {
+    for (const [id, copy] of moving.mine ? Object.entries(moving.copied) : []) {
       if (wanted.has(id) && byId.has(copy.to)) continue;
       // Deleted at the old place meanwhile (or its copy by hand).
       const file = byId.get(copy.to);
-      if (file) await to.drive.trash(file);
       delete moving.copied[id];
+      if (file) await to.drive.trash(file);
       taken.delete(`${copy.kind} ${copy.flintId}`);
     }
     let done = 0;
@@ -679,6 +756,12 @@ async function copyAll(
       await stillHeld(to, options, moving, held);
       const known = moving.copied[file.id];
       const copy = known && byId.get(known.to);
+      // A place in use only gets what it lacks: nothing there is changed or taken away, as its
+      // devices have it. What differs is merged by each device's sync.
+      if (!moving.mine && taken.has(`${file.kind} ${file.flintId}`)) {
+        progress?.(++done, newest.size);
+        continue;
+      }
       if (known && copy && known.revision === file.revision) {
         // Written there since by nobody but this move.
         if (copy.name !== file.name && known.name !== file.name) {
@@ -688,7 +771,11 @@ async function copyAll(
       } else if (known || !taken.has(`${file.kind} ${file.flintId}`)) {
         const content = await from.drive.read(file);
         const written = copy
-          ? await to.drive.update(copy, content, { device, name: file.name })
+          ? await to.drive.update(copy, content, {
+              device,
+              name: file.name,
+              expect: copy.revision,
+            })
           : await to.drive.create(
               to.folder ?? '',
               file.kind,
@@ -722,23 +809,7 @@ async function copyAll(
           revision: file.revision,
           hash: isText(file) ? sha256(content) : null,
           to: written.id,
-          toRevision: written.revision,
         };
-      } else if (file.kind === 'list' && !moving.mine) {
-        // There already, in a place in use: the very same text is a copy like any other (one that a
-        // device that is gone since had made).
-        const same = taken.get(`list ${file.flintId}`);
-        const content = same && same.size === file.size ? await from.drive.read(file) : null;
-        if (same && content && sha256(await to.drive.read(same)) === sha256(content))
-          moving.copied[file.id] = {
-            kind: 'list',
-            flintId: file.flintId,
-            name: file.name,
-            revision: file.revision,
-            hash: sha256(content),
-            to: same.id,
-            found: true,
-          };
       }
       await save();
       progress?.(++done, newest.size);
@@ -754,7 +825,7 @@ async function copyAll(
 async function finish(
   from: Place,
   to: Place,
-  { device, now }: MoveOptions,
+  { state, device, now }: MoveOptions,
   moving: Moving,
 ): Promise<void> {
   const folder = from.folder ?? '';
@@ -777,7 +848,14 @@ async function finish(
     ),
     passed: Object.fromEntries(
       files
-        .filter((file) => file.kind === 'list' && !moving.copied[file.id])
+        // (Only as this device has synced it: what another one wrote since goes along with that one,
+        // or is late.)
+        .filter(
+          (file) =>
+            file.kind === 'list' &&
+            !moving.copied[file.id] &&
+            state.items[file.flintId]?.revision === file.revision,
+        )
         .map((file) => [file.flintId, file.revision]),
     ),
     // (In a place in use each device brings its groups itself, as new ones.)
@@ -788,12 +866,12 @@ async function finish(
     const removed = (await readMeta<RemovedFile>(from.drive, files, REMOVED))?.removed;
     const there = new Set((await to.drive.list(to.folder ?? '')).map((file) => file.flintId));
     const gone = Object.entries(removed ?? {}).filter(([id]) => !there.has(id));
-    if (gone.length > 0)
-      await rewrite<RemovedFile>(to, REMOVED, device, (value) => ({
-        flint: 1,
-        ...value,
-        removed: { ...Object.fromEntries(gone), ...value?.removed },
-      }));
+    await rewrite<RemovedFile>(to, REMOVED, device, (value) => {
+      const known = Object.entries(value?.removed ?? {});
+      const next = [...gone, ...known].filter(([id]) => !there.has(id));
+      if (gone.length === 0 && next.length === known.length) return null;
+      return { flint: 1, ...value, removed: Object.fromEntries(next) };
+    });
   }
   await rewrite<{ moves?: Move[] }>(to, MOVES, device, (value) => ({
     flint: 1,
@@ -839,16 +917,11 @@ async function undo(options: MoveOptions, from: Place, to: Place): Promise<void>
     try {
       const files = await to.drive.list(moving.folderId);
       const filling = (await readMeta<CompatFile>(to.drive, files, COMPAT))?.filling;
-      const ours = new Map(Object.values(moving.copied).map((each) => [each.to, each]));
-      for (const file of files) {
-        const copy = ours.get(file.id);
-        // Another device may have brought this move to an end: then your lists are there, and these
-        // are them. In a place in use: not what was there before, or was changed there since.
-        const goes = moving.mine
-          ? filling?.id === moving.id
-          : mark === null && !copy?.found && copy?.toRevision === file.revision;
-        if (copy && goes) await to.drive.trash(file);
-      }
+      // Only as long as this move holds the place: another device may have brought it to an end, and
+      // these are your lists then.
+      const ours = new Set(Object.values(moving.copied).map((each) => each.to));
+      if (moving.mine && filling?.id === moving.id)
+        for (const file of files) if (ours.has(file.id)) await to.drive.trash(file);
       const compat = metaOf(files, COMPAT);
       if (compat && filling?.id === moving.id) {
         const { was } = filling;
@@ -909,6 +982,12 @@ export async function followMove(options: FollowOptions): Promise<SyncState> {
       throw new MoveError('not-there');
     throw error;
   }
+  // (A folder that was deleted has no mark to take away.)
+  const gone = await onePlace(from, to, options.device).catch((error: unknown) => {
+    if (error instanceof DriveError && error.problem === 'folder-gone') return null;
+    throw error;
+  });
+  if (gone === mark.id) throw new MoveError('moved');
   const compat = await compatOf(to);
   if (compat && Number(compat.sync) > SYNC_VERSION) throw new MoveError('update');
   const move = await moveOf(to, mark.id);
@@ -920,7 +999,8 @@ export async function followMove(options: FollowOptions): Promise<SyncState> {
  * Whether the move another device made was left half-way, and this one may bring it to an end
  * (`movePlace`, to the same place): `followMove` says `busy` for ever then.
  */
-export async function leftHalfWay(options: MoveOptions): Promise<boolean> {
+export async function leftHalfWay(given: MoveOptions): Promise<boolean> {
+  const options = byTheirClock(given);
   const from: Place = { drive: told(options.from, 'from'), folder: options.state.folderId };
   const mark = readMoved(await compatOf(from));
   if (!mark) return false;
@@ -1114,9 +1194,10 @@ async function copiedText(
   // state said so.)
   if (later !== null) return later >= 0 ? ahead() : null;
   const there = before.find((each) => each.id === item.fileId);
-  // Another file than the one that was copied. There still: made after the copy. Gone by now: it is
-  // from an earlier time your lists were at the old place, and so is the base.
-  if (item.fileId !== copied.was) return there ? ahead() : null;
+  // Another file than the one that was copied. There still: made after the copy, or beside it by two
+  // devices at once; what it knew of the copied text isn't told. Gone by now: it is from an earlier
+  // time your lists were at the old place, and so is the base.
+  if (item.fileId !== copied.was) return there ? undefined : null;
   let versions: readonly RemoteVersion[];
   try {
     versions = await from.drive.versions(old);
