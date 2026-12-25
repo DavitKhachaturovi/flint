@@ -427,7 +427,7 @@ export function Row(
           // D-198: folds the subtasks away and back; folded, it says how many are done.
           <button
             type="button"
-            className={folded ? 'body-toggle subtasks-toggle' : 'body-toggle subtasks-toggle open'}
+            className={folded ? 'subtasks-toggle' : 'subtasks-toggle open'}
             title={folded ? 'Show the subtasks' : 'Hide the subtasks'}
             aria-label={folded ? 'Show the subtasks' : 'Hide the subtasks'}
             aria-expanded={!folded}
