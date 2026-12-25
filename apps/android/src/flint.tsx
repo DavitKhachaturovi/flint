@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { AppState } from 'react-native';
 import { phoneFiles } from '../modules/flint-files';
+import { appState } from './app-state';
 import { applyReminderActions, syncReminders } from './reminders';
 import { NameProblem, Workspace, type Done } from './workspace/workspace';
 
@@ -32,6 +33,8 @@ interface Flint {
     change: (flint: Workspace, now: Date) => Promise<Done | null>,
     options?: { readonly quiet?: boolean },
   ) => Promise<Done | null>;
+  /** Says something in the undo bar's place. */
+  readonly say: (text: string) => void;
   readonly undo: () => void;
   readonly dismiss: () => void;
 }
@@ -66,8 +69,12 @@ export function FlintProvider(props: {
   }, []);
 
   useEffect(() => {
-    Workspace.open(phoneFiles, new Date()).then(setWorkspace, (error: unknown) =>
-      setProblem(error instanceof Error ? error.message : String(error)),
+    Workspace.open(phoneFiles, new Date()).then(
+      (opened) => {
+        setWorkspace(opened);
+        opened.cleanAttachments(new Date(), appState().draftFiles ?? []).catch(() => undefined);
+      },
+      (error: unknown) => setProblem(error instanceof Error ? error.message : String(error)),
     );
   }, []);
 
@@ -135,6 +142,7 @@ export function FlintProvider(props: {
           return null;
         }
       },
+      say: (text) => say(text, false),
       undo: () => {
         setNotice(null);
         workspace.undo(new Date()).catch(() => say('That couldn’t be undone', false));

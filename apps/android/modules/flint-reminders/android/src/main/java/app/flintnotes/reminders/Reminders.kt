@@ -33,10 +33,10 @@ object Reminders {
   const val FIRE = "app.flintnotes.reminders.FIRE"
   const val DONE = "app.flintnotes.reminders.DONE"
   const val SNOOZE = "app.flintnotes.reminders.SNOOZE"
-  const val SNOOZE_MS = 15 * 60 * 1000L
   private const val PREFS = "flint-reminders"
   private const val SCHEDULED = "scheduled"
   private const val ACTIONS = "actions"
+  private const val SNOOZE_MINUTES = "snooze-minutes"
 
   /** Every reminder's notification has this number; its ID is the tag, so no two are confused. */
   const val NOTIFICATION = 1
@@ -76,6 +76,13 @@ object Reminders {
     }
     // On disk before the receiver ends: Android may stop the process right after it.
     prefs(context).edit().putString(SCHEDULED, json.toString()).commit()
+  }
+
+  /** How long Snooze waits (Settings → Reminders). */
+  fun snoozeMinutes(context: Context): Int = prefs(context).getInt(SNOOZE_MINUTES, 15)
+
+  fun setSnoozeMinutes(context: Context, minutes: Int) {
+    prefs(context).edit().putInt(SNOOZE_MINUTES, minutes.coerceIn(1, 24 * 60)).commit()
   }
 
   fun canScheduleExact(context: Context): Boolean {
@@ -164,9 +171,9 @@ object Reminders {
     return reminder
   }
 
-  fun recordAction(context: Context, id: String, action: String, at: Long) {
+  fun recordAction(context: Context, id: String, action: String, at: Long, until: Long = 0) {
     val list = JSONArray(prefs(context).getString(ACTIONS, "[]") ?: "[]")
-    list.put(JSONObject().put("id", id).put("action", action).put("at", at))
+    list.put(JSONObject().put("id", id).put("action", action).put("at", at).put("until", until))
     prefs(context).edit().putString(ACTIONS, list.toString()).commit()
   }
 
@@ -180,6 +187,7 @@ object Reminders {
         "id" to entry.getString("id"),
         "action" to entry.getString("action"),
         "at" to entry.getLong("at").toDouble(),
+        "until" to entry.optLong("until").toDouble(),
       )
     }
   }

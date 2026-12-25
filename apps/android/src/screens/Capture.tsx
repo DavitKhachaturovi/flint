@@ -4,11 +4,13 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactElem
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { appState, saveAppState } from '../app-state';
+import { pickAttachments } from '../attachments';
 import { tick, useFlint } from '../flint';
 import { color, duration, font, radius } from '../theme';
 import { Icon } from '../ui/icons';
 import { Chip, IconButton, PriorityMark } from '../ui/parts';
 import { Sheet } from '../ui/Sheet';
+import { fileName } from '../workspace/note-blocks';
 
 /**
  * MOB-02: capture over the keyboard, the cursor ready. Shorthand (`!h`, `##list`, `@15:00`) turns
@@ -18,10 +20,12 @@ export function Capture(props: {
   readonly listId: string;
   readonly onClose: () => void;
 }): ReactElement {
-  const { workspace, now, act } = useFlint();
+  const { workspace, now, act, say } = useFlint();
   const [text, setText] = useState(() => appState().draft ?? '');
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const saving = useRef(false);
+  const [files, setFiles] = useState<readonly string[]>(() => appState().draftFiles ?? []);
+  const [adding, setAdding] = useState(false);
   const parsed = useMemo(() => workspace.parse(text, now), [workspace, text, now]);
   const home = workspace.list(props.listId, now)?.name ?? 'Inbox';
   const { target } = parsed;
@@ -48,14 +52,30 @@ export function Capture(props: {
   }, []);
 
   const save = async (): Promise<void> => {
-    if (saving.current || (parsed.title.trim() === '' && parsed.body.trim() === '')) return;
+    const empty = parsed.title.trim() === '' && parsed.body.trim() === '' && files.length === 0;
+    if (saving.current || empty) return;
     saving.current = true;
-    const done = await act((flint, at) => flint.capture(text, props.listId, at));
+    const done = await act((flint, at) => flint.capture(text, props.listId, at, files));
     saving.current = false;
     if (!done) return;
     tick();
-    saveAppState({ draft: '' });
+    saveAppState({ draft: '', draftFiles: [] });
     props.onClose();
+  };
+  const change = (next: readonly string[]): void => {
+    setFiles(next);
+    // Kept with the draft: the camera or Android may close Flint meanwhile.
+    saveAppState({ draft: text, draftFiles: next });
+  };
+  const attach = (kind: 'gallery' | 'camera' | 'file'): void => {
+    setAdding(false);
+    pickAttachments(kind).then(
+      (added) => {
+        if (added.length > 0) change([...files, ...added]);
+        field.current?.focus();
+      },
+      () => say('That couldn’t be added'),
+    );
   };
   /** Ends what is typed with a token, a space around it. */
   const add = (token: string): void => {
@@ -139,10 +159,43 @@ export function Capture(props: {
           </ScrollView>
         </Animated.View>
       )}
+      {files.length > 0 && (
+        <ScrollView
+          horizontal
+          keyboardShouldPersistTaps="always"
+          contentContainerStyle={styles.lists}
+        >
+          {files.map((file) => (
+            <Pop key={file}>
+              <Chip
+                large
+                text={fileName(file)}
+                label={`Remove ${fileName(file)}`}
+                mark={<Icon name="close" size={12} color={color.textSecondary} weight={2.4} />}
+                onPress={() => change(files.filter((other) => other !== file))}
+              />
+            </Pop>
+          ))}
+        </ScrollView>
+      )}
+      {adding && (
+        <Animated.View entering={FadeIn.duration(duration.fast)} style={styles.chips}>
+          <Chip large text="Photo" label="Choose a photo" onPress={() => attach('gallery')} />
+          <Chip large text="Camera" label="Take a photo" onPress={() => attach('camera')} />
+          <Chip large text="File" label="Choose a file" onPress={() => attach('file')} />
+        </Animated.View>
+      )}
       <View style={styles.tools}>
         <IconButton icon="flag" label="High priority" size={19} onPress={() => add('!h ')} />
         <IconButton icon="hash" label="List" size={19} onPress={() => add('##')} />
         <IconButton icon="bell" label="Reminder" size={19} onPress={() => add('@')} />
+        <IconButton
+          icon="image"
+          label="Photo or file"
+          size={19}
+          on={adding}
+          onPress={() => setAdding(!adding)}
+        />
         <IconButton
           icon="text"
           label="Notes"

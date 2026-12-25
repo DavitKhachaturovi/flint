@@ -1,3 +1,4 @@
+import type { LinkPattern } from '@flint/core/links';
 import { File, Paths } from 'expo-file-system';
 
 /**
@@ -11,6 +12,22 @@ export interface AppState {
   readonly listsSort?: 'manual' | 'edited' | 'created';
   readonly folded?: readonly string[];
   readonly askedReminders?: boolean;
+  /** Files added to the draft, `attachments/…`. */
+  readonly draftFiles?: readonly string[];
+  /** The first-use screen was answered (MOB-12). */
+  readonly started?: boolean;
+  readonly snoozeMinutes?: number;
+  /** REM-10. */
+  readonly hideReminderText?: boolean;
+  /** NOTE-07, as in the PC's settings. */
+  readonly linkPatterns?: readonly LinkPattern[];
+  readonly builtInLinksOff?: readonly string[];
+  /** NOTE-06: notes shown in monospace on this phone. */
+  readonly monoNotes?: readonly string[];
+  /** The note something was shared to last (MOB-03). */
+  readonly lastSharedNote?: string;
+  /** The newest release seen, and when it was looked for (MOB-12). */
+  readonly newest?: { readonly version: string; readonly at: number };
 }
 
 const file = (): File => new File(Paths.document, 'app-state.json');

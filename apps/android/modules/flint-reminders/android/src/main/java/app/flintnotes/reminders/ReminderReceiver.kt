@@ -26,17 +26,18 @@ class ReminderReceiver : BroadcastReceiver() {
       Reminders.SNOOZE -> {
         context.getSystemService(NotificationManager::class.java).cancel(id, Reminders.NOTIFICATION)
         val now = System.currentTimeMillis()
+        val until = now + Reminders.snoozeMinutes(context) * 60_000L
         Reminders.schedule(
           context,
           Reminder(
             id,
-            now + Reminders.SNOOZE_MS,
+            until,
             intent.getStringExtra("title") ?: "",
             intent.getStringExtra("text") ?: "",
             intent.getStringExtra("list") ?: "",
           ),
         )
-        Reminders.recordAction(context, id, "snooze", now)
+        Reminders.recordAction(context, id, "snooze", now, until)
       }
     }
   }
@@ -85,7 +86,7 @@ class ReminderReceiver : BroadcastReceiver() {
         .setAutoCancel(true)
         .setContentIntent(open(context, reminder, false))
         .addAction(0, "Done", button(context, Reminders.DONE, reminder))
-        .addAction(0, "Snooze 15 min", button(context, Reminders.SNOOZE, reminder))
+        .addAction(0, "Snooze ${Reminders.snoozeMinutes(context)} min", button(context, Reminders.SNOOZE, reminder))
         .addAction(0, "Later…", open(context, reminder, true))
         .build()
     context

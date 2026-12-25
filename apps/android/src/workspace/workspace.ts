@@ -48,6 +48,7 @@ import {
 } from '@flint/core/time';
 import { readText, type FlintFiles } from './files';
 import { ListFile } from './list-file';
+import { search, type SearchResult } from './search';
 import {
   dayStamp,
   MetaFile,
@@ -116,6 +117,9 @@ export interface RingingTask {
 /** Why a name can't be used, said next to it. */
 export class NameProblem extends Error {}
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const quickHeader = (id: string): string =>
+  `---\nflint: 1\nid: ${id}\nmode: note\nquick: true\n---\n`;
 const header = (id: string, mode: Mode): string => `---\nflint: 1\nid: ${id}\nmode: ${mode}\n---\n`;
 
 /** `2026-10-29-153012`: a Trash file's name starts with it (docs/04 §6). */
@@ -326,6 +330,21 @@ export class Workspace {
       quick: all.filter(({ quick }) => quick),
       trash: this.trashCount,
     };
+  }
+
+  search(query: string): SearchResult {
+    const inbox = this.inboxOrNone();
+    const lists = [...this.lists].sort((a, b) => Number(b === inbox) - Number(a === inbox));
+    return search(
+      lists.map((list) => {
+        const { listId, listName } = this.home(list);
+        const mode = this.modeOf(list);
+        const { document } = list.file;
+        const noteText = mode === 'note' ? serializeDocument(document).replace(HEADER, '') : '';
+        return { id: listId, name: listName, mode, document, noteText };
+      }),
+      query,
+    );
   }
 
   inboxOpen(): number {
@@ -753,11 +772,23 @@ export class Workspace {
     return parseCapture(text, { now, lists: this.listInfos() });
   }
 
-  /** Saves a capture into the list it was opened from, or the one its `##` names. */
-  capture(text: string, listId: string, now: Date): Promise<Done | null> {
+  /**
+   * Saves a capture into the list it was opened from, or the one its `##` names. `links`: what was
+   * added to it, `attachments/…`, and what else goes into its notes as it is (a shared text).
+   */
+  capture(
+    text: string,
+    listId: string,
+    now: Date,
+    links: readonly string[] = [],
+    notes = '',
+  ): Promise<Done | null> {
     return this.run(async () => {
       const parsed = this.parse(text, now);
-      if (parsed.title.trim() === '' && parsed.body.trim() === '') return null;
+      const body = [parsed.body.trim(), notes.trim(), ...links.map((link) => `![](${link})`)]
+        .filter((part) => part !== '')
+        .join('\n');
+      if (parsed.title.trim() === '' && body === '') return null;
       const { target } = parsed;
       let created = false;
       let list: Loaded;
@@ -771,7 +802,7 @@ export class Workspace {
       const op = addTask(list.file.document, list.file.path, {
         id,
         title: parsed.title,
-        ...(parsed.body.trim() === '' ? {} : { body: parsed.body.trim() }),
+        ...(body === '' ? {} : { body }),
         priority: parsed.priority,
         reminder: parsed.reminder,
       });
@@ -850,8 +881,21 @@ export class Workspace {
       const problem = this.nameProblem(wanted, id);
       if (problem) throw new NameProblem(problem);
       const before = list.name;
+      const text = serializeDocument(list.file.document);
       await this.moveFile(list, wanted);
       this.lastUndo = () => this.moveFile(list, before);
+      // A quick note given a name is a note like the others (NOTE-08, Keep as a note).
+      if (this.isQuick(list)) {
+        const kept = text
+          .split('\n')
+          .filter((line) => !QUICK.test(line.trim()))
+          .join('\n');
+        await this.apply(list, { type: 'setText', list: list.file.path, text: kept }, new Date());
+        this.lastUndo = async (later) => {
+          await this.apply(list, { type: 'setText', list: list.file.path, text }, later);
+          await this.moveFile(list, before);
+        };
+      }
       return { label: `Renamed to ${wanted}`, listId: this.idOf(list), key: null };
     });
   }
@@ -1009,6 +1053,91 @@ export class Workspace {
       );
       return Promise.resolve(this.arrange(after, `Deleted ${group.name} · its lists stay`));
     });
+  }
+
+  /** MOB-03: something shared, at the end of a note, under a line that says when. */
+  appendToNote(id: string, text: string, now: Date): Promise<Done | null> {
+    return this.run(async () => {
+      const list = this.find(id);
+      if (this.modeOf(list) !== 'note' || text.trim() === '') return null;
+      const { day, month, year, hour, minute } = fromDate(now);
+      const two = (value: number): string => String(value).padStart(2, '0');
+      const line = `**${day} ${MONTHS[month - 1] ?? ''} ${year}, ${two(hour)}:${two(minute)}**`;
+      const current = serializeDocument(list.file.document);
+      const eol = list.file.document.eol;
+      const gap =
+        current === '' || /\n\r?\n$/.test(current) || HEADER.exec(current)?.[0] === current;
+      const added = [line, '', text.trim(), ''].join('\n').replace(/\r?\n/g, eol);
+      const next = `${current}${/\n$/.test(current) || current === '' ? '' : eol}${gap ? '' : eol}${added}`;
+      const done = await this.change(
+        list,
+        { type: 'setText', list: list.file.path, text: next },
+        `Added to ${list.name}`,
+        '',
+        now,
+      );
+      return { ...done, key: null };
+    });
+  }
+
+  /** NOTE-08: an untitled note named after now; left empty, it goes (`dropEmptyQuick`). */
+  newQuickNote(now: Date): Promise<Done> {
+    return this.run(async () => {
+      const { year, month, day, hour, minute } = fromDate(now);
+      const two = (value: number): string => String(value).padStart(2, '0');
+      const base = `Quick note ${year}-${two(month)}-${two(day)} ${two(hour)}${two(minute)}`;
+      let name = base;
+      for (let count = 2; this.nameProblem(name) !== null; count++) name = `${base} (${count})`;
+      const id = this.newId();
+      const list = await this.create(name, 'note', id, quickHeader(id));
+      this.lastUndo = null;
+      return { label: 'Quick note', listId: this.idOf(list), key: null };
+    });
+  }
+
+  /** An untitled quick note nothing was written in is deleted for good when it is left (D-99). */
+  dropEmptyQuick(id: string): Promise<void> {
+    return this.run(async () => {
+      const list = this.lists.find((each) => this.idOf(each) === id);
+      if (!list || !this.isQuick(list)) return;
+      if (serializeDocument(list.file.document).replace(HEADER, '').trim() !== '') return;
+      await this.files.remove(list.file.path);
+      this.lists = this.lists.filter((each) => each !== list);
+    });
+  }
+
+  /**
+   * MEDIA-04: attachments nothing mentions any more are deleted: no list, note, archive or Trash
+   * file has their name, and `kept` (a draft's) doesn't either. Only ones over a day old, when Flint
+   * starts, so no undo can want them back.
+   */
+  async cleanAttachments(now: Date, kept: readonly string[]): Promise<string[]> {
+    const files = (await this.files.list('attachments')).filter(({ directory }) => !directory);
+    if (files.length === 0) return [];
+    const texts = this.lists.map(({ file }) => serializeDocument(file.document));
+    // A file Flint couldn't read may mention any of them.
+    if (this.lists.some(({ file }) => file.readOnly !== null)) return [];
+    for (const folder of [TRASH, '.flint/archive'])
+      for (const { name, directory } of await this.files.list(folder)) {
+        if (directory) continue;
+        const text = await readText(this.files, `${folder}/${name}`);
+        if (text === null) return [];
+        texts.push(text);
+      }
+    const all = [...texts, ...kept].join('\n');
+    const removed: string[] = [];
+    for (const { name, modified } of files) {
+      if (
+        all.includes(name) ||
+        all.includes(encodeURIComponent(name)) ||
+        all.includes(encodeURI(name))
+      )
+        continue;
+      if (now.getTime() - modified < 86_400_000) continue;
+      await this.files.remove(`attachments/${name}`);
+      removed.push(name);
+    }
+    return removed;
   }
 
   /** A note's text (without its header); a file without one gets it now (D-23). */

@@ -1,0 +1,349 @@
+package app.flintnotes.system
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.util.UUID
+
+/**
+ * What Flint asks of Android around its lists: photos and files into `attachments/` and out to other
+ * apps (MOB-09), what other apps share to Flint (MOB-03), the New task shortcut (MOB-02), Export
+ * (MOB-12) and the bundled fonts (D-60).
+ */
+class FlintSystemModule : Module() {
+  private companion object {
+    const val PICK = 4101
+    const val CAMERA = 4102
+    const val EXPORT = 4103
+    const val NEW_TASK = "app.flintnotes.NEW_TASK"
+  }
+
+  private var picking: Pair<Promise, String>? = null
+  private var exporting: Pair<Promise, String>? = null
+  private var photo: File? = null
+
+  /** Started by another app's share or the shortcut, until JavaScript takes it. */
+  private var launch: Map<String, Any?>? = null
+
+  private val context: Context
+    get() = requireNotNull(appContext.reactContext) { "Flint isn't running" }
+
+  private val root: File
+    get() = File(context.filesDir, "Flint")
+
+  // ── Shares and the shortcut ──
+
+  private fun remember(intent: Intent?) {
+    if (intent == null || intent.getBooleanExtra("flintTaken", false)) return
+    // Opened again from Recents: the same intent, long dealt with.
+    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+    val uris =
+      when (intent.action) {
+        Intent.ACTION_SEND ->
+          listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        Intent.ACTION_SEND_MULTIPLE ->
+          IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            ?: emptyList()
+        NEW_TASK -> emptyList()
+        else -> return
+      }
+    intent.putExtra("flintTaken", true)
+    launch =
+      if (intent.action == NEW_TASK) mapOf("kind" to "new-task")
+      else
+        mapOf(
+          "kind" to "share",
+          "text" to (intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: ""),
+          "subject" to (intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: ""),
+          "files" to uris.filter(::fromOutside).map { describe(it) },
+        )
+  }
+
+  /** Another app's content only: never a path, nor Flint's own files handed back to it. */
+  private fun fromOutside(uri: Uri): Boolean =
+    uri.scheme == ContentResolver.SCHEME_CONTENT &&
+      uri.authority?.startsWith(context.packageName) != true
+
+  // ── Files in and out ──
+
+  private fun describe(uri: Uri): Map<String, Any?> {
+    var name = ""
+    var size = -1.0
+    runCatching {
+      context.contentResolver
+        .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+        ?.use {
+          if (it.moveToFirst()) {
+            name = it.getString(0) ?: ""
+            if (!it.isNull(1)) size = it.getLong(1).toDouble()
+          }
+        }
+    }
+    return mapOf(
+      "uri" to uri.toString(),
+      "name" to name,
+      "size" to size,
+      "mime" to (context.contentResolver.getType(uri) ?: ""),
+    )
+  }
+
+  private fun extension(uri: Uri): String {
+    val named = (describe(uri)["name"] as String).substringAfterLast('.', "")
+    val typed =
+      MimeTypeMap.getSingleton().getExtensionFromMimeType(context.contentResolver.getType(uri))
+    return (named.ifEmpty { typed ?: "bin" }).lowercase().filter { it.isLetterOrDigit() }.take(12)
+  }
+
+  /** Copies one into `attachments/` as it is (D-165 Q6): flushed, then given its name. */
+  private fun take(uri: Uri, base: String): Map<String, Any?> {
+    val folder = File(root, "attachments").apply { mkdirs() }
+    val extension = extension(uri).ifEmpty { "bin" }
+    var target = File(folder, "$base.$extension")
+    var count = 2
+    while (target.exists()) target = File(folder, "$base-${count++}.$extension")
+    val temporary = File(folder, "." + UUID.randomUUID().toString() + ".tmp")
+    try {
+      val input = context.contentResolver.openInputStream(uri) ?: throw IOException("can't be read")
+      input.use { from ->
+        FileOutputStream(temporary).use {
+          from.copyTo(it)
+          it.fd.sync()
+        }
+      }
+      if (!temporary.renameTo(target)) throw IOException("can't be saved")
+    } finally {
+      temporary.delete()
+    }
+    return describe(uri) + mapOf("path" to "attachments/" + target.name)
+  }
+
+  private fun attachment(path: String): File {
+    val folder = File(root, "attachments").canonicalFile
+    val file = File(root, path).canonicalFile
+    if (file.parentFile != folder || !file.isFile) throw IOException("not an attachment")
+    return file
+  }
+
+  private fun shared(file: File): Uri =
+    FileProvider.getUriForFile(context, context.packageName + ".attachments", file)
+
+  private fun export(tree: Uri, name: String): Int {
+    val resolver = context.contentResolver
+    var count = 0
+    fun make(parent: Uri, type: String, child: String): Uri =
+      DocumentsContract.createDocument(resolver, parent, type, child)
+        ?: throw IOException("the folder can't be written")
+    fun copy(folder: File, into: Uri) {
+      for (file in folder.listFiles()?.sortedBy { it.name } ?: emptyList()) {
+        if (file.name == "tmp" && folder.name == ".flint" || file.name.endsWith(".tmp")) continue
+        if (file.isDirectory) copy(file, make(into, DocumentsContract.Document.MIME_TYPE_DIR, file.name))
+        else {
+          // No type of its own: Android would add an extension to the name.
+          val target = make(into, "application/octet-stream", file.name)
+          val output = resolver.openOutputStream(target) ?: throw IOException("a file can't be written")
+          output.use { to -> file.inputStream().use { it.copyTo(to) } }
+          count++
+        }
+      }
+    }
+    val top = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+    copy(root, make(top, DocumentsContract.Document.MIME_TYPE_DIR, name))
+    return count
+  }
+
+  private fun start(intent: Intent, code: Int, promise: Promise): Boolean {
+    val activity = appContext.currentActivity
+    if (activity == null) {
+      promise.reject("NO_ACTIVITY", "Flint isn't in front", null)
+      return false
+    }
+    return try {
+      activity.startActivityForResult(intent, code)
+      true
+    } catch (error: ActivityNotFoundException) {
+      promise.reject("NO_APP", "No app on this phone can do that", error)
+      false
+    }
+  }
+
+  override fun definition() = ModuleDefinition {
+    Name("FlintSystem")
+
+    Constant("root") { Uri.fromFile(root).toString() }
+
+    OnCreate {
+      runCatching { Fonts.register(context) }
+      runCatching {
+        ShortcutManagerCompat.setDynamicShortcuts(
+          context,
+          listOf(
+            ShortcutInfoCompat.Builder(context, "new-task")
+              .setShortLabel("New task")
+              .setIcon(IconCompat.createWithResource(context, R.drawable.flint_new_task))
+              .setIntent(
+                (context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent())
+                  .setAction(NEW_TASK),
+              )
+              .build(),
+          ),
+        )
+      }
+    }
+
+    OnNewIntent { remember(it) }
+
+    /** What Flint was opened for, once: a share, or the New task shortcut. */
+    Function("takeLaunch") {
+      remember(appContext.currentActivity?.intent)
+      launch.also { launch = null }
+    }
+
+    /** Back to the app that shared something. */
+    Function("leave") { appContext.currentActivity?.moveTaskToBack(true) }
+
+    /** Copies shared content into `attachments/`. */
+    AsyncFunction("importShared") { uris: List<String>, base: String ->
+      uris.map(Uri::parse).filter(::fromOutside).map { take(it, base) }
+    }
+
+    /** `gallery`, `file` or `camera`; the copies in `attachments/`, none when nothing was chosen. */
+    AsyncFunction("pick") { kind: String, base: String, promise: Promise ->
+      picking?.first?.resolve(emptyList<Any>())
+      picking = Pair(promise, base)
+      val started =
+        if (kind == "camera") {
+          val file = File(File(context.cacheDir, "camera").apply { mkdirs() }, "$base.jpg")
+          photo = file
+          val target = shared(file)
+          val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, target)
+          intent.clipData = ClipData.newRawUri("", target)
+          intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          start(intent, CAMERA, promise)
+        } else {
+          val intent =
+            Intent(Intent.ACTION_OPEN_DOCUMENT)
+              .addCategory(Intent.CATEGORY_OPENABLE)
+              .setType("*/*")
+              .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+          if (kind == "gallery") intent.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+          start(intent, PICK, promise)
+        }
+      if (!started) picking = null
+    }
+
+    /** Copies the Flint folder, as plain files, into a new folder where the user chooses. */
+    AsyncFunction("export") { name: String, promise: Promise ->
+      exporting?.first?.resolve(-1)
+      exporting = Pair(promise, name)
+      if (!start(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), EXPORT, promise)) exporting = null
+    }
+
+    OnActivityResult { _, result ->
+      val ok = result.resultCode == Activity.RESULT_OK
+      when (result.requestCode) {
+        PICK, CAMERA -> {
+          val (promise, base) = picking ?: return@OnActivityResult
+          picking = null
+          val camera = photo
+          val data = result.data
+          val clip = data?.clipData
+          val uris =
+            when {
+              !ok -> emptyList()
+              result.requestCode == CAMERA -> listOfNotNull(camera?.let { shared(it) })
+              clip != null -> (0 until clip.itemCount).map { clip.getItemAt(it).uri }
+              else -> listOfNotNull(data?.data)
+            }
+          Thread {
+            try {
+              promise.resolve(uris.map { take(it, base) })
+            } catch (error: Exception) {
+              promise.reject("NOT_ADDED", error.message ?: "It couldn't be added", error)
+            } finally {
+              camera?.delete()
+              photo = null
+            }
+          }.start()
+        }
+        EXPORT -> {
+          val (promise, name) = exporting ?: return@OnActivityResult
+          exporting = null
+          val tree = result.data?.data
+          if (!ok || tree == null) {
+            promise.resolve(-1)
+            return@OnActivityResult
+          }
+          Thread {
+            try {
+              promise.resolve(export(tree, name))
+            } catch (error: Exception) {
+              promise.reject("NOT_EXPORTED", error.message ?: "The copy couldn't be made", error)
+            }
+          }.start()
+        }
+      }
+    }
+
+    /** Android's Open with, for reading only. */
+    AsyncFunction("open") { path: String ->
+      val file = attachment(path)
+      val type =
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+          ?: "application/octet-stream"
+      val intent =
+        Intent(Intent.ACTION_VIEW)
+          .setDataAndType(shared(file), type)
+          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      val activity = appContext.currentActivity ?: throw IOException("Flint isn't in front")
+      activity.startActivity(Intent.createChooser(intent, null))
+    }
+
+    /** A video's first frame as a picture in the cache; null when there is none to be had. */
+    AsyncFunction("firstFrame") { path: String ->
+      val file = attachment(path)
+      val target = File(File(context.cacheDir, "frames").apply { mkdirs() }, file.name + ".jpg")
+      if (!target.exists()) {
+        val reader = MediaMetadataRetriever()
+        val frame =
+          try {
+            reader.setDataSource(file.path)
+            reader.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 960, 960)
+          } catch (error: RuntimeException) {
+            null
+          } finally {
+            reader.release()
+          } ?: return@AsyncFunction null
+        FileOutputStream(target).use { frame.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+      }
+      Uri.fromFile(target).toString()
+    }
+
+    /** The phone's name from Android's settings, for "On this phone". */
+    Function("deviceName") {
+      Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+        ?: android.os.Build.MODEL
+    }
+  }
+}

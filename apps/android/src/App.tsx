@@ -3,14 +3,6 @@
  * (MOB-01), the screens that slide in over it, and the sheets that rise over those.
  */
 import {
-  Onest_400Regular,
-  Onest_500Medium,
-  Onest_600SemiBold,
-  Onest_700Bold,
-} from '@expo-google-fonts/onest';
-import { GeistMono_400Regular } from '@expo-google-fonts/geist-mono';
-import { useFonts } from 'expo-font';
-import {
   useCallback,
   useEffect,
   useMemo,
@@ -29,6 +21,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { setBuiltInLinksOff, setLinkPatterns } from '@flint/core/links';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   SlideInRight,
@@ -45,10 +38,16 @@ import {
 } from '../modules/flint-reminders';
 import { appState, saveAppState } from './app-state';
 import { FlintProvider, useFlint } from './flint';
-import { NoteScreen } from './note/NoteScreen';
+import { flintSystem, type Launch } from '../modules/flint-system';
+import { pickAttachments } from './attachments';
+import type { LinkSettings } from './note/NoteEditorDom';
+import { NoteScreen, type NoteSession } from './note/NoteScreen';
 import { Capture } from './screens/Capture';
 import { Lists, type GroupSummary } from './screens/Lists';
-import { Settings } from './screens/Settings';
+import { FirstUse } from './screens/FirstUse';
+import { Search } from './screens/Search';
+import { LinkPatterns, saveSnooze, Settings, SNOOZES } from './screens/Settings';
+import { Share } from './screens/Share';
 import { ChoiceSheet, MoveSheet, NameSheet, PrioritySheet, ReminderSheet } from './screens/Sheets';
 import { TaskDetails, type Picker } from './screens/TaskDetails';
 import { TaskList } from './screens/TaskList';
@@ -60,6 +59,8 @@ import { AddButton, Button } from './ui/parts';
 import { Sheet, SheetRow } from './ui/Sheet';
 import type { RowActions } from './ui/TaskRow';
 import { UndoBar } from './ui/UndoBar';
+import { Viewer } from './ui/Viewer';
+import { fileName, fileType } from './workspace/note-blocks';
 import type { ListsSort, ListSummary, TaskRow, TaskSort } from './workspace/views';
 import { INBOX } from './workspace/workspace';
 
@@ -67,7 +68,7 @@ type Tab = 'today' | 'inbox' | 'lists';
 type Route =
   | { readonly kind: 'list' | 'note'; readonly id: string }
   | { readonly kind: 'task' | 'body'; readonly key: string }
-  | { readonly kind: 'settings' | 'trash' };
+  | { readonly kind: 'settings' | 'trash' | 'search' | 'links' };
 type Named = Pick<ListSummary, 'id' | 'name' | 'mode'>;
 interface TempSort {
   readonly listId: string;
@@ -85,20 +86,15 @@ type SheetState =
   | { readonly kind: 'toGroup'; readonly list: Named; readonly group: string | null }
   | { readonly kind: 'sortTasks'; readonly listId: string }
   | { readonly kind: 'sortLists' }
-  | { readonly kind: 'allow' };
+  | { readonly kind: 'allow' }
+  | { readonly kind: 'snooze' }
+  | { readonly kind: 'share'; readonly shared: Extract<Launch, { kind: 'share' }> }
+  | { readonly kind: 'attach'; readonly done: (links: readonly string[]) => void };
 
 /** A task line in a text, as the format reads it (docs/04 §3). */
 const CHECKBOX = /^\s*[-*+] \[[ xX]\]/m;
 
-export function App(): ReactElement | null {
-  const [fonts, failed] = useFonts({
-    Onest_400Regular,
-    Onest_500Medium,
-    Onest_600SemiBold,
-    Onest_700Bold,
-    GeistMono_400Regular,
-  });
-  if (!fonts && !failed) return null;
+export function App(): ReactElement {
   return (
     <GestureHandlerRootView style={styles.window}>
       <SafeAreaProvider>
@@ -124,13 +120,27 @@ function Problem(props: { readonly message: string }): ReactElement {
 }
 
 function Main(): ReactElement {
-  const { workspace, now, act } = useFlint();
+  const { workspace, now, act, say } = useFlint();
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<Tab>(() => appState().tab ?? 'today');
   const [stack, setStack] = useState<readonly Route[]>([]);
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [tempSort, setTempSort] = useState<TempSort | null>(null);
   const [listsSort, setListsSort] = useState<ListsSort>(() => appState().listsSort ?? 'manual');
+
+  const [links, setLinks] = useState<LinkSettings>(() => ({
+    patterns: appState().linkPatterns ?? [],
+    builtInOff: appState().builtInLinksOff ?? [],
+  }));
+  const [mono, setMono] = useState<readonly string[]>(() => appState().monoNotes ?? []);
+  const [snooze, setSnooze] = useState(() => appState().snoozeMinutes ?? 15);
+  const [picture, setPicture] = useState<string | null>(null);
+  const [started, setStarted] = useState(() => appState().started ?? false);
+  // The rows and previews outside the editor read the patterns from core (NOTE-07).
+  useMemo(() => {
+    setLinkPatterns(links.patterns);
+    setBuiltInLinksOff(links.builtInOff);
+  }, [links]);
 
   /** A note without Flint's header gets its ID on the first save (D-23), while it is open. */
   const noteIds = useRef(new Map<string, string>());
@@ -158,9 +168,24 @@ function Main(): ReactElement {
     return () => back.remove();
   }, [pop]);
 
+  const openFile = useCallback(
+    (link: string): void => {
+      const type = fileType(link);
+      if (type === 'away') say('That file is on a PC, not on this phone');
+      else if (type === 'image') setPicture(link);
+      else
+        flintSystem.open(decodeURIComponent(link)).catch(() => say('That file couldn’t be opened'));
+    },
+    [say],
+  );
+
   // Tapping a reminder's notification opens its task; Later… its times too (REM-04, MOB-08).
   useEffect(() => {
     const look = (): void => {
+      // Another app's share (MOB-03), or the New task shortcut (MOB-02): over whatever is open.
+      const launch = flintSystem.takeLaunch();
+      if (launch?.kind === 'new-task') setSheet({ kind: 'capture', listId: INBOX });
+      else if (launch) setSheet({ kind: 'share', shared: launch });
       const opened = takeOpenedReminder();
       const task = opened && workspace.task(opened.id, new Date());
       if (!task) return;
@@ -177,9 +202,9 @@ function Main(): ReactElement {
   // The first reminder: Android's two permissions, explained once (MOB-08); after that in Settings.
   const ringing = workspace.reminders(now).length > 0;
   useEffect(() => {
-    if (!ringing || appState().askedReminders) return;
+    if (!started || !ringing || appState().askedReminders) return;
     setSheet((open) => open ?? { kind: 'allow' });
-  }, [ringing, sheet]);
+  }, [ringing, sheet, started]);
 
   const actions = useMemo<RowActions>(
     () => ({
@@ -195,6 +220,50 @@ function Main(): ReactElement {
     push({ kind: list.mode === 'note' ? 'note' : 'list', id: list.id });
 
   const top = stack.at(-1);
+  const session = ((): NoteSession | null => {
+    if (top?.kind === 'note') {
+      const id = noteIds.current.get(top.id) ?? top.id;
+      const note = workspace.list(id, now);
+      if (note?.mode !== 'note') return null;
+      return {
+        id: `note:${top.id}`,
+        title: note.name,
+        text: note.noteText ?? '',
+        mono: mono.includes(id),
+        readOnly: note.readOnly !== null,
+        onMore: () => listMenu(id),
+        onSave: (text) =>
+          act(async (flint, at) => {
+            noteIds.current.set(top.id, await flint.saveNote(id, text, at));
+            return null;
+          }),
+      };
+    }
+    if (top?.kind === 'body') {
+      const task = workspace.task(top.key, now);
+      if (!task) return null;
+      return {
+        id: `body:${top.key}`,
+        title: task.title,
+        text: task.body,
+        mono: false,
+        readOnly: false,
+        onSave: async (text, moment) => {
+          // A checkbox line becomes a subtask when it is saved (docs/04 §3): saved once, not at
+          // every pause, and the editor doesn't stay open on a text that is no longer so.
+          const subtasks = CHECKBOX.test(text);
+          if (subtasks && moment === 'typing') return;
+          await act((flint, at) => flint.setBody(top.key, text, at), { quiet: true });
+          if (subtasks && moment === 'away') pop();
+        },
+      };
+    }
+    return null;
+  })();
+  const leaveNote = (): void => {
+    pop();
+    if (top?.kind === 'note') void workspace.dropEmptyQuick(noteIds.current.get(top.id) ?? top.id);
+  };
   const captureInto = top?.kind === 'list' ? top.id : INBOX;
   const canCapture = top === undefined || top.kind === 'list';
   const bar = 80 + insets.bottom;
@@ -224,23 +293,6 @@ function Main(): ReactElement {
             {...sorting(route.id)}
           />
         );
-      case 'note': {
-        const note = workspace.list(route.id, now);
-        return (
-          <NoteScreen
-            title={note?.name ?? ''}
-            text={note?.noteText ?? ''}
-            onSave={(text) =>
-              act(async (flint, at) => {
-                const id = noteIds.current.get(route.id) ?? route.id;
-                noteIds.current.set(route.id, await flint.saveNote(id, text, at));
-                return null;
-              })
-            }
-            onBack={pop}
-          />
-        );
-      }
       case 'task':
         return (
           <TaskDetails
@@ -248,30 +300,44 @@ function Main(): ReactElement {
             onBack={pop}
             onNotes={() => push({ kind: 'body', key: route.key })}
             onPick={(kind, task) => setSheet({ kind, task })}
+            onOpenFile={openFile}
           />
         );
-      case 'body': {
-        const task = workspace.task(route.key, now);
-        return (
-          <NoteScreen
-            title={task?.title ?? ''}
-            text={task?.body ?? ''}
-            onSave={async (text, moment) => {
-              // A checkbox line becomes a subtask when it is saved (docs/04 §3): saved once, not at
-              // every pause, and the editor doesn't stay open on a text that is no longer so.
-              const subtasks = CHECKBOX.test(text);
-              if (subtasks && moment === 'typing') return;
-              await act((flint, at) => flint.setBody(route.key, text, at), { quiet: true });
-              if (subtasks && moment === 'away') pop();
-            }}
-            onBack={pop}
-          />
-        );
-      }
       case 'settings':
-        return <Settings onBack={pop} />;
+        return (
+          <Settings
+            onBack={pop}
+            links={links}
+            snooze={snooze}
+            onLinks={() => push({ kind: 'links' })}
+            onSnooze={() => setSheet({ kind: 'snooze' })}
+          />
+        );
+      case 'links':
+        return (
+          <LinkPatterns
+            links={links}
+            onBack={pop}
+            onChange={(next) => {
+              setLinks(next);
+              saveAppState({ linkPatterns: next.patterns, builtInLinksOff: next.builtInOff });
+            }}
+          />
+        );
+      case 'search':
+        return (
+          <Search
+            onBack={pop}
+            onList={({ listId, mode }) => openList({ id: listId, mode })}
+            onTask={(key) => push({ kind: 'task', key })}
+          />
+        );
       case 'trash':
         return <Trash onBack={pop} />;
+      case 'note':
+      case 'body':
+        // Shown by the one editor that is always there.
+        return null;
     }
   };
 
@@ -280,7 +346,7 @@ function Main(): ReactElement {
       <View style={styles.window} importantForAccessibility={top ? 'no-hide-descendants' : 'auto'}>
         <View style={styles.window}>
           {tab === 'today' ? (
-            <Today actions={actions} />
+            <Today actions={actions} onSearch={() => push({ kind: 'search' })} />
           ) : tab === 'inbox' ? (
             <TaskList
               id={INBOX}
@@ -293,7 +359,7 @@ function Main(): ReactElement {
               onOpen={openList}
               sort={listsSort}
               onSort={() => setSheet({ kind: 'sortLists' })}
-              onSearch={() => undefined}
+              onSearch={() => push({ kind: 'search' })}
               onMenu={(list, group) => setSheet({ kind: 'list', list, group })}
               onGroupMenu={(group) => setSheet({ kind: 'group', group })}
               onNew={() => setSheet({ kind: 'new' })}
@@ -304,17 +370,19 @@ function Main(): ReactElement {
         </View>
         <NavBar tab={tab} inbox={workspace.inboxOpen()} bottom={insets.bottom} onTab={choose} />
       </View>
-      {stack.map((route, index) => (
-        <Animated.View
-          key={`${index}:${route.kind}:${'id' in route ? route.id : 'key' in route ? route.key : ''}`}
-          entering={SlideInRight.duration(duration.page)}
-          exiting={SlideOutRight.duration(duration.state)}
-          importantForAccessibility={index === stack.length - 1 ? 'auto' : 'no-hide-descendants'}
-          style={[styles.over, { top: insets.top, paddingBottom: insets.bottom }]}
-        >
-          {screen(route)}
-        </Animated.View>
-      ))}
+      {stack.map((route, index) =>
+        route.kind === 'note' || route.kind === 'body' ? null : (
+          <Animated.View
+            key={`${index}:${route.kind}:${'id' in route ? route.id : 'key' in route ? route.key : ''}`}
+            entering={SlideInRight.duration(duration.page)}
+            exiting={SlideOutRight.duration(duration.state)}
+            importantForAccessibility={index === stack.length - 1 ? 'auto' : 'no-hide-descendants'}
+            style={[styles.over, { top: insets.top, paddingBottom: insets.bottom }]}
+          >
+            {screen(route)}
+          </Animated.View>
+        ),
+      )}
       {canCapture && (tab !== 'lists' || top !== undefined) && (
         <Lifted bottom={bottom + 4}>
           <AddButton
@@ -323,6 +391,13 @@ function Main(): ReactElement {
           />
         </Lifted>
       )}
+      <NoteScreen
+        session={session}
+        links={links}
+        onBack={leaveNote}
+        onOpenFile={openFile}
+        onAttach={() => new Promise((done) => setSheet({ kind: 'attach', done }))}
+      />
       <UndoBar bottom={bottom} />
       {sheet && (
         <Sheets
@@ -334,6 +409,17 @@ function Main(): ReactElement {
           onListsSort={(sort) => {
             setListsSort(sort);
             saveAppState({ listsSort: sort });
+          }}
+          mono={mono}
+          onMono={(id, on) => {
+            const next = on ? [...mono, id] : mono.filter((other) => other !== id);
+            setMono(next);
+            saveAppState({ monoNotes: next });
+          }}
+          snooze={snooze}
+          onSnooze={(minutes) => {
+            setSnooze(minutes);
+            saveSnooze(minutes);
           }}
           tempSort={tempSort}
           onTempSort={setTempSort}
@@ -350,6 +436,26 @@ function Main(): ReactElement {
           onGone={(id) =>
             setStack((before) => before.filter((route) => !('id' in route) || route.id !== id))
           }
+        />
+      )}
+      {picture !== null && (
+        <Viewer
+          source={`${flintSystem.root}/${picture}`}
+          name={fileName(picture)}
+          onClose={() => setPicture(null)}
+          onOpenWith={() => {
+            flintSystem
+              .open(decodeURIComponent(picture))
+              .catch(() => say('That file couldn’t be opened'));
+          }}
+        />
+      )}
+      {!started && (
+        <FirstUse
+          onStart={() => {
+            setStarted(true);
+            saveAppState({ started: true });
+          }}
         />
       )}
     </View>
@@ -423,12 +529,16 @@ function Sheets(props: {
   readonly openList: (list: Pick<ListSummary, 'id' | 'mode'>) => void;
   readonly listsSort: ListsSort;
   readonly onListsSort: (sort: ListsSort) => void;
+  readonly mono: readonly string[];
+  readonly onMono: (id: string, on: boolean) => void;
+  readonly snooze: number;
+  readonly onSnooze: (minutes: number) => void;
   readonly tempSort: TempSort | null;
   readonly onTempSort: (sort: TempSort | null) => void;
   readonly onConverted: (id: string, mode: 'tasks' | 'note') => void;
   readonly onGone: (id: string) => void;
 }): ReactElement {
-  const { act, workspace } = useFlint();
+  const { act, workspace, say } = useFlint();
   const { sheet, onSheet, onClose } = props;
   switch (sheet.kind) {
     case 'capture':
@@ -461,6 +571,7 @@ function Sheets(props: {
         <ReminderSheet
           has={sheet.task.reminder !== null}
           off={sheet.task.reminder?.state === 'off'}
+          at={sheet.task.reminder?.at ?? null}
           onClose={onClose}
           onPick={(when) => {
             onClose();
@@ -540,7 +651,18 @@ function Sheets(props: {
             { label: 'New list', onPress: make('tasks') },
             { label: 'New note', onPress: make('note') },
           ]}
-          extra={{ label: 'New group', onPress: () => onSheet({ kind: 'newGroup' }) }}
+          extra={[
+            {
+              label: 'Quick note, no name',
+              onPress: () => {
+                onClose();
+                void act((flint, at) => flint.newQuickNote(at), { quiet: true }).then((done) => {
+                  if (done) props.openList({ id: done.listId, mode: 'note' });
+                });
+              },
+            },
+            { label: 'New group', onPress: () => onSheet({ kind: 'newGroup' }) },
+          ]}
         />
       );
     }
@@ -586,6 +708,16 @@ function Sheets(props: {
                       void act((flint) => flint.placeList(list.id, { group, index: 0 })),
                   },
                 ]),
+            ...(list.mode === 'note'
+              ? [
+                  {
+                    label: 'Monospace',
+                    icon: 'text' as const,
+                    on: props.mono.includes(list.id),
+                    onPress: () => props.onMono(list.id, !props.mono.includes(list.id)),
+                  },
+                ]
+              : []),
             {
               label: 'Duplicate',
               icon: 'copy',
@@ -774,6 +906,38 @@ function Sheets(props: {
           ]}
         />
       );
+    case 'snooze':
+      return (
+        <ChoiceSheet
+          title="Snooze for"
+          onClose={onClose}
+          choices={SNOOZES.map((minutes) => ({
+            label: `${minutes} minutes`,
+            on: minutes === props.snooze,
+            onPress: () => props.onSnooze(minutes),
+          }))}
+        />
+      );
+    case 'share':
+      return <Share shared={sheet.shared} onClose={onClose} />;
+    case 'attach': {
+      const add = (kind: 'gallery' | 'camera' | 'file') => () =>
+        void pickAttachments(kind).then(sheet.done, () => {
+          sheet.done([]);
+          say('That couldn’t be added');
+        });
+      return (
+        <ChoiceSheet
+          title="Add"
+          onClose={onClose}
+          choices={[
+            { label: 'Photo or video', icon: 'image', onPress: add('gallery') },
+            { label: 'Take a photo', icon: 'camera', onPress: add('camera') },
+            { label: 'File', icon: 'file', onPress: add('file') },
+          ]}
+        />
+      );
+    }
     case 'allow': {
       const answered = (): void => {
         saveAppState({ askedReminders: true });

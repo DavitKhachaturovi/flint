@@ -10,7 +10,7 @@ import Animated, {
 import { useFlint } from '../flint';
 import { color, duration, font, radius, size } from '../theme';
 import { Icon } from '../ui/icons';
-import { Button, Chip, Label } from '../ui/parts';
+import { Button, Chip, IconButton, Label } from '../ui/parts';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
 import { clock, TaskRow, type RowActions } from '../ui/TaskRow';
 import type { TaskRow as Row } from '../workspace/views';
@@ -31,7 +31,10 @@ export function untilLabel(at: number, now: Date): string {
   return rest === 0 ? `in ${hours} h` : `in ${hours} h ${rest} min`;
 }
 
-export function Today(props: { readonly actions: RowActions }): ReactElement {
+export function Today(props: {
+  readonly actions: RowActions;
+  readonly onSearch: () => void;
+}): ReactElement {
   const { workspace, now, act } = useFlint();
   const [showHigh, setShowHigh] = useState(false);
   const [showOverdue, setShowOverdue] = useState(false);
@@ -84,6 +87,9 @@ export function Today(props: { readonly actions: RowActions }): ReactElement {
         contentContainerStyle={styles.page}
         showsVerticalScrollIndicator={false}
       >
+        <View style={styles.search}>
+          <IconButton icon="search" label="Search" size={22} onPress={props.onSearch} />
+        </View>
         <View style={styles.head}>
           <Text accessibilityRole="header" style={styles.greeting}>
             Good {dayPart(now.getHours())}.{' '}
@@ -234,6 +240,7 @@ function Fold(props: {
 
 const styles = StyleSheet.create({
   page: { paddingTop: 22, paddingBottom: 110, gap: 16 },
+  search: { alignItems: 'flex-end', marginBottom: -20, paddingRight: 12 },
   head: { paddingHorizontal: 20, gap: 10, paddingBottom: 4 },
   greeting: {
     fontFamily: font.bold,

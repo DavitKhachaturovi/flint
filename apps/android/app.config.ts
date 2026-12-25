@@ -78,6 +78,18 @@ const config: ExpoConfig = {
     package: release ? 'app.flintnotes' : 'app.flintnotes.dev',
     // D-165 Q4: nothing reaches Google unless the user syncs it.
     allowBackup: false,
+    // Flint needs none of these; libraries ask for them.
+    blockedPermissions: [
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+      'android.permission.SYSTEM_ALERT_WINDOW',
+    ],
+    // MOB-03: a target in Android's share sheet for text, links and any file.
+    intentFilters: ['SEND', 'SEND_MULTIPLE'].map((action) => ({
+      action,
+      category: ['DEFAULT'],
+      data: [{ mimeType: '*/*' }],
+    })),
     adaptiveIcon: {
       backgroundImage: './assets/icon-background.png',
       foregroundImage: './assets/icon-foreground.png',

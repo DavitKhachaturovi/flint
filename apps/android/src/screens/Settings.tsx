@@ -1,158 +1,434 @@
+import {
+  fixedPartProblem,
+  inferLinkPattern,
+  LINK_PRESETS,
+  patternFromPreset,
+  presetSample,
+  type LinkPattern,
+} from '@flint/core/links';
 import Constants from 'expo-constants';
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
-import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  AppState,
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import {
   allowNotifications,
   canScheduleExact,
+  notificationsAllowed,
   openExactAlarmSettings,
+  openNotificationSettings,
+  setSnoozeMinutes,
 } from '../../modules/flint-reminders';
-import { checkDriveFolder, DriveProblem, type DriveFolderCheck } from '../drive';
-import { color, font, radius, size } from '../theme';
+import { flintSystem } from '../../modules/flint-system';
+import { appState, saveAppState } from '../app-state';
+import { useFlint } from '../flint';
+import { syncReminders } from '../reminders';
+import { color, duration, font, radius, size } from '../theme';
+import { Icon } from '../ui/icons';
 import { Button, IconButton, Label } from '../ui/parts';
+import { newestVersion, releasePage } from '../updates';
+import { dayStamp } from '../workspace/side-files';
+import { isNewer } from '../workspace/versions';
+import type { LinkSettings } from '../note/NoteEditorDom';
 
-const DRIVE_FOLDER =
-  (Constants.expoConfig?.extra?.['driveFolder'] as string | undefined) ?? 'Flint (development)';
+const VERSION = Constants.expoConfig?.version ?? '';
+const SITE = 'https://flintnotes.app';
 
-/** MOB-08: whether Android lets reminders ring at their minute, and where to allow it. */
-function Reminders(): ReactElement {
-  const [exact, setExact] = useState(canScheduleExact);
-  useEffect(() => {
-    const state = AppState.addEventListener('change', () => setExact(canScheduleExact()));
-    return () => state.remove();
-  }, []);
+function Row(props: {
+  readonly title: string;
+  readonly detail?: string;
+  readonly first?: boolean;
+  readonly onPress?: () => void;
+  readonly children?: ReactNode;
+}): ReactElement {
+  const content = (
+    <>
+      <View style={styles.words}>
+        <Text style={styles.body}>{props.title}</Text>
+        {props.detail !== undefined && <Text style={styles.small}>{props.detail}</Text>}
+      </View>
+      {props.children}
+      {props.onPress && <Icon name="chevron" size={12} color={color.textMuted} weight={2.4} />}
+    </>
+  );
+  const look = [styles.row, !props.first && styles.line];
+  if (!props.onPress) return <View style={look}>{content}</View>;
   return (
-    <Card>
-      <Text style={styles.body}>{exact ? 'On time' : 'May come late'}</Text>
-      <Text style={styles.muted}>
-        {exact
-          ? 'Reminders ring at their minute, also with Flint closed.'
-          : 'Android needs your OK before Flint may ring at an exact minute.'}
-      </Text>
-      {!exact && (
-        <Button label="Allow alarms and reminders" primary onPress={openExactAlarmSettings} />
-      )}
-      <Button label="Check notifications" onPress={() => void allowNotifications()} />
-    </Card>
+    <Pressable
+      accessibilityRole="button"
+      onPress={props.onPress}
+      style={({ pressed }) => [look, pressed && styles.pressed]}
+    >
+      {content}
+    </Pressable>
   );
 }
 
-type Check =
-  | { readonly state: 'idle' }
-  | { readonly state: 'working' }
-  | { readonly state: 'done'; readonly result: DriveFolderCheck }
-  | { readonly state: 'failed'; readonly message: string };
-
-/** Settings → Sync (MOB-12, MOB-13); in A0 it connects and shows the desktop's folder (R-A1). */
-export function Settings(props: { readonly onBack: () => void }): ReactElement {
-  const [check, setCheck] = useState<Check>({ state: 'idle' });
-  const connect = (): void => {
-    setCheck({ state: 'working' });
-    checkDriveFolder(DRIVE_FOLDER, true)
-      .then((result) => setCheck({ state: 'done', result }))
-      .catch((error: unknown) =>
-        setCheck({
-          state: 'failed',
-          message:
-            error instanceof DriveProblem
-              ? error.message
-              : error instanceof Error
-                ? error.message
-                : String(error),
-        }),
-      );
-  };
+function Toggle(props: {
+  readonly label: string;
+  readonly on: boolean;
+  readonly onChange: (on: boolean) => void;
+}): ReactElement {
   return (
-    <ScrollView contentContainerStyle={styles.page}>
+    <Switch
+      accessibilityLabel={props.label}
+      value={props.on}
+      onValueChange={props.onChange}
+      trackColor={{ true: color.accent, false: color.groundTile }}
+      thumbColor={props.on ? color.strongBg : color.textMuted}
+    />
+  );
+}
+
+function Card(props: { readonly label: string; readonly children: ReactNode }): ReactElement {
+  return (
+    <>
+      <View style={styles.label}>
+        <Label>{props.label}</Label>
+      </View>
+      <View style={styles.card}>{props.children}</View>
+    </>
+  );
+}
+
+/** MOB-12: the phone's settings. Sync joins them with A3. */
+export function Settings(props: {
+  readonly onBack: () => void;
+  readonly onSnooze: () => void;
+  readonly onLinks: () => void;
+  readonly links: LinkSettings;
+  readonly snooze: number;
+}): ReactElement {
+  const { workspace, say } = useFlint();
+  const [exact, setExact] = useState(canScheduleExact);
+  const [allowed, setAllowed] = useState(notificationsAllowed);
+  const [hidden, setHidden] = useState(() => appState().hideReminderText ?? false);
+  const [copying, setCopying] = useState(false);
+  const [newest, setNewest] = useState<string | null>(null);
+
+  useEffect(() => {
+    const state = AppState.addEventListener('change', () => {
+      setExact(canScheduleExact());
+      setAllowed(notificationsAllowed());
+    });
+    return () => state.remove();
+  }, []);
+  useEffect(() => {
+    void newestVersion(Date.now()).then(setNewest);
+  }, []);
+
+  const copy = (): void => {
+    setCopying(true);
+    flintSystem
+      .export(`Flint ${dayStamp(new Date())}`)
+      .then(
+        (count) => {
+          if (count >= 0) say(count === 1 ? 'Copied 1 file' : `Copied ${count} files`);
+        },
+        () => say('The copy couldn’t be made. Your notes are unchanged.'),
+      )
+      .finally(() => setCopying(false));
+  };
+
+  return (
+    <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false}>
       <View style={styles.header}>
         <IconButton icon="back" label="Back" size={22} onPress={props.onBack} />
       </View>
       <Text accessibilityRole="header" style={styles.title}>
         Settings
       </Text>
-      <Label>Reminders</Label>
-      <Reminders />
-      <Label>Sync</Label>
-      <Card>
-        <Text style={styles.body}>Google Drive</Text>
-        <Text style={styles.muted}>
-          {check.state === 'done'
-            ? `Connected as ${check.result.email}`
-            : check.state === 'working'
-              ? 'Waiting for Google…'
-              : check.state === 'failed'
-                ? `Couldn't connect to Google Drive (${check.message}).`
-                : `Keep chosen lists and notes in step with your PCs, through your own Drive. Folder: My Drive › ${DRIVE_FOLDER}.`}
-        </Text>
-        {check.state !== 'working' && (
-          <Button
-            label={check.state === 'done' ? 'Check again' : 'Connect Google Drive'}
-            onPress={connect}
-            primary={check.state !== 'done'}
+
+      <Card label="On this phone">
+        <Row
+          first
+          title="Your notes are kept inside Flint"
+          detail="Uninstalling Flint deletes what you haven’t exported."
+        />
+        <Row title="Export" detail="Copy everything, as plain files, to a folder you choose">
+          <Button label={copying ? 'Copying…' : 'Export…'} disabled={copying} onPress={copy} />
+        </Row>
+      </Card>
+
+      <Card label="Reminders">
+        <Row
+          first
+          title="Notifications"
+          detail={allowed ? 'On' : 'Off: reminders can’t show'}
+          onPress={() => {
+            if (allowed) openNotificationSettings();
+            else
+              void allowNotifications().then((now) => {
+                setAllowed(now);
+                // Refused before, Android asks no more: its own page is the way.
+                if (!now) openNotificationSettings();
+              });
+          }}
+        />
+        <Row
+          title="On time"
+          detail={
+            exact
+              ? 'They ring at their minute, also with Flint closed'
+              : 'Android needs your OK before Flint may ring at an exact minute'
+          }
+          {...(!exact && { onPress: openExactAlarmSettings })}
+        />
+        <Row title="Snooze for" detail={`${props.snooze} minutes`} onPress={props.onSnooze} />
+        <Row title="Hide the task’s text" detail="A notification says only “Flint reminder”">
+          <Toggle
+            label="Hide the task’s text"
+            on={hidden}
+            onChange={(on) => {
+              setHidden(on);
+              saveAppState({ hideReminderText: on });
+              syncReminders(workspace, new Date());
+            }}
+          />
+        </Row>
+      </Card>
+
+      <Card label="Writing">
+        <Row
+          first
+          title="Link patterns"
+          detail="Short forms like AB#42 that open a link"
+          onPress={props.onLinks}
+        >
+          <Text style={styles.value}>{props.links.patterns.length}</Text>
+        </Row>
+      </Card>
+
+      <Card label="About">
+        {newest !== null && isNewer(newest, VERSION) && (
+          <Row
+            first
+            title={`Flint for Android ${newest} is available`}
+            detail="Download it from its page on GitHub"
+            onPress={() => void Linking.openURL(releasePage(newest))}
           />
         )}
+        <Row
+          first={newest === null || !isNewer(newest, VERSION)}
+          title={`Flint for Android ${VERSION}`}
+          detail="No account, no ads, no tracking"
+        />
+        <Row title="Privacy" onPress={() => void Linking.openURL(`${SITE}/privacy/`)} />
       </Card>
-      {check.state === 'done' && (
-        <Card>
-          <Text style={styles.body}>
-            {check.result.folder
-              ? `My Drive › ${check.result.folder.name}`
-              : `No "${DRIVE_FOLDER}" folder this app can see`}
-          </Text>
-          {check.result.folder ? (
-            <FolderContents result={check.result} />
-          ) : (
-            <Text style={styles.muted}>
-              Either the PC hasn't synced to this folder yet, or Google keeps the PC's files and
-              this app's apart (R-A1 failed: docs/06 §7).
-            </Text>
-          )}
-        </Card>
-      )}
     </ScrollView>
   );
 }
 
-function FolderContents(props: { readonly result: DriveFolderCheck }): ReactElement {
-  const { lists, bookkeeping } = props.result;
+export const SNOOZES = [5, 10, 15, 30, 60];
+
+export function saveSnooze(minutes: number): void {
+  setSnoozeMinutes(minutes);
+  saveAppState({ snoozeMinutes: minutes });
+}
+
+/** NOTE-07: a pattern is made from an example, as on the PC; the built-in ones can be turned off. */
+export function LinkPatterns(props: {
+  readonly links: LinkSettings;
+  readonly onChange: (links: LinkSettings) => void;
+  readonly onBack: () => void;
+}): ReactElement {
+  const { links, onChange } = props;
+  const [url, setUrl] = useState('');
+  const [short, setShort] = useState('');
+  const suggested = patternFromPreset(url);
+  const inferred = inferLinkPattern([{ url, short }]);
+  const pattern: LinkPattern | null =
+    short.trim() === '' ? (suggested?.pattern ?? null) : inferred.pattern;
+  const problem =
+    url.trim() === ''
+      ? null
+      : pattern
+        ? fixedPartProblem(pattern)
+        : short.trim() === ''
+          ? 'Now write how you want it to read, like AB#42.'
+          : (inferred.problem ?? 'Use the part of the link that changes, like its number.');
+  const twice = pattern !== null && links.patterns.some((other) => other.short === pattern.short);
+
+  const add = (): void => {
+    if (!pattern || problem !== null || twice) return;
+    onChange({ ...links, patterns: [...links.patterns, pattern] });
+    setUrl('');
+    setShort('');
+  };
+
   return (
-    <>
-      <Text style={styles.muted}>
-        {lists.length === 1 ? '1 list or note' : `${lists.length} lists and notes`} from your PC
-        {bookkeeping.length > 0 ? `; sync's files: ${bookkeeping.join(', ')}` : ''}
+    <ScrollView
+      contentContainerStyle={styles.page}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.header}>
+        <IconButton icon="back" label="Back" size={22} onPress={props.onBack} />
+      </View>
+      <Text accessibilityRole="header" style={styles.title}>
+        Link patterns
       </Text>
-      {lists.map((name) => (
-        <Text key={name} style={styles.item}>
-          {name}
-        </Text>
-      ))}
-    </>
+      <Text style={styles.lead}>
+        A short form like AB#42 in your notes opens its page, and a pasted link shows as its short
+        form.
+      </Text>
+      <Card label="New pattern">
+        <View style={styles.form}>
+          <TextInput
+            accessibilityLabel="An example link"
+            placeholder="An example link: https://…/42"
+            placeholderTextColor={color.textFaint}
+            cursorColor={color.accent}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            value={url}
+            onChangeText={setUrl}
+            style={styles.field}
+          />
+          <TextInput
+            accessibilityLabel="Its short form"
+            placeholder={
+              suggested ? `Its short form (${suggested.pattern.short})` : 'Its short form: AB#42'
+            }
+            placeholderTextColor={color.textFaint}
+            cursorColor={color.accent}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="done"
+            value={short}
+            onChangeText={setShort}
+            onSubmitEditing={add}
+            style={styles.field}
+          />
+          {(problem ?? (twice ? 'You have that one already.' : null)) !== null && (
+            <Text style={styles.small}>{problem ?? 'You have that one already.'}</Text>
+          )}
+          <Button
+            label={pattern && problem === null ? `Add ${pattern.short}` : 'Add'}
+            primary
+            disabled={!pattern || problem !== null || twice}
+            onPress={add}
+          />
+        </View>
+      </Card>
+      {links.patterns.length > 0 && (
+        <Card label="Yours">
+          {links.patterns.map((each, index) => (
+            <Animated.View
+              key={each.short}
+              entering={FadeIn.duration(duration.state)}
+              exiting={FadeOut.duration(duration.fast)}
+              layout={LinearTransition.duration(duration.state)}
+            >
+              <Row first={index === 0} title={each.short} detail={each.url}>
+                <IconButton
+                  icon="trash"
+                  label={`Remove ${each.short}`}
+                  size={18}
+                  onPress={() =>
+                    onChange({
+                      ...links,
+                      patterns: links.patterns.filter((other) => other !== each),
+                    })
+                  }
+                />
+              </Row>
+            </Animated.View>
+          ))}
+        </Card>
+      )}
+      <Card label="Built in">
+        {LINK_PRESETS.map((preset, index) => {
+          const on = !links.builtInOff.includes(preset.id);
+          return (
+            <Row
+              key={preset.id}
+              first={index === 0}
+              title={preset.label}
+              detail={`Shows as ${presetSample(preset)}`}
+            >
+              <Toggle
+                label={preset.label}
+                on={on}
+                onChange={(next) =>
+                  onChange({
+                    ...links,
+                    builtInOff: next
+                      ? links.builtInOff.filter((id) => id !== preset.id)
+                      : [...links.builtInOff, preset.id],
+                  })
+                }
+              />
+            </Row>
+          );
+        })}
+      </Card>
+    </ScrollView>
   );
 }
 
-function Card(props: { readonly children: ReactNode }): ReactElement {
-  return <View style={styles.card}>{props.children}</View>;
-}
-
 const styles = StyleSheet.create({
-  page: { paddingHorizontal: 20, paddingBottom: 40, gap: 12 },
-  header: { flexDirection: 'row', marginHorizontal: -16, paddingTop: 10 },
+  page: { paddingBottom: 90 },
+  header: { flexDirection: 'row', paddingHorizontal: 4, paddingTop: 10 },
   title: {
-    marginBottom: 8,
+    marginHorizontal: 20,
+    marginTop: 4,
     fontFamily: font.bold,
     fontSize: size.title,
     letterSpacing: -0.7,
     color: color.textHighlight,
   },
-  body: { fontFamily: font.regular, fontSize: size.body, color: color.textBody },
-  muted: { fontFamily: font.regular, fontSize: 14, lineHeight: 20, color: color.textMuted },
-  item: { fontFamily: font.regular, fontSize: 15, color: color.textBody, paddingVertical: 6 },
+  lead: {
+    marginHorizontal: 20,
+    marginTop: 8,
+    fontFamily: font.regular,
+    fontSize: 14.5,
+    lineHeight: 21,
+    color: color.textMuted,
+  },
+  label: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 8 },
   card: {
-    marginBottom: 8,
-    padding: 16,
-    gap: 10,
+    marginHorizontal: 16,
+    overflow: 'hidden',
     borderRadius: radius.card,
     borderWidth: 1,
     borderColor: color.edgeCard,
     backgroundColor: color.groundCard,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 60,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+  },
+  line: { borderTopWidth: 1, borderTopColor: color.edgeDivider },
+  pressed: { backgroundColor: color.groundHover },
+  words: { flex: 1, gap: 2 },
+  body: { fontFamily: font.regular, fontSize: size.body, color: color.textBody },
+  small: { fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: color.textMuted },
+  value: { fontFamily: font.mono, fontSize: 13, color: color.textSecondary },
+  form: { gap: 10, padding: 16 },
+  field: {
+    height: 48,
+    paddingHorizontal: 14,
+    borderRadius: radius.bar,
+    borderWidth: 1,
+    borderColor: color.edgeCard,
+    backgroundColor: color.groundWell,
+    fontFamily: font.regular,
+    fontSize: 15.5,
+    color: color.textPrimary,
   },
 });

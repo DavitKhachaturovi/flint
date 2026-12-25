@@ -274,6 +274,95 @@ describe('capture (MOB-02, CAP-02, CAP-03, CAP-05)', () => {
   });
 });
 
+describe('what is added, shared and looked for (MOB-03, MOB-09, MOB-11)', () => {
+  it('puts files and a shared text into the notes of a capture', async () => {
+    const { flint } = await open();
+    const done = await flint.capture(
+      'Look at this',
+      INBOX,
+      NOW,
+      ['attachments/a.jpg'],
+      'https://acme.example/x',
+    );
+    expect(flint.task(done?.key ?? '', NOW)).toMatchObject({
+      title: 'Look at this',
+      body: 'https://acme.example/x\n![](attachments/a.jpg)',
+      images: 1,
+    });
+    expect(await flint.capture('', INBOX, NOW, ['attachments/b.jpg'])).not.toBeNull();
+  });
+
+  it('adds a shared text to the end of a note, under its time, in the note’s line endings', async () => {
+    const { flint, text } = await open({
+      'Plan.md': `${head('pln1', 'note')}Old`,
+      'Win.md': head('win1', 'note').replace(/\n/g, '\r\n') + 'Old\r\n',
+      'New.md': head('new1', 'note'),
+    });
+    await flint.appendToNote('pln1', 'one\ntwo', NOW);
+    expect(text('Plan.md')).toBe(
+      `${head('pln1', 'note')}Old\n\n**10 Mar 2026, 11:20**\n\none\ntwo\n`,
+    );
+    await flint.undo(NOW);
+    expect(text('Plan.md')).toBe(`${head('pln1', 'note')}Old`);
+    await flint.appendToNote('win1', 'one', NOW);
+    expect(text('Win.md')).not.toMatch(/[^\r]\n/);
+    await flint.appendToNote('new1', 'one', NOW);
+    expect(text('New.md')).toBe(`${head('new1', 'note')}**10 Mar 2026, 11:20**\n\none\n`);
+    expect(await flint.appendToNote('uni1', 'one', NOW)).toBeNull();
+  });
+
+  it('makes quick notes, drops an empty one, and a name makes it a note (NOTE-08)', async () => {
+    const { flint, text } = await open();
+    const { listId } = await flint.newQuickNote(NOW);
+    const second = await flint.newQuickNote(NOW);
+    expect(flint.listsView().quick.map(({ name }) => name)).toEqual([
+      'Quick note 2026-03-10 1120',
+      'Quick note 2026-03-10 1120 (2)',
+    ]);
+    await flint.dropEmptyQuick(second.listId);
+    await flint.saveNote(listId, 'Something\n', NOW);
+    await flint.dropEmptyQuick(listId);
+    expect(flint.listsView().quick).toHaveLength(1);
+    await flint.renameList(listId, 'Ideas');
+    expect(text('Ideas.md')).toBe(`${head(listId, 'note')}Something\n`);
+    await flint.undo(NOW);
+    expect(flint.listsView().quick).toHaveLength(1);
+  });
+
+  it('finds lists, tasks and notes by every word, with the words marked', async () => {
+    const { flint } = await open({
+      'Plan.md': `${head('pln1', 'note')}# Q2\n\nThe LOGIN page for Alex\n`,
+    });
+    const found = flint.search('login');
+    expect(found.tasks).toMatchObject([
+      { id: 'aa11', title: [{}, { text: 'login', hit: true }, {}] },
+    ]);
+    expect(found.notes).toMatchObject([
+      { id: 'pln1', detail: [{ text: 'The ' }, { text: 'LOGIN', hit: true }, {}] },
+    ]);
+    expect(flint.search('alex login').tasks).toEqual([]);
+    expect(flint.search('bounces').tasks).toMatchObject([{ id: 'aa11' }]);
+    expect(flint.search('UNI').lists).toMatchObject([{ id: 'uni1' }]);
+    expect(flint.search('  ')).toMatchObject({ lists: [], tasks: [], notes: [] });
+  });
+
+  it('deletes only attachments nothing mentions, over a day old (MEDIA-04)', async () => {
+    const { files, flint } = await open({
+      'attachments/used one.jpg': 'x',
+      'attachments/in-trash.jpg': 'x',
+      'attachments/draft.jpg': 'x',
+      'attachments/orphan.jpg': 'x',
+      'Plan.md': `${head('pln1', 'note')}![](attachments/used%20one.jpg)\n`,
+      '.flint/trash/2026-03-09-100000-Old.md': `${head('old1', 'note')}![](attachments/in-trash.jpg)\n`,
+    });
+    expect(await flint.cleanAttachments(new Date(1_000), ['attachments/draft.jpg'])).toEqual([]);
+    expect(await flint.cleanAttachments(NOW, ['attachments/draft.jpg'])).toEqual(['orphan.jpg']);
+    files.notText.add('.flint/trash/2026-03-09-100000-Old.md');
+    files.set('attachments/other.jpg', 'x');
+    expect(await flint.cleanAttachments(NOW, [])).toEqual([]);
+  });
+});
+
 describe('lists, notes and the Trash (LIST-01, MOB-10)', () => {
   it('makes, renames and deletes a list; each undone', async () => {
     const { flint, text } = await open();
