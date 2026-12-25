@@ -406,6 +406,11 @@ async function ownCheck() {
       .filter((one) => /files/i.test(one))
       .join(' ') || 'nothing for files';
   note('What Microsoft granted', 'INFO', files(who.granted));
+  // An account that gave Flint the wider access before gets both back: it would prove nothing.
+  if (/files\.readwrite(?!\.appfolder)/i.test(who.granted ?? ''))
+    throw new Error(
+      'this account already gave Flint the wider access, so the narrow one can’t be checked with it. Remove Flint at https://account.live.com/consent/Manage and run this again.',
+    );
 
   console.log('\nThe folder, and nothing else');
   const own = await must(graph(who, 'GET', '/me/drive/special/approot'), 'opening the app folder');
