@@ -489,19 +489,20 @@ test('a full Drive: said once, what waits is named, the rest goes on, and it goe
   const toast = main.locator('.toast');
   await setDrive({ quota: 0 });
   await nav('Groceries').click();
-  await main.keyboard.press('n');
-  await main.keyboard.type('Rye bread');
-  await main.keyboard.press('Enter');
-  await main.keyboard.press('Escape');
-  await expect.poll(() => file('Groceries.md')).toContain('Rye bread');
+  await writeFile(
+    join(flint, 'Groceries.md'),
+    `${await file('Groceries.md')}- [ ] Rye bread [id:: eeeeee]\n`,
+  );
+  await expect(main.locator('.row', { hasText: 'Rye bread' })).toBeVisible();
   await syncNow();
   await expect(statusButton()).toHaveAttribute('aria-label', 'Sync needs attention');
   await expect(toast).toContainText('Google Drive is full · 1 list isn’t syncing');
   await toast.getByRole('button', { name: 'Show' }).click();
   const popover = main.locator('.sync-popover');
   await expect(popover).toContainText(
-    'Google Drive is full. Not syncing: Groceries. They’re safe on this PC and will sync by themselves once there’s room.',
+    'Google Drive is full. Not syncing: Groceries. It’s safe on this PC and will sync by itself once there’s room.',
   );
+  await expect(main.locator('.sync-line')).toHaveText('Not syncing · Google Drive is full');
   await picture('drive-full');
   await popover.getByRole('button', { name: 'Free up space' }).click();
   expect((await hooks()).opened.at(-1)).toBe('https://one.google.com/storage');

@@ -6265,6 +6265,14 @@ export function App(): ReactElement {
         </span>
       );
     }
+    // D-198: it waits for room, also one that never got there.
+    if (sync.problem?.waiting?.some((entry) => entry.listId === id))
+      return (
+        <span className="sync-line">
+          <CloudIcon size={13} mark="alert" />
+          Not syncing · {cloud} is full
+        </span>
+      );
     if (!listSyncs(sync, id)) return null;
     const ago = syncedAgo(sync.lastSync, minute);
     const conflicts = sync.conflicts.find((entry) => entry.listId === id)?.count ?? 0;

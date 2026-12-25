@@ -290,7 +290,11 @@ interface SpaceHooks {
   opened: string[];
   copied?: string[];
   spacesNow?: () => Promise<void>;
-  spaceCloud?: { person(address: string, name: string): void; offline: boolean };
+  spaceCloud?: {
+    person(address: string, name: string): void;
+    offline: boolean;
+    readonly full: Set<string>;
+  };
   microsoftSignIns?: string[];
   ownSpace?: (address: string, name: string, lists: Record<string, string>) => Promise<void>;
   seedSpace?: (
@@ -667,6 +671,38 @@ test('S5: a change Alex makes in the OneDrive space arrives by itself (SPACE-08)
   await expect(main.locator('.tasks .row .title', { hasText: 'Second step' })).toBeVisible({
     timeout: 10_000,
   });
+});
+
+test('a full drive in a space says whose it is, and goes on by itself once there is room (D-198)', async () => {
+  const full = (on: boolean): Promise<void> =>
+    app.evaluate((_electron, value) => {
+      const accounts = (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.spaceCloud
+        ?.full;
+      if (value) accounts?.add('alex@example.com');
+      else accounts?.delete('alex@example.com');
+    }, on);
+  const cloud = main.locator('.space-cloud');
+  const path = join(flint, 'Spaces', 'Unicorn', 'Launch.md');
+  await full(true);
+  await writeFile(path, `${await readFile(path, 'utf8')}- [ ] Third step [id:: lau3t]\n`);
+  await expect(cloud).toHaveAttribute(
+    'title',
+    'Needs attention · Alex’s OneDrive is full',
+    { timeout: 10_000 },
+  );
+  await expect(main.locator('.toast')).toContainText(
+    'Alex’s OneDrive is full · Unicorn isn’t syncing all your changes',
+  );
+  await cloud.click();
+  const card = main.locator('.space-card');
+  await expect(card.locator('.space-card-full')).toHaveText(
+    'Unicorn is stored there. Your changes are safe on this PC and will sync once Alex makes room.',
+  );
+  await expect(card.getByRole('button', { name: 'Free up space' })).toHaveCount(0);
+  await main.keyboard.press('Escape');
+  await full(false);
+  await writeFile(path, `${await readFile(path, 'utf8')}- [ ] Fourth step [id:: lau4t]\n`);
+  await expect(cloud).toHaveAttribute('title', 'Synced', { timeout: 10_000 });
 });
 
 test('S5: with an account that can open it, the link goes straight to the question; Cancel joins nothing (SPACE-06)', async () => {

@@ -446,12 +446,13 @@ export function ProblemRow(props: {
   if (problem.kind === 'quota') {
     // D-198: what waits, that nothing is lost, and that it goes on by itself.
     const waits = waitingText(problem);
+    const one = (problem.waiting?.length ?? 0) + (problem.files?.length ?? 0) === 1;
     return (
       <div className="sync-problem">
         <span>
           {place.cloud} is full.{waits !== '' && ` Not syncing: ${waits}.`}
-          {waits === '' ? ' Your changes are' : ' They’re'} safe on this PC and will sync by
-          themselves once there’s room.
+          {waits === '' ? ' Your changes are' : one ? ' It’s' : ' They’re'} safe on this PC and will
+          sync by {one ? 'itself' : 'themselves'} once there’s room.
         </span>
         <span className="sync-problem-actions">
           <button
