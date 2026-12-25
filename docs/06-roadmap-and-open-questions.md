@@ -250,6 +250,20 @@ Users only sign in with Google; the Cloud project and its client ID are set up o
 
 **R-A2 passed with one finding (15 Nov 2026):** the shared editor (`packages/editor`, moved out of the desktop with its tests) in the phone's web view, on Davit's phone with Samsung's keyboard: typing, autocorrect, Georgian, deleting, undo and redo, the keyboard bar, saving all work; also checked on the emulator with Gboard (typing, Enter while a word is still composed, the bar). **Finding:** blank lines appear between checklist items. CodeMirror's markdown Enter continues a "loose" list (items with a blank line between) with another blank line, on the desktop too; how the first blank line got in on the phone is not yet known (not reproduced with Gboard). Gboard on Davit's phone not tried yet. Builds and tests: the bundler runs with `--offline` (Expo's online calls made its manifest request hang); the emulator (`Medium_Phone_API_37.0`, no window) runs the app for Claude's own checks with screenshots and taps over adb.
 
+**Resumed on 25 Dec 2026** (paused from 19 Nov, D-190 Q16). `apps/android` still installed, type-checked and built with nothing to fix after the spaces work in core and the editor.
+
+**R-A3: ready for Davit's phone (25 Dec 2026), passed on the emulator.** Reminders come from real tasks (`src/reminders.ts` makes Android's alarms the same as the lists' reminders), through the `flint-reminders` module. On the emulator (Android 17, API 37), with Flint swiped away and deep Doze forced: due 04:40, Android started Flint's receiver at 04:40:00.0 and the notification showed at 04:40:02. Snooze and Done pressed with Flint not running were in the task on the next open (Snooze rounded up to the whole minute, REM-05). After a restart, a reminder that had come due while the phone was off showed right after the boot, and the others were set again without opening Flint (one rang on its minute). **Not covered by an emulator:** the maker's own battery saving (Samsung's "sleeping apps"), a real 30 minutes of idling. A failure there stops the plan (D-18).
+
+The check on the phone, with the standalone app (no cable, no bundler; `apps/android/scripts/build-apk.sh`):
+1. Install the APK over the old Flint (development). Capture `Test one @40m`, allow notifications and alarms when Flint asks.
+2. Swipe Flint away, lock the phone, leave it on the table, unplugged, for the 40 minutes. It must ring within its minute.
+3. Press **Snooze 15 min** on it; when it rings again, press **Done**. Open Flint: the task is completed.
+4. Capture `Test two @10m`, restart the phone and unlock it, don't open Flint. It must ring.
+
+**A1 status (25 Dec 2026):** storage (`modules/flint-files`: write, flush, atomic replace) and the workspace (`src/workspace/`, unit-tested) are in, with the first screens: Today (greeting, progress, next reminder, overdue, rollover, pinned, high priority), Inbox, Lists with groups, a list, task details, capture with shorthand and chips, swipes, the long-press menu, the pickers, the undo bar, Trash, making, renaming and deleting lists and notes. The note editor of R-A2 opens real notes and task notes. **Left in A1:** dragging to reorder (lists and Today), the temporary sort, converting and duplicating lists, the reminder wheels (a typed time for now), Maestro flows, scrolling a list of 500 tasks measured.
+
+**Looking at it without a phone:** `apps/android/scripts/phone-view.mjs` shows the windowless emulator's live screen in a browser, in a phone frame, with clicks, typing and a gallery of pictures.
+
 **Davit's one-time setup (walked through when A0 needs it):**
 1. **Android Studio** (the SDK, platform tools, the newest **CMake** from SDK Manager → SDK Tools → Show Package Details: Android's default 3.22.1 brings ninja 1.10, which fails on Windows' 260-character paths in React Native's C++ code generation; 4.1.2 brings ninja 1.12.1, and the build picks the newest CMake installed) and a JDK on the PC, for local builds.
 2. **USB debugging** on the phone (Developer options), so builds install straight from the PC; or install the APK file by hand.
