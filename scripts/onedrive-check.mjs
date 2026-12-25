@@ -3,14 +3,14 @@
  * accounts before the space store for it is built (S5). Run it, open the address it prints in the
  * browser profile with the personal accounts, and sign in twice: the owner, then the member.
  *
- *   node scripts/onedrive-check.mjs [--gap | --own [--outside]] [--out <results.json>]
+ *   node scripts/onedrive-check.mjs [--gap | --own [--outside | --names]] [--out <results.json>]
  *
  * `--gap`: only the write gap, closer: many races between the two accounts, and whether a write that
  * was accepted and then replaced can still be read back from the file's versions.
  *
  * `--own` (D-197): one account and one sign-in, asking only for Flint's own folder
  * (`Files.ReadWrite.AppFolder`): whether that is enough for personal sync; `--outside`: only what
- * it reaches outside that folder.
+ * it reaches outside that folder; `--names`: names, version numbers and marks, as the client needs them.
  *
  * It makes one folder of its own in the owner's OneDrive, works only on the files in it, shares them
  * with the member (no e-mail is sent) and moves the folder to the recycle bin at the end. Tokens
@@ -391,6 +391,171 @@ async function gapCheck(owner, member, drive, folder) {
 // ── Only Flint's own folder (--own) ────────────────────────────────────────────────────────────
 
 /**
+ * What the client for personal sync is built on and Microsoft doesn't document (`--own --names`):
+ * what a rename does to the tags and versions, names that are taken or unusual, a mark set while a
+ * file is made, bringing a file back when its name is taken. Works with the wider access too.
+ */
+async function names(who, own) {
+  const number = (tag) => /,(\d+)"?$/.exec(tag ?? '')?.[1] ?? '?';
+  const folder = await must(
+    graph(who, 'POST', `/me/drive/items/${own.id}/children`, {
+      body: {
+        name: `Flint check ${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}`,
+        folder: {},
+        '@microsoft.graph.conflictBehavior': 'rename',
+      },
+    }),
+    'making the test folder',
+  );
+  const inside = `/me/drive/items/${folder.id}`;
+  const at = (item) => `/me/drive/items/${item.id}`;
+  const create = (name, content, behavior, parent = inside) =>
+    graph(
+      who,
+      'PUT',
+      `${parent}:/${encodeURIComponent(name)}:/content?@microsoft.graph.conflictBehavior=${behavior}`,
+      { body: text(content), headers: { 'Content-Type': 'application/octet-stream' } },
+    );
+  const state = async (item) => {
+    const now = await must(graph(who, 'GET', at(item)), 'reading');
+    const versions = (await must(graph(who, 'GET', `${at(item)}/versions`), 'listing')).value ?? [];
+    return `eTag ${number(now.eTag)}, cTag ${number(now.cTag)}, versions ${versions.map((each) => each.id).join(' ')}`;
+  };
+  try {
+    console.log('\nNumbers');
+    const list = await must(create('Groceries.md', 'one', 'fail'), 'making a file');
+    await ask('What each change does to the tags and versions', async () => {
+      const seen = [`made: ${await state(list)}`];
+      await must(graph(who, 'PATCH', at(list), { body: { description: 'list l-1' } }), 'marking');
+      seen.push(`marked: ${await state(list)}`);
+      await must(graph(who, 'PATCH', at(list), { body: { name: 'Shopping.md' } }), 'renaming');
+      seen.push(`renamed: ${await state(list)}`);
+      await must(put(who, at(list), text('two')), 'writing');
+      seen.push(`written: ${await state(list)}`);
+      return ['INFO', seen.join('; ')];
+    });
+    await ask('A new version is listed right after its write (10 writes)', async () => {
+      let late = 0;
+      for (let index = 0; index < 10; index++) {
+        const written = await must(put(who, at(list), text(`write ${index}`)), 'writing');
+        const listed = await must(graph(who, 'GET', `${at(list)}/versions`), 'listing');
+        if (listed.value?.[0]?.id !== `${number(written.eTag)}.0`) late++;
+      }
+      return [late === 0 ? 'YES' : 'NO', `${late} of 10 late`];
+    });
+
+    console.log('\nNames');
+    const other = await must(create('Trip.md', 'trip', 'fail'), 'making another');
+    await ask('Making a file with a taken name, told to fail', async () => [
+      'INFO',
+      said(await create('trip.md', 'x', 'fail')),
+    ]);
+    await ask('Making a file with a taken name, told to rename', async () => {
+      const answer = await create('Trip.md', 'x', 'rename');
+      return ['INFO', `${said(answer)}: “${answer.body?.name}”`];
+    });
+    await ask('Two files made with one name at once, told to fail', async () => {
+      const both = await Promise.all(
+        ['a', 'b'].map((content) => create('groups.json', content, 'fail')),
+      );
+      const same = both[0].body?.id !== undefined && both[0].body.id === both[1].body?.id;
+      return ['INFO', `${both.map(said).join(' and ')}${same ? ', the same file' : ''}`];
+    });
+    await ask('Renaming to a taken name', async () => {
+      const answer = await graph(who, 'PATCH', at(other), { body: { name: 'shopping.md' } });
+      return ['INFO', `${said(answer)}${answer.body?.name ? `: “${answer.body.name}”` : ''}`];
+    });
+    await ask('Changing only the case of a name', async () => {
+      const answer = await graph(who, 'PATCH', at(other), { body: { name: 'TRIP.md' } });
+      return [answer.body?.name === 'TRIP.md' ? 'YES' : 'NO', said(answer)];
+    });
+    for (const name of [
+      'A#1 100% + & (x), it’s ქართული.md',
+      'Ends with a dot..md',
+      '.starts with a dot.md',
+      `${'long '.repeat(40)}name.md`,
+    ])
+      await ask(`The name “${name.slice(0, 40)}” is kept`, async () => {
+        const answer = await create(name, 'x', 'fail');
+        return [
+          answer.body?.name === name ? 'YES' : 'NO',
+          `${said(answer)}: “${String(answer.body?.name).slice(0, 60)}”`,
+        ];
+      });
+    await ask('A folder “.flint-sync”, and a file in it', async () => {
+      const made = await graph(who, 'POST', `${inside}/children`, {
+        body: { name: '.flint-sync', folder: {}, '@microsoft.graph.conflictBehavior': 'fail' },
+      });
+      if (made.status >= 300) return ['NO', said(made)];
+      const again = await graph(who, 'POST', `${inside}/children`, {
+        body: { name: '.flint-sync', folder: {}, '@microsoft.graph.conflictBehavior': 'fail' },
+      });
+      const file = await create('items.json', '{}', 'fail', at(made.body));
+      return [
+        made.body.name === '.flint-sync' && file.status < 300 ? 'YES' : 'NO',
+        `${said(made)}, its file ${said(file)}, made again ${said(again)}`,
+      ];
+    });
+
+    console.log('\nMade with its mark');
+    await ask('An upload session takes the mark with the content', async () => {
+      const begun = await graph(
+        who,
+        'POST',
+        `${inside}:/${encodeURIComponent('Marked.md')}:/createUploadSession`,
+        {
+          body: {
+            item: { '@microsoft.graph.conflictBehavior': 'rename', description: 'list l-2' },
+          },
+        },
+      );
+      if (!begun.body?.uploadUrl)
+        return ['NO', `${said(begun)} ${begun.body?.error?.message ?? ''}`];
+      const content = text('- [ ] marked\n');
+      // The upload address carries its own permission: never the account's token to another host.
+      const sent = await fetch(begun.body.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Range': `bytes 0-${content.length - 1}/${content.length}` },
+        body: content,
+      });
+      const made = await sent.json().catch(() => null);
+      if (!made?.id) return ['NO', `begun ${said(begun)}, sent ${sent.status}`];
+      const now = await must(graph(who, 'GET', at(made)), 'reading');
+      return [
+        now.description === 'list l-2' ? 'YES' : 'NO',
+        `${sent.status}; ${await state(made)}; host ${new URL(begun.body.uploadUrl).host.replace(/^[^.]+/, '…')}`,
+      ];
+    });
+
+    console.log('\nBack from the recycle bin');
+    await ask('Its name taken meanwhile by another file', async () => {
+      const first = await graph(who, 'GET', `${inside}/delta?token=latest`);
+      await must(graph(who, 'DELETE', at(list)), 'deleting');
+      const seen = await graph(who, 'GET', first.body?.['@odata.deltaLink']);
+      const entry = (seen.body?.value ?? []).find((each) => each.id === list.id);
+      await must(create('Shopping.md', 'another', 'fail'), 'taking the name');
+      const back = await graph(who, 'POST', `${at(list)}/restore`, { body: {} });
+      const now = await graph(who, 'GET', at(list));
+      return [
+        'INFO',
+        `${said(back)}, now “${now.body?.name ?? said(now)}”, mark ${now.body?.description === 'list l-1' ? 'kept' : 'lost'}, ${now.status < 300 ? await state(list) : ''}; the delete in the feed: ${entry ? (entry.deleted ? 'told' : 'without its mark') : 'not at once'}`,
+      ];
+    });
+    await ask('Restoring a file that isn’t deleted', async () => [
+      'INFO',
+      said(await graph(who, 'POST', `${at(other)}/restore`, { body: {} })),
+    ]);
+  } finally {
+    const gone = await graph(who, 'DELETE', inside).catch(() => null);
+    console.log(
+      gone?.status === 204
+        ? `\nThe test folder “${folder.name}” is in the recycle bin.`
+        : `\nThe test folder “${folder.name}” could NOT be removed (${gone ? said(gone) : 'no answer'}): delete it by hand.`,
+    );
+  }
+}
+
+/**
  * What the narrow access reaches outside the app's folder. Nothing of the account's own is
  * downloaded, changed or shown: items are only counted, a file's content is asked for without
  * following the download link, and the one file written there is the check's own, removed at once.
@@ -451,7 +616,8 @@ async function ownCheck() {
       .join(' ') || 'nothing for files';
   note('What Microsoft granted', 'INFO', files(who.granted));
   // An account that gave Flint the wider access before gets both back: it would prove nothing.
-  if (/files\.readwrite(?!\.appfolder)/i.test(who.granted ?? ''))
+  const naming = process.argv.includes('--names');
+  if (!naming && /files\.readwrite(?!\.appfolder)/i.test(who.granted ?? ''))
     throw new Error(
       'this account already gave Flint the wider access, so the narrow one can’t be checked with it. Remove Flint at https://account.live.com/consent/Manage and run this again.',
     );
@@ -459,6 +625,7 @@ async function ownCheck() {
   console.log('\nThe folder, and nothing else');
   const own = await must(graph(who, 'GET', '/me/drive/special/approot'), 'opening the app folder');
   note('The app’s folder opens', 'YES', `“${own.name}”, in “${own.parentReference?.name ?? '?'}”`);
+  if (naming) return names(who, own);
   await outside(who, own);
   if (process.argv.includes('--outside')) return;
 
