@@ -459,6 +459,28 @@ describe('lists, notes and the Trash (LIST-01, MOB-10)', () => {
     expect(await flint.convertList(INBOX, NOW)).toBeNull();
   });
 
+  it('turns a task into a note named after it; undo brings the task back (TASK-17)', async () => {
+    const { flint, text } = await open();
+    const done = await flint.taskToNote('aa11', NOW);
+    expect(done).toMatchObject({ label: 'Converted to note Fix the login loop', key: null });
+    expect(text('Fix the login loop.md')).toBe(
+      head(done?.listId ?? '', 'note') +
+        'It bounces back to `/login`.\n\n- [x] Reproduce it\n- [ ] Check the cookie domain\n',
+    );
+    expect(text('Unicorn.md')).not.toContain('login');
+    await flint.undo(NOW);
+    expect(text('Unicorn.md')).toBe(UNICORN);
+    expect(text('Fix the login loop.md')).toBeUndefined();
+  });
+
+  it('names the note as a file can be named, with a number when it is taken (TASK-17)', async () => {
+    const { flint, text } = await open({ 'Unicorn what next.md': head('uni2', 'note') });
+    const added = await flint.capture('Unicorn: what/next?', INBOX, NOW);
+    const done = await flint.taskToNote(added?.key ?? '', NOW);
+    expect(text('Unicorn what next 2.md')).toBe(head(done?.listId ?? '', 'note'));
+    expect(await flint.taskToNote('nothing', NOW)).toBeNull();
+  });
+
   it('duplicates a list below it: new IDs, no reminders; undo takes the copy away (D-72)', async () => {
     const { flint, text } = await open({ 'Trip.md': head('trp1', 'note') });
     const { listId } = await flint.duplicateList('uni1', NOW);

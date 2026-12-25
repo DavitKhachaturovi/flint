@@ -623,6 +623,16 @@ function Sheets(props: {
               }}
             />
             <SheetRow
+              icon="note"
+              text="Convert to a note"
+              onPress={() => {
+                onClose();
+                void act((flint, at) => flint.taskToNote(task.key, at)).then((done) => {
+                  if (done) props.openList({ id: done.listId, mode: 'note' });
+                });
+              }}
+            />
+            <SheetRow
               icon="trash"
               text="Delete"
               onPress={() => {

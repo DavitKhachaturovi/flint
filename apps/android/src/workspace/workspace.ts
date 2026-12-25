@@ -25,6 +25,7 @@ import {
   setPinned,
   setPriority,
   setReminder,
+  taskAsNoteText,
   uncompleteTask,
   type Op,
   type Priority,
@@ -121,6 +122,18 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const quickHeader = (id: string): string =>
   `---\nflint: 1\nid: ${id}\nmode: note\nquick: true\n---\n`;
 const header = (id: string, mode: Mode): string => `---\nflint: 1\nid: ${id}\nmode: ${mode}\n---\n`;
+
+/** TASK-17: a note's name from a task's title: what every device allows in a file name. */
+const noteName = (title: string): string => {
+  const name = title
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f<>:"/\\|?*]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
+    .replace(/[. ]+$/, '');
+  return isValidListName(name) ? name : 'Note';
+};
 
 /** `2026-10-29-153012`: a Trash file's name starts with it (docs/04 §6). */
 const stamp = (now: Date): string => {
@@ -936,6 +949,35 @@ export class Workspace {
       const label = toNote ? 'Now a note' : 'Now a task list';
       const done = await this.change(list, op, label, '', now);
       return { ...done, listId: this.idOf(list), key: null };
+    });
+  }
+
+  /**
+   * TASK-17: the task becomes a note named after it (its body, its subtasks as a checklist) and
+   * leaves its list. The note is written first: a crash in between leaves a copy, never a loss.
+   */
+  taskToNote(key: string, now: Date): Promise<Done | null> {
+    return this.run(async () => {
+      const from = this.locate(key);
+      if (from === null) return null;
+      const list = this.find(from);
+      const task = findTask(list.file.document, key)?.task;
+      if (!task || list.file.readOnly !== null) return null;
+      const base = noteName(taskLabel(titlePlain(task.line.title.trim()), getBody(task)));
+      let name = base;
+      for (let count = 2; this.nameProblem(name) !== null; count++) name = `${base} ${count}`;
+      const id = this.newId();
+      const body = taskAsNoteText(task);
+      const text = header(id, 'note') + (body === '' ? '' : `${body}\n`);
+      const note = await this.create(name, 'note', id, text);
+      const label = `Converted to note ${name}`;
+      const done = await this.change(list, deleteTask(list.file.path, key), label, key, now);
+      const back = this.lastUndo;
+      this.lastUndo = async (later) => {
+        await back?.(later);
+        await this.dropUnchanged(note, text);
+      };
+      return { ...done, listId: id, key: null };
     });
   }
 
