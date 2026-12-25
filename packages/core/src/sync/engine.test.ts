@@ -7,6 +7,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { FakeDrive } from './fake-drive.js';
+import { SYNC_VERSION } from './compat.js';
 import { SyncEngine } from './engine.js';
 import { additions, edits, START, Typing, type Edit } from '../../test/outline-typing.js';
 import { SAME_RUNS } from '../../test/same-runs.js';
@@ -1467,7 +1468,7 @@ describe('What each device can read (SYNC-02, D-166)', () => {
   };
   const newerTrip = trip.replace('flint: 1', 'flint: 2') + '\nA line from a newer Flint.\n';
 
-  it('records each device in compat.json, at sync version 1', async () => {
+  it('records each device in compat.json with what it handles; the place stays at sync version 1', async () => {
     const { drive, laptop } = await twoPcs();
     const compat = meta(drive, 'compat.json');
     expect(compat['sync']).toBe(1);
@@ -1475,7 +1476,7 @@ describe('What each device can read (SYNC-02, D-166)', () => {
     expect((compat['devices'] as Record<string, unknown>)['WORK-PC']).toMatchObject({
       app: 'Flint',
       version: '1.9.0',
-      sync: 1,
+      sync: SYNC_VERSION,
       seen: '2026-03-10T09:00:00.000Z',
     });
     const report = await laptop.sync();
@@ -1489,7 +1490,7 @@ describe('What each device can read (SYNC-02, D-166)', () => {
     const { drive, laptop } = await twoPcs();
     setMeta(drive, 'compat.json', {
       ...meta(drive, 'compat.json'),
-      sync: 2,
+      sync: SYNC_VERSION + 1,
       raisedBy: { device: 'PIXEL-9', app: 'Flint for Android', version: '1.4.0' },
     });
     laptop.edit('groc', (text) => text + '- [ ] Bread [id:: cccccc]\n');
@@ -1497,7 +1498,7 @@ describe('What each device can read (SYNC-02, D-166)', () => {
     drive.calls.length = 0;
     const report = await laptop.sync();
     expect(report.status).toBe('update');
-    expect(report.driveSync).toBe(2);
+    expect(report.driveSync).toBe(SYNC_VERSION + 1);
     expect(report.raisedBy).toEqual({
       device: 'PIXEL-9',
       name: 'Flint for Android',

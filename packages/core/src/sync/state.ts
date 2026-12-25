@@ -3,13 +3,23 @@
  * JSON; a missing or unreadable file is a new connection.
  */
 
+import type { MovePlace } from './compat.js';
 import type { Replaced, WriteMark } from './replaced.js';
 
 export type SyncMode = 'everything' | 'chosen';
 
+/**
+ * The revision of a list whose place was changed and that wasn't synced there yet (D-197): its merge
+ * base is from before anything written there.
+ */
+export const JUST_MOVED = 'moved';
+
 export interface SyncedItem {
   readonly fileId: string;
-  /** The Drive file's revision when this PC last synced it. */
+  /**
+   * The Drive file's revision when this PC last synced it. Empty: this PC's last write wasn't among
+   * the file's versions yet. `JUST_MOVED`: not synced at this place yet.
+   */
   readonly revision: string;
   /** Its name in Drive then (`Groceries.md` without `.md`). */
   readonly name: string;
@@ -50,6 +60,30 @@ export interface Landing {
   readonly back?: boolean;
 }
 
+/** A file copied to the new place, by its ID in the old one. */
+export interface Copied {
+  readonly kind: 'list' | 'attachment' | 'meta';
+  readonly flintId: string;
+  /** Its name and revision in the old place then. */
+  readonly name: string;
+  readonly revision: string;
+  /** Its content's hash (lists and bookkeeping). */
+  readonly hash: string | null;
+  /** Its file in the new place. */
+  readonly to: string;
+}
+
+/** D-197: this device is moving your own lists to another place (`move.ts`). */
+export interface Moving {
+  readonly to: MovePlace;
+  folderId: string | null;
+  /** Whether the new place was free (new, or left before); false: another device syncs there. */
+  mine: boolean | null;
+  copied: Record<string, Copied>;
+  /** The old place says that they moved: from here on it is only finished, never undone. */
+  marked: boolean;
+}
+
 export interface SyncState {
   readonly flint: 1;
   /** The Drive folder's ID, null until the first sync made or found it. */
@@ -82,6 +116,9 @@ export interface SyncState {
   landing: Landing[];
   /** D-190 Q9: other PCs' versions this PC's writes replaced, still to be merged back, likewise. */
   replaced: Record<string, Replaced>;
+  /** Where they are; not said: Google Drive (before D-197 there was no other). */
+  provider: 'google' | 'microsoft';
+  moving: Moving | null;
 }
 
 export function emptyState(): SyncState {
@@ -103,6 +140,8 @@ export function emptyState(): SyncState {
     landing: [],
     writes: {},
     replaced: {},
+    provider: 'google',
+    moving: null,
   };
 }
 
@@ -116,6 +155,25 @@ function isLanding(value: unknown): value is Landing {
     (each['undo'] === undefined || each['undo'] === null || text('undo')) &&
     (each['item'] === null || [fileId, revision, name].every((part) => typeof part === 'string'))
   );
+}
+
+function readMoving(value: unknown): Moving | null {
+  const moving = value as Partial<Moving> | null | undefined;
+  const { to } = moving ?? {};
+  if (!moving || !to || typeof to.account !== 'string') return null;
+  if (to.provider !== 'google' && to.provider !== 'microsoft') return null;
+  const copied = moving.copied && typeof moving.copied === 'object' ? moving.copied : {};
+  return {
+    to: { provider: to.provider, account: to.account },
+    folderId: typeof moving.folderId === 'string' ? moving.folderId : null,
+    mine: typeof moving.mine === 'boolean' ? moving.mine : null,
+    copied: Object.fromEntries(
+      Object.entries(copied).filter(
+        ([, each]) => typeof each?.to === 'string' && typeof each.flintId === 'string',
+      ),
+    ),
+    marked: moving.marked === true,
+  };
 }
 
 /** Reads state.json tolerantly: anything missing gets its empty value. */
@@ -155,6 +213,8 @@ export function readState(text: string | null): SyncState {
         Array.isArray(entry?.versions),
       ),
     ) as SyncState['replaced'];
+    state.provider = value.provider === 'microsoft' ? 'microsoft' : 'google';
+    state.moving = readMoving(value.moving);
     state.lastSync = typeof value.lastSync === 'number' ? value.lastSync : null;
   } catch {
     // An unreadable state file is a new connection (docs/04 §7).

@@ -19,10 +19,12 @@ import { madeFrom } from './diff.js';
 import { mergeLists, type ListVersions } from './merge.js';
 import { taskIds, withoutTasks } from './tasks-of.js';
 import type { Combine } from './text-merge.js';
+import { JUST_MOVED } from './state.js';
 import { madeAtOnce, mergeJson, writtenOver, type SideBySide, type WriteMark } from './replaced.js';
 import type { Landing, LinkedFile, SyncState, SyncedGroup, SyncedItem } from './state.js';
 import { documentLines, isNewerFormat, parseDocument, type TaskNode } from '../format/document.js';
 import { sha256 } from '../spaces/sha256.js';
+import { readMoved, SYNC_VERSION, type CompatFile, type Moved, type SyncApp } from './compat.js';
 import { decodeUtf8, encodeUtf8 } from './utf8.js';
 
 /**
@@ -30,20 +32,20 @@ import { decodeUtf8, encodeUtf8 } from './utf8.js';
  * nothing was read, merged or written.
  */
 export type SyncStatus =
-  'synced' | 'offline' | 'auth' | 'quota' | 'folder-gone' | 'error' | 'update';
-
-/** SYNC-02 (D-166): the highest sync version (the layout of Drive's folder) this code handles. */
-export const SYNC_VERSION = 1;
+  | 'synced'
+  | 'offline'
+  | 'auth'
+  | 'quota'
+  | 'folder-gone'
+  | 'error'
+  | 'update'
+  /** D-197: your lists are somewhere else now (`SyncReport.moved`): nothing was read or written. */
+  | 'moved'
+  /** D-197: another device is copying them here right now: nothing was read or written. */
+  | 'filling';
 
 /** A device's own entry is rewritten at most this often when nothing else about it changed. */
 const SEEN_EVERY_MS = 60 * 60 * 1000;
-
-/** The app a device runs, as recorded in `compat.json`. */
-export interface SyncApp {
-  /** `Flint` (Windows) or `Flint for Android`. */
-  readonly name: string;
-  readonly version: string;
-}
 
 /** A device that syncs with this Drive folder (Settings → Sync's devices, SYNC-02). */
 export interface SyncDevice extends SyncApp {
@@ -87,6 +89,9 @@ export interface SyncReport {
   /** SYNC-02, status `update`: Drive's sync version and who raised it, when known. */
   readonly driveSync?: number;
   readonly raisedBy?: SyncRaise | null;
+  /** Status `moved` (D-197): where your lists are now. Status `filling`: the device copying them. */
+  readonly moved?: Moved;
+  readonly filling?: string;
   /**
    * SYNC-02: synced lists and notes written by a newer Flint (04 §3) that changed on both sides:
    * never merged; left as they are on both sides until this PC's Flint is updated.
@@ -113,14 +118,6 @@ interface RemovedFile {
     { how: 'deleted' | 'unsynced'; at: number; device: string; file?: string }
   >;
 }
-/** SYNC-02 (D-166, docs/04 §7): what Drive's folder needs, and who syncs with it. */
-interface CompatFile {
-  flint: 1;
-  sync: number;
-  raisedBy?: { device: string; app: string; version: string } | null;
-  devices: Record<string, { app: string; version: string; sync: number; seen: string }>;
-}
-
 /** Task-time fields this code knows; any other a newer Flint added is carried along (SYNC-02). */
 const TASK_TIME_KEYS = new Set(['c', 't', 'cb', 'tb']);
 
@@ -309,6 +306,33 @@ export class SyncEngine {
 
   /** Deleted lists whose versions Drive refuses to give: nothing says others are at them now. */
   private readonly withheld = new Set<string>();
+
+  /**
+   * D-197, before this device follows a move: what its last writes at the old place replaced is
+   * brought into its lists here, reading only. False: a list couldn't be written now, or Drive
+   * refused; asked again later.
+   */
+  async gather(): Promise<boolean> {
+    const { drive, local, state } = this;
+    if (!(await this.land([], () => undefined, 'callout'))) return false;
+    const keys = new Set([...Object.keys(state.writes), ...Object.keys(state.replaced)]);
+    if (state.folderId === null || keys.size === 0) return true;
+    const files = await drive.list(state.folderId);
+    for (const id of keys) {
+      const file = files.find((each) => each.kind === 'list' && each.flintId === id);
+      if (!file || !state.items[id]) continue;
+      if (local.busy?.(id)) return false;
+      await this.settle(id, file);
+      const mine = await local.read(id);
+      if (!state.replaced[id] || mine === null) continue;
+      const text = await this.withWaiting(id, file, local.now(), mine);
+      if (text !== mine) await local.write(id, text, state.items[id].localName);
+      delete state.replaced[id];
+      delete state.writes[id];
+      await this.save();
+    }
+    return true;
+  }
 
   /** How many runs a deleted list has waited. */
   private readonly held = new Map<string, number>();
@@ -1051,7 +1075,7 @@ export class SyncEngine {
       let result = await once();
       // Another PC's write was replaced by one of this run's (D-190 Q9): merged back at once, before
       // that PC reads the file and takes its own change for deleted.
-      for (let run = 0; run < REPAIR_RUNS && result.status !== 'update'; run++) {
+      for (let run = 0; run < REPAIR_RUNS && ['synced', 'quota'].includes(result.status); run++) {
         const waiting = this.waiting();
         if (waiting === 0) break;
         result = await once();
@@ -1150,6 +1174,10 @@ export class SyncEngine {
         message: `Drive's folder is at sync version ${compat.sync}; this Flint handles ${SYNC_VERSION}`,
       });
     }
+    // D-197: your lists moved from here, or are being copied here: this device waits.
+    const moved = readMoved(compatRead);
+    if (moved) return report('moved', { moved, devices: compatDevices(compat) });
+    if (compatRead?.filling) return report('filling', { filling: compatRead.filling.device });
     const compatBefore = compatFileRemote ? JSON.stringify(compatRead) : '';
     const mineEntry = compat.devices[device];
     const seenAt = Date.parse(String(mineEntry?.seen ?? ''));
@@ -1361,7 +1389,8 @@ export class SyncEngine {
         const base = await bases.get(id);
         // This PC's last write wasn't among Drive's versions yet (`write`). The file still holds it:
         // nothing changed there, and a list deleted or a task moved here counts as ever.
-        if (file && previous.revision === '' && decoder.decode(await drive.read(file)) === base) {
+        const unknown = previous.revision === '' || previous.revision === JUST_MOVED;
+        if (file && unknown && decoder.decode(await drive.read(file)) === base) {
           previous = { ...previous, revision: file.revision };
           state.items[id] = previous;
         }
@@ -1983,6 +2012,7 @@ export class SyncEngine {
       remoteOnly,
       remoteGroups: groupsFile.groups,
       devices: compatDevices(compat),
+      driveSync: compat.sync,
       newer,
     });
   }

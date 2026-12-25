@@ -76,7 +76,8 @@ export class FakeDrive {
 
   private next(prefix: string): string {
     this.counter++;
-    return `${prefix}${this.counter}`;
+    // (No two Drives share an ID.)
+    return `${this.one ? 'one-' : ''}${prefix}${this.counter}`;
   }
 
   private check(call: string): void {

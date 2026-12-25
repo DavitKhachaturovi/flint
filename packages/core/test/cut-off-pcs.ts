@@ -4,6 +4,7 @@
  */
 import { DriveError, type Drive, type LocalItem, type LocalSide } from '../src/sync/drive.js';
 import { SyncEngine, type SyncReport } from '../src/sync/engine.js';
+import { cancelMove, followMove, movePlace, type MoveOptions } from '../src/sync/move.js';
 import { FakeDrive } from '../src/sync/fake-drive.js';
 import { readState, type SyncState } from '../src/sync/state.js';
 import { numbers, People, START, TASKS, type Outcome } from './several-lists.js';
@@ -15,7 +16,9 @@ export type Stop =
 
 export class CutPc {
   readonly device: string;
-  readonly drive: FakeDrive;
+  drive: FakeDrive;
+  /** Both places your lists can be in (D-197). */
+  places: { readonly google: FakeDrive; readonly microsoft: FakeDrive } | null = null;
   readonly lists = new Map<string, { name: string; text: string }>();
   readonly bases = new Map<string, string>();
   readonly trash: string[] = [];
@@ -49,6 +52,7 @@ export class CutPc {
   restart(flint = this.flint): void {
     this.flint = flint;
     this.state = flint.readState(this.saved);
+    if (this.places) this.drive = this.places[this.state.provider];
     this.state.mode = 'everything';
     this.closed = false;
     this.engine = this.started();
@@ -75,10 +79,9 @@ export class CutPc {
     throw new Error('closed');
   }
 
-  private started(): SyncEngine {
-    const { state, lists, bases, drive } = this;
+  private through(drive: FakeDrive): Drive {
     const real = drive.as();
-    const through: Drive = {
+    return {
       folder: (...args) => this.step('drive folder', () => real.folder(...args)),
       list: (...args) => this.step('drive list', () => real.list(...args)),
       read: (file) =>
@@ -98,6 +101,10 @@ export class CutPc {
         restore: (file) => this.step('drive restore', () => real.restore?.(file) ?? null),
       }),
     };
+  }
+
+  private started(): SyncEngine {
+    const { state, lists, bases, drive } = this;
     const local: LocalSide = {
       device: this.device,
       now: () => drive.clock,
@@ -142,7 +149,7 @@ export class CutPc {
       linkedFileSize: () => Promise.resolve(null),
     };
     return new this.flint.SyncEngine({
-      drive: through,
+      drive: this.through(drive),
       local,
       state,
       bases: {
@@ -165,6 +172,79 @@ export class CutPc {
     if (this.closed) this.restart();
     else this.saved = JSON.stringify(this.state);
     return status;
+  }
+
+  private goesTo(provider: 'google' | 'microsoft'): MoveOptions {
+    if (!this.places) throw new Error('one place only');
+    const { device, state, bases } = this;
+    return {
+      from: this.through(this.drive),
+      to: this.through(this.places[provider]),
+      place: { provider, account: 'you@example.com' },
+      state,
+      save: () => this.step('state', () => void (this.saved = JSON.stringify(state))),
+      bases: {
+        get: (id) => Promise.resolve(bases.get(id) ?? null),
+        set: (id, text) => this.step(`base ${id}`, () => void bases.set(id, text)),
+        delete: (id) => this.step(`base ${id}`, () => void bases.delete(id)),
+      },
+      read: (id) => Promise.resolve(this.lists.get(id)?.text ?? null),
+      device,
+      app: { name: 'Flint', version: '1.11.0' },
+      now: () => this.drive.clock,
+      folderName: 'Flint',
+      cancelled: () => this.giveUp,
+      settled: async () => {
+        for (let run = 0; run < 4; run++) {
+          const { status, again } = await this.engine.run();
+          if (this.closed) throw new Error('closed');
+          if (status !== 'synced') return false;
+          const left = [state.writes, state.replaced, state.landing].flatMap(Object.keys);
+          if (!again && left.length === 0) return true;
+        }
+        return false;
+      },
+    };
+  }
+
+  /** The user cancels, when a move asks. */
+  giveUp = false;
+
+  /** This PC is at the other place from here on. */
+  private async arrive(provider: 'google' | 'microsoft', next: SyncState): Promise<void> {
+    const state: SyncState = { ...next, provider };
+    await this.step('state', () => void (this.saved = JSON.stringify(state)));
+    this.restart();
+  }
+
+  /** Moves your lists (or goes on with it). Throws as `movePlace` does, and 'closed'. */
+  async move(provider: 'google' | 'microsoft', stop: Stop | null = null): Promise<void> {
+    this.stop = stop;
+    this.steps = 0;
+    try {
+      await this.arrive(provider, await movePlace(this.goesTo(provider)));
+    } finally {
+      this.stop = null;
+    }
+  }
+
+  async cancel(provider: 'google' | 'microsoft'): Promise<void> {
+    await cancelMove(this.goesTo(provider));
+  }
+
+  /** Goes along with a move another PC made. */
+  async follow(provider: 'google' | 'microsoft', stop: Stop | null = null): Promise<void> {
+    this.stop = stop;
+    this.steps = 0;
+    try {
+      const next = await followMove({
+        ...this.goesTo(provider),
+        gathered: () => this.engine.gather(),
+      });
+      await this.arrive(provider, next);
+    } finally {
+      this.stop = null;
+    }
   }
 
   leave(id: string, how: 'deleted' | 'away'): void {
