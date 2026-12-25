@@ -208,6 +208,7 @@ describe('Today (MOB-04)', () => {
         at: new Date(2026, 2, 10, 15).getTime(),
         title: 'Review the pull request',
         listName: 'Unicorn',
+        priority: null,
       },
     ]);
     await flint.setMuted('bb11', true, NOW);

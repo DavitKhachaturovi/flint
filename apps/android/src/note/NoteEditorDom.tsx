@@ -13,9 +13,13 @@ import { EditorView } from '@codemirror/view';
 import { EDITOR_COMMANDS, editorExtensions } from '@flint/editor';
 import { useDOMImperativeHandle, type DOMImperativeFactory, type DOMProps } from 'expo/dom';
 import { useEffect, useRef, type ReactElement, type Ref } from 'react';
+import type { SaveMoment } from './NoteScreen';
 
 export interface NoteEditorHandle extends DOMImperativeFactory {
-  /** A keyboard-bar command: an editor command's id, or `indent`, `outdent`, `undo`, `redo`. */
+  /**
+   * A keyboard-bar command: an editor command's id, or `indent`, `outdent`, `undo`, `redo`; or
+   * `flush`: the text goes to be saved now (with it, why: 'away' or 'leaving').
+   */
   run: (...args: unknown[]) => void;
   focus: () => void;
 }
@@ -28,7 +32,7 @@ const SAVE_AFTER_MS = 400;
 export default function NoteEditorDom(props: {
   readonly ref: Ref<NoteEditorHandle>;
   readonly text: string;
-  readonly onChange: (text: string) => Promise<void>;
+  readonly onChange: (text: string, moment: SaveMoment) => Promise<void>;
   readonly dom?: DOMProps;
 }): ReactElement {
   const host = useRef<HTMLDivElement>(null);
@@ -50,7 +54,7 @@ export default function NoteEditorDom(props: {
             if (!update.docChanged) return;
             clearTimeout(timer);
             timer = setTimeout(() => {
-              void onChange.current(update.state.doc.toString());
+              void onChange.current(update.state.doc.toString(), 'typing');
             }, SAVE_AFTER_MS);
           }),
         ],
@@ -59,9 +63,6 @@ export default function NoteEditorDom(props: {
     view.current = editor;
     return () => {
       clearTimeout(timer);
-      // Leaving the note: what was typed last still goes to be saved.
-      const text = editor.state.doc.toString();
-      if (text !== props.text) void onChange.current(text);
       editor.destroy();
       view.current = null;
     };
@@ -75,6 +76,11 @@ export default function NoteEditorDom(props: {
         const editor = view.current;
         const id = args[0];
         if (!editor || typeof id !== 'string') return;
+        if (id === 'flush') {
+          const moment = args[1] === 'leaving' ? 'leaving' : 'away';
+          void onChange.current(editor.state.doc.toString(), moment);
+          return;
+        }
         if (id === 'indent') indentMore(editor);
         else if (id === 'outdent') indentLess(editor);
         else if (id === 'undo') undo(editor);

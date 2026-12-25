@@ -90,6 +90,15 @@ export interface Done {
   readonly key: string | null;
 }
 
+/** A task whose reminder is still to ring. */
+export interface RingingTask {
+  readonly key: string;
+  readonly at: number;
+  readonly title: string;
+  readonly listName: string;
+  readonly priority: Priority | null;
+}
+
 /** Why a name can't be used, said next to it. */
 export class NameProblem extends Error {}
 
@@ -348,22 +357,15 @@ export class Workspace {
   }
 
   /** Every reminder still to ring, for Android's alarms (MOB-08). */
-  reminders(
-    now: Date,
-  ): {
-    readonly key: string;
-    readonly at: number;
-    readonly title: string;
-    readonly listName: string;
-  }[] {
+  reminders(now: Date): RingingTask[] {
     return this.taskLists().flatMap((list) =>
       [...allTasks(list.file.document)].flatMap(({ task }) => {
         const { reminder, muted } = task.line.fields;
         // A provisional key isn't in the file yet: a notification couldn't name the task by it.
         if (!reminder || muted || task.line.status !== ' ' || task.key.startsWith('~')) return [];
         const at = toDate(atDefaultTime(reminder.value)).getTime();
-        const { title, listName } = taskRow(task, this.home(list), now);
-        return at > now.getTime() ? [{ key: task.key, at, title, listName }] : [];
+        const { title, listName, priority } = taskRow(task, this.home(list), now);
+        return at > now.getTime() ? [{ key: task.key, at, title, listName, priority }] : [];
       }),
     );
   }

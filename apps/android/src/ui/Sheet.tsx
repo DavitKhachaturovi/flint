@@ -1,0 +1,146 @@
+import { useEffect, type ReactElement, type ReactNode } from 'react';
+import { BackHandler, KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  FadeIn,
+  FadeOut,
+  SlideInDown,
+  SlideOutDown,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
+import { color, duration, font, radius } from '../theme';
+import { Icon, type IconName } from './icons';
+
+/**
+ * A sheet from the bottom (docs/03 §8): it rises over a dimmed screen; a swipe down, a tap outside
+ * or Android's back closes it.
+ */
+export function Sheet(props: {
+  readonly label: string;
+  readonly onClose: () => void;
+  readonly children: ReactNode;
+}): ReactElement {
+  const { onClose } = props;
+  const insets = useSafeAreaInsets();
+  const pulled = useSharedValue(0);
+
+  useEffect(() => {
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      onClose();
+      return true;
+    });
+    return () => back.remove();
+  }, [onClose]);
+
+  const pull = Gesture.Pan()
+    .activeOffsetY(8)
+    .failOffsetX([-24, 24])
+    .onUpdate((event) => {
+      pulled.value = Math.max(0, event.translationY);
+    })
+    .onEnd((event) => {
+      if (event.translationY > 90 || event.velocityY > 900) scheduleOnRN(onClose);
+      else pulled.value = withSpring(0, { duration: duration.sheet });
+    });
+  const place = useAnimatedStyle(() => ({ transform: [{ translateY: pulled.value }] }));
+
+  return (
+    <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
+      <Animated.View
+        entering={FadeIn.duration(duration.base)}
+        exiting={FadeOut.duration(duration.base)}
+        style={[StyleSheet.absoluteFill, styles.scrim]}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+          onPress={onClose}
+          style={styles.fill}
+        />
+      </Animated.View>
+      <KeyboardAvoidingView behavior="padding" style={styles.bottom} pointerEvents="box-none">
+        <Animated.View
+          entering={SlideInDown.duration(duration.sheet)}
+          exiting={SlideOutDown.duration(duration.base)}
+          accessibilityLabel={props.label}
+        >
+          <GestureDetector gesture={pull}>
+            <Animated.View
+              style={[styles.sheet, { paddingBottom: Math.max(12, insets.bottom) }, place]}
+            >
+              <View style={styles.handle} />
+              {props.children}
+            </Animated.View>
+          </GestureDetector>
+        </Animated.View>
+      </KeyboardAvoidingView>
+    </View>
+  );
+}
+
+/** One choice in a sheet's menu. */
+export function SheetRow(props: {
+  readonly text: string;
+  readonly onPress: () => void;
+  readonly icon?: IconName;
+  readonly mark?: ReactElement;
+  readonly detail?: string;
+  readonly on?: boolean;
+}): ReactElement {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      {...(props.on !== undefined && { accessibilityState: { selected: props.on } })}
+      onPress={props.onPress}
+      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+    >
+      <View style={styles.rowIcon}>{props.mark ?? (props.icon && <Icon name={props.icon} />)}</View>
+      <Text numberOfLines={1} style={styles.rowText}>
+        {props.text}
+      </Text>
+      {props.detail !== undefined && <Text style={styles.rowDetail}>{props.detail}</Text>}
+      {props.on && <Icon name="check" size={18} color={color.textHighlight} weight={2.4} />}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  scrim: { backgroundColor: color.scrim },
+  bottom: { flex: 1, justifyContent: 'flex-end' },
+  sheet: {
+    backgroundColor: color.groundFloat,
+    borderTopLeftRadius: radius.popup,
+    borderTopRightRadius: radius.popup,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: color.edgeFloat,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    gap: 14,
+  },
+  handle: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: color.handle,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    minHeight: 52,
+    marginHorizontal: -6,
+    paddingHorizontal: 10,
+    borderRadius: radius.row,
+  },
+  rowPressed: { backgroundColor: color.groundAction },
+  rowIcon: { width: 22, alignItems: 'center' },
+  rowText: { flex: 1, fontFamily: font.regular, fontSize: 16, color: color.textBody },
+  rowDetail: { fontFamily: font.mono, fontSize: 12.5, color: color.textMuted },
+});
