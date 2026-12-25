@@ -5,12 +5,31 @@
  */
 import { mkdir, readFile, rm, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { SpaceProvider } from '@flint/core/spaces';
 import { readState, type BaseStore, type SyncState } from '@flint/core/sync';
 import { removeFile, writeFileAtomic } from '../storage/atomic.js';
 
 export interface Account {
   readonly email: string;
   readonly refreshToken: string;
+  /** Not said: Google's. */
+  readonly provider?: SpaceProvider;
+  /** A Microsoft account that lets Flint open its own folder only (D-197); not said: all its files. */
+  readonly access?: 'own';
+}
+
+/** An account as it was stored, by any version; null when it isn't one. */
+export function readAccount(text: string): Account | null {
+  const value = JSON.parse(text) as Partial<Account> | null;
+  if (typeof value?.refreshToken !== 'string' || typeof value.email !== 'string') return null;
+  const { email, refreshToken } = value;
+  if (value.provider !== 'microsoft') return { email, refreshToken };
+  return {
+    email,
+    refreshToken,
+    provider: 'microsoft',
+    ...(value.access === 'own' && { access: 'own' }),
+  };
 }
 
 /** What encrypts the account (`signInCipher`; a plain stand-in in tests). It rejects when it can't. */

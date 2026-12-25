@@ -110,6 +110,31 @@ describe('signInMicrosoft', () => {
     );
   });
 
+  it('for your own lists asks for Flint’s own folder only, and says what was given (D-197)', async () => {
+    const signedIn = async (scope: string | undefined): Promise<string> => {
+      const { fetch, bodies } = endpoint({ ...tokens, ...(scope !== undefined && { scope }) });
+      let asked: URL | null = null;
+      const result = await signInMicrosoft(
+        answers(
+          (state) => ({ code: 'the-code', state }),
+          (url) => (asked = url),
+        ),
+        fetch,
+        undefined,
+        'own',
+      ).result;
+      const wanted = 'openid email offline_access Files.ReadWrite.AppFolder';
+      expect((asked as URL | null)?.searchParams.get('scope')).toBe(wanted);
+      expect(bodies[0]?.get('scope')).toBe(wanted);
+      return result.access;
+    };
+    expect(await signedIn('Files.ReadWrite.AppFolder')).toBe('own');
+    // It gave Flint all of its files before: Microsoft answers with both.
+    expect(await signedIn('Files.ReadWrite.AppFolder Files.ReadWrite')).toBe('all');
+    expect(await signedIn('https://graph.microsoft.com/Files.ReadWrite openid')).toBe('all');
+    expect(await signedIn(undefined)).toBe('own');
+  });
+
   it('refuses a forged state, a declined consent, and an answer that names nobody', async () => {
     const { fetch, bodies } = endpoint(tokens);
     await expect(
@@ -143,6 +168,17 @@ describe('refreshMicrosoft', () => {
     expect(await refreshMicrosoft('refresh-1', without.fetch)).toMatchObject({
       refreshToken: 'refresh-1',
     });
+  });
+
+  it('is renewed with the access it has, and learns when it was given more elsewhere (D-197)', async () => {
+    const own = endpoint({ ...tokens, scope: 'Files.ReadWrite.AppFolder' });
+    expect((await refreshMicrosoft('r', own.fetch, 'own')).access).toBe('own');
+    expect(own.bodies[0]?.get('scope')).toContain('Files.ReadWrite.AppFolder');
+    const more = endpoint({ ...tokens, scope: 'Files.ReadWrite.AppFolder Files.ReadWrite' });
+    expect((await refreshMicrosoft('r', more.fetch, 'own')).access).toBe('all');
+    const all = endpoint({ ...tokens, scope: 'Files.ReadWrite' });
+    expect((await refreshMicrosoft('r', all.fetch)).access).toBe('all');
+    expect(all.bodies[0]?.get('scope')).toBe('openid email offline_access Files.ReadWrite');
   });
 
   it('a refused token means signing in again; a server’s trouble doesn’t', async () => {

@@ -12,12 +12,10 @@ import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { removeFile, writeFileAtomic } from '../storage/atomic.js';
 import type { SpaceProvider } from '@flint/core/spaces';
-import type { Account, Cipher } from '../sync/store.js';
+import { readAccount, type Account, type Cipher } from '../sync/store.js';
 
-/** A connected account; without `provider` (personal sync's, and before S5) it is Google's. */
-export interface SpaceAccount extends Account {
-  readonly provider?: SpaceProvider;
-}
+/** A connected account; without `provider` (before S5) it is Google's. */
+export type SpaceAccount = Account;
 
 const MICROSOFT = 'microsoft:';
 
@@ -81,15 +79,7 @@ export class AccountStore {
 
   private async read(path: string): Promise<SpaceAccount | null> {
     try {
-      const text = await this.cipher.decrypt(await readFile(path));
-      const value = JSON.parse(text) as Partial<SpaceAccount>;
-      return typeof value.email === 'string' && typeof value.refreshToken === 'string'
-        ? {
-            email: value.email,
-            refreshToken: value.refreshToken,
-            ...(value.provider === 'microsoft' && { provider: value.provider }),
-          }
-        : null;
+      return readAccount(await this.cipher.decrypt(await readFile(path)));
     } catch {
       return null;
     }

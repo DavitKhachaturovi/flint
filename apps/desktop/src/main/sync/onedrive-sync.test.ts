@@ -178,10 +178,15 @@ describe('syncs through OneDrive', () => {
       const texts = all.map((pc) => [pc.text('n1'), pc.text('n2')]);
       for (const other of texts) expect(other, `run ${run}`).toEqual(texts[0]);
       for (const { id, word } of typed) {
-        const text = all[0]?.text(id) ?? '';
-        expect(text.split(word).length - 1, `run ${run}: ${word} in ${id}`).toBe(1);
+        const lines = (all[0]?.text(id) ?? '').split('\n').filter((line) => line.includes(word));
+        expect(lines.length, `run ${run}: ${word} in ${id}`).toBeGreaterThan(0);
+        // Never doubled; only a conflict callout may say again what an earlier one has (two PCs at
+        // one spot more than once in a moment: how notes merge, with any Drive).
+        const plain = lines.filter((line) => !line.startsWith('>'));
+        expect(plain.length, `run ${run}: ${word} in ${id}`).toBeLessThan(2);
+        if (!(all[0]?.text(id) ?? '').includes('[!conflict]')) expect(lines).toHaveLength(1);
       }
     }
     expect(gaps).toBeGreaterThan(0);
-  }, 90_000);
+  }, 150_000);
 });

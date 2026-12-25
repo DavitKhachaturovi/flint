@@ -2923,6 +2923,7 @@ async function start(): Promise<void> {
             : Promise.resolve({
                 address: next,
                 personal: true,
+                access: 'all' as const,
                 refreshToken: `test-${next}`,
                 accessToken: 'test',
                 expires: Date.now() + 3_600_000,
