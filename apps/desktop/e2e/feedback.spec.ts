@@ -336,6 +336,24 @@ test('wide and tall pictures get smaller to fit, never cut: in a note and in a t
   expect((await shapes('.context-panel')).every((each) => each.off === 0)).toBe(true);
 });
 
+test('a link pattern left half-typed is there again; Cancel lets it go (NOTE-07, D-198)', async () => {
+  const settings = main.locator('.sidebar-foot .nav', { hasText: 'Settings' });
+  await settings.click();
+  const add = main.getByRole('button', { name: /^Add( a)? (link )?pattern/ });
+  await add.click();
+  const field = main.getByLabel('Example link', { exact: true });
+  await field.last().fill('https://tracker.example/T-12');
+  await open('Work');
+  await settings.click();
+  await expect(field.last()).toHaveValue('https://tracker.example/T-12');
+  await main.locator('.link-editor').getByRole('button', { name: 'Cancel' }).click();
+  await expect(main.locator('.link-editor')).toHaveCount(0);
+  await open('Work');
+  await settings.click();
+  await expect(add).toBeVisible();
+  await expect(main.locator('.link-editor')).toHaveCount(0);
+});
+
 test('mini’s Today keeps a reminder of today whose time has passed (MINI-01, D-198)', async () => {
   await app.evaluate(() =>
     (globalThis as { __flintE2E?: { showMini?: () => void } }).__flintE2E?.showMini?.(),
@@ -391,6 +409,13 @@ test('the capture popup’s Note mode: Ctrl+J, plain text, the latest quick note
           ...more,
         });
     }, extra);
+  // It appears once: Chromium's own fade on showing a window (over Flint's) is off. Filmed frame by
+  // frame when it was found; a test can only see that it stays off.
+  expect(
+    await app.evaluate(({ app: flintApp }) =>
+      flintApp.commandLine.hasSwitch('wm-window-animations-disabled'),
+    ),
+  ).toBe(true);
   await shown();
   await expect(popup.getByRole('button', { name: 'Attach' })).toHaveCount(0);
   await box.fill('ask Sam !h ##Work');
@@ -502,5 +527,12 @@ test('a shared space: Add beside the address, a click outside keeps what was typ
       return inside && box.top >= 0 && (foot?.bottom ?? 9999) <= window.innerHeight - 12;
     });
   await expect.poll(fits).toBe(true);
+  // A short name is whole; a long one and the addresses give way.
+  const cut = (name: string): Promise<boolean> =>
+    card
+      .locator('.space-member-name', { hasText: name })
+      .evaluate((each) => each.scrollWidth > each.clientWidth);
+  expect(await cut('eli')).toBe(false);
+  expect(await cut('alexandra')).toBe(true);
   await main.keyboard.press('Escape');
 });

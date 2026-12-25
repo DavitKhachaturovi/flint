@@ -9956,7 +9956,9 @@ body[data-tour-step='5'] .main .row .pin-hover {
   white-space: nowrap;
 }
 .space-member-name {
-  max-width: 55%;
+  /* The address gives way first; a name only past half the row. */
+  flex-shrink: 0;
+  max-width: 50%;
 }
 .space-member-address {
   font-family: var(--fl-font-mono);

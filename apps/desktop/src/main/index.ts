@@ -359,6 +359,11 @@ process.on('uncaughtException', (error) => {
   );
 });
 
+// CAP-01, D-111, D-198: Chromium fades a window in by itself when it is shown (200 ms from nothing),
+// but only after the window's last picture has been on the screen for a frame or two: the capture
+// popup seemed to appear, vanish and appear again. Flint's windows have their own way in and out.
+app.commandLine.appendSwitch('wm-window-animations-disabled');
+
 // D-156: in end-to-end tests the windows sit off-screen, never focused. Chromium can then take a
 // window for occluded or in the background and stop drawing frames and slow its timers to one a
 // second, now and then, on a busy runner: a click waiting for a frame hung, short timers took

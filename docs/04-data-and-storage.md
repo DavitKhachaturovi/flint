@@ -47,7 +47,7 @@ App data (not in the Flint folder):
   focus-state.json              ← Focus's timer: the mode, when the session ends (or the time left while paused), the day's session number (FOCUS-01, D-170; machine state, never synced)
   drafts.json                   ← capture popup draft (CAP-08)
   draft-attachments            ← images pasted into the draft, until the capture is saved (CAP-06)
-  reminders-state.json          ← last-fired bookkeeping for missed-reminder recovery (REM-07)
+  reminders-state.json          ← which reminders were shown, since when this PC shows them, and the lists it knows (REM-07, D-198)
   sync\                         ← Google Drive sync: the encrypted account, state.json, the merge bases (SYNC-01, §7, D-161)
   agent-token                   ← AGENT-01 (D-185): the 256-bit token agents' requests must carry; only while agents are on, renewed at each start and turn-on
   agent-state.json              ← AGENT-01 (D-185, Proposed): no secret; Flint's process ID, whether agents are on, read-only or paused, the pipe's name and the version, for `flint.exe`
