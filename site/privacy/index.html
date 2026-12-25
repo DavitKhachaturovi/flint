@@ -6,7 +6,7 @@
     <title>Privacy · Flint</title>
     <meta
       name="description"
-      content="Flint's privacy policy: your notes stay on your PC unless you sync them to your own Google Drive or share them in a space. No server, no telemetry, no Flint account."
+      content="Flint's privacy policy: your notes stay on your PC unless you sync them to your own Google Drive or OneDrive or share them in a space. No server, no telemetry, no Flint account."
     />
     <meta
       http-equiv="Content-Security-Policy"
@@ -72,15 +72,15 @@
       <main class="doc">
         <p class="label">Privacy policy</p>
         <h1>Your notes stay yours.</h1>
-        <p class="updated">Last updated 23 December 2026</p>
+        <p class="updated">Last updated 25 December 2026</p>
 
         <div class="summary">
           <p>
             Flint keeps your lists and notes as plain files on your PC. It has no server, no Flint
-            account and no telemetry. What you choose to sync goes to your own Google Drive. What
-            you put in a shared space goes to the Google Drive of the person who made it, and the
-            people in it can read and change it. What you let an AI agent read goes to that agent's
-            AI provider. All three are off until you turn them on.
+            account and no telemetry. What you choose to sync goes to your own Google Drive or
+            OneDrive. What you put in a shared space goes to the Google Drive or OneDrive of the
+            person who made it, and the people in it can read and change it. What you let an AI
+            agent read goes to that agent's AI provider. All three are off until you turn them on.
           </p>
         </div>
 
@@ -119,8 +119,8 @@
             the request, as with any download; Flint sends nothing about you or your notes.
           </li>
           <li>
-            <strong>Google Drive</strong>, only if you connect it, for sync and shared spaces
-            (below).
+            <strong>Google Drive and Microsoft OneDrive</strong>, each only if you connect it, for
+            sync and spaces (below).
           </li>
           <li>
             Nothing else. Flint has no analytics, no crash reporting service and no advertising.
@@ -167,9 +167,51 @@
           <a class="link" href="https://developers.google.com/terms/api-services-user-data-policy"
             >Google API Services User Data Policy</a
           >, including the Limited Use requirements. Data from your Google account is used only to
-          sync the items you choose between your own PCs and, in a shared space, with the people in
-          that space. It is never sold or used for advertising. Flint passes it to nobody else,
-          except an AI app you give it to or let read it (below), and we can't read it ourselves.
+          sync the items you choose between your own PCs (and to your own OneDrive, if you switch
+          your lists there) and, in a shared space, with the people in that space. It is never sold
+          or used for advertising. Flint passes it to nobody else, except an AI app you give it to
+          or let read it (below), and we can't read it ourselves.
+        </p>
+
+        <h2>Microsoft OneDrive sync</h2>
+        <p>
+          You can use OneDrive instead of Google Drive: for spaces from version 1.10 on, and for
+          your own lists and notes from version 1.11 on. It works the same way, straight from your
+          PC to your own OneDrive, only if you connect it.
+        </p>
+        <ul>
+          <li>
+            <strong>For your own lists and notes,</strong> Flint asks Microsoft only for its own
+            folder, <code>Apps/Flint</code> in your OneDrive. It can't open or change your other
+            files.
+          </li>
+          <li>
+            <strong>For spaces,</strong> Flint asks for access to all your OneDrive files, when you
+            first make or join a space there: Microsoft has no permission limited to Flint's own
+            files that also allows sharing. Flint uses only its own folders and the spaces you join.
+            Microsoft may keep this access for later sign-ins until you remove it.
+          </li>
+          <li>
+            <strong>Your Microsoft account:</strong> Flint reads your account's e-mail address to
+            show which account is connected. Your sign-in is kept on your PC, encrypted by Windows,
+            and is sent only to Microsoft.
+          </li>
+          <li>
+            <strong>Stopping:</strong> Disconnect in Settings removes the sign-in from your PC. To
+            end Flint's access everywhere, remove it at
+            <a class="link" href="https://account.live.com/consent/Manage"
+              >account.live.com/consent/Manage</a
+            >. Your files in OneDrive stay until you delete them.
+          </li>
+        </ul>
+
+        <h2>Switching between Google Drive and OneDrive</h2>
+        <p>
+          When you switch your own lists from one to the other, Flint copies them to the new place.
+          The files in the old place stay there until you delete them, or until you switch back and
+          your current lists replace them. A small file left in the old place says which account
+          your lists went to, with its e-mail address, so that your other PCs can offer to switch
+          too. It is in your own files; we never see it.
         </p>
 
         <h2>Shared spaces</h2>
@@ -181,7 +223,8 @@
         <ul>
           <li>
             <strong>Where it is kept:</strong> its lists, notes and attachments are in the Google
-            Drive of the person who made it, and as plain files on the PC of everyone in it.
+            Drive or OneDrive of the person who made it, and as plain files on the PC of everyone in
+            it.
           </li>
           <li>
             <strong>What the others can do and see:</strong> everyone in the space can read, change
@@ -191,29 +234,20 @@
           </li>
           <li>
             <strong>What stays yours:</strong> your pins, reminders and muted tasks in a space. They
-            are kept on your PC and in your own Google Drive, never in the shared files.
+            are kept on your PC and in your own Google Drive or OneDrive, never in the shared files.
           </li>
           <li>
-            <strong>Inviting people:</strong> the addresses you type go to Google, which gives those
-            people access. Flint sends no e-mail: it opens a ready-made one in Gmail, or copies the
-            link, for you to send.
+            <strong>Inviting people:</strong> the addresses you type go to Google or Microsoft,
+            whichever keeps the space, which gives those people access. Flint sends no e-mail: it
+            opens a ready-made one in Gmail, or copies the link, for you to send.
           </li>
           <li>
             <strong>Leaving:</strong> if you leave or are removed, the others keep their copies, and
             you keep yours unless you delete it. If the person who made the space leaves, it ends
-            for everyone: its files go to the trash in their Google Drive, and everyone keeps the
-            copy on their own PC.
+            for everyone: its files go to the trash in their Google Drive or OneDrive, and everyone
+            keeps the copy on their own PC.
           </li>
         </ul>
-
-        <h2>Microsoft OneDrive (not in version 1.9.1)</h2>
-        <p>
-          A later version will also let you keep spaces in OneDrive, only if you connect it.
-          Microsoft has no permission limited to Flint's own files that also allows sharing, so it
-          will ask you for access to all your OneDrive files. Flint will use only its own "Flint
-          spaces" folder and the spaces you join. Your sign-in will be kept on your PC, encrypted by
-          Windows, and sent only to Microsoft.
-        </p>
 
         <h2>AI agents</h2>
         <p>

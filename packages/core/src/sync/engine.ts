@@ -1614,6 +1614,19 @@ export class SyncEngine {
           continue;
         }
       }
+      if (
+        previous &&
+        file &&
+        file.id !== previous.fileId &&
+        files.some((each) => each.id === previous?.fileId)
+      ) {
+        // Two files for one list: PCs that synced it for the first time at once made one each, and the
+        // newer one counts. What this PC synced is the other one's text: no base for this one, or the
+        // lines it lacks would read as deleted.
+        previous = undefined;
+        delete state.items[id];
+        await bases.delete(id);
+      }
       if (previous) {
         const base = await bases.get(id);
         // This PC's last write wasn't among Drive's versions yet (`write`). The file still holds it:

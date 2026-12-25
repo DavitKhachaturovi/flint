@@ -2,7 +2,11 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0. 1.10.0: released (25 Dec 2026)
+## 0. 1.11.0: prepared (25 Dec 2026), waiting for Davit to try it
+
+On `next`: your own lists on OneDrive and switching (D-197). Release when Davit says so: `main` fast-forwarded to the green commit, Davit tags it. The privacy page goes out with it. Running beside it, each in its own session: faster sync and full-drive messages, Davit's bug reports, Flint for Android.
+
+## 0a. 1.10.0: released (25 Dec 2026)
 
 `main` and `v1.10.0` are at `4f9b369`. Left to try on real accounts: a OneDrive space shared with another person; a deleted list on Google Drive (04 §7). **Next:** your own lists through OneDrive too (D-197: decided and drawn, mockup 19; the client, the narrow sign-in, moving and following are built and tested on stand-ins, 04 §7; the screens are built (`SyncAccounts.tsx`, `SyncPlaces.tsx`), three reviews' findings fixed, tried by Davit on real accounts (25 Dec 2026); next the last review of the add-only rule, then the next version; the privacy page's wording for it needs Davit's OK); Flint for Android goes on in its own session (06 §7). Smaller, agreed for later: 06 §3 and §0's "Later".
 

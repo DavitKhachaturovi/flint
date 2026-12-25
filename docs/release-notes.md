@@ -2,6 +2,24 @@
 
 Detailed notes for every build handed out (D-64). Newest first. The app's What's new card shows the shorter, plain-language [`whats-new.md`](whats-new.md) instead (D-117).
 
+## 1.11.0 (25 Dec 2026)
+
+Your own lists through Google Drive or OneDrive, switching between them at any time, and three rare ways ordinary sync could lose an edit.
+
+- **Your own lists on OneDrive (SYNC-01; D-197, mockup 19):** Start syncing… asks where, then what. Syncing only your own lists asks Microsoft for `Files.ReadWrite.AppFolder`, Flint's own folder (`Apps/Flint`; in Microsoft's preview, measured on a real personal account); the wider `Files.ReadWrite` is asked for when a OneDrive space is first made or joined. A deleted list that comes back is taken out of OneDrive's recycle bin, as a file in it can't be read. Two lists with one name become "Trip" and "Trip 1" there.
+- **Switching (one place at a time):** everything is copied and read back, the old place is marked as moved, what other PCs still wrote is brought along, and then this PC goes over. Until the mark, Cancel or a failure leaves all as it was; after it, the move is finished at the next start, or by another PC after an hour. Other PCs pause and offer to go along, with what was changed on them. Going back to a place you left replaces its old copies, which go to its trash. A place another PC already uses is only added to; nothing there is changed or removed. Spaces stay where they are.
+- **Older versions:** the old place gets sync version 2, so a Flint before 1.11 stops there with "Update Flint to keep syncing" instead of going on alone.
+- **Rare losses in ordinary sync, fixed (in 1.10.0 too; about 1 in 10,000 random runs):** a delete that was cut off and undone while another PC put its own copy up; a list that came back after Flint was closed while taking over its delete; a task moving between two lists while Flint was closed in the middle of writing them.
+- **Two PCs starting to sync the same lists at the same moment** no longer lose the lines only one of them had (since 1.5.0).
+- **OneDrive spaces:** a space's file renamed or restored by hand in OneDrive no longer costs one of two edits made at the same moment (in 1.10.0).
+- **Sync & accounts:** the first row says that it is for lists outside your spaces, and where they are.
+- **The log** no longer has list or attachment names in OneDrive's errors (it never left your PC).
+- **Going back to 1.10.0:** with Google Drive as before. With your own lists on OneDrive they don't sync there, and 1.10 has no way to start it: switch back to Google Drive first.
+- **Policies (WEB-01):** the privacy policy at flintnotes.app describes your own lists on OneDrive, what Flint can open there, and what a switch leaves behind.
+- **Known:** a list deleted long ago at one place comes back when you switch to one where another PC still has it; a task can be there twice when it can't be told which copy is newer; the switch is refused when the old Drive is completely full. A deleted task can come back when a sync was cut off at that moment (D-190 Q9: kept when in doubt).
+- **Tried on real accounts (Davit, two copies on one PC):** starting, switching there and back, going along, Cancel. Not tried: a work or school account with your own lists; a OneDrive space shared with another person.
+- **Review rounds and tests:** four by a separate reviewer, each finding fixed with a test that failed first. Random tests with syncs and moves in the middle of each other, cut off anywhere, both places in use, clocks hours apart and days in between: nothing lost in the final version's runs but 1 of 6,000 that force a whole move into one request of another PC (left, D-197).
+
 ## 1.10.0 (24 Dec 2026)
 
 OneDrive for spaces, your own spaces on every device by themselves, one Sync & accounts section, and a reworked note merge that a sync cut off anywhere no longer harms.
