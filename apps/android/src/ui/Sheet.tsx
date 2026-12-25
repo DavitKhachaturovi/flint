@@ -101,6 +101,8 @@ export function SheetRow(props: {
   readonly mark?: ReactElement;
   readonly detail?: string;
   readonly on?: boolean;
+  /** No place for an icon before it. */
+  readonly plain?: boolean;
 }): ReactElement {
   return (
     <Pressable
@@ -109,7 +111,11 @@ export function SheetRow(props: {
       onPress={props.onPress}
       style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
     >
-      <View style={styles.rowIcon}>{props.mark ?? (props.icon && <Icon name={props.icon} />)}</View>
+      {!props.plain && (
+        <View style={styles.rowIcon}>
+          {props.mark ?? (props.icon && <Icon name={props.icon} />)}
+        </View>
+      )}
       <Text numberOfLines={1} style={styles.rowText}>
         {props.text}
       </Text>

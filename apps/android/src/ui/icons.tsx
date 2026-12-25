@@ -22,6 +22,29 @@ const LINES = {
   pin: ['M12 17v5M9 10.8V4h6v6.8l3 3.2v2H6v-2Z'],
   text: ['M4 6h16M4 12h16M4 18h10'],
   flag: ['M5 21V4M5 4h11l-2 4 2 4H5'],
+  checklist: ['m4.5 16 1.5 1.5 3-3M13 7h8M13 16h8'],
+  bullets: ['M9 6h12M9 12h12M9 18h12'],
+  numbers: ['M10 6h11M10 12h11M10 18h11M4 4v4M3 18h3l-3 2h3'],
+  indent: ['M11 6h10M11 12h10M11 18h10M3 9l3 3-3 3'],
+  outdent: ['M11 6h10M11 12h10M11 18h10M6 9l-3 3 3 3'],
+  heading: ['M6 5v14M18 5v14M6 12h12'],
+  bold: ['M7 5h6a3.5 3.5 0 0 1 0 7H7ZM7 12h7a3.5 3.5 0 0 1 0 7H7Z'],
+  undo: ['M9 14 4 9l5-5', 'M4 9h10a6 6 0 0 1 0 12h-3'],
+  link: [
+    'M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1',
+    'M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1',
+  ],
+  camera: ['M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z'],
+  file: ['M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z', 'M14 3v6h6'],
+  phone: ['M11 18h2'],
+  cloud: ['M7 18.5a4.5 4.5 0 0 1-.5-8.97A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 10Z'],
+  close: ['M6 6l12 12M18 6 6 18'],
+  clock: ['M12 7v5l3.5 2'],
+  sort: ['M4 7h16M7 12h10M10 17h4'],
+  folder: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'],
+  top: ['M5 4h14M12 20V9M7 13l5-5 5 5'],
+  swap: ['M4 8h13M14 5l3 3-3 3M20 16H7M10 13l-3 3 3 3'],
+  search: ['m20 20-3.5-3.5'],
   hash: ['M4 9h16M4 15h16M10 3 8 21M16 3l-2 18'],
   send: ['M12 19V5M6 11l6-6 6 6'],
   check: ['m5 12 5 5 9-10'],
@@ -53,6 +76,13 @@ export function Icon(props: {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
+      {name === 'checklist' && <Rect x={3} y={4} width={6} height={6} rx={1.5} />}
+      {name === 'phone' && <Rect x={6} y={2} width={12} height={20} rx={3} />}
+      {name === 'camera' && <Circle cx={12} cy={13} r={3.4} />}
+      {name === 'bullets' &&
+        [6, 12, 18].map((y) => <Circle key={y} cx={4} cy={y} r={1} fill={stroke} stroke="none" />)}
+      {name === 'clock' && <Circle cx={12} cy={12} r={9} />}
+      {name === 'search' && <Circle cx={11} cy={11} r={7} />}
       {name === 'today' && <Circle cx={12} cy={12} r={4} />}
       {name === 'image' && <Rect x={3} y={5} width={18} height={14} rx={2} />}
       {name === 'image' && <Circle cx={9} cy={10} r={1.6} />}

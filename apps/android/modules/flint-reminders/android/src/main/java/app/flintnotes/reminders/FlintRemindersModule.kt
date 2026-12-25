@@ -1,5 +1,6 @@
 package app.flintnotes.reminders
 
+import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -64,6 +65,21 @@ class FlintRemindersModule : Module() {
 
     /** Takes a notification away; its alarm stays. */
     Function("clear") { id: String -> Reminders.clear(context, id) }
+
+    Function("setSnoozeMinutes") { minutes: Int -> Reminders.setSnoozeMinutes(context, minutes) }
+
+    Function("notificationsAllowed") {
+      context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+    }
+
+    /** Android's page of Flint's notifications. */
+    Function("openNotificationSettings") {
+      context.startActivity(
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+          .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+      )
+    }
 
     Function("takeActions") { Reminders.takeActions(context) }
 

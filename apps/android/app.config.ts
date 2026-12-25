@@ -5,6 +5,8 @@
  */
 import type { ExpoConfig } from 'expo/config';
 import {
+  AndroidConfig,
+  withAndroidStyles,
   withProjectBuildGradle,
   withGradleProperties,
   type ConfigPlugin,
@@ -64,6 +66,18 @@ const withAndroid12: ConfigPlugin = (config) =>
     return mod;
   });
 
+/** The status bar's text is light from the first frame: Flint is dark, whatever the phone's theme. */
+const withLightStatusText: ConfigPlugin = (config) =>
+  withAndroidStyles(config, (mod) => {
+    mod.modResults = AndroidConfig.Styles.assignStylesValue(mod.modResults, {
+      add: true,
+      parent: AndroidConfig.Styles.getAppThemeGroup(),
+      name: 'android:windowLightStatusBar',
+      value: 'false',
+    });
+    return mod;
+  });
+
 const config: ExpoConfig = {
   name: release ? 'Flint' : 'Flint (development)',
   slug: 'flint',
@@ -78,6 +92,18 @@ const config: ExpoConfig = {
     package: release ? 'app.flintnotes' : 'app.flintnotes.dev',
     // D-165 Q4: nothing reaches Google unless the user syncs it.
     allowBackup: false,
+    // Flint needs none of these; libraries ask for them.
+    blockedPermissions: [
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+      'android.permission.SYSTEM_ALERT_WINDOW',
+    ],
+    // MOB-03: a target in Android's share sheet for text, links and any file.
+    intentFilters: ['SEND', 'SEND_MULTIPLE'].map((action) => ({
+      action,
+      category: ['DEFAULT'],
+      data: [{ mimeType: '*/*' }],
+    })),
     adaptiveIcon: {
       backgroundImage: './assets/icon-background.png',
       foregroundImage: './assets/icon-foreground.png',
@@ -88,4 +114,4 @@ const config: ExpoConfig = {
   },
 };
 
-export default withAndroid12(withNewestCmake(config));
+export default withLightStatusText(withAndroid12(withNewestCmake(config)));

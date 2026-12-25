@@ -11,6 +11,8 @@ export interface ReminderAction {
   readonly action: 'done' | 'snooze';
   /** When it was pressed, epoch milliseconds. */
   readonly at: number;
+  /** For a snooze: when it rings again. */
+  readonly until: number;
 }
 
 export interface ScheduledReminder {
@@ -36,6 +38,9 @@ interface FlintReminders {
   scheduled(): ScheduledReminder[];
   shown(): string[];
   clear(id: string): void;
+  setSnoozeMinutes(minutes: number): void;
+  notificationsAllowed(): boolean;
+  openNotificationSettings(): void;
   takeActions(): ReminderAction[];
   takeOpened(): OpenedReminder | null;
 }
@@ -60,6 +65,11 @@ export const scheduledReminders = (): ScheduledReminder[] => native.scheduled();
 /** The reminder whose notification opened Flint, or null; each is given once. */
 export const takeOpenedReminder = (): OpenedReminder | null => native.takeOpened();
 export const takeReminderActions = (): ReminderAction[] => native.takeActions();
+
+/** How long Snooze on a notification waits. */
+export const setSnoozeMinutes = (minutes: number): void => native.setSnoozeMinutes(minutes);
+export const notificationsAllowed = (): boolean => native.notificationsAllowed();
+export const openNotificationSettings = (): void => native.openNotificationSettings();
 
 /** Android 13+ asks before an app may show notifications; true when they may show. */
 export async function allowNotifications(): Promise<boolean> {

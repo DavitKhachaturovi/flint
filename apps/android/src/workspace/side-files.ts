@@ -69,6 +69,12 @@ export class MetaFile extends SideFile {
     return typeof at === 'string' && STAMP.test(at) ? at : null;
   }
 
+  /** When it was first seen: `2026-03-10T11:20`, or null. */
+  created(id: string): string | null {
+    const at = this.entry(id)?.['created'];
+    return typeof at === 'string' && STAMP.test(at) ? at : null;
+  }
+
   seen(ids: readonly string[], now: Date): void {
     const at = minuteStamp(now);
     const added = ids.filter((id) => !id.startsWith('~') && !this.entry(id));
@@ -150,9 +156,49 @@ export type SidebarItem =
       readonly lists: readonly string[];
     };
 
-/** Groups and the manual order (LIST-05, LIST-06). The phone reads it; changing it comes later. */
+/** Where a list goes: into a group, or among the groups and loose lists; before position `index`. */
+export interface Destination {
+  readonly group: string | null;
+  readonly index: number;
+}
+
+/** A list or a group taken out of wherever it is and put at a place (LIST-05, LIST-06). */
+export function placeItem(
+  items: readonly SidebarItem[],
+  id: string,
+  to: Destination,
+): SidebarItem[] {
+  const put = <T>(all: readonly T[], item: T): T[] => {
+    const at = Math.max(0, Math.min(all.length, to.index));
+    return [...all.slice(0, at), item, ...all.slice(at)];
+  };
+  const own = items.find((item) => item.id === id);
+  const rest = items
+    .filter((item) => item.id !== id)
+    .map((item) =>
+      item.kind === 'group' ? { ...item, lists: item.lists.filter((list) => list !== id) } : item,
+    );
+  if (own?.kind === 'group' || to.group === null) return put(rest, own ?? { kind: 'list', id });
+  return rest.map((item) =>
+    item.kind === 'group' && item.id === to.group ? { ...item, lists: put(item.lists, id) } : item,
+  );
+}
+
+/** Groups and the manual order (LIST-05, LIST-06), in the desktop's format. */
 export class SidebarFile extends SideFile {
   protected readonly path = '.flint/sidebar.json';
+
+  /** The manual order as it is shown now; written with the next save. */
+  setItems(items: readonly SidebarItem[]): void {
+    this.set(
+      'items',
+      items.map((item) =>
+        item.kind === 'group'
+          ? { group: item.id, name: item.name, lists: [...item.lists] }
+          : { list: item.id },
+      ),
+    );
+  }
 
   /** The lists in their places; one the file doesn't mention goes last, a list that is gone nowhere. */
   arrange(ids: readonly string[]): SidebarItem[] {

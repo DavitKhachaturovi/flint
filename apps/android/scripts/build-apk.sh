@@ -13,5 +13,5 @@ cd "$app" >/dev/null 2>&1 || true
 CI=1 node ../../node_modules/expo/bin/cli prebuild --platform android --no-install </dev/null
 echo "sdk.dir=$(echo "$ANDROID_HOME" | tr '\\' '/')" > android/local.properties
 cd android >/dev/null 2>&1 || true
-sh ./gradlew app:assembleRelease "-PreactNativeArchitectures=${ABIS:-arm64-v8a}" --max-workers=4 --console=plain
+sh ./gradlew app:assembleRelease "-PreactNativeArchitectures=${ABIS:-arm64-v8a}" --no-daemon --max-workers=2 --console=plain
 echo "Built: $app/android/app/build/outputs/apk/release/app-release.apk"

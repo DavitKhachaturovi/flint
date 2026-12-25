@@ -30,6 +30,8 @@ export interface TaskRow {
   } | null;
   readonly body: string;
   readonly images: number;
+  /** When Flint first saw it, `2026-03-10T11:20`; for sorting by date added (TASK-08). */
+  readonly added: string;
   /** A subtask has none of its own (TASK-04: one level). */
   readonly isSubtask: boolean;
   readonly subtasks: readonly TaskRow[];
@@ -71,6 +73,26 @@ export interface ListSummary {
   readonly mode: 'tasks' | 'note';
   readonly open: number;
   readonly quick: boolean;
+  /** For Recently edited and Created (LIST-06), newest first. */
+  readonly edited: number;
+  readonly created: string;
+}
+
+export type ListsSort = 'manual' | 'edited' | 'created';
+export type TaskSort = 'priority' | 'reminder' | 'added';
+
+const RANK = { high: 0, medium: 1, low: 2 } as const;
+
+/** TASK-08: a temporary order; the file's stays. What a task lacks sorts last, ties as in the file. */
+export function sortTasks(tasks: readonly TaskRow[], by: TaskSort): TaskRow[] {
+  const rank = ({ priority }: TaskRow): number => (priority ? RANK[priority] : 3);
+  return [...tasks].sort((a, b) =>
+    by === 'priority'
+      ? rank(a) - rank(b)
+      : by === 'reminder'
+        ? (a.reminder?.at ?? Infinity) - (b.reminder?.at ?? Infinity) || 0
+        : b.added.localeCompare(a.added),
+  );
 }
 
 export type ListsItem =
@@ -102,6 +124,7 @@ export function taskRow(
   task: TaskNode,
   home: { readonly listId: string; readonly listName: string },
   now: Date,
+  added: (key: string) => string | null = () => null,
   isSubtask = false,
 ): TaskRow {
   const { line } = task;
@@ -127,9 +150,10 @@ export function taskRow(
       : null,
     body,
     images: body.match(IMAGE)?.length ?? 0,
+    added: added(task.key) ?? '',
     isSubtask,
     subtasks: task.children.flatMap((child) =>
-      child.kind === 'task' ? [taskRow(child, home, now, true)] : [],
+      child.kind === 'task' ? [taskRow(child, home, now, added, true)] : [],
     ),
   };
 }
@@ -141,6 +165,7 @@ export function listView(
   document: FlintDocument,
   list: Pick<ListView, 'id' | 'name' | 'mode' | 'readOnly'>,
   now: Date,
+  added?: (key: string) => string | null,
 ): ListView {
   if (list.mode === 'note')
     return {
@@ -156,7 +181,7 @@ export function listView(
   let below = false;
   for (const block of document.blocks) {
     if (block.kind === 'task') {
-      const task = taskRow(block, home, now);
+      const task = taskRow(block, home, now, added);
       if (below) completed.push(task);
       else items.push({ kind: 'task', task });
       continue;

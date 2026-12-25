@@ -1,37 +1,67 @@
-import { useState, type ReactElement } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useState, type ReactElement } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { GestureDetector, type GestureType } from 'react-native-gesture-handler';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
+import { appState, saveAppState } from '../app-state';
 import { useFlint } from '../flint';
 import { color, duration, font, radius, size } from '../theme';
 import { Icon } from '../ui/icons';
 import { Button, IconButton, Label } from '../ui/parts';
-import type { ListSummary } from '../workspace/views';
+import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
+import { dropPlace, linesOf } from '../workspace/lists-lines';
+import type { ListsSort, ListSummary } from '../workspace/views';
+
+export type GroupSummary = { readonly id: string; readonly name: string };
 
 /** MOB-01: the PC's sidebar as a screen: groups, lists and notes, quick notes, Settings and Trash. */
 export function Lists(props: {
+  readonly sort: ListsSort;
+  readonly onSort: () => void;
+  readonly onSearch: () => void;
   readonly onOpen: (list: ListSummary) => void;
-  readonly onMenu: (list: ListSummary) => void;
+  readonly onMenu: (list: ListSummary, group: string | null) => void;
+  readonly onGroupMenu: (group: GroupSummary) => void;
   readonly onNew: () => void;
   readonly onSettings: () => void;
   readonly onTrash: () => void;
 }): ReactElement {
-  const { workspace } = useFlint();
-  const [folded, setFolded] = useState<readonly string[]>([]);
-  const { items, quick, trash } = workspace.listsView();
-  const row = (list: ListSummary): ReactElement => (
-    <Animated.View
-      key={list.id}
-      entering={FadeIn.duration(duration.state)}
-      exiting={FadeOut.duration(duration.fast)}
-      layout={LinearTransition.duration(duration.state)}
-    >
+  const { workspace, act } = useFlint();
+  const { sort } = props;
+  const [folded, setFolded] = useState<readonly string[]>(() => appState().folded ?? []);
+  const view = workspace.listsView(sort);
+  const lines = linesOf(view, folded);
+  const fold = (id: string): void => {
+    const next = folded.includes(id) ? folded.filter((other) => other !== id) : [...folded, id];
+    setFolded(next);
+    saveAppState({ folded: next });
+  };
+  const onDrop = useCallback(
+    (key: string, to: number): Promise<unknown> =>
+      act((flint) => {
+        const now = flint.listsView();
+        const at = linesOf(now, appState().folded ?? []);
+        return at.findIndex(({ id }) => id === key) === to
+          ? Promise.resolve(null)
+          : flint.placeList(key, dropPlace(now, at, key, to));
+      }),
+    [act],
+  );
+  const reorder = useReorder(
+    lines.map(({ id }) => id),
+    onDrop,
+  );
+  const copy = lines.find(({ id }) => id === reorder.lifted);
+
+  const row = (list: ListSummary, hold?: GestureType): ReactElement => {
+    const content = (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={
           list.mode === 'note' ? `${list.name}, note` : `${list.name}, ${list.open} open`
         }
+        accessibilityActions={[{ name: 'longpress', label: 'More' }]}
+        onAccessibilityAction={() => props.onMenu(list, null)}
         onPress={() => props.onOpen(list)}
-        onLongPress={() => props.onMenu(list)}
         style={({ pressed }) => [styles.item, pressed && styles.itemPressed]}
       >
         <View style={styles.tile}>
@@ -47,9 +77,14 @@ export function Lists(props: {
         </Text>
         {list.open > 0 && <Text style={styles.count}>{list.open}</Text>}
       </Pressable>
-    </Animated.View>
-  );
-  const loose = items.flatMap((item) => (item.kind === 'list' ? [item.list] : []));
+    );
+    if (!hold) return content;
+    return (
+      <GestureDetector gesture={hold}>
+        <View collapsable={false}>{content}</View>
+      </GestureDetector>
+    );
+  };
 
   return (
     <View style={styles.screen}>
@@ -57,53 +92,108 @@ export function Lists(props: {
         <Text accessibilityRole="header" style={styles.title}>
           Lists
         </Text>
-        <IconButton icon="plus" label="New list or note" size={22} onPress={props.onNew} />
+        <View style={styles.tools}>
+          <IconButton icon="plus" label="New list or note" size={22} onPress={props.onNew} />
+          <IconButton
+            icon="sort"
+            label="Sort lists"
+            on={sort !== 'manual'}
+            onPress={props.onSort}
+          />
+        </View>
       </View>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {items.map((item) => {
-          if (item.kind === 'list') return null;
-          const closed = folded.includes(item.id);
-          return (
+      <Pressable
+        accessibilityRole="search"
+        accessibilityLabel="Search lists, notes and tasks"
+        onPress={props.onSearch}
+        style={({ pressed }) => [styles.search, pressed && styles.itemPressed]}
+      >
+        <Icon name="search" size={19} color={color.textMuted} />
+        <Text style={styles.searchText}>Search lists, notes and tasks</Text>
+      </Pressable>
+      <View ref={reorder.areaRef} collapsable={false} style={styles.grow}>
+        <Animated.ScrollView
+          ref={reorder.scrollRef}
+          scrollEnabled={reorder.lifted === null}
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+        >
+          {lines.map((line) => (
             <Animated.View
-              key={item.id}
-              layout={LinearTransition.duration(duration.state)}
-              style={styles.group}
+              key={line.id}
+              entering={FadeIn.duration(duration.state)}
+              exiting={FadeOut.duration(duration.fast)}
+              {...(reorder.lifted === null && {
+                layout: LinearTransition.duration(duration.state),
+              })}
             >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: !closed }}
-                onPress={() =>
-                  setFolded(closed ? folded.filter((id) => id !== item.id) : [...folded, item.id])
+              <ReorderRow
+                reorder={reorder}
+                id={line.id}
+                movable={line.kind === 'list' && sort === 'manual'}
+                onMenu={() =>
+                  line.kind === 'list'
+                    ? props.onMenu(line.list, line.group)
+                    : props.onGroupMenu(line)
                 }
-                style={({ pressed }) => [styles.groupHead, pressed && styles.itemPressed]}
               >
-                <View style={!closed && styles.turned}>
-                  <Icon name="chevron" size={12} color={color.textMuted} weight={2.6} />
-                </View>
-                <Label>{item.name}</Label>
-              </Pressable>
-              {!closed && item.lists.map(row)}
+                {(hold) => (
+                  <View
+                    style={[
+                      styles.card,
+                      line.first && styles.cardFirst,
+                      line.last && styles.cardLast,
+                    ]}
+                  >
+                    {line.kind === 'list' ? (
+                      row(line.list, hold)
+                    ) : (
+                      <GestureDetector gesture={hold}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`${line.name}, group, ${line.count} lists`}
+                          accessibilityState={{ expanded: !line.closed }}
+                          accessibilityActions={[{ name: 'longpress', label: 'More' }]}
+                          onAccessibilityAction={() => props.onGroupMenu(line)}
+                          onPress={() => fold(line.id)}
+                          style={({ pressed }) => [styles.groupHead, pressed && styles.itemPressed]}
+                        >
+                          <View style={!line.closed && styles.turned}>
+                            <Icon name="chevron" size={12} color={color.textMuted} weight={2.6} />
+                          </View>
+                          <View style={styles.grow}>
+                            <Label>{line.name}</Label>
+                          </View>
+                          {line.closed && <Text style={styles.count}>{line.count}</Text>}
+                        </Pressable>
+                      </GestureDetector>
+                    )}
+                  </View>
+                )}
+              </ReorderRow>
             </Animated.View>
-          );
-        })}
-        {loose.length > 0 && (
-          <Animated.View layout={LinearTransition.duration(duration.state)} style={styles.group}>
-            {loose.map(row)}
-          </Animated.View>
-        )}
-        {quick.length > 0 && <View style={styles.group}>{quick.map(row)}</View>}
-        {items.length === 0 && quick.length === 0 && (
-          <Text style={styles.empty}>
-            No lists yet. Tap + for a list or a note, or write ##name while capturing.
-          </Text>
-        )}
-      </ScrollView>
+          ))}
+          {view.quick.length > 0 && (
+            <View style={[styles.card, styles.cardFirst, styles.cardLast]}>
+              {view.quick.map((list) => (
+                <View key={list.id}>{row(list)}</View>
+              ))}
+            </View>
+          )}
+          {lines.length === 0 && view.quick.length === 0 && (
+            <Text style={styles.empty}>
+              No lists yet. Tap + for a list or a note, or write ##name while capturing.
+            </Text>
+          )}
+        </Animated.ScrollView>
+        <ReorderCopy reorder={reorder}>{copy?.kind === 'list' && row(copy.list)}</ReorderCopy>
+      </View>
       <View style={styles.foot}>
         <View style={styles.grow}>
           <Button label="Settings" icon="settings" onPress={props.onSettings} />
         </View>
         <View style={styles.grow}>
-          <Button label="Trash" icon="trash" count={trash} onPress={props.onTrash} />
+          <Button label="Trash" icon="trash" count={view.trash} onPress={props.onTrash} />
         </View>
       </View>
     </View>
@@ -122,20 +212,47 @@ const styles = StyleSheet.create({
     paddingLeft: 20,
     paddingRight: 8,
   },
+  tools: { flexDirection: 'row' },
   title: {
     fontFamily: font.bold,
     fontSize: size.title,
     letterSpacing: -0.7,
     color: color.textHighlight,
   },
-  content: { paddingHorizontal: 16, paddingBottom: 16, gap: 12 },
-  group: {
-    padding: 4,
-    borderRadius: radius.card,
-    backgroundColor: color.groundGroup,
+  search: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    height: 48,
+    marginHorizontal: 16,
+    marginBottom: 16,
+    paddingHorizontal: 16,
+    borderRadius: radius.bar,
     borderWidth: 1,
+    borderColor: color.edgeCard,
+    backgroundColor: color.groundCard,
+  },
+  searchText: { fontFamily: font.regular, fontSize: 15.5, color: color.textMuted },
+  content: { paddingHorizontal: 16, paddingBottom: 16 },
+  card: {
+    paddingHorizontal: 4,
+    backgroundColor: color.groundGroup,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
     borderColor: color.edgeDivider,
-    overflow: 'hidden',
+  },
+  cardFirst: {
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopLeftRadius: radius.card,
+    borderTopRightRadius: radius.card,
+  },
+  cardLast: {
+    paddingBottom: 4,
+    marginBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomLeftRadius: radius.card,
+    borderBottomRightRadius: radius.card,
   },
   groupHead: {
     flexDirection: 'row',

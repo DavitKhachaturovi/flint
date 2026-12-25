@@ -1,28 +1,52 @@
 'use dom';
 
 /**
- * The note editor on the phone (MOB-07, D-165 Q3, R-A2): the desktop's CodeMirror live preview
- * (packages/editor) in a web view. The text comes in once; every change goes back to the native
- * screen, which saves it. The native keyboard bar calls `run` with a command's id.
+ * The note editor on the phone (MOB-07, D-165 Q3): the desktop's CodeMirror live preview
+ * (packages/editor) in a web view. One web view stays for as long as Flint runs (docs/05 §8): each
+ * note is a new document in it, so opening one waits for nothing. The text comes in with `note`;
+ * every change goes back to the native screen, which saves it. The native keyboard bar calls `run`.
  */
 import '../../../../docs/design/tokens.css';
 import '@flint/editor/editor.css';
 import { indentLess, indentMore, redo, undo } from '@codemirror/commands';
-import { forceParsing } from '@codemirror/language';
+import { forceParsing, syntaxTree } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { EDITOR_COMMANDS, editorExtensions } from '@flint/editor';
+import { setBuiltInLinksOff, setLinkPatterns, type LinkPattern } from '@flint/core/links';
+import {
+  EDITOR_COMMANDS,
+  editorExtensions,
+  fromEditor,
+  lineEndingOf,
+  setEditorHost,
+  toEditor,
+} from '@flint/editor';
 import { useDOMImperativeHandle, type DOMImperativeFactory, type DOMProps } from 'expo/dom';
-import { useEffect, useRef, type ReactElement, type Ref } from 'react';
-import type { SaveMoment } from './NoteScreen';
+import { memo, useEffect, useRef, type ReactElement, type Ref } from 'react';
+
+/** Why the text comes to be saved: while typing, on leaving Flint, on leaving the note. */
+export type SaveMoment = 'typing' | 'away' | 'leaving';
 
 export interface NoteEditorHandle extends DOMImperativeFactory {
   /**
-   * A keyboard-bar command: an editor command's id, or `indent`, `outdent`, `undo`, `redo`; or
-   * `flush`: the text goes to be saved now (with it, why: 'away' or 'leaving').
+   * A keyboard-bar command: an editor command's id, or `indent`, `outdent`, `undo`, `redo`;
+   * `insert` with a text for a block of its own; or `flush`: the text goes to be saved now (with
+   * it, why: 'away' or 'leaving').
    */
   run: (...args: unknown[]) => void;
-  focus: () => void;
+}
+
+/** A note to show. A new `turn` opens it again, whatever the editor has. */
+export interface OpenNote {
+  readonly turn: number;
+  readonly text: string;
+  readonly mono: boolean;
+  readonly readOnly: boolean;
+}
+
+export interface LinkSettings {
+  readonly patterns: readonly LinkPattern[];
+  readonly builtInOff: readonly string[];
 }
 
 const NO_PICKER = { pickImage: (): Promise<string | null> => Promise.resolve(null) };
@@ -30,72 +54,187 @@ const NO_PICKER = { pickImage: (): Promise<string | null> => Promise.resolve(nul
 /** How long after the last keystroke the text goes to the native side to be saved. */
 const SAVE_AFTER_MS = 400;
 
-export default function NoteEditorDom(props: {
+const VIDEO = /\.(mp4|m4v|webm|mov)$/i;
+const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+
+/** Which of the keyboard bar's formats the cursor is in. */
+function formatsAt(state: EditorState): string {
+  const { head } = state.selection.main;
+  const line = state.doc.lineAt(head).text;
+  const found: string[] = [];
+  if (/^\s*[-*+] \[[ xX]\]/.test(line)) found.push('task');
+  else if (/^\s*[-*+] /.test(line)) found.push('bullet');
+  else if (/^\s*\d+[.)] /.test(line)) found.push('number');
+  if (/^ {0,3}#{1,6} /.test(line)) found.push('h2');
+  for (let node = syntaxTree(state).resolveInner(head, -1); node.parent; node = node.parent)
+    if (node.name === 'StrongEmphasis') {
+      found.push('bold');
+      break;
+    }
+  return found.join(' ');
+}
+
+function NoteEditorDom(props: {
   readonly ref: Ref<NoteEditorHandle>;
-  readonly text: string;
-  readonly onChange: (text: string, moment: SaveMoment) => Promise<void>;
-  /** The text is on screen, formatted: the native preview over it can go. */
-  readonly onReady: () => Promise<void>;
+  /** The Flint folder's address, for its pictures. */
+  readonly root: string;
+  readonly note: OpenNote | null;
+  readonly links: LinkSettings;
+  readonly onChange: (turn: number, text: string, moment: SaveMoment) => Promise<void>;
+  /** The web view (re)started, with nothing open. */
+  readonly onStart: () => Promise<void>;
+  /** This note's text is on screen, formatted: the native preview over it can go. */
+  readonly onReady: (turn: number) => Promise<void>;
+  readonly onFormats: (formats: string) => Promise<void>;
+  readonly onOpenLink: (href: string) => Promise<void>;
+  readonly onOpenFile: (link: string) => Promise<void>;
+  /** A video's first frame, as a picture's address. */
+  readonly firstFrame: (link: string) => Promise<string | null>;
   readonly dom?: DOMProps;
 }): ReactElement {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const onChange = useRef(props.onChange);
-  onChange.current = props.onChange;
-  const onReady = useRef(props.onReady);
+  const latest = useRef(props);
+  latest.current = props;
+  /** The note in the editor: what it was opened with, and how its lines end. */
+  const open = useRef<{ turn: number; saved: string; eol: '\n' | '\r\n' } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const formats = useRef('');
+
+  /** The text goes to be saved; when leaving, an unchanged one too, as the answer to `flush`. */
+  const save = (moment: SaveMoment): void => {
+    clearTimeout(timer.current);
+    const editor = view.current;
+    const note = open.current;
+    if (!editor || !note) return;
+    const text = editor.state.doc.toString();
+    if (text === note.saved && moment !== 'leaving') return;
+    // Unchanged, it goes back as it came: not a line ending is touched (docs/04 §4).
+    note.saved = text;
+    void latest.current.onChange(note.turn, fromEditor(text, note.eol), moment);
+  };
 
   useEffect(() => {
-    if (!host.current) return undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const editor = new EditorView({
-      parent: host.current,
-      state: EditorState.create({
-        doc: props.text,
-        extensions: [
-          // The live preview is part of the editor's extensions (not Source mode, NOTE-09).
-          ...editorExtensions({ placeholder: 'Write something…' }),
-          EditorView.updateListener.of((update) => {
-            if (!update.docChanged) return;
-            clearTimeout(timer);
-            timer = setTimeout(() => {
-              void onChange.current(update.state.doc.toString(), 'typing');
-            }, SAVE_AFTER_MS);
-          }),
-        ],
-      }),
+    setLinkPatterns(props.links.patterns);
+    setBuiltInLinksOff(props.links.builtInOff);
+    // Texts already drawn show their links the new way.
+    view.current?.dispatch({ selection: view.current.state.selection });
+  }, [props.links]);
+
+  useEffect(() => {
+    setEditorHost({
+      mediaElement: (link, alt) => {
+        const holder = document.createElement('span');
+        holder.className = 'fl-phone-media';
+        const name = decodeURIComponent(link.split('/').at(-1) ?? link);
+        if (/^file:/i.test(link)) {
+          // MEDIA-03: a large file linked where it is on a PC; this phone doesn't have it.
+          holder.classList.add('away');
+          holder.textContent = `${name} · only on a PC`;
+          return holder;
+        }
+        const picture = (source: string): HTMLImageElement => {
+          const image = document.createElement('img');
+          image.src = source;
+          image.alt = alt || name;
+          image.dataset['src'] = link;
+          image.onerror = () => {
+            holder.replaceChildren(document.createTextNode(`${name} · not found`));
+            holder.classList.add('away');
+          };
+          return image;
+        };
+        const source = `${latest.current.root}/${link}`;
+        if (IMAGE.test(link)) holder.append(picture(source));
+        else {
+          holder.classList.add('file');
+          holder.textContent = name;
+          if (VIDEO.test(link))
+            void latest.current.firstFrame(link).then((frame) => {
+              if (!frame) return;
+              holder.classList.add('video');
+              holder.replaceChildren(picture(frame));
+            });
+        }
+        holder.addEventListener('click', (event) => {
+          event.preventDefault();
+          void latest.current.onOpenFile(link);
+        });
+        return holder;
+      },
     });
-    view.current = editor;
+    void latest.current.onStart();
+  }, []);
+
+  const turn = props.note?.turn;
+  useEffect(() => {
+    const { note } = latest.current;
+    if (!host.current || !note) return;
+    clearTimeout(timer.current);
+    const text = toEditor(note.text);
+    open.current = { turn: note.turn, saved: text, eol: lineEndingOf(note.text) };
+    const state = EditorState.create({
+      doc: text,
+      extensions: [
+        // The live preview is part of the editor's extensions (not Source mode, NOTE-09).
+        ...editorExtensions({
+          placeholder: 'Write something…',
+          readOnly: note.readOnly,
+          handlers: { openLink: (href) => void latest.current.onOpenLink(href) },
+        }),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) {
+            clearTimeout(timer.current);
+            timer.current = setTimeout(() => save('typing'), SAVE_AFTER_MS);
+          }
+          if (!update.docChanged && !update.selectionSet) return;
+          const now = formatsAt(update.state);
+          if (now === formats.current) return;
+          formats.current = now;
+          void latest.current.onFormats(now);
+        }),
+      ],
+    });
+    if (view.current) view.current.setState(state);
+    else view.current = new EditorView({ parent: host.current, state });
+    const editor = view.current;
+    host.current.classList.toggle('mono', note.mono);
+    window.scrollTo(0, 0);
     // Parsed as far as it shows, so the first picture has its checkboxes and not their markdown.
     forceParsing(editor, editor.viewport.to, 500);
-    requestAnimationFrame(() => requestAnimationFrame(() => void onReady.current()));
-    return () => {
-      clearTimeout(timer);
-      editor.destroy();
-      view.current = null;
-    };
-    // The text is read once: later changes come from the editor itself.
-  }, []);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => void latest.current.onReady(note.turn)),
+    );
+  }, [turn]);
 
   useDOMImperativeHandle(
     props.ref,
     () => ({
       run: (...args: unknown[]) => {
         const editor = view.current;
-        const id = args[0];
+        const [id, detail] = args;
         if (!editor || typeof id !== 'string') return;
         if (id === 'flush') {
-          const moment = args[1] === 'leaving' ? 'leaving' : 'away';
-          void onChange.current(editor.state.doc.toString(), moment);
+          save(detail === 'leaving' ? 'leaving' : 'away');
+          if (detail === 'leaving') editor.contentDOM.blur();
           return;
         }
+        if (editor.state.readOnly) return;
         if (id === 'indent') indentMore(editor);
         else if (id === 'outdent') indentLess(editor);
         else if (id === 'undo') undo(editor);
         else if (id === 'redo') redo(editor);
-        else EDITOR_COMMANDS.find((command) => command.id === id)?.run(editor, NO_PICKER);
+        else if (id === 'insert' && typeof detail === 'string') {
+          const line = editor.state.doc.lineAt(editor.state.selection.main.head);
+          const insert = `${line.text.trim() === '' ? '' : '\n'}${detail}\n`;
+          editor.dispatch({
+            changes: { from: line.to, insert },
+            selection: { anchor: line.to + insert.length },
+            scrollIntoView: true,
+          });
+        } else EDITOR_COMMANDS.find((command) => command.id === id)?.run(editor, NO_PICKER);
         editor.focus();
       },
-      focus: () => view.current?.focus(),
     }),
     [],
   );
@@ -108,11 +247,34 @@ export default function NoteEditorDom(props: {
   );
 }
 
+export default memo(NoteEditorDom);
+
+/** D-60: the desktop's font files, from the app's own assets (`modules/flint-system`). */
+const FACES = [
+  ['Onest', 'Onest-Variable', '100 900', ''],
+  ...[400, 500, 600, 700].map((weight, index) => [
+    'FiraGO',
+    `FiraGO-${['Regular', 'Medium', 'SemiBold', 'Bold'][index] ?? 'Regular'}`,
+    String(weight),
+    'unicode-range: U+10A0-10FF, U+1C90-1CBF, U+2D00-2D2F;',
+  ]),
+  ['Geist Mono', 'GeistMono-Variable', '100 900', ''],
+]
+  .map(
+    ([family, file, weight, range]) =>
+      `@font-face { font-family: '${family ?? ''}'; src: url('file:///android_asset/${file ?? ''}.woff2') format('woff2'); font-weight: ${weight ?? ''}; font-display: block; ${range ?? ''} }`,
+  )
+  .join('\n');
+
 const PAGE_CSS = `
+${FACES}
 html, body { margin: 0; background: var(--fl-ground-window); color: var(--fl-text-body); }
-body { font-family: var(--fl-font-ui); -webkit-text-size-adjust: 100%; }
+body { font-family: var(--fl-font-ui); -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+/* The desktop's own button reset (app.css). */
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
 .fl-phone-note { min-height: 100vh; }
 .fl-phone-note .cm-editor { font-size: 16px; line-height: 1.6; }
+.fl-phone-note.mono .cm-content { font-family: var(--fl-font-mono); font-size: 14px; }
 .fl-phone-note .cm-content { padding: 8px 20px 40vh 20px; }
 .fl-phone-note .cm-editor.cm-focused { outline: none; }
 /* The checklist's checkbox (the desktop's .check, app.css), a little larger for a finger. */
@@ -125,4 +287,17 @@ body { font-family: var(--fl-font-ui); -webkit-text-size-adjust: 100%; }
 }
 .fl-phone-note .check.on { background: var(--fl-accent); border-color: var(--fl-accent); }
 .fl-phone-note .check svg { width: 12px; height: 12px; }
+/* MOB-09: other files and videos as a chip; what this phone doesn't have, dashed. */
+.fl-phone-media.file, .fl-phone-media.away {
+  display: inline-block; margin: 4px 0; padding: 8px 12px; border-radius: var(--fl-radius-tile);
+  background: var(--fl-ground-tile); box-shadow: inset 0 0 0 1px var(--fl-edge-chip);
+  font-size: 14px; color: var(--fl-text-primary);
+}
+.fl-phone-media.away { background: none; color: var(--fl-text-muted); box-shadow: none; border: 1px dashed var(--fl-edge-chip); }
+.fl-phone-media.video { position: relative; padding: 0; background: none; box-shadow: none; }
+.fl-phone-media.video::after {
+  content: ''; position: absolute; left: 50%; top: 50%; margin: -22px 0 0 -14px;
+  border-left: 32px solid var(--fl-text-highlight); border-top: 22px solid transparent;
+  border-bottom: 22px solid transparent; filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.7));
+}
 `;

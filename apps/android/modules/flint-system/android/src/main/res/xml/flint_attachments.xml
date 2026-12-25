@@ -1,0 +1,4 @@
+<paths>
+  <files-path name="attachments" path="Flint/attachments/" />
+  <cache-path name="camera" path="camera/" />
+</paths>

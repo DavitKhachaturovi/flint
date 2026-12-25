@@ -1,0 +1,281 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import { StyleSheet, type View } from 'react-native';
+import { Gesture, type GestureType } from 'react-native-gesture-handler';
+import Animated, {
+  measure,
+  scrollTo,
+  useAnimatedRef,
+  useAnimatedStyle,
+  useFrameCallback,
+  useScrollOffset,
+  useSharedValue,
+  withSpring,
+  withTiming,
+  type AnimatedRef,
+  type SharedValue,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+import { tick } from '../flint';
+import { color, duration, radius } from '../theme';
+
+/**
+ * Dragging to reorder (TASK-01, D-54, docs/03 §8): holding a row lifts it; it moves up and down only,
+ * the other rows slide out of its way, and near an edge the list scrolls. Let go without moving, a
+ * held row opens its menu. The lifted row is a copy over the list, so nothing covers or cuts it.
+ */
+
+const HOLD_MS = 350;
+/** How far a held finger may move and still mean the menu. */
+const STILL = 8;
+const EDGE = 90;
+const SCROLL_STEP = 9;
+
+export interface Reorder {
+  readonly scrollRef: AnimatedRef<Animated.ScrollView>;
+  readonly areaRef: AnimatedRef<View>;
+  /** The row that is lifted, for its copy; null when none is. */
+  readonly lifted: string | null;
+  readonly shared: {
+    readonly keys: SharedValue<readonly string[]>;
+    readonly heights: SharedValue<Record<string, number>>;
+    readonly active: SharedValue<string>;
+    readonly from: SharedValue<number>;
+    readonly to: SharedValue<number>;
+    /** Where the copy is, from the top of the area. */
+    readonly top: SharedValue<number>;
+    /** The copy is on screen: the row itself hides. */
+    readonly copied: SharedValue<boolean>;
+  };
+  readonly lift: (key: string) => void;
+  readonly drop: (key: string, to: number) => void;
+  readonly move: {
+    readonly finger: SharedValue<number>;
+    readonly start: SharedValue<number>;
+    readonly startScroll: SharedValue<number>;
+    readonly scroll: SharedValue<number>;
+  };
+}
+
+/** `keys`: the rows in order; `onDrop` puts one at a place among the others. */
+export function useReorder(
+  keys: readonly string[],
+  onDrop: (key: string, to: number) => Promise<unknown>,
+): Reorder {
+  const scrollRef = useAnimatedRef<Animated.ScrollView>();
+  const areaRef = useAnimatedRef<View>();
+  const scroll = useScrollOffset(scrollRef);
+  const [lifted, setLifted] = useState<string | null>(null);
+  const order = useSharedValue<readonly string[]>(keys);
+  const heights = useSharedValue<Record<string, number>>({});
+  const active = useSharedValue('');
+  const from = useSharedValue(0);
+  const to = useSharedValue(0);
+  const top = useSharedValue(0);
+  const copied = useSharedValue(false);
+  const finger = useSharedValue(0);
+  const start = useSharedValue(0);
+  const startScroll = useSharedValue(0);
+
+  const joined = keys.join('\n');
+  useEffect(() => {
+    order.value = joined === '' ? [] : joined.split('\n');
+  }, [joined, order]);
+
+  // Near an edge the list goes on under the finger; the lifted row's place follows.
+  const edges = useFrameCallback(() => {
+    if (active.value === '') return;
+    const area = measure(areaRef);
+    if (!area) return;
+    const at = finger.value - area.pageY;
+    const step = at < EDGE ? -1 : at > area.height - EDGE ? 1 : 0;
+    if (step !== 0) scrollTo(scrollRef, 0, scroll.value + step * SCROLL_STEP, false);
+    const moved = top.value - start.value + scroll.value - startScroll.value;
+    const rows = order.value;
+    let next = from.value;
+    let passed = 0;
+    for (let i = from.value + 1; moved > 0 && i < rows.length; i++) {
+      const height = heights.value[rows[i] ?? ''] ?? 56;
+      if (moved < passed + height / 2) break;
+      passed += height;
+      next = i;
+    }
+    for (let i = from.value - 1; moved < 0 && i >= 0; i--) {
+      const height = heights.value[rows[i] ?? ''] ?? 56;
+      if (-moved < passed + height / 2) break;
+      passed += height;
+      next = i;
+    }
+    to.value = next;
+  }, false);
+  const { setActive } = edges;
+
+  const reset = useCallback((): void => {
+    setActive(false);
+    active.value = '';
+    copied.value = false;
+    setLifted(null);
+  }, [active, copied, setActive]);
+  const lift = useCallback(
+    (key: string): void => {
+      tick();
+      setLifted(key);
+      setActive(true);
+    },
+    [setActive],
+  );
+  const drop = useCallback(
+    (key: string, place: number): void => {
+      void onDrop(key, place).finally(() => requestAnimationFrame(reset));
+    },
+    [onDrop, reset],
+  );
+
+  return {
+    scrollRef,
+    areaRef,
+    lifted,
+    lift,
+    drop,
+    shared: { keys: order, heights, active, from, to, top, copied },
+    move: { finger, start, startScroll, scroll },
+  };
+}
+
+/** One row: measured, moved aside, lifted. Its child gets the gesture that lifts it. */
+export function ReorderRow(props: {
+  readonly reorder: Reorder;
+  readonly id: string;
+  /** It can be moved; otherwise holding only opens its menu. */
+  readonly movable: boolean;
+  readonly onMenu: () => void;
+  readonly children: (hold: GestureType) => ReactNode;
+}): ReactElement {
+  const { reorder, id, movable, onMenu } = props;
+  const { shared, move, areaRef, lift, drop } = reorder;
+  const { keys, heights, active, from, to, top, copied } = shared;
+  const ref = useAnimatedRef<View>();
+
+  const hold = useMemo(
+    () =>
+      Gesture.Pan()
+        .activateAfterLongPress(HOLD_MS)
+        .onStart((event) => {
+          if (!movable || active.value !== '') {
+            scheduleOnRN(tick);
+            return;
+          }
+          const row = measure(ref);
+          const area = measure(areaRef);
+          const index = keys.value.indexOf(id);
+          if (!row || !area || index < 0) return;
+          from.value = index;
+          to.value = index;
+          move.start.value = row.pageY - area.pageY;
+          move.startScroll.value = move.scroll.value;
+          move.finger.value = event.absoluteY;
+          top.value = move.start.value;
+          active.value = id;
+          scheduleOnRN(lift, id);
+        })
+        .onUpdate((event) => {
+          if (active.value !== id) return;
+          move.finger.value = event.absoluteY;
+          top.value = move.start.value + event.translationY;
+        })
+        .onEnd((event) => {
+          const still =
+            Math.abs(event.translationY) < STILL && Math.abs(event.translationX) < STILL;
+          if (still) scheduleOnRN(onMenu);
+        })
+        .onFinalize(() => {
+          if (active.value !== id) return;
+          let end = move.start.value - (move.scroll.value - move.startScroll.value);
+          const step = to.value > from.value ? 1 : -1;
+          for (let i = from.value; i !== to.value; i += step)
+            end += step * (heights.value[keys.value[i + step] ?? ''] ?? 56);
+          top.value = withSpring(end, { duration: duration.base, dampingRatio: 1 });
+          scheduleOnRN(drop, id, to.value);
+        }),
+    [active, areaRef, drop, from, heights, id, keys, lift, movable, move, onMenu, ref, to, top],
+  );
+
+  const aside = useAnimatedStyle(() => {
+    if (active.value === '') return { opacity: 1, transform: [{ translateY: 0 }] };
+    if (active.value === id)
+      return { opacity: copied.value ? 0 : 1, transform: [{ translateY: 0 }] };
+    const index = keys.value.indexOf(id);
+    const height = heights.value[active.value] ?? 56;
+    const shift =
+      index > from.value && index <= to.value
+        ? -height
+        : index < from.value && index >= to.value && index >= 0
+          ? height
+          : 0;
+    return {
+      opacity: 1,
+      transform: [{ translateY: withTiming(shift, { duration: 150 }) }],
+    };
+  });
+
+  return (
+    <Animated.View
+      ref={ref}
+      collapsable={false}
+      onLayout={({ nativeEvent }) => {
+        const { height } = nativeEvent.layout;
+        heights.modify((all) => {
+          'worklet';
+          all[id] = height;
+          return all;
+        });
+      }}
+      style={aside}
+    >
+      {props.children(hold)}
+    </Animated.View>
+  );
+}
+
+/** The lifted row's copy, over the list. */
+export function ReorderCopy(props: {
+  readonly reorder: Reorder;
+  readonly children: ReactNode;
+}): ReactElement | null {
+  const { lifted, shared } = props.reorder;
+  const { top, copied } = shared;
+  const place = useAnimatedStyle(() => ({ transform: [{ translateY: top.value }] }));
+  if (lifted === null) return null;
+  return (
+    <Animated.View
+      pointerEvents="none"
+      onLayout={() => {
+        copied.value = true;
+      }}
+      style={[styles.copy, place]}
+    >
+      {props.children}
+    </Animated.View>
+  );
+}
+
+const styles = StyleSheet.create({
+  copy: {
+    position: 'absolute',
+    top: 0,
+    left: 12,
+    right: 12,
+    overflow: 'hidden',
+    borderRadius: radius.bar,
+    borderWidth: 1,
+    borderColor: color.edgeFloat,
+    backgroundColor: color.groundFloat,
+    boxShadow: '0 12px 28px rgba(0, 0, 0, 0.6)',
+  },
+});
