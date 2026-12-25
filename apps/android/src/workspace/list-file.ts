@@ -57,9 +57,13 @@ export class ListFile {
     if (!applied || !document) throw new Error('the change no longer applies');
     let renamed: ReadonlyMap<string, string> = new Map();
     if (documentMode(document) === 'tasks') {
-      const prepared = prepareForSave(document, { now: fromDate(now), isTaken });
-      document = prepared.document;
+      const context = { now: fromDate(now), isTaken };
+      const prepared = prepareForSave(document, context);
       renamed = prepared.renamed;
+      // Read back as the file will be: a checkbox line typed in a task's notes is a subtask there
+      // (docs/04 §3), and gets its ID now.
+      const written = parseDocument(serializeDocument(prepared.document), { keySeed: this.path });
+      document = prepareForSave(written, context).document;
     }
     const text = serializeDocument(document);
     if (read.kind !== 'text' || text !== read.text) await files.write(this.path, text);

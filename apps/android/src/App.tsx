@@ -122,14 +122,20 @@ function Main(): ReactElement {
     saveAppState({ tab: next });
   };
 
+  // Android asks the newest listener first. This one is added once, before any screen's or sheet's
+  // own, so an open note is asked first and can save what was typed last.
+  const depth = useRef(0);
   useEffect(() => {
-    if (stack.length === 0) return undefined;
+    depth.current = stack.length;
+  }, [stack.length]);
+  useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (depth.current === 0) return false;
       pop();
       return true;
     });
     return () => back.remove();
-  }, [stack.length, pop]);
+  }, [pop]);
 
   // Tapping a reminder's notification opens its task; Later… its times too (REM-04, MOB-08).
   useEffect(() => {

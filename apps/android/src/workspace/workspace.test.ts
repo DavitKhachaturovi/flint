@@ -135,6 +135,22 @@ describe('a list (MOB-05)', () => {
     expect(text('Unicorn.md')).toBe(UNICORN);
   });
 
+  it('makes a checkbox line in the notes a subtask, once (docs/04 §3)', async () => {
+    const { files, flint, text } = await open();
+    await flint.setBody('bb11', 'Look at the tests\n- [ ] Ask Alex\n    about the mocks', NOW);
+    expect(text('Unicorn.md')).toMatch(
+      /\[id:: bb11\]\n {4}Look at the tests\n {4}- \[ \] Ask Alex \[id:: \w+\]\n {8}about the mocks\n/,
+    );
+    expect(flint.task('bb11', NOW)).toMatchObject({
+      body: 'Look at the tests',
+      subtasks: [{ title: 'Ask Alex', body: 'about the mocks' }],
+    });
+    await flint.setBody('bb11', 'Look at all the tests', NOW);
+    expect(flint.task('bb11', NOW)?.subtasks).toHaveLength(1);
+    const again = await Workspace.open(files, NOW);
+    expect(again.task('bb11', NOW)).toEqual(flint.task('bb11', NOW));
+  });
+
   it('moves a task to another list and back (TASK-11)', async () => {
     const { flint, text } = await open();
     expect(await flint.moveTo('aa11', INBOX, NOW)).toMatchObject({ label: 'Moved to Inbox' });
