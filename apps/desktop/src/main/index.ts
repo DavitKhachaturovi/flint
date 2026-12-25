@@ -93,7 +93,7 @@ import type { AgentSpace } from './agents/api.js';
 import { AgentService } from './agents/service.js';
 import { ChangeFeed, type FeedSource } from './sync/change-feed.js';
 import { fetchWithoutPassingAuth } from './sync/download.js';
-import { bothFeeds, oneDriveFeed, oneDriveFolderFeed } from './sync/onedrive-feed.js';
+import { bothFeeds, noFeed, oneDriveFeed, oneDriveFolderFeed } from './sync/onedrive-feed.js';
 import { oneDriveFiles } from './sync/onedrive-files.js';
 import type { GoogleDrive } from './sync/google-drive.js';
 import { agentSpacesOf } from './agents/spaces.js';
@@ -3089,10 +3089,13 @@ async function start(): Promise<void> {
       changes: () => Promise.reject(new DriveError('auth')),
     };
     const microsoftFeed = (account: string, drive: OneDrive): FeedSource => {
-      const own = oneDriveFolderFeed(drive, () => sync?.status().folderId ?? null);
-      const spaces = oneDriveFeed(drive, () => hub.service.spaceFileIds(account));
-      if (ownOnly.has(account)) return own;
-      return account === personalAccount ? bothFeeds(spaces, own) : spaces;
+      const own = account === personalAccount;
+      return bothFeeds(
+        ownOnly.has(account)
+          ? noFeed
+          : oneDriveFeed(drive, () => hub.service.spaceFileIds(account)),
+        own ? oneDriveFolderFeed(drive, () => sync?.status().folderId ?? null) : noFeed,
+      );
     };
     // A feed per provider: one that is slow or busy never holds up the other's (S5).
     const sourceOf = (account: string, token: string): FeedSource =>

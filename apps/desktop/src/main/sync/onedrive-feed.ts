@@ -152,14 +152,27 @@ export function oneDriveFolderFeed(drive: OneDrive, folder: () => string | null)
   };
 }
 
-/** Two sources of one account as one. */
+/** Nothing to watch (yet): its token is empty, which has whatever comes in its place start. */
+export const noFeed: FeedSource = {
+  changesStart: () => Promise.resolve(''),
+  changes: () => Promise.resolve({ fileIds: [], token: '', spaces: false }),
+};
+
+/**
+ * Two sources of one account as one. Either may start or end while the account is watched: your own
+ * lists move there, or Flint may open its spaces from now on.
+ */
 export function bothFeeds(one: FeedSource, other: FeedSource): FeedSource {
   return {
     changesStart: async () =>
       JSON.stringify(await Promise.all([one.changesStart(), other.changesStart()])),
     changes: async (token) => {
       const [mine = '', theirs = ''] = JSON.parse(token) as string[];
-      const answers = await Promise.all([one.changes(mine), other.changes(theirs)]);
+      const ask = async (source: FeedSource, known: string): ReturnType<FeedSource['changes']> =>
+        known === ''
+          ? { fileIds: [], token: await source.changesStart(), spaces: false }
+          : source.changes(known);
+      const answers = await Promise.all([ask(one, mine), ask(other, theirs)]);
       return {
         fileIds: answers.flatMap((answer) => [...answer.fileIds]),
         token: JSON.stringify(answers.map((answer) => answer.token)),

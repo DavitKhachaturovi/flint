@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { FeedSource } from './change-feed.js';
 import { Graph } from './graph.fake.js';
 import { oneDriveFiles } from './onedrive-files.js';
-import { bothFeeds, oneDriveFeed, oneDriveFolderFeed } from './onedrive-feed.js';
+import { bothFeeds, noFeed, oneDriveFeed, oneDriveFolderFeed } from './onedrive-feed.js';
 import { OneDrive, packRef } from './onedrive.js';
 
 const BASE = 'https://graph.microsoft.com/v1.0';
@@ -225,4 +225,22 @@ describe('your own lists’ folder (SYNC-01, D-197)', () => {
     const told = bothFeeds(source('a'), source('b', false));
     expect((await told.changes(await told.changesStart())).spaces).toBe(true);
   });
+});
+
+it('one of the two sources may start or end while the account is watched', async () => {
+  const source = (name: string): FeedSource => ({
+    changesStart: () => Promise.resolve(`${name} 0`),
+    changes: (token) => {
+      expect(token.startsWith(name)).toBe(true);
+      return Promise.resolve({ fileIds: [name], token: `${name} 1` });
+    },
+  });
+  // Spaces only, then your own lists are there too, then only they are.
+  const first = await bothFeeds(source('spaces'), noFeed).changesStart();
+  const second = await bothFeeds(source('spaces'), source('own')).changes(first);
+  expect(second.fileIds).toEqual(['spaces']);
+  const third = await bothFeeds(source('spaces'), source('own')).changes(second.token);
+  expect(third.fileIds).toEqual(['spaces', 'own']);
+  const last = await bothFeeds(noFeed, source('own')).changes(third.token);
+  expect(last).toMatchObject({ fileIds: ['own'] });
 });
