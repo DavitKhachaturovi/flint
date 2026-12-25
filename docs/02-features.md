@@ -1110,10 +1110,10 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - A round-cornered **+** button (60 px, the strong surface) at the bottom right of Today, Inbox and every list opens **capture**: a sheet over the keyboard, keyboard up, the cursor in the title. From a list it captures into that list; elsewhere into Inbox (CAP-02).
 - **Shorthand while typing** (CAP-03, CAP-04): `!h`, `##list`, `@15:00` turn into chips above the text as on the PC; the `##` list autocomplete (CAP-05). The sheet's tools: priority, list, reminder, photo or file (MOB-09), notes; "to Unicorn" and the save button at the right. The save button (or Enter on the keyboard) saves and closes; the sheet slides away.
 - **Draft kept** (CAP-08): leaving the sheet keeps what was typed for the next open.
-- **The app shortcut:** long-pressing Flint's icon offers **New task**, which opens capture straight away.
+- **The app shortcut:** long-pressing Flint's icon offers **New task**, which opens capture straight away. It can be dragged onto the home screen as an icon of its own.
 
 ### MOB-03 — Sharing to Flint (D-165 Q1, Q6)
-- Flint is a target in Android's share sheet for text, links, images and files. **Save to Flint** opens as a sheet over the other app: **New task** or **Add to a note**, the shared text as the title (editable, with shorthand), a link or file shown below it (a link goes into the task's notes, TASK-10's link titles), the target (Inbox by default) and **Save**. The other app stays where it was.
+- Flint is a target in Android's share sheet for text, links, images and files. **Save to Flint** opens as a sheet over the other app: **New task** or **Add to a note**, the shared text as the title (editable, with shorthand), a link or file shown below it (a link goes into the task's notes, TASK-10's link titles), the target (Inbox by default) and **Save**. The other app stays where it was. **Built (Proposed):** the sheet opens inside Flint, and Save goes straight back to the other app.
 - **Add to a note** appends to the chosen note (the last one used preselected) under a dated line (Proposed).
 
 ### MOB-04 — Today (TODAY-01, TODAY-03)
@@ -1121,7 +1121,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 
 ### MOB-05 — Task lists and rows (TASK-*)
 - Rows as on the PC: the priority stripe, the checkbox (tap to complete, TASK-06's motion), the title, and one line under it for what the task has (pinned, a reminder's time, notes, subtasks "1 of 2", images). The list's header: back, the sync cloud while synced, sort (TASK-08), more (rename, convert, delete, sync with Google Drive…).
-- **Swipes:** right completes; left reveals **Move** and **Delete**. Long-press starts dragging (TASK-01, one level of subtasks kept); a long-press menu on a row has the rest (pin, priority, duplicate, convert to a note).
+- **Swipes:** right completes; left reveals **Move** and **Delete**. Long-press lifts the row: moving it reorders (TASK-01, one level of subtasks kept), letting go without moving opens a menu with the rest (pin, priority, reminder, move, duplicate, convert to a note as TASK-17, delete). Lists and groups on the Lists screen work the same way (LIST-05).
 - **Completed** collapses at the bottom with its count (TASK-06).
 - **Non-task content** in a list shows read-only as on the PC (TASK-15).
 
@@ -1143,7 +1143,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - Notifications need Android's permission, asked on first use (MOB-12) and again only from Settings.
 
 ### MOB-09 — Attachments (D-165 Q6)
-- Images inline and full screen with pinch to zoom; videos with their first frame, played in Android's player; other files as a chip opening with Android's Open with. Added from the camera, the gallery or sharing to Flint (MOB-03), into `attachments/` as on the PC (MEDIA-02), originals unchanged. Synced with their items (SYNC-01). A PC's linked large file (MEDIA-03) shows as a placeholder: "kazbegi-flight.mp4 · only on DAVIT-LAPTOP".
+- Images inline and full screen with pinch to zoom; videos with their first frame, played in Android's player; other files as a chip opening with Android's Open with. Added from the camera, the gallery (Android's photo picker, which needs no permission), Android's files or sharing to Flint (MOB-03), into `attachments/` as on the PC (MEDIA-02), originals unchanged. Synced with their items (SYNC-01). A PC's linked large file (MEDIA-03) shows as a placeholder: "kazbegi-flight.mp4 · only on DAVIT-LAPTOP".
 
 ### MOB-10 — Undo and Trash (D-165 Q5)
 - Every task and list action shows the **undo bar** at the bottom for about 5 seconds: "Task completed · **Undo**", "Task deleted · **Undo**", "Moved to Groceries · **Undo**" (one step). Deleting a list or note asks first ("Delete Groceries? It goes to Trash for 30 days.").
@@ -1154,9 +1154,9 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 
 ### MOB-12 — Settings, first use and storage (D-165 Q4)
 - **First use:** "Write it down before it's gone.", three lines (notes kept inside Flint on this phone and what uninstalling means; Drive sync and no Flint server; reminders as notifications), **Connect Google Drive** and **Start without sync**.
-- **Settings:** Sync (the account, What syncs, the devices of SYNC-02, Synced N min ago with Sync now, Disconnect); On this phone (the storage line, **Export…**); Reminders (notifications, snooze length); Writing (link patterns, NOTE-07); About (version, Privacy, What's new, the update line).
+- **Settings:** Sync (the account, What syncs, the devices of SYNC-02, Synced N min ago with Sync now, Disconnect); On this phone (the storage line, **Export…**); Reminders (notifications, on time, snooze length of 5, 10, 15, 30 or 60 minutes, hide the task's text REM-10); Writing (link patterns, NOTE-07); About (version, Privacy, What's new, the update line).
 - **Storage:** Flint's private app storage, the same layout as a Flint folder (04 §8); **Export…** copies it as plain markdown into a folder the user picks (DATA-05's content, not zipped, Proposed). Android's automatic backup off.
-- **Updates:** an APK from GitHub Releases at first; About checks GitHub's release listing (only that host, APP-09) and says "Flint for Android 1.1.0 is available" with **Download**, which opens the release page (Proposed). The Play Store later.
+- **Updates:** an APK from GitHub Releases at first; About checks GitHub's release listing (only that host, APP-09) and says "Flint for Android 1.1.0 is available" with **Download**, which opens the release page (Proposed). It asks at most once a day, and only when Settings is opened. The Play Store later.
 
 ### MOB-13 — Sync on the phone (SYNC-01, SYNC-02)
 - The same engine and rules as the PC (04 §7): What should sync? on connecting, chosen items, conflicts as cards, deletes to Trash everywhere, stop syncing per device. Device name: the phone's name from Android's settings (upper case, as on the PC).

@@ -1,4 +1,4 @@
-import { memo, type ReactElement } from 'react';
+import { memo, useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector, type GestureType } from 'react-native-gesture-handler';
 import Animated, {
@@ -48,6 +48,8 @@ export const TaskRow = memo(function TaskRow(props: {
   const x = useSharedValue(0);
   const start = useSharedValue(0);
   const armed = useSharedValue(false);
+  /** What is behind the row is made at its first swipe: a long list scrolls without it. */
+  const [swiped, setSwiped] = useState(false);
 
   const settle = (to: number): void => {
     'worklet';
@@ -57,6 +59,7 @@ export const TaskRow = memo(function TaskRow(props: {
     .activeOffsetX([-16, 16])
     .failOffsetY([-12, 12])
     .onStart(() => {
+      scheduleOnRN(setSwiped, true);
       start.value = x.value;
       armed.value = false;
     })
@@ -91,31 +94,35 @@ export const TaskRow = memo(function TaskRow(props: {
 
   return (
     <View style={styles.clip}>
-      <Animated.View style={[StyleSheet.absoluteFill, styles.complete, left]}>
-        <Animated.View style={mark}>
-          <Icon name="check" size={24} color={color.strongFg} weight={2.6} />
-        </Animated.View>
-      </Animated.View>
-      <Animated.View style={[StyleSheet.absoluteFill, styles.behind, right]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Move ${task.title}`}
-          onPress={close(actions.move)}
-          style={[styles.action, styles.moveAction]}
-        >
-          <Icon name="move" size={19} color={color.textPrimary} />
-          <Text style={styles.actionText}>Move</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Delete ${task.title}`}
-          onPress={close(actions.remove)}
-          style={[styles.action, styles.deleteAction]}
-        >
-          <Icon name="trash" size={19} color={color.strongFg} />
-          <Text style={[styles.actionText, styles.deleteText]}>Delete</Text>
-        </Pressable>
-      </Animated.View>
+      {swiped && (
+        <>
+          <Animated.View style={[StyleSheet.absoluteFill, styles.complete, left]}>
+            <Animated.View style={mark}>
+              <Icon name="check" size={24} color={color.strongFg} weight={2.6} />
+            </Animated.View>
+          </Animated.View>
+          <Animated.View style={[StyleSheet.absoluteFill, styles.behind, right]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Move ${task.title}`}
+              onPress={close(actions.move)}
+              style={[styles.action, styles.moveAction]}
+            >
+              <Icon name="move" size={19} color={color.textPrimary} />
+              <Text style={styles.actionText}>Move</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Delete ${task.title}`}
+              onPress={close(actions.remove)}
+              style={[styles.action, styles.deleteAction]}
+            >
+              <Icon name="trash" size={19} color={color.strongFg} />
+              <Text style={[styles.actionText, styles.deleteText]}>Delete</Text>
+            </Pressable>
+          </Animated.View>
+        </>
+      )}
       <GestureDetector gesture={gesture}>
         <Animated.View
           style={[styles.row, today && styles.rowToday, props.lifted && styles.rowLifted, row]}

@@ -270,6 +270,8 @@ const PAGE_CSS = `
 ${FACES}
 html, body { margin: 0; background: var(--fl-ground-window); color: var(--fl-text-body); }
 body { font-family: var(--fl-font-ui); -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+/* The desktop's own button reset (app.css). */
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
 .fl-phone-note { min-height: 100vh; }
 .fl-phone-note .cm-editor { font-size: 16px; line-height: 1.6; }
 .fl-phone-note.mono .cm-content { font-family: var(--fl-font-mono); font-size: 14px; }

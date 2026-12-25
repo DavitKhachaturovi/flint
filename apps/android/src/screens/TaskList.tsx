@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   FadeIn,
@@ -107,6 +107,14 @@ export function TaskList(props: {
       ]
     : [];
 
+  // Only what is new fades in, not a row that scrolls into view.
+  const ids = items.map(({ id }) => id).join('\n');
+  const known = useRef<ReadonlySet<string> | null>(null);
+  useEffect(() => {
+    known.current = new Set(ids.split('\n'));
+  }, [ids]);
+  const isNew = (id: string): boolean => known.current?.has(id) === false;
+
   return (
     <View style={styles.screen}>
       <View style={[styles.header, !props.onBack && styles.headerTab]}>
@@ -121,6 +129,9 @@ export function TaskList(props: {
           scrollEnabled={reorder.lifted === null}
           data={items}
           keyExtractor={(item) => item.id}
+          initialNumToRender={14}
+          maxToRenderPerBatch={8}
+          windowSize={7}
           // Not while a row is dropped: the rows are in their new places already.
           {...(reorder.lifted === null && {
             itemLayoutAnimation: LinearTransition.duration(duration.state),
@@ -189,7 +200,7 @@ export function TaskList(props: {
             const { part, first, last } = item;
             return (
               <Animated.View
-                entering={FadeIn.duration(duration.state)}
+                {...(isNew(item.id) && { entering: FadeIn.duration(duration.state) })}
                 exiting={FadeOut.duration(duration.fast)}
               >
                 {/* The whole piece of the card moves aside, its edges too. */}

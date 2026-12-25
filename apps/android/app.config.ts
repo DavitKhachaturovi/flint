@@ -5,6 +5,8 @@
  */
 import type { ExpoConfig } from 'expo/config';
 import {
+  AndroidConfig,
+  withAndroidStyles,
   withProjectBuildGradle,
   withGradleProperties,
   type ConfigPlugin,
@@ -64,6 +66,18 @@ const withAndroid12: ConfigPlugin = (config) =>
     return mod;
   });
 
+/** The status bar's text is light from the first frame: Flint is dark, whatever the phone's theme. */
+const withLightStatusText: ConfigPlugin = (config) =>
+  withAndroidStyles(config, (mod) => {
+    mod.modResults = AndroidConfig.Styles.assignStylesValue(mod.modResults, {
+      add: true,
+      parent: AndroidConfig.Styles.getAppThemeGroup(),
+      name: 'android:windowLightStatusBar',
+      value: 'false',
+    });
+    return mod;
+  });
+
 const config: ExpoConfig = {
   name: release ? 'Flint' : 'Flint (development)',
   slug: 'flint',
@@ -100,4 +114,4 @@ const config: ExpoConfig = {
   },
 };
 
-export default withAndroid12(withNewestCmake(config));
+export default withLightStatusText(withAndroid12(withNewestCmake(config)));

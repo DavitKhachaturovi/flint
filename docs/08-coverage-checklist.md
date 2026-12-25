@@ -1282,19 +1282,19 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 |---|---|---|---|
 | 1 | A companion that also works alone; not on the phone: mini mode, Give to Claude, hotkeys, capture-selection, the context panel, a widget | MOB-* · Decided | 02 §13, D-165 Q1 |
 | 2 | React Native with Expo; `packages/core` shared unchanged | MOB-* · Decided | 05 §8, D-165 Q2 |
-| 3 | The note editor: CodeMirror in a warm web view, the desktop's live preview in `packages/editor`; the native keyboard bar (checklist, bullets, numbers, indent, outdent, heading, bold, photo, undo) | MOB-07 · Planned (A2; R-A2 in A0) | 02, 05 §8, D-165 Q3 |
-| 4 | Private storage with the same layout and atomic writes; Export to a picked folder; Android's backup off; the uninstall line; principle 7's phone exception | MOB-12 · Storage built (A1); Export and first use planned (A4) | 01, 04 §8, D-165 Q4 |
+| 3 | The note editor: CodeMirror in a warm web view, the desktop's live preview in `packages/editor`; the native keyboard bar (checklist, bullets, numbers, indent, outdent, heading, bold, photo, undo) | MOB-07 · Built (A2, 25 Dec 2026) | 02, 05 §8, D-165 Q3 |
+| 4 | Private storage with the same layout and atomic writes; Export to a picked folder; Android's backup off; the uninstall line; principle 7's phone exception | MOB-12 · Built (A1, A4, 25 Dec 2026) | 01, 04 §8, D-165 Q4 |
 | 5 | The undo bar; editor undo and redo; the 30-day Trash with a phone screen; deleting a list or note asks | MOB-10 · Built (A1, 25 Dec 2026) | 02, D-165 Q5 |
-| 6 | Attachments shown, added (camera, gallery, share) and synced; originals unchanged; a PC's linked file as a placeholder | MOB-09 · Planned (A2) | 02, D-165 Q6 |
+| 6 | Attachments shown, added (camera, gallery, share) and synced; originals unchanged; a PC's linked file as a placeholder | MOB-09 · Built (A2, 25 Dec 2026) but for syncing (A3) | 02, D-165 Q6 |
 | 7 | The bottom bar Today · Inbox · Lists; the + button for capture; Lists as the sidebar screen | MOB-01, MOB-02 · Built (A1, 25 Dec 2026) | 02, 03 §8, 09 §12, D-165 Q7 |
-| 8 | Capture with shorthand and chips; the draft kept; the "New task" app shortcut | MOB-02 · Built (A1), the app shortcut planned (A4) | 02, D-165 Q1 |
-| 9 | Sharing to Flint: New task or Add to a note, Inbox by default | MOB-03 · Planned (A4) | 02, D-165 Q1 |
-| 10 | Task details lead with the notes: chips for priority, list and reminder; "Tap to edit" opens the full editor | MOB-06 · Built (A1), the time wheels to come | 02, 09 §12, D-165 (Davit's correction) |
-| 11 | Swipes (right completes, left Move and Delete), long-press menu and drag | MOB-05 · Built (A1) but for dragging | 02, 03 §8 |
+| 8 | Capture with shorthand and chips; the draft kept; the "New task" app shortcut | MOB-02 · Built (A1, A4) | 02, D-165 Q1 |
+| 9 | Sharing to Flint: New task or Add to a note, Inbox by default | MOB-03 · Built (A4, 25 Dec 2026) | 02, D-165 Q1 |
+| 10 | Task details lead with the notes: chips for priority, list and reminder; "Tap to edit" opens the full editor | MOB-06 · Built (A1) | 02, 09 §12, D-165 (Davit's correction) |
+| 11 | Swipes (right completes, left Move and Delete), long-press menu and drag | MOB-05 · Built (A1), dragging too (25 Dec 2026) | 02, 03 §8 |
 | 12 | Reminders as local notifications with exact alarms, Done / Snooze / Later…; both devices ring, the other cancelled once synced | MOB-08 · Built (A1); R-A3 passed on the emulator, waiting for Davit's phone | 02, 05 §8, D-165 |
-| 13 | Search: names, task titles and bodies, note text, grouped; no commands (D-106's phone exception) | MOB-11 · Planned (A4) | 02, D-165 Q8 |
+| 13 | Search: names, task titles and bodies, note text, grouped; no commands (D-106's phone exception) | MOB-11 · Built (A4, 25 Dec 2026) | 02, D-165 Q8 |
 | 14 | Sync on the phone: the same engine, Android sign-in with its own client in the same project, background runs; the phone chooses what syncs | MOB-13 · Planned (A3; R-A1 in A0) | 02, 05 §8, D-165 |
-| 15 | First use, Settings (sync and devices, storage and Export, reminders, link patterns, About with the update line) | MOB-12 · Planned (A4) | 02, mockup 14 |
+| 15 | First use, Settings (sync and devices, storage and Export, reminders, link patterns, About with the update line) | MOB-12 · Built (A4, 25 Dec 2026) but for the sync part (A3) | 02, mockup 14 |
 | 16 | Separate versions from 1.0.0, tags `android-v*`, `versionCode` per build; APK on GitHub Releases; Play Store later | MOB-* · Decided (A5) | 05 §8, 06 §7, D-165 |
 | 17 | App ID `app.flintnotes`, Android 12 or newer | MOB-* · Proposed | D-165 |
 | 18 | Risks first: R-A1 Drive across the two apps, R-A2 the editor on Davit's keyboards, R-A3 reminders on time | MOB-* · Planned (A0) | 06 §7 |
