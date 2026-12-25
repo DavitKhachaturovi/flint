@@ -11,6 +11,8 @@ export default defineConfig(
       '**/coverage/**',
       'docs/**',
       'packages/core/test/fixtures/**',
+      // D-165: the phone's generated native project (expo prebuild) and what it builds.
+      'apps/android/android/**',
     ],
   },
   js.configs.recommended,

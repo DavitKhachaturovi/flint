@@ -1,0 +1,171 @@
+import { formatLocalDateTime, fromDate } from '@flint/core/time';
+import { readText, type FlintFiles } from './files';
+
+/**
+ * The bookkeeping beside the lists (docs/04 §3): `.flint/meta.json`, `.flint/today.json` and
+ * `.flint/sidebar.json`, in the desktop's formats. Harmless to lose, so a broken file starts empty;
+ * whatever this version doesn't know is kept as it was.
+ */
+type Json = Record<string, unknown>;
+const isObject = (value: unknown): value is Json =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+
+export async function readJson(files: FlintFiles, path: string): Promise<Json> {
+  try {
+    const parsed: unknown = JSON.parse((await readText(files, path)) ?? '{}');
+    return isObject(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+export const minuteStamp = (now: Date): string => formatLocalDateTime(fromDate(now)).slice(0, 16);
+export const dayStamp = (now: Date): string => minuteStamp(now).slice(0, 10);
+
+/** A bookkeeping file: read once, written when something in it changed. */
+abstract class SideFile {
+  protected data: Json = {};
+  private changed = false;
+  protected abstract readonly path: string;
+
+  async load(files: FlintFiles): Promise<void> {
+    this.data = await readJson(files, this.path);
+  }
+
+  protected set(key: string, value: unknown): void {
+    this.data = { ...this.data, flint: 1, [key]: value };
+    this.changed = true;
+  }
+
+  /** Never fails a change that is already in its list: this file is harmless to lose. */
+  async save(files: FlintFiles): Promise<void> {
+    if (!this.changed) return;
+    this.changed = false;
+    await files.write(this.path, `${JSON.stringify(this.data, null, 2)}\n`).catch(() => {
+      this.changed = true;
+    });
+  }
+}
+
+/** When each task was first seen, last changed and captured. */
+export class MetaFile extends SideFile {
+  protected readonly path = '.flint/meta.json';
+
+  private get tasks(): Json {
+    return isObject(this.data['tasks']) ? this.data['tasks'] : {};
+  }
+
+  private entry(id: string): Json | undefined {
+    const entry = this.tasks[id];
+    return Object.hasOwn(this.tasks, id) && isObject(entry) ? entry : undefined;
+  }
+
+  captured(id: string): string | null {
+    const at = this.entry(id)?.['captured'];
+    return typeof at === 'string' && STAMP.test(at) ? at : null;
+  }
+
+  seen(ids: readonly string[], now: Date): void {
+    const at = minuteStamp(now);
+    const added = ids.filter((id) => !id.startsWith('~') && !this.entry(id));
+    if (added.length === 0) return;
+    this.set('tasks', {
+      ...this.tasks,
+      ...Object.fromEntries(added.map((id) => [id, { created: at, lastTouched: at }])),
+    });
+  }
+
+  /** Changed by the user: whoever else changed it last (an agent, a person) no longer did. */
+  touch(ids: readonly string[], now: Date, captured = false): void {
+    const at = minuteStamp(now);
+    const next: Json = { ...this.tasks };
+    for (const id of ids) {
+      if (id.startsWith('~')) continue;
+      const known: Json = { created: at, ...this.entry(id) };
+      delete known['touchedBy'];
+      delete known['touchedPerson'];
+      next[id] = { ...known, lastTouched: at, ...(captured && { captured: at }) };
+    }
+    this.set('tasks', next);
+  }
+}
+
+/** Today's order, the day each task was pinned, the day the rollover question was answered. */
+export class TodayFile extends SideFile {
+  protected readonly path = '.flint/today.json';
+
+  get order(): string[] {
+    return strings(this.data['order']);
+  }
+
+  setOrder(ids: readonly string[]): void {
+    if (ids.join('\n') !== this.order.join('\n')) this.set('order', [...ids]);
+  }
+
+  private get days(): Json {
+    return isObject(this.data['pinnedOn']) ? this.data['pinnedOn'] : {};
+  }
+
+  /** Pinned here: at the top of Today. */
+  pinnedNow(id: string, now: Date): void {
+    this.set('order', [id, ...this.order.filter((other) => other !== id)]);
+    this.keep([id], now);
+  }
+
+  pinnedDay(id: string, now: Date): string {
+    const day = this.days[id];
+    if (typeof day === 'string' && DAY.test(day)) return day;
+    this.keep([id], now);
+    return dayStamp(now);
+  }
+
+  keep(ids: readonly string[], now: Date): void {
+    if (ids.length === 0) return;
+    this.set('pinnedOn', {
+      ...this.days,
+      ...Object.fromEntries(ids.map((id) => [id, dayStamp(now)])),
+    });
+  }
+
+  get answered(): string | null {
+    const day = this.data['answered'];
+    return typeof day === 'string' && DAY.test(day) ? day : null;
+  }
+
+  answer(now: Date): void {
+    this.set('answered', dayStamp(now));
+  }
+}
+
+export type SidebarItem =
+  | { readonly kind: 'list'; readonly id: string }
+  | {
+      readonly kind: 'group';
+      readonly id: string;
+      readonly name: string;
+      readonly lists: readonly string[];
+    };
+
+/** Groups and the manual order (LIST-05, LIST-06). The phone reads it; changing it comes later. */
+export class SidebarFile extends SideFile {
+  protected readonly path = '.flint/sidebar.json';
+
+  /** The lists in their places; one the file doesn't mention goes last, a list that is gone nowhere. */
+  arrange(ids: readonly string[]): SidebarItem[] {
+    const left = new Set(ids);
+    const take = (id: string): boolean => left.delete(id);
+    const items: SidebarItem[] = [];
+    for (const item of Array.isArray(this.data['items']) ? (this.data['items'] as unknown[]) : []) {
+      if (!isObject(item)) continue;
+      const { group, name, list } = item;
+      if (typeof group === 'string' && typeof name === 'string')
+        items.push({ kind: 'group', id: group, name, lists: strings(item['lists']).filter(take) });
+      else if (typeof list === 'string' && take(list)) items.push({ kind: 'list', id: list });
+    }
+    return [...items, ...[...left].map((id): SidebarItem => ({ kind: 'list', id }))];
+  }
+}

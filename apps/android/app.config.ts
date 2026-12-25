@@ -4,7 +4,11 @@
  * development build is (D-33); both sync with their own Drive folder (D-161 Q7).
  */
 import type { ExpoConfig } from 'expo/config';
-import { withAppBuildGradle, type ConfigPlugin } from 'expo/config-plugins';
+import {
+  withProjectBuildGradle,
+  withGradleProperties,
+  type ConfigPlugin,
+} from 'expo/config-plugins';
 import pkg from './package.json';
 
 const release = process.env['FLINT_ANDROID_RELEASE'] === '1';
@@ -14,29 +18,49 @@ const CMAKE_MARK = '// Flint (D-165): newest CMake';
 /**
  * D-165: the build uses the newest CMake installed in the Android SDK. Android's default (3.22.1)
  * brings ninja 1.10, which can't create folders past Windows' 260 characters, and React Native's
- * C++ code generation nests deep folders under app/.cxx (found on the first build, 14 Nov 2026).
- * Newer CMake brings ninja 1.12 or later, which follows Windows' long-path setting.
+ * C++ code nests deep folders under .cxx (found on the first build, 14 Nov 2026; the libraries'
+ * own C++ too, 25 Dec 2026). Newer CMake brings ninja 1.12 or later, which follows Windows'
+ * long-path setting.
  */
 const withNewestCmake: ConfigPlugin = (config) =>
-  withAppBuildGradle(config, (mod) => {
+  withProjectBuildGradle(config, (mod) => {
     if (mod.modResults.contents.includes(CMAKE_MARK)) return mod;
-    mod.modResults.contents += [
-      '',
+    const block = [
       CMAKE_MARK,
-      "def flintCmakeDir = new File(android.sdkDirectory, 'cmake')",
-      'def flintCmake = (flintCmakeDir.listFiles() ?: [])',
-      '    .findAll { it.isDirectory() && it.name ==~ /\\d+\\.\\d+\\.\\d+.*/ }',
-      '    .collect { it.name }',
-      '    .max { a, b ->',
-      "        def x = a.tokenize('.').take(3).collect { it.replaceAll(/\\D.*/, '') as int }",
-      "        def y = b.tokenize('.').take(3).collect { it.replaceAll(/\\D.*/, '') as int }",
-      '        (0..2).collect { x[it] <=> y[it] }.find { it != 0 } ?: 0',
+      'def flintNewestCmake = { sdk ->',
+      "    (new File(sdk, 'cmake').listFiles() ?: [])",
+      '        .findAll { it.isDirectory() && it.name ==~ /\\d+\\.\\d+\\.\\d+.*/ }',
+      '        .collect { it.name }',
+      '        .max { a, b ->',
+      "            def x = a.tokenize('.').take(3).collect { it.replaceAll(/\\D.*/, '') as int }",
+      "            def y = b.tokenize('.').take(3).collect { it.replaceAll(/\\D.*/, '') as int }",
+      '            (0..2).collect { x[it] <=> y[it] }.find { it != 0 } ?: 0',
+      '        }',
+      '}',
+      'subprojects { project ->',
+      "    ['com.android.application', 'com.android.library'].each { id ->",
+      '        project.plugins.withId(id) {',
+      '            def newest = flintNewestCmake(project.android.sdkDirectory)',
+      '            if (newest != null) project.android.externalNativeBuild.cmake.version = newest',
+      '        }',
       '    }',
-      'if (flintCmake != null) {',
-      '    android.externalNativeBuild.cmake.version = flintCmake',
       '}',
       '',
     ].join('\n');
+    // Before Expo's root plugin: it configures the modules, and then the version is fixed.
+    const root = 'apply plugin: "expo-root-project"';
+    if (!mod.modResults.contents.includes(root)) throw new Error(`build.gradle has no ${root}`);
+    mod.modResults.contents = mod.modResults.contents.replace(root, () => `${block}\n${root}`);
+    return mod;
+  });
+
+/** D-165: Android 12 or newer (exact alarms, REM-*, and splash screens work one way from there). */
+const withAndroid12: ConfigPlugin = (config) =>
+  withGradleProperties(config, (mod) => {
+    mod.modResults = mod.modResults.filter(
+      (item) => item.type !== 'property' || item.key !== 'android.minSdkVersion',
+    );
+    mod.modResults.push({ type: 'property', key: 'android.minSdkVersion', value: '31' });
     return mod;
   });
 
@@ -48,14 +72,20 @@ const config: ExpoConfig = {
   userInterfaceStyle: 'dark',
   backgroundColor: '#0D0E10',
   platforms: ['android'],
+  // Drawn from assets/icon/flint-icon-512.svg: its ground and its stone, cut to shape by Android.
+  icon: './assets/icon.png',
   android: {
     package: release ? 'app.flintnotes' : 'app.flintnotes.dev',
     // D-165 Q4: nothing reaches Google unless the user syncs it.
     allowBackup: false,
+    adaptiveIcon: {
+      backgroundImage: './assets/icon-background.png',
+      foregroundImage: './assets/icon-foreground.png',
+    },
   },
   extra: {
     driveFolder: release ? 'Flint' : 'Flint (development)',
   },
 };
 
-export default withNewestCmake(config);
+export default withAndroid12(withNewestCmake(config));

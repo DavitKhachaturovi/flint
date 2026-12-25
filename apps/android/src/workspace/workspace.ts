@@ -1,0 +1,984 @@
+import {
+  addTask,
+  applyOp,
+  allTasks,
+  bulk,
+  completeTask,
+  deleteTask,
+  documentMode,
+  duplicateTask,
+  editTitle,
+  findTask,
+  generateId,
+  getBody,
+  moveTasksToList,
+  parseDocument,
+  placeTask,
+  renameKeys,
+  serializeDocument,
+  setBody,
+  setFrontmatterValues,
+  setMuted,
+  setPinned,
+  setPriority,
+  setReminder,
+  uncompleteTask,
+  type Op,
+  type Priority,
+  type TaskNode,
+} from '@flint/core';
+import { titlePlain } from '@flint/core/markdown';
+import {
+  isValidListName,
+  normalizeListName,
+  parseCapture,
+  taskLabel,
+  type CaptureParse,
+  type ListInfo,
+} from '@flint/core/shorthand';
+import {
+  atDefaultTime,
+  formatLocalDateTime,
+  fromDate,
+  toDate,
+  type LocalDateTime,
+} from '@flint/core/time';
+import { readText, type FlintFiles } from './files';
+import { ListFile } from './list-file';
+import { dayStamp, MetaFile, SidebarFile, TodayFile } from './side-files';
+import {
+  HEADER,
+  listView,
+  taskRow,
+  type ListsItem,
+  type ListSummary,
+  type ListsView,
+  type ListView,
+  type TaskRow,
+  type TodayView,
+  type TrashItem,
+} from './views';
+
+/**
+ * The Flint folder on the phone (docs/04 §8, docs/05 §8, MOB-04 to MOB-06, MOB-10): every list and
+ * note in memory, changes through core's operations, each written before it counts as done. The
+ * desktop's workspace does the same for its windows; both leave the format to `packages/core`.
+ *
+ * Changes run one after another. Each says what it did (`Task completed`) and can be undone once,
+ * until the next one (the undo bar, D-165 Q5).
+ */
+
+export const INBOX = 'inbox';
+const TRASH = '.flint/trash';
+const TRASH_DAYS = 30;
+const QUICK = /^quick:\s*(?:true|\d{4}-\d{2}-\d{2})\s*$/;
+const TRASH_NAME = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})-(.+)\.md$/;
+
+type Mode = 'tasks' | 'note';
+
+interface Loaded {
+  name: string;
+  file: ListFile;
+}
+
+type Undo = (now: Date) => Promise<void>;
+
+/** What a change did, for the undo bar; `listId` is where it can be seen. */
+export interface Done {
+  readonly label: string;
+  readonly listId: string;
+  readonly key: string | null;
+}
+
+/** A task whose reminder is still to ring. */
+export interface RingingTask {
+  readonly key: string;
+  readonly at: number;
+  readonly title: string;
+  readonly listName: string;
+  readonly priority: Priority | null;
+}
+
+/** Why a name can't be used, said next to it. */
+export class NameProblem extends Error {}
+
+const header = (id: string, mode: Mode): string => `---\nflint: 1\nid: ${id}\nmode: ${mode}\n---\n`;
+
+/** `2026-10-29-153012`: a Trash file's name starts with it (docs/04 §6). */
+const stamp = (now: Date): string => {
+  const { year, month, day, hour, minute } = fromDate(now);
+  const two = (value: number): string => String(value).padStart(2, '0');
+  return `${year}-${two(month)}-${two(day)}-${two(hour)}${two(minute)}${two(now.getSeconds())}`;
+};
+
+const trashedAt = (file: string): Date | null => {
+  const match = TRASH_NAME.exec(file);
+  if (!match) return null;
+  const [year = 0, month = 1, day = 1, hour = 0, minute = 0, second = 0] = match
+    .slice(1, 7)
+    .map(Number);
+  return new Date(year, month - 1, day, hour, minute, second);
+};
+
+export class Workspace {
+  private readonly files: FlintFiles;
+  private lists: Loaded[] = [];
+  private readonly meta = new MetaFile();
+  private readonly today = new TodayFile();
+  private readonly sidebar = new SidebarFile();
+  /** IDs in the Trash stay taken (D-29). */
+  private readonly trashedIds = new Set<string>();
+  private trashCount = 0;
+  private lastUndo: Undo | null = null;
+  /** TASK-06: where a completed task was, for un-checking it in this session. */
+  private readonly completedAfter = new Map<string, string | null>();
+  private queue: Promise<unknown> = Promise.resolve();
+  private readonly listeners = new Set<() => void>();
+  /** Goes up with every change, so screens know to look again. */
+  version = 0;
+
+  private constructor(files: FlintFiles) {
+    this.files = files;
+  }
+
+  static async open(files: FlintFiles, now: Date): Promise<Workspace> {
+    const workspace = new Workspace(files);
+    const entries = (await files.list('')).filter(
+      ({ name, directory }) => !directory && name.toLowerCase().endsWith('.md'),
+    );
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    workspace.lists = await Promise.all(
+      entries.map(async ({ name }) => ({
+        name: name.slice(0, -3),
+        file: await ListFile.open(files, name),
+      })),
+    );
+    await Promise.all(
+      [workspace.meta, workspace.today, workspace.sidebar].map((file) => file.load(files)),
+    );
+    // LIST-03, D-23: `id: inbox`, else a file called Inbox (made a task list), else a new one.
+    const inbox = workspace.inboxOrNone();
+    if (!inbox) await workspace.create('Inbox', 'tasks', INBOX);
+    else if (inbox.file.readOnly === null && inbox.file.document.frontmatter?.id !== INBOX) {
+      const values = { flint: '1', id: INBOX, mode: 'tasks' };
+      const text = serializeDocument(setFrontmatterValues(inbox.file.document, values));
+      await workspace.apply(inbox, { type: 'setText', list: inbox.file.path, text }, now);
+    }
+    await workspace.expireTrash(now);
+    workspace.meta.seen(workspace.taskKeys(), now);
+    await workspace.saveSideFiles();
+    return workspace;
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  // ── Finding things ──
+
+  private inboxOrNone(): Loaded | undefined {
+    return (
+      this.lists.find(({ file }) => file.document.frontmatter?.id === INBOX) ??
+      this.lists.find(({ name }) => name.toLowerCase() === 'inbox')
+    );
+  }
+
+  /** A list's ID: its header's, or its file name until it has one (D-23) or when it is a copy's. */
+  private idOf(list: Loaded): string {
+    if (list === this.inboxOrNone()) return INBOX;
+    const id = list.file.document.frontmatter?.id;
+    if (!id) return `file:${list.name}`;
+    const first = this.lists.find(({ file }) => file.document.frontmatter?.id === id);
+    return first === list ? id : `file:${list.name}`;
+  }
+
+  private nameOf(list: Loaded): string {
+    return this.idOf(list) === INBOX ? 'Inbox' : list.name;
+  }
+
+  private modeOf(list: Loaded): Mode {
+    return documentMode(list.file.document) === 'tasks' ? 'tasks' : 'note';
+  }
+
+  private find(id: string): Loaded {
+    const list = this.lists.find((each) => this.idOf(each) === id);
+    if (!list) throw new Error('That list is gone');
+    return list;
+  }
+
+  private isQuick(list: Loaded): boolean {
+    return list.file.document.frontmatter?.lines.some(({ text }) => QUICK.test(text)) ?? false;
+  }
+
+  private home(list: Loaded): { readonly listId: string; readonly listName: string } {
+    return { listId: this.idOf(list), listName: this.nameOf(list) };
+  }
+
+  private taskLists(): Loaded[] {
+    return this.lists.filter((list) => this.modeOf(list) === 'tasks');
+  }
+
+  private taskKeys(): string[] {
+    return this.taskLists().flatMap(({ file }) =>
+      [...allTasks(file.document)].map(({ task }) => task.key),
+    );
+  }
+
+  /** The list a task is in now: a moved task keeps its ID (docs/04 §3). */
+  locate(key: string): string | null {
+    const list = this.taskLists().find(({ file }) => findTask(file.document, key));
+    return list ? this.idOf(list) : null;
+  }
+
+  private readonly isTaken = (id: string): boolean =>
+    this.trashedIds.has(id) ||
+    this.lists.some(
+      ({ file }) =>
+        file.document.frontmatter?.id === id ||
+        [...allTasks(file.document)].some(({ task }) => task.key === id),
+    );
+
+  private newId(): string {
+    return generateId(this.isTaken);
+  }
+
+  // ── What the screens show ──
+
+  list(id: string, now: Date): ListView | null {
+    const list = this.lists.find((each) => this.idOf(each) === id);
+    if (!list) return null;
+    const { listId, listName } = this.home(list);
+    return listView(
+      list.file.document,
+      { id: listId, name: listName, mode: this.modeOf(list), readOnly: list.file.readOnly },
+      now,
+    );
+  }
+
+  task(key: string, now: Date): TaskRow | null {
+    for (const list of this.taskLists()) {
+      const found = findTask(list.file.document, key);
+      if (found) return taskRow(found.task, this.home(list), now, found.parent !== null);
+    }
+    return null;
+  }
+
+  private summary(list: Loaded): ListSummary {
+    const mode = this.modeOf(list);
+    const open = list.file.document.blocks.filter(
+      (block) => block.kind === 'task' && block.line.status === ' ',
+    ).length;
+    return {
+      id: this.idOf(list),
+      name: this.nameOf(list),
+      mode,
+      open: mode === 'tasks' ? open : 0,
+      quick: this.isQuick(list),
+    };
+  }
+
+  listsView(): ListsView {
+    const all = this.lists.map((list) => this.summary(list)).filter(({ id }) => id !== INBOX);
+    const byId = new Map(all.filter(({ quick }) => !quick).map((list) => [list.id, list]));
+    const pick = (ids: readonly string[]): ListSummary[] => ids.flatMap((id) => byId.get(id) ?? []);
+    return {
+      items: this.sidebar
+        .arrange([...byId.keys()])
+        .flatMap((item): ListsItem[] =>
+          item.kind === 'group'
+            ? [{ ...item, lists: pick(item.lists) }]
+            : pick([item.id]).map((list) => ({ kind: 'list', list })),
+        ),
+      quick: all.filter(({ quick }) => quick),
+      trash: this.trashCount,
+    };
+  }
+
+  inboxOpen(): number {
+    return this.summary(this.find(INBOX)).open;
+  }
+
+  /** TODAY-01 to TODAY-03, by the desktop's rules (D-92, D-94). */
+  todayView(now: Date): TodayView {
+    const day = dayStamp(now);
+    const isToday = (at: number | null): boolean => at !== null && dayStamp(new Date(at)) === day;
+    const open: TaskRow[] = [];
+    const done: TaskRow[] = [];
+    const high: TaskRow[] = [];
+    const overdue: TaskRow[] = [];
+    const coming: TaskRow[] = [];
+    const counted = new Map<string, boolean>();
+    for (const list of this.taskLists()) {
+      for (const { task, parent } of allTasks(list.file.document)) {
+        const { fields } = task.line;
+        if (!fields.pinned && !fields.reminder && fields.priority?.value !== 'high') continue;
+        const row = taskRow(task, this.home(list), now);
+        const { reminder } = row;
+        if (reminder && reminder.state !== 'off') {
+          if (reminder.state === 'overdue') overdue.push(row);
+          if (isToday(reminder.at) && (!row.done || isToday(row.doneAt))) {
+            counted.set(row.key, row.done);
+            if (!row.done && reminder.at > now.getTime()) coming.push(row);
+          }
+        }
+        if (parent?.line.fields.pinned) continue;
+        if (row.pinned && !row.done) {
+          open.push(row);
+          counted.set(row.key, false);
+        } else if (row.pinned && isToday(row.doneAt)) {
+          done.push(row);
+          counted.set(row.key, true);
+        } else if (!row.pinned && !row.done && row.priority === 'high')
+          if (parent?.line.fields.priority?.value !== 'high') high.push(row);
+      }
+    }
+    const order = new Map(this.today.order.map((key, index) => [key, index]));
+    const rank = (row: TaskRow): number => order.get(row.key) ?? Number.MAX_SAFE_INTEGER;
+    const byReminder = (a: TaskRow, b: TaskRow): number =>
+      (a.reminder?.at ?? 0) - (b.reminder?.at ?? 0);
+    open.sort((a, b) => rank(a) - rank(b));
+    done.sort((a, b) => (a.doneAt ?? 0) - (b.doneAt ?? 0));
+    coming.sort(byReminder);
+    overdue.sort(byReminder);
+    return {
+      pinned: [...open, ...done],
+      open: open.length,
+      high,
+      next: coming[0] ?? null,
+      remindersLeft: coming.length,
+      overdue,
+      progress: { done: [...counted.values()].filter(Boolean).length, total: counted.size },
+      rollover:
+        this.today.answered === day
+          ? []
+          : open.filter(({ key }) => this.today.pinnedDay(key, now) < day),
+    };
+  }
+
+  /** Every reminder still to ring, for Android's alarms (MOB-08). */
+  reminders(now: Date): RingingTask[] {
+    return this.taskLists().flatMap((list) =>
+      [...allTasks(list.file.document)].flatMap(({ task }) => {
+        const { reminder, muted } = task.line.fields;
+        // A provisional key isn't in the file yet: a notification couldn't name the task by it.
+        if (!reminder || muted || task.line.status !== ' ' || task.key.startsWith('~')) return [];
+        const at = toDate(atDefaultTime(reminder.value)).getTime();
+        const { title, listName, priority } = taskRow(task, this.home(list), now);
+        return at > now.getTime() ? [{ key: task.key, at, title, listName, priority }] : [];
+      }),
+    );
+  }
+
+  // ── Changing things ──
+
+  /** One change after another; every one ends with the screens looking again. */
+  private run<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(work, work).finally(async () => {
+      await this.saveSideFiles();
+      this.version++;
+      for (const listener of this.listeners) listener();
+    });
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  private async saveSideFiles(): Promise<void> {
+    await Promise.all([this.meta.save(this.files), this.today.save(this.files)]);
+  }
+
+  /** Applies an operation and writes it; what undoes it, naming tasks by the IDs just written. */
+  private async apply(list: Loaded, op: Op, now: Date): Promise<Op> {
+    const { applied, renamed } = await list.file.change(this.files, op, now, this.isTaken);
+    const id = (key: string): string => renamed.get(key) ?? key;
+    this.meta.touch(
+      applied.touched.map(({ key }) => id(key)),
+      now,
+    );
+    this.meta.seen(
+      [...allTasks(list.file.document)].map(({ task }) => task.key),
+      now,
+    );
+    return (
+      renameKeys(
+        {
+          done: [{ label: '', op, inverse: applied.inverse, mergeKey: null, time: 0 }],
+          undone: [],
+        },
+        renamed,
+      ).done[0]?.inverse ?? applied.inverse
+    );
+  }
+
+  /** The list whose file this is: undo finds it again after a rename. */
+  private at(file: ListFile): Loaded {
+    const list = this.lists.find((each) => each.file === file);
+    if (!list) throw new Error('That list is gone');
+    return list;
+  }
+
+  private async change(list: Loaded, op: Op, label: string, key: string, now: Date): Promise<Done> {
+    const { file } = list;
+    const inverse = await this.apply(list, op, now);
+    this.lastUndo = async (later) => {
+      await this.apply(this.at(file), inverse, later);
+    };
+    return { label, listId: this.idOf(list), key };
+  }
+
+  private onTask(
+    key: string,
+    make: (list: Loaded, task: TaskNode) => readonly [op: Op | null, label: string],
+    now: Date,
+  ): Promise<Done | null> {
+    return this.run(async () => {
+      const list = this.taskLists().find(({ file }) => findTask(file.document, key));
+      const found = list && findTask(list.file.document, key);
+      if (!list || !found) return null;
+      const [op, label] = make(list, found.task);
+      return op ? this.change(list, op, label, key, now) : null;
+    });
+  }
+
+  /** Undoes the last change, once; false when there is none. */
+  undo(now: Date): Promise<boolean> {
+    return this.run(async () => {
+      const undo = this.lastUndo;
+      if (!undo) return false;
+      this.lastUndo = null;
+      await undo(now);
+      return true;
+    });
+  }
+
+  setDone(key: string, done: boolean, now: Date): Promise<Done | null> {
+    return this.onTask(
+      key,
+      ({ file }, task) => {
+        if ((task.line.status !== ' ') === done) return [null, ''];
+        if (!done)
+          return [
+            uncompleteTask(
+              file.document,
+              file.path,
+              key,
+              (id) => this.completedAfter.get(id) ?? null,
+            ),
+            'Task reopened',
+          ];
+        const completion = completeTask(file.document, file.path, key, fromDate(now));
+        if (completion) this.completedAfter.set(key, completion.completedAfter);
+        return [completion?.op ?? null, 'Task completed'];
+      },
+      now,
+    );
+  }
+
+  /** The title as typed, with shorthand (CAP-03); emptied without notes, nothing changes. */
+  editTitle(key: string, text: string, now: Date): Promise<Done | null> {
+    return this.onTask(
+      key,
+      ({ file }, task) => {
+        const parsed = parseCapture(text, { now, lists: [] });
+        const title = parsed.title.trim();
+        const usable = title !== '' || getBody(task).trim() !== '';
+        return [
+          bulk([
+            usable && title !== task.line.title.trim() ? editTitle(file.path, key, title) : null,
+            parsed.priority ? setPriority(file.path, key, parsed.priority) : null,
+            parsed.reminder ? setReminder(file.path, key, parsed.reminder) : null,
+          ]),
+          'Task changed',
+        ];
+      },
+      now,
+    );
+  }
+
+  setBody(key: string, body: string, now: Date): Promise<Done | null> {
+    return this.onTask(
+      key,
+      ({ file }, task) => [
+        body.trim() === getBody(task).trim() ? null : setBody(file.path, key, body.trim()),
+        'Notes changed',
+      ],
+      now,
+    );
+  }
+
+  setPriority(key: string, priority: Priority | null, now: Date): Promise<Done | null> {
+    return this.onTask(
+      key,
+      ({ file }) => [
+        setPriority(file.path, key, priority),
+        priority ? `Priority ${priority}` : 'No priority',
+      ],
+      now,
+    );
+  }
+
+  setReminder(key: string, at: LocalDateTime | null, now: Date): Promise<Done | null> {
+    return this.onTask(
+      key,
+      ({ file }) => [setReminder(file.path, key, at), at ? 'Reminder set' : 'Reminder removed'],
+      now,
+    );
+  }
+
+  setMuted(key: string, muted: boolean, now: Date): Promise<Done | null> {
+    return this.onTask(
+      key,
+      ({ file }, task) => [
+        task.line.fields.reminder ? setMuted(file.path, key, muted) : null,
+        muted ? 'Reminder off' : 'Reminder on',
+      ],
+      now,
+    );
+  }
+
+  setPinned(key: string, pinned: boolean, now: Date): Promise<Done | null> {
+    return this.onTask(
+      key,
+      ({ file }, task) => {
+        if ((task.line.fields.pinned !== undefined) === pinned) return [null, ''];
+        if (pinned) this.today.pinnedNow(key, now);
+        return [setPinned(file.path, key, pinned), pinned ? 'Pinned to Today' : 'Unpinned'];
+      },
+      now,
+    );
+  }
+
+  duplicate(key: string, now: Date): Promise<Done | null> {
+    return this.onTask(
+      key,
+      ({ file }) => [
+        duplicateTask(file.document, file.path, key, () => this.newId()),
+        'Task duplicated',
+      ],
+      now,
+    );
+  }
+
+  /** TASK-04: a subtask at the end of a task's own, shorthand read as in a title. */
+  addSubtask(key: string, text: string, now: Date): Promise<Done | null> {
+    return this.onTask(
+      key,
+      ({ file }) => {
+        const { title, priority, reminder } = parseCapture(text, { now, lists: [] });
+        const parent = findTask(file.document, key)?.parent;
+        if (title.trim() === '' || parent) return [null, ''];
+        const task = { id: this.newId(), title, priority, reminder };
+        const where = { at: 'child', parent: key, index: 'last' } as const;
+        return [addTask(file.document, file.path, task, where), 'Subtask added'];
+      },
+      now,
+    );
+  }
+
+  /** TASK-01: next to another task at its level. */
+  place(key: string, at: 'before' | 'after', other: string, now: Date): Promise<Done | null> {
+    return this.onTask(
+      key,
+      ({ file }) => [placeTask(file.document, file.path, key, { at, key: other }), 'Task moved'],
+      now,
+    );
+  }
+
+  /** Today's own order (TODAY-01); the lists stay as they are. */
+  orderToday(keys: readonly string[]): Promise<void> {
+    return this.run(() => Promise.resolve(this.today.setOrder(keys)));
+  }
+
+  /** TODAY-02: yesterday's unfinished tasks stay pinned, or are unpinned. */
+  answerRollover(keep: boolean, now: Date): Promise<Done | null> {
+    return this.run(async () => {
+      const rows = this.todayView(now).rollover;
+      this.today.answer(now);
+      if (keep) {
+        this.today.keep(
+          rows.map(({ key }) => key),
+          now,
+        );
+        return null;
+      }
+      const undo: { file: ListFile; inverse: Op }[] = [];
+      for (const list of this.taskLists()) {
+        const op = bulk(
+          rows
+            .filter(({ listId }) => listId === this.idOf(list))
+            .map(({ key }) => setPinned(list.file.path, key, false)),
+        );
+        if (op) undo.unshift({ file: list.file, inverse: await this.apply(list, op, now) });
+      }
+      if (undo.length === 0) return null;
+      this.lastUndo = async (later) => {
+        for (const { file, inverse } of undo) await this.apply(this.at(file), inverse, later);
+      };
+      return { label: 'Unpinned', listId: INBOX, key: null };
+    });
+  }
+
+  /** TASK-12: into the Trash first, so it is never only in memory. */
+  deleteTask(key: string, now: Date): Promise<Done | null> {
+    return this.run(async () => {
+      const listId = this.locate(key);
+      if (listId === null) return null;
+      const list = this.find(listId);
+      const { file } = list;
+      const task = findTask(file.document, key)?.task;
+      if (!task || file.readOnly !== null) return null;
+      const path = `${TRASH}/${stamp(now)}-task-${key.replace(/[^\w-]/g, '')}.md`;
+      const text = this.trashText(task, list, now);
+      await this.files.write(path, text);
+      let inverse: Op;
+      try {
+        inverse = await this.apply(list, deleteTask(file.path, key), now);
+      } catch (error) {
+        await this.files.remove(path).catch(() => undefined);
+        throw error;
+      }
+      this.trashCount++;
+      this.remember(text);
+      this.lastUndo = async (later) => {
+        await this.apply(this.at(file), inverse, later);
+        await this.files.remove(path);
+        this.trashCount--;
+      };
+      return { label: 'Task deleted', listId, key };
+    });
+  }
+
+  /** A deleted task's file, as the desktop writes it (docs/04 §6, Trash). */
+  private trashText(task: TaskNode, list: Loaded, now: Date): string {
+    const { listId, listName } = this.home(list);
+    const head = `---\nflint: 1\ntrashed: ${formatLocalDateTime(fromDate(now))}\nlist: ${listId}\nlistName: ${JSON.stringify(listName)}\n---\n`;
+    // Inserted, not pasted: a subtask becomes a task of its own, without its indentation.
+    const path = 'trash.md';
+    const op: Op = {
+      type: 'insert',
+      list: path,
+      task: { ...task, eol: '\n' },
+      where: { at: 'top' },
+    };
+    const document = applyOp(new Map([[path, parseDocument(head)]]), op)?.documents.get(path);
+    if (!document) throw new Error('the task could not be kept');
+    return serializeDocument(document);
+  }
+
+  /**
+   * TASK-11: to the top of another list. The target is written first: stopped in between, there is
+   * a copy, never a loss.
+   */
+  moveTo(key: string, targetId: string, now: Date): Promise<Done | null> {
+    return this.run(async () => {
+      const from = this.locate(key);
+      if (from === null || from === targetId) return null;
+      const source = this.find(from);
+      const target = this.find(targetId);
+      if (this.modeOf(target) === 'note' || source.file.readOnly !== null) return null;
+      const op = moveTasksToList(
+        new Map([source, target].map(({ file }) => [file.path, file.document])),
+        source.file.path,
+        [key],
+        target.file.path,
+      );
+      if (op?.type !== 'batch') return null;
+      const part = (list: Loaded): Op | null =>
+        bulk(op.ops.filter((each) => 'list' in each && each.list === list.file.path));
+      const insert = part(target);
+      const remove = part(source);
+      if (!insert || !remove) return null;
+      const inserted = await this.apply(target, insert, now);
+      const removed = await this.apply(source, remove, now);
+      const [sourceFile, targetFile] = [source.file, target.file];
+      this.lastUndo = async (later) => {
+        await this.apply(this.at(sourceFile), removed, later);
+        await this.apply(this.at(targetFile), inserted, later);
+      };
+      return { label: `Moved to ${this.nameOf(target)}`, listId: targetId, key };
+    });
+  }
+
+  // ── Capture (CAP-01 to CAP-05, MOB-02) ──
+
+  listInfos(): ListInfo[] {
+    const infos = this.lists.map((list): ListInfo => {
+      const { listId, listName } = this.home(list);
+      return { id: listId, name: listName, mode: this.modeOf(list) };
+    });
+    return infos.sort((a, b) => Number(b.id === INBOX) - Number(a.id === INBOX));
+  }
+
+  parse(text: string, now: Date): CaptureParse {
+    return parseCapture(text, { now, lists: this.listInfos() });
+  }
+
+  /** Saves a capture into the list it was opened from, or the one its `##` names. */
+  capture(text: string, listId: string, now: Date): Promise<Done | null> {
+    return this.run(async () => {
+      const parsed = this.parse(text, now);
+      if (parsed.title.trim() === '' && parsed.body.trim() === '') return null;
+      const { target } = parsed;
+      let created = false;
+      let list: Loaded;
+      if (target.kind === 'new') {
+        list = await this.create(target.name, 'tasks');
+        created = true;
+      } else if (target.kind === 'existing' || target.kind === 'close-match')
+        list = this.find(target.list.id);
+      else list = this.find(listId);
+      const id = this.newId();
+      const op = addTask(list.file.document, list.file.path, {
+        id,
+        title: parsed.title,
+        ...(parsed.body.trim() === '' ? {} : { body: parsed.body.trim() }),
+        priority: parsed.priority,
+        reminder: parsed.reminder,
+      });
+      const done = await this.change(list, op, `Added to ${this.nameOf(list)}`, id, now);
+      this.meta.touch([id], now, true);
+      const undo = this.lastUndo;
+      if (created && undo)
+        this.lastUndo = async (later) => {
+          await undo(later);
+          await this.dropEmpty(list);
+        };
+      return done;
+    });
+  }
+
+  // ── Lists and notes (LIST-01, LIST-03, MOB-10) ──
+
+  /** Why a name can't be used, or null. */
+  nameProblem(name: string, except?: string): string | null {
+    const wanted = name.trim();
+    if (wanted === '') return 'It needs a name';
+    if (!isValidListName(wanted)) return 'That can’t be a file name on every device';
+    const same = this.lists.some(
+      (list) =>
+        this.idOf(list) !== except &&
+        normalizeListName(this.nameOf(list)) === normalizeListName(wanted),
+    );
+    return same ? 'A list with that name exists' : null;
+  }
+
+  private async create(name: string, mode: Mode, id = this.newId()): Promise<Loaded> {
+    const path = `${name}.md`;
+    if ((await this.files.read(path)).kind !== 'missing')
+      throw new NameProblem('A list with that name exists');
+    await this.files.write(path, header(id, mode));
+    const list = { name, file: await ListFile.open(this.files, path) };
+    this.lists.push(list);
+    return list;
+  }
+
+  /** Removes a list Flint just made, only while nothing is in it. */
+  private async dropEmpty(list: Loaded): Promise<void> {
+    if (serializeDocument(list.file.document).replace(HEADER, '') !== '') return;
+    await this.files.remove(list.file.path);
+    this.lists = this.lists.filter((each) => each !== list);
+  }
+
+  newList(name: string, mode: Mode, now: Date): Promise<Done> {
+    void now;
+    return this.run(async () => {
+      const problem = this.nameProblem(name);
+      if (problem) throw new NameProblem(problem);
+      const list = await this.create(name.trim(), mode);
+      this.lastUndo = () => this.dropEmpty(list);
+      return { label: `Created ${list.name}`, listId: this.idOf(list), key: null };
+    });
+  }
+
+  renameList(id: string, name: string): Promise<Done | null> {
+    return this.run(async () => {
+      const list = this.find(id);
+      const wanted = name.trim();
+      if (id === INBOX || wanted === list.name) return null;
+      const problem = this.nameProblem(wanted, id);
+      if (problem) throw new NameProblem(problem);
+      const before = list.name;
+      await this.moveFile(list, wanted);
+      this.lastUndo = () => this.moveFile(list, before);
+      return { label: `Renamed to ${wanted}`, listId: this.idOf(list), key: null };
+    });
+  }
+
+  private async moveFile(list: Loaded, name: string): Promise<void> {
+    await this.files.rename(list.file.path, `${name}.md`);
+    list.name = name;
+    list.file = await ListFile.open(this.files, `${name}.md`);
+  }
+
+  deleteList(id: string, now: Date): Promise<Done | null> {
+    return this.run(async () => {
+      if (id === INBOX) return null;
+      const list = this.find(id);
+      const { path } = list.file;
+      const trashed = `${TRASH}/${stamp(now)}-${path}`;
+      await this.files.rename(path, trashed);
+      this.lists = this.lists.filter((each) => each !== list);
+      this.trashCount++;
+      this.remember(serializeDocument(list.file.document));
+      this.lastUndo = async () => {
+        await this.files.rename(trashed, path);
+        this.lists.push(list);
+        this.trashCount--;
+      };
+      return { label: `Deleted ${list.name}`, listId: INBOX, key: null };
+    });
+  }
+
+  /** A note's text (without its header); a file without one gets it now (D-23). */
+  saveNote(id: string, text: string, now: Date): Promise<string> {
+    return this.run(async () => {
+      const list = this.find(id);
+      if (this.modeOf(list) !== 'note') throw new Error('not a note');
+      const current = serializeDocument(list.file.document);
+      const head = HEADER.exec(current)?.[0];
+      const hasId = list.file.document.frontmatter?.id && !id.startsWith('file:');
+      if (head !== undefined && hasId) {
+        if (head + text !== current)
+          await this.apply(list, { type: 'setText', list: list.file.path, text: head + text }, now);
+        return id;
+      }
+      const newId = this.newId();
+      // Whatever else the header holds stays (docs/04 §4).
+      const kept = (head ?? '')
+        .split(/\r?\n/)
+        .slice(1, -2)
+        .filter((line) => !/^(flint|id|mode):/.test(line));
+      const fresh = ['---', 'flint: 1', `id: ${newId}`, 'mode: note', ...kept, '---', ''].join(
+        '\n',
+      );
+      await this.apply(list, { type: 'setText', list: list.file.path, text: fresh + text }, now);
+      return this.idOf(list);
+    });
+  }
+
+  // ── Trash (DATA-02, MOB-10) ──
+
+  /** A trash file's IDs stay taken (D-29). */
+  private remember(text: string): void {
+    const document = parseDocument(text);
+    if (document.frontmatter?.id) this.trashedIds.add(document.frontmatter.id);
+    for (const { task } of allTasks(document)) this.trashedIds.add(task.key);
+  }
+
+  private async trashFiles(): Promise<{ readonly file: string; readonly at: Date }[]> {
+    return (await this.files.list(TRASH)).flatMap(({ name, directory }) => {
+      const at = directory ? null : trashedAt(name);
+      return at ? [{ file: name, at }] : [];
+    });
+  }
+
+  private async expireTrash(now: Date): Promise<void> {
+    const oldest = now.getTime() - TRASH_DAYS * 86_400_000;
+    this.trashCount = 0;
+    for (const { file, at } of await this.trashFiles()) {
+      if (at.getTime() < oldest) await this.files.remove(`${TRASH}/${file}`);
+      else {
+        this.trashCount++;
+        this.remember((await readText(this.files, `${TRASH}/${file}`)) ?? '');
+      }
+    }
+  }
+
+  async trash(): Promise<TrashItem[]> {
+    const items = await Promise.all(
+      (await this.trashFiles()).map(async ({ file, at }): Promise<TrashItem | null> => {
+        const text = await readText(this.files, `${TRASH}/${file}`);
+        if (text === null) return null;
+        const name = TRASH_NAME.exec(file)?.[7] ?? file;
+        const deleted = deletedTask(text);
+        if (!deleted) {
+          const kind = documentMode(parseDocument(text)) === 'tasks' ? 'list' : 'note';
+          return { file, kind, title: name, from: null, at: at.getTime() };
+        }
+        const { task, listId, listName } = deleted;
+        const home = this.lists.find((list) => this.idOf(list) === listId);
+        return {
+          file,
+          kind: 'task',
+          title: taskLabel(titlePlain(task.line.title.trim()), getBody(task), 400),
+          from: home ? this.nameOf(home) : listName,
+          at: at.getTime(),
+        };
+      }),
+    );
+    return items.flatMap((item) => item ?? []).sort((a, b) => b.at - a.at);
+  }
+
+  /** A task to the top of its list (Inbox if that is gone); a list or note under its own name. */
+  restore(file: string, now: Date): Promise<Done | null> {
+    return this.run(async () => {
+      const path = trashPath(file);
+      const text = await readText(this.files, path);
+      if (text === null) return null;
+      const deleted = deletedTask(text);
+      if (deleted) {
+        const { task, listId } = deleted;
+        const home = this.taskLists().find((list) => this.idOf(list) === listId);
+        const list = home && home.file.readOnly === null ? home : this.find(INBOX);
+        const op: Op = { type: 'insert', list: list.file.path, task, where: { at: 'top' } };
+        const done = await this.change(list, op, `Restored to ${this.nameOf(list)}`, task.key, now);
+        await this.files.remove(path);
+        this.trashCount--;
+        const undo = this.lastUndo;
+        this.lastUndo = async (later) => {
+          await this.files.write(path, text);
+          await undo?.(later);
+          this.trashCount++;
+        };
+        return done;
+      }
+      const name = TRASH_NAME.exec(file)?.[7] ?? 'Restored';
+      let free = name;
+      for (let count = 1; this.nameProblem(free) !== null; count++)
+        free = `${name} (restored${count > 1 ? ` ${count}` : ''})`;
+      await this.files.rename(path, `${free}.md`);
+      const list = { name: free, file: await ListFile.open(this.files, `${free}.md`) };
+      this.lists.push(list);
+      this.trashCount--;
+      this.lastUndo = async () => {
+        await this.files.rename(list.file.path, path);
+        this.lists = this.lists.filter((each) => each !== list);
+        this.trashCount++;
+      };
+      return { label: `Restored ${free}`, listId: this.idOf(list), key: null };
+    });
+  }
+
+  /** Gone for good (Delete now, Empty Trash); not undoable. */
+  deleteForever(files: readonly string[]): Promise<void> {
+    return this.run(async () => {
+      this.lastUndo = null;
+      for (const file of files) await this.files.remove(trashPath(file));
+      this.trashCount = (await this.trashFiles()).length;
+    });
+  }
+}
+
+/** Only a name Flint gives, directly in the Trash. */
+function trashPath(file: string): string {
+  if (!TRASH_NAME.test(file) || /[\\/]/.test(file)) throw new Error('not in the Trash');
+  return `${TRASH}/${file}`;
+}
+
+/** A deleted task's file says when and from where; a list's or note's is the file as it was. */
+function deletedTask(
+  text: string,
+): { readonly task: TaskNode; readonly listId: string; readonly listName: string | null } | null {
+  const head = HEADER.exec(text)?.[0] ?? '';
+  if (!/^trashed:/m.test(head)) return null;
+  const task = parseDocument(text).blocks.find((block): block is TaskNode => block.kind === 'task');
+  if (!task) return null;
+  let listName: string | null = null;
+  try {
+    const name: unknown = JSON.parse(/^listName:\s*(.+)$/m.exec(head)?.[1] ?? 'null');
+    if (typeof name === 'string') listName = name;
+  } catch {
+    // Written by hand: the list's ID still says where it goes.
+  }
+  return { task, listId: /^list:\s*(\S+)\s*$/m.exec(head)?.[1] ?? '', listName };
+}
