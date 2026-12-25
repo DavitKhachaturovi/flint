@@ -483,6 +483,183 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     expect(work.attachments.get('big.mp4')?.length).toBe(5000);
   });
 
+  it('a new list in a group both PCs have arrives in it, and stays', async () => {
+    const { laptop, work } = await twoPcs();
+    laptop.groupList = [{ id: 'g', name: 'Group', lists: ['groc'] }];
+    for (const pc of [laptop, work, laptop]) await pc.sync();
+    laptop.add('new', 'New', `${head('new')}- [ ] New [id:: nnnnnn]\n`);
+    laptop.groupList = [{ id: 'g', name: 'Group', lists: ['groc', 'new'] }];
+    for (const pc of [laptop, work, laptop, work, laptop]) await pc.sync();
+    for (const pc of [laptop, work]) expect(pc.groupList[0]?.lists).toEqual(['groc', 'new']);
+  });
+
+  it('a full Drive: what others changed still arrives, and the lists that wait are named (D-198)', async () => {
+    const { drive, laptop, work } = await twoPcs();
+    laptop.attachments.set('small.png', new Uint8Array(10));
+    laptop.edit('trip', (text) => text + '\n![](attachments/small.png)\n');
+    laptop.groupList = [{ id: 'g-pers', name: 'Personal', lists: ['groc', 'trip'] }];
+    await laptop.sync();
+    work.add('mine', 'Mine', `${head('mine')}- [ ] Here only [id:: hhhhhh]\n`);
+    work.add('next', 'Next', `${head('next')}- [ ] Here too [id:: iiiiii]\n`);
+    work.groupList = [{ id: 'g-work', name: 'Work', lists: ['groc', 'mine'] }];
+    work.attachments.set('own.png', new Uint8Array(1));
+    work.edit('groc', (text) => `${text}![](attachments/own.png)\n`);
+    drive.quota = 0;
+    for (let run = 0; run < 3; run++) {
+      const report = await work.sync();
+      expect(report.status).toBe('quota');
+      expect(report.waiting.map((each) => each.name).sort()).toEqual(['Groceries', 'Mine', 'Next']);
+      // Text first: the picture waits too, though it alone might fit.
+      expect(report.didNotFit).toEqual([{ name: 'own.png', size: 1 }]);
+      expect(work.attachments.get('small.png')?.length).toBe(10);
+      expect(work.groupList.map((group) => group.name)).toContain('Personal');
+    }
+    drive.quota = Number.POSITIVE_INFINITY;
+    const report = await work.sync();
+    expect(report).toMatchObject({ status: 'synced', waiting: [], didNotFit: [] });
+    await laptop.sync();
+    expect(laptop.text('mine')).toContain('Here only');
+    expect(laptop.attachments.get('own.png')?.length).toBe(1);
+    expect(laptop.groupList.find((group) => group.name === 'Work')?.lists).toEqual([
+      'groc',
+      'mine',
+    ]);
+    for (const pc of [work, laptop, work]) await pc.sync();
+    expect(work.groupList.find((group) => group.name === 'Work')?.lists).toEqual(['groc', 'mine']);
+  });
+
+  it('a full Drive: a group never names a list that isn’t there yet, for another PC to drop (D-198)', async () => {
+    const { drive, laptop, work } = await twoPcs();
+    laptop.add('new', 'New', `${head('new')}- [ ] ${'long '.repeat(400)}[id:: nnnnnn]\n`);
+    laptop.groupList = [{ id: 'g-new', name: 'Group', lists: ['groc', 'new'] }];
+    drive.quota = 1900;
+    expect((await laptop.sync()).status).toBe('quota');
+    for (const pc of [work, laptop, work]) await pc.sync();
+    expect(work.groupList.map((group) => group.lists)).toEqual([['groc']]);
+    expect(laptop.groupList.map((group) => group.lists)).toEqual([['groc', 'new']]);
+    drive.quota = Number.POSITIVE_INFINITY;
+    for (const pc of [laptop, work, laptop, work]) await pc.sync();
+    for (const pc of [laptop, work])
+      expect(pc.groupList.map((group) => group.lists)).toEqual([['groc', 'new']]);
+  });
+
+  it('a full Drive: a task moved between lists meanwhile is never in neither there (D-198)', async () => {
+    for (const [from, to] of [
+      ['one', 'two'],
+      ['two', 'one'],
+    ] as const) {
+      const { drive, laptop: a, work: b } = await twoPcs();
+      for (const id of ['one', 'two'])
+        a.add(id, id, `${head(id)}- [ ] Stays ${id} [id:: st${id}0]\n`);
+      for (const pc of [a, b]) await pc.sync();
+      drive.quota = 0;
+      a.edit('groc', (text) => `${text}- [ ] No room [id:: noroom]\n`);
+      expect((await a.sync()).status).toBe('quota');
+      const task = `- [ ] Stays ${from} [id:: st${from}0]\n`;
+      a.edit(from, (text) => text.replace(task, ''));
+      a.edit(to, (text) => text + task);
+      for (let run = 0; run < 3; run++) {
+        expect((await a.sync()).status).toBe('quota');
+        await b.sync();
+        expect(`${b.text('one') ?? ''}${b.text('two') ?? ''}`).toContain(task);
+        expect(b.trashedTasks).toEqual([]);
+      }
+      drive.quota = Number.POSITIVE_INFINITY;
+      for (const pc of [a, b, a, b]) await pc.sync();
+      for (const pc of [a, b]) {
+        expect(pc.text(from)).not.toContain(`st${from}0`);
+        expect(pc.text(to)?.split(`st${from}0`)).toHaveLength(2);
+      }
+    }
+  });
+
+  it('a full Drive: a list deleted there and edited here goes back up once there is room (D-198)', async () => {
+    const { drive, laptop, work } = await twoPcs();
+    laptop.lists.delete('groc');
+    await laptop.sync();
+    work.edit('groc', (text) => `${text}- [ ] Kept [id:: kkkkkk]\n`);
+    drive.quota = 0;
+    for (let run = 0; run < 3; run++) {
+      expect((await work.sync()).status).toBe('quota');
+      expect(work.text('groc')).toContain('Kept');
+    }
+    drive.quota = Number.POSITIVE_INFINITY;
+    for (const pc of [work, laptop, work]) await pc.sync();
+    for (const pc of [work, laptop]) expect(pc.text('groc')).toContain('Kept');
+    expect(work.engine.state.notices).toEqual([]);
+  });
+
+  it('a first sync: new files side by side, a few at a time; the same lists whatever is answered first or cut off (D-198)', async () => {
+    let most = 0;
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.nat({ max: 4 }), { minLength: 40, maxLength: 80 }),
+        fc.option(fc.integer({ min: 1, max: 45 }), { nil: 0 }),
+        fc.boolean(),
+        fc.boolean(),
+        async (turns, cut, lost, together) => {
+          // (Two first syncs of the same lists at the very same moment are another matter.)
+          const shared = together ? 0 : 7;
+          const drive = new FakeDrive();
+          const pcs = ['A', 'B'].map((name) => new Pc(name, drive));
+          const [a, b] = pcs as [Pc, Pc];
+          let asked = 0;
+          for (const pc of pcs) {
+            let now = 0;
+            let count = 0;
+            pc.intercept(async (call) => {
+              const mine = ++count;
+              most = Math.max(most, ++now);
+              try {
+                for (let turn = turns[asked++ % turns.length] ?? 0; turn > 0; turn--)
+                  await Promise.resolve();
+                if (pc === a && mine === cut && !lost) throw new DriveError('offline');
+                const answer = await call();
+                if (pc === a && mine === cut) throw new DriveError('offline');
+                return answer;
+              } finally {
+                now--;
+              }
+            });
+            if (together)
+              for (let list = 0; list < 7; list++) {
+                const id = `${pc.device}${list}`;
+                pc.add(id, `List ${id}`, `${head(id)}- [ ] Mine [id:: mine${id}]\n`);
+              }
+            for (let list = 0; list < shared; list++)
+              pc.add(
+                `list${list}`,
+                `List ${list}`,
+                `${head(`list${list}`)}- [ ] Both [id:: both${list}0]\n${pc === a ? `- [ ] Own [id:: own${list}00]\n` : ''}`,
+              );
+            pc.add(
+              `only${pc.device}`,
+              `Only ${pc.device}`,
+              `${head(`only${pc.device}`)}- [ ] ${pc.device} [id:: only${pc.device}0]\n![](attachments/${pc.device}.png)\n`,
+            );
+            pc.attachments.set(`${pc.device}.png`, new Uint8Array(20));
+          }
+          if (together) await Promise.all([a.sync(), b.sync()]);
+          for (const pc of [a, b, a, b, a]) await pc.sync();
+          for (const pc of pcs) {
+            for (let list = 0; list < shared; list++) {
+              const text = pc.text(`list${list}`) ?? '';
+              expect(text.split(`both${list}0`)).toHaveLength(2);
+              expect(text.split(`own${list}00`)).toHaveLength(2);
+            }
+            expect([...pc.lists.keys()].sort()).toEqual([...a.lists.keys()].sort());
+            expect([...pc.attachments.keys()].sort()).toEqual(['A.png', 'B.png']);
+          }
+          for (const id of a.lists.keys()) expect(b.text(id)).toBe(a.text(id));
+          const made = drive.names().filter((name) => !name.endsWith('.json'));
+          expect(made.length).toBe(new Set(made).size);
+        },
+      ),
+      { numRuns: Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 300) / 5) },
+    );
+    expect(most).toBe(8);
+  });
+
   it('groups carry name and members (Q3)', async () => {
     const { laptop, work } = await twoPcs();
     laptop.groupList = [{ id: 'g-pers', name: 'Personal', lists: ['groc', 'trip'] }];
