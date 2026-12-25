@@ -1590,6 +1590,10 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
             ),
           );
           for (let round = 0; round < 8; round++) for (const pc of pcs) await s.waitFor(pc.sync());
+          // The version list may have lagged until the last of them: what a PC then put back reaches
+          // the others in the next ones.
+          behindNow.length = 0;
+          for (let round = 0; round < 2; round++) for (const pc of pcs) await s.waitFor(pc.sync());
           const words = added.filter(([id]) => id === 'groc').map(([, word]) => word);
           for (const pc of pcs) {
             for (const [id, word] of added) expect(pc.text(id)).toContain(word);
