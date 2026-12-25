@@ -1,5 +1,5 @@
-import { useState, type ReactElement } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useState, type ReactElement } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   FadeIn,
   FadeOut,
@@ -11,6 +11,7 @@ import { useFlint } from '../flint';
 import { color, duration, font, radius, size } from '../theme';
 import { Icon } from '../ui/icons';
 import { Button, Chip, Label } from '../ui/parts';
+import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
 import { clock, TaskRow, type RowActions } from '../ui/TaskRow';
 import type { TaskRow as Row } from '../workspace/views';
 
@@ -41,136 +42,172 @@ export function Today(props: { readonly actions: RowActions }): ReactElement {
   const fill = useAnimatedStyle(() => ({
     width: withTiming(`${share * 100}%`, { duration: duration.page }),
   }));
-  const rows = (tasks: readonly Row[]): ReactElement[] =>
-    tasks.map((task) => (
-      <Animated.View
-        key={task.key}
-        entering={FadeIn.duration(duration.state)}
-        exiting={FadeOut.duration(duration.fast)}
-        layout={LinearTransition.duration(duration.state)}
-      >
-        <TaskRow task={task} actions={actions} today />
-      </Animated.View>
-    ));
+  const pinned = today.pinned.filter(({ done }) => !done);
+  const joined = pinned.map(({ key }) => key).join('\n');
+  const onDrop = useCallback(
+    (key: string, to: number): Promise<unknown> => {
+      const rest = joined.split('\n').filter((other) => other !== key);
+      rest.splice(to, 0, key);
+      return act((flint) => flint.orderToday(rest));
+    },
+    [act, joined],
+  );
+  const reorder = useReorder(joined === '' ? [] : joined.split('\n'), onDrop);
+  const copy = pinned.find(({ key }) => key === reorder.lifted);
+  const rows = (tasks: readonly Row[], part: string): ReactElement[] =>
+    tasks.map((task) => {
+      const movable = part === 'pinned' && !task.done;
+      return (
+        <Animated.View
+          key={task.key}
+          entering={FadeIn.duration(duration.state)}
+          exiting={FadeOut.duration(duration.fast)}
+          {...(reorder.lifted === null && { layout: LinearTransition.duration(duration.state) })}
+        >
+          <ReorderRow
+            reorder={reorder}
+            id={movable ? task.key : `${part}:${task.key}`}
+            movable={movable}
+            onMenu={() => actions.menu(task)}
+          >
+            {(hold) => <TaskRow task={task} actions={actions} hold={hold} today />}
+          </ReorderRow>
+        </Animated.View>
+      );
+    });
 
   return (
-    <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false}>
-      <View style={styles.head}>
-        <Text accessibilityRole="header" style={styles.greeting}>
-          Good {dayPart(now.getHours())}.{' '}
-          <Text style={styles.strong}>
-            {NUMBERS[open] ?? open} {open === 1 ? 'task' : 'tasks'}
-          </Text>{' '}
-          {open === 1 ? 'is' : 'are'} in focus.
-        </Text>
-        <Text style={styles.date}>
-          {now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
-          {left > 0 ? ` · ${left} ${left === 1 ? 'reminder' : 'reminders'} left today` : ''}
-        </Text>
-        {progress.total > 0 && (
-          <View style={styles.progress}>
-            <View style={styles.track}>
-              <Animated.View style={[styles.fill, fill]} />
-            </View>
-            <Text style={styles.count}>
-              {progress.done} of {progress.total} done
-            </Text>
-          </View>
-        )}
-      </View>
-
-      {today.rollover.length > 0 && (
-        <Animated.View exiting={FadeOut.duration(duration.base)} style={[styles.card, styles.ask]}>
-          <Text style={styles.askText}>
-            {today.rollover.length === 1
-              ? `“${today.rollover[0]?.title ?? ''}” is still pinned from before today.`
-              : `${today.rollover.length} tasks are still pinned from before today.`}
+    <View ref={reorder.areaRef} collapsable={false} style={styles.grow}>
+      <Animated.ScrollView
+        ref={reorder.scrollRef}
+        scrollEnabled={reorder.lifted === null}
+        contentContainerStyle={styles.page}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.head}>
+          <Text accessibilityRole="header" style={styles.greeting}>
+            Good {dayPart(now.getHours())}.{' '}
+            <Text style={styles.strong}>
+              {NUMBERS[open] ?? open} {open === 1 ? 'task' : 'tasks'}
+            </Text>{' '}
+            {open === 1 ? 'is' : 'are'} in focus.
           </Text>
-          <View style={styles.askButtons}>
-            <View style={styles.grow}>
-              <Button
-                label="Keep in Today"
-                primary
-                onPress={() => void act((flint, at) => flint.answerRollover(true, at))}
-              />
+          <Text style={styles.date}>
+            {now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
+            {left > 0 ? ` · ${left} ${left === 1 ? 'reminder' : 'reminders'} left today` : ''}
+          </Text>
+          {progress.total > 0 && (
+            <View style={styles.progress}>
+              <View style={styles.track}>
+                <Animated.View style={[styles.fill, fill]} />
+              </View>
+              <Text style={styles.count}>
+                {progress.done} of {progress.total} done
+              </Text>
             </View>
-            <View style={styles.grow}>
-              <Button
-                label="Unpin"
-                onPress={() => void act((flint, at) => flint.answerRollover(false, at))}
-              />
-            </View>
-          </View>
-        </Animated.View>
-      )}
-
-      {today.overdue.length > 0 && (
-        <View style={styles.card}>
-          <Fold
-            label={`Overdue · ${today.overdue.length}`}
-            shown={showOverdue}
-            onPress={() => setShowOverdue(!showOverdue)}
-          />
-          {showOverdue && rows(today.overdue)}
+          )}
         </View>
-      )}
 
-      {next?.reminder && (
-        <Animated.View
-          key={next.key}
-          entering={FadeIn.duration(duration.state)}
-          layout={LinearTransition.duration(duration.state)}
-        >
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => actions.open(next)}
-            style={({ pressed }) => [styles.card, styles.next, pressed && styles.pressed]}
+        {today.rollover.length > 0 && (
+          <Animated.View
+            exiting={FadeOut.duration(duration.base)}
+            style={[styles.card, styles.ask]}
           >
-            <View style={styles.nextTop}>
-              <View style={styles.bell}>
-                <Icon name="bell" size={16} color={color.strongFg} weight={2} />
-              </View>
-              <Text style={styles.nextTime}>{clock(next.reminder.at)}</Text>
-              <View style={styles.push}>
-                <Label>Next</Label>
-              </View>
-            </View>
-            <Text numberOfLines={2} style={styles.nextTitle}>
-              {next.title}
+            <Text style={styles.askText}>
+              {today.rollover.length === 1
+                ? `“${today.rollover[0]?.title ?? ''}” is still pinned from before today.`
+                : `${today.rollover.length} tasks are still pinned from before today.`}
             </Text>
-            <View style={styles.nextFoot}>
-              <Chip text={next.listName === 'Inbox' ? 'Inbox' : `# ${next.listName}`} />
-              <Text style={styles.count}>{untilLabel(next.reminder.at, now)}</Text>
+            <View style={styles.askButtons}>
+              <View style={styles.grow}>
+                <Button
+                  label="Keep in Today"
+                  primary
+                  onPress={() => void act((flint, at) => flint.answerRollover(true, at))}
+                />
+              </View>
+              <View style={styles.grow}>
+                <Button
+                  label="Unpin"
+                  onPress={() => void act((flint, at) => flint.answerRollover(false, at))}
+                />
+              </View>
             </View>
-          </Pressable>
-        </Animated.View>
-      )}
+          </Animated.View>
+        )}
 
-      <Animated.View layout={LinearTransition.duration(duration.state)} style={styles.card}>
-        <View style={styles.sectionHead}>
-          <Label>Focus · pinned</Label>
-        </View>
-        {today.pinned.length === 0 ? (
-          <Text style={styles.empty}>
-            Pin a task to see it here: hold it in its list, then Pin to Today.
-          </Text>
-        ) : (
-          rows(today.pinned)
-        )}
-        {today.high.length > 0 && (
-          <>
-            <View style={styles.line} />
+        {today.overdue.length > 0 && (
+          <View style={styles.card}>
             <Fold
-              label="High priority · not pinned"
-              count={today.high.length}
-              shown={showHigh}
-              onPress={() => setShowHigh(!showHigh)}
+              label={`Overdue · ${today.overdue.length}`}
+              shown={showOverdue}
+              onPress={() => setShowOverdue(!showOverdue)}
             />
-            {showHigh && rows(today.high)}
-          </>
+            {showOverdue && rows(today.overdue, 'overdue')}
+          </View>
         )}
-      </Animated.View>
-    </ScrollView>
+
+        {next?.reminder && (
+          <Animated.View
+            key={next.key}
+            entering={FadeIn.duration(duration.state)}
+            layout={LinearTransition.duration(duration.state)}
+          >
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => actions.open(next)}
+              style={({ pressed }) => [styles.card, styles.next, pressed && styles.pressed]}
+            >
+              <View style={styles.nextTop}>
+                <View style={styles.bell}>
+                  <Icon name="bell" size={16} color={color.strongFg} weight={2} />
+                </View>
+                <Text style={styles.nextTime}>{clock(next.reminder.at)}</Text>
+                <View style={styles.push}>
+                  <Label>Next</Label>
+                </View>
+              </View>
+              <Text numberOfLines={2} style={styles.nextTitle}>
+                {next.title}
+              </Text>
+              <View style={styles.nextFoot}>
+                <Chip text={next.listName === 'Inbox' ? 'Inbox' : `# ${next.listName}`} />
+                <Text style={styles.count}>{untilLabel(next.reminder.at, now)}</Text>
+              </View>
+            </Pressable>
+          </Animated.View>
+        )}
+
+        <Animated.View layout={LinearTransition.duration(duration.state)} style={styles.card}>
+          <View style={styles.sectionHead}>
+            <Label>Focus · pinned</Label>
+            {pinned.length > 1 && <Text style={styles.foldText}>hold to reorder</Text>}
+          </View>
+          {today.pinned.length === 0 ? (
+            <Text style={styles.empty}>
+              Pin a task to see it here: hold it in its list, then Pin to Today.
+            </Text>
+          ) : (
+            rows(today.pinned, 'pinned')
+          )}
+          {today.high.length > 0 && (
+            <>
+              <View style={styles.line} />
+              <Fold
+                label="High priority · not pinned"
+                count={today.high.length}
+                shown={showHigh}
+                onPress={() => setShowHigh(!showHigh)}
+              />
+              {showHigh && rows(today.high, 'high')}
+            </>
+          )}
+        </Animated.View>
+      </Animated.ScrollView>
+      <ReorderCopy reorder={reorder}>
+        {copy && <TaskRow task={copy} actions={actions} today lifted />}
+      </ReorderCopy>
+    </View>
   );
 }
 
@@ -254,7 +291,13 @@ const styles = StyleSheet.create({
     color: color.textHighlight,
   },
   nextFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sectionHead: { paddingHorizontal: 18, paddingTop: 12, paddingBottom: 4 },
+  sectionHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 4,
+  },
   empty: {
     paddingHorizontal: 18,
     paddingVertical: 10,

@@ -22,6 +22,11 @@ const LINES = {
   pin: ['M12 17v5M9 10.8V4h6v6.8l3 3.2v2H6v-2Z'],
   text: ['M4 6h16M4 12h16M4 18h10'],
   flag: ['M5 21V4M5 4h11l-2 4 2 4H5'],
+  sort: ['M4 7h16M7 12h10M10 17h4'],
+  folder: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'],
+  top: ['M5 4h14M12 20V9M7 13l5-5 5 5'],
+  swap: ['M4 8h13M14 5l3 3-3 3M20 16H7M10 13l-3 3 3 3'],
+  search: ['m20 20-3.5-3.5'],
   hash: ['M4 9h16M4 15h16M10 3 8 21M16 3l-2 18'],
   send: ['M12 19V5M6 11l6-6 6 6'],
   check: ['m5 12 5 5 9-10'],
@@ -53,6 +58,7 @@ export function Icon(props: {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
+      {name === 'search' && <Circle cx={11} cy={11} r={7} />}
       {name === 'today' && <Circle cx={12} cy={12} r={4} />}
       {name === 'image' && <Rect x={3} y={5} width={18} height={14} rx={2} />}
       {name === 'image' && <Circle cx={9} cy={10} r={1.6} />}

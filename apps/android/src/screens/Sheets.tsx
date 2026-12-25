@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFlint } from '../flint';
 import { color, font, radius } from '../theme';
 import { Button, PriorityMark, type Priority } from '../ui/parts';
+import type { IconName } from '../ui/icons';
 import { Sheet, SheetRow } from '../ui/Sheet';
 import { INBOX } from '../workspace/workspace';
 
@@ -127,18 +128,52 @@ export function ReminderSheet(props: {
   );
 }
 
+/** One of a few: a sort, a group. */
+export function ChoiceSheet(props: {
+  readonly title: string;
+  readonly choices: readonly {
+    readonly label: string;
+    readonly icon?: IconName;
+    readonly on?: boolean;
+    readonly onPress: () => void;
+  }[];
+  readonly onClose: () => void;
+}): ReactElement {
+  return (
+    <Sheet label={props.title} onClose={props.onClose}>
+      <Text numberOfLines={2} style={styles.title}>
+        {props.title}
+      </Text>
+      <ScrollView style={styles.scroll}>
+        {props.choices.map(({ label, onPress, ...look }) => (
+          <SheetRow
+            key={label}
+            {...look}
+            text={label}
+            onPress={() => {
+              props.onClose();
+              onPress();
+            }}
+          />
+        ))}
+      </ScrollView>
+    </Sheet>
+  );
+}
+
 /** A name, for a new list or note or a rename; what is wrong with it is said under it (LIST-01). */
 export function NameSheet(props: {
   readonly title: string;
   readonly name: string;
-  readonly listId?: string;
+  /** Why it can't be used, or null. */
+  readonly problem: (name: string) => string | null;
   readonly actions: readonly { readonly label: string; readonly onPress: (name: string) => void }[];
+  readonly extra?: { readonly label: string; readonly onPress: () => void };
   readonly onClose: () => void;
 }): ReactElement {
-  const { workspace } = useFlint();
   const [name, setName] = useState(props.name);
   const [tried, setTried] = useState(false);
-  const problem = workspace.nameProblem(name, props.listId);
+  const problem = props.problem(name);
   const use = (action: (name: string) => void): void => {
     setTried(true);
     if (!problem) action(name.trim());
@@ -170,6 +205,7 @@ export function NameSheet(props: {
           </View>
         ))}
       </View>
+      {props.extra && <Button label={props.extra.label} onPress={props.extra.onPress} />}
     </Sheet>
   );
 }

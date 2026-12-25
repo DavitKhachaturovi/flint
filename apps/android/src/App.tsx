@@ -10,7 +10,15 @@ import {
 } from '@expo-google-fonts/onest';
 import { GeistMono_400Regular } from '@expo-google-fonts/geist-mono';
 import { useFonts } from 'expo-font';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactElement,
+} from 'react';
 import {
   Alert,
   AppState,
@@ -36,12 +44,12 @@ import {
   takeOpenedReminder,
 } from '../modules/flint-reminders';
 import { appState, saveAppState } from './app-state';
-import { FlintProvider, tick, useFlint } from './flint';
+import { FlintProvider, useFlint } from './flint';
 import { NoteScreen } from './note/NoteScreen';
 import { Capture } from './screens/Capture';
-import { Lists } from './screens/Lists';
+import { Lists, type GroupSummary } from './screens/Lists';
 import { Settings } from './screens/Settings';
-import { MoveSheet, NameSheet, PrioritySheet, ReminderSheet } from './screens/Sheets';
+import { ChoiceSheet, MoveSheet, NameSheet, PrioritySheet, ReminderSheet } from './screens/Sheets';
 import { TaskDetails, type Picker } from './screens/TaskDetails';
 import { TaskList } from './screens/TaskList';
 import { Today } from './screens/Today';
@@ -52,7 +60,7 @@ import { AddButton, Button } from './ui/parts';
 import { Sheet, SheetRow } from './ui/Sheet';
 import type { RowActions } from './ui/TaskRow';
 import { UndoBar } from './ui/UndoBar';
-import type { ListSummary, TaskRow } from './workspace/views';
+import type { ListsSort, ListSummary, TaskRow, TaskSort } from './workspace/views';
 import { INBOX } from './workspace/workspace';
 
 type Tab = 'today' | 'inbox' | 'lists';
@@ -60,12 +68,23 @@ type Route =
   | { readonly kind: 'list' | 'note'; readonly id: string }
   | { readonly kind: 'task' | 'body'; readonly key: string }
   | { readonly kind: 'settings' | 'trash' };
+type Named = Pick<ListSummary, 'id' | 'name' | 'mode'>;
+interface TempSort {
+  readonly listId: string;
+  readonly by: TaskSort;
+}
 type SheetState =
   | { readonly kind: 'capture'; readonly listId: string }
   | { readonly kind: Picker; readonly task: TaskRow }
   | { readonly kind: 'new' }
-  | { readonly kind: 'list'; readonly list: Pick<ListSummary, 'id' | 'name'> }
-  | { readonly kind: 'rename'; readonly list: Pick<ListSummary, 'id' | 'name'> }
+  | { readonly kind: 'list'; readonly list: Named; readonly group: string | null }
+  | { readonly kind: 'rename'; readonly list: Named }
+  | { readonly kind: 'group'; readonly group: GroupSummary }
+  | { readonly kind: 'renameGroup'; readonly group: GroupSummary }
+  | { readonly kind: 'newGroup'; readonly listId?: string }
+  | { readonly kind: 'toGroup'; readonly list: Named; readonly group: string | null }
+  | { readonly kind: 'sortTasks'; readonly listId: string }
+  | { readonly kind: 'sortLists' }
   | { readonly kind: 'allow' };
 
 /** A task line in a text, as the format reads it (docs/04 §3). */
@@ -110,6 +129,8 @@ function Main(): ReactElement {
   const [tab, setTab] = useState<Tab>(() => appState().tab ?? 'today');
   const [stack, setStack] = useState<readonly Route[]>([]);
   const [sheet, setSheet] = useState<SheetState | null>(null);
+  const [tempSort, setTempSort] = useState<TempSort | null>(null);
+  const [listsSort, setListsSort] = useState<ListsSort>(() => appState().listsSort ?? 'manual');
 
   /** A note without Flint's header gets its ID on the first save (D-23), while it is open. */
   const noteIds = useRef(new Map<string, string>());
@@ -179,19 +200,30 @@ function Main(): ReactElement {
   const bar = 80 + insets.bottom;
   const bottom = (top === undefined ? bar : insets.bottom) + 14;
 
+  const sorting = (
+    listId: string,
+  ): Pick<ComponentProps<typeof TaskList>, 'sort' | 'onSort' | 'onSortMenu'> => ({
+    sort: tempSort?.listId === listId ? tempSort.by : null,
+    onSort: (by) => setTempSort(by && { listId, by }),
+    onSortMenu: () => setSheet({ kind: 'sortTasks', listId }),
+  });
+  const listMenu = (id: string): void => {
+    const list = workspace.list(id, now);
+    if (list) setSheet({ kind: 'list', list, group: null });
+  };
+
   const screen = (route: Route): ReactElement | null => {
     switch (route.kind) {
-      case 'list': {
-        const list = workspace.list(route.id, now);
+      case 'list':
         return (
           <TaskList
             id={route.id}
             actions={actions}
             onBack={pop}
-            onMore={() => list && setSheet({ kind: 'list', list })}
+            onMore={() => listMenu(route.id)}
+            {...sorting(route.id)}
           />
         );
-      }
       case 'note': {
         const note = workspace.list(route.id, now);
         return (
@@ -250,14 +282,20 @@ function Main(): ReactElement {
           {tab === 'today' ? (
             <Today actions={actions} />
           ) : tab === 'inbox' ? (
-            <TaskList id={INBOX} actions={actions} onMore={() => undefined} />
+            <TaskList
+              id={INBOX}
+              actions={actions}
+              onMore={() => listMenu(INBOX)}
+              {...sorting(INBOX)}
+            />
           ) : (
             <Lists
               onOpen={openList}
-              onMenu={(list) => {
-                tick();
-                setSheet({ kind: 'list', list });
-              }}
+              sort={listsSort}
+              onSort={() => setSheet({ kind: 'sortLists' })}
+              onSearch={() => undefined}
+              onMenu={(list, group) => setSheet({ kind: 'list', list, group })}
+              onGroupMenu={(group) => setSheet({ kind: 'group', group })}
               onNew={() => setSheet({ kind: 'new' })}
               onSettings={() => push({ kind: 'settings' })}
               onTrash={() => push({ kind: 'trash' })}
@@ -286,7 +324,34 @@ function Main(): ReactElement {
         </Lifted>
       )}
       <UndoBar bottom={bottom} />
-      {sheet && <Sheets sheet={sheet} onSheet={setSheet} onClose={close} openList={openList} />}
+      {sheet && (
+        <Sheets
+          sheet={sheet}
+          onSheet={setSheet}
+          onClose={close}
+          openList={openList}
+          listsSort={listsSort}
+          onListsSort={(sort) => {
+            setListsSort(sort);
+            saveAppState({ listsSort: sort });
+          }}
+          tempSort={tempSort}
+          onTempSort={setTempSort}
+          // A list that became a note (or the other way) opens as what it is now.
+          onConverted={(id, mode) =>
+            setStack((before) =>
+              before.map((route) =>
+                'id' in route && route.id === id
+                  ? { kind: mode === 'note' ? 'note' : 'list', id }
+                  : route,
+              ),
+            )
+          }
+          onGone={(id) =>
+            setStack((before) => before.filter((route) => !('id' in route) || route.id !== id))
+          }
+        />
+      )}
     </View>
   );
 }
@@ -356,8 +421,14 @@ function Sheets(props: {
   readonly onSheet: (sheet: SheetState | null) => void;
   readonly onClose: () => void;
   readonly openList: (list: Pick<ListSummary, 'id' | 'mode'>) => void;
+  readonly listsSort: ListsSort;
+  readonly onListsSort: (sort: ListsSort) => void;
+  readonly tempSort: TempSort | null;
+  readonly onTempSort: (sort: TempSort | null) => void;
+  readonly onConverted: (id: string, mode: 'tasks' | 'note') => void;
+  readonly onGone: (id: string) => void;
 }): ReactElement {
-  const { act } = useFlint();
+  const { act, workspace } = useFlint();
   const { sheet, onSheet, onClose } = props;
   switch (sheet.kind) {
     case 'capture':
@@ -463,44 +534,226 @@ function Sheets(props: {
         <NameSheet
           title="New list or note"
           name=""
+          problem={(name) => workspace.nameProblem(name)}
           onClose={onClose}
           actions={[
             { label: 'New list', onPress: make('tasks') },
             { label: 'New note', onPress: make('note') },
           ]}
+          extra={{ label: 'New group', onPress: () => onSheet({ kind: 'newGroup' }) }}
         />
       );
     }
     case 'list': {
       const { list } = sheet;
+      const inbox = list.id === INBOX;
+      const items = workspace.listsView().items;
+      const group =
+        sheet.group ??
+        items.flatMap((item) =>
+          item.kind === 'group' && item.lists.some(({ id }) => id === list.id) ? [item.id] : [],
+        )[0] ??
+        null;
+      const quick =
+        !inbox && !group && !items.some((item) => item.kind === 'list' && item.list.id === list.id);
+      const other = list.mode === 'note' ? 'task list' : 'note';
       return (
-        <Sheet label={list.name} onClose={onClose}>
-          <Text numberOfLines={1} style={styles.sheetTitle}>
-            {list.name}
-          </Text>
-          <View>
-            <SheetRow
-              icon="pencil"
-              text="Rename"
-              onPress={() => onSheet({ kind: 'rename', list })}
-            />
-            <SheetRow
-              icon="trash"
-              text="Delete"
-              onPress={() => {
-                onClose();
-                Alert.alert(`Delete ${list.name}?`, 'It goes to Trash for 30 days.', [
-                  { text: 'Cancel', style: 'cancel' },
+        <ChoiceSheet
+          title={list.name}
+          onClose={onClose}
+          choices={[
+            ...(inbox
+              ? []
+              : [
                   {
-                    text: 'Delete',
-                    style: 'destructive',
-                    onPress: () => void act((flint, at) => flint.deleteList(list.id, at)),
+                    label: 'Rename',
+                    icon: 'pencil' as const,
+                    onPress: () => onSheet({ kind: 'rename', list }),
                   },
-                ]);
-              }}
-            />
-          </View>
-        </Sheet>
+                ]),
+            ...(inbox || quick
+              ? []
+              : [
+                  {
+                    label: 'Move to a group',
+                    icon: 'folder' as const,
+                    onPress: () => onSheet({ kind: 'toGroup', list, group }),
+                  },
+                  {
+                    label: group ? 'Move to the top of its group' : 'Move to the top',
+                    icon: 'top' as const,
+                    onPress: () =>
+                      void act((flint) => flint.placeList(list.id, { group, index: 0 })),
+                  },
+                ]),
+            {
+              label: 'Duplicate',
+              icon: 'copy',
+              onPress: () => void act((flint, at) => flint.duplicateList(list.id, at)),
+            },
+            ...(inbox
+              ? []
+              : [
+                  {
+                    label: `Convert to a ${other}`,
+                    icon: 'swap' as const,
+                    onPress: () =>
+                      void act((flint, at) => flint.convertList(list.id, at)).then((done) => {
+                        if (done)
+                          props.onConverted(list.id, list.mode === 'note' ? 'tasks' : 'note');
+                      }),
+                  },
+                  {
+                    label: 'Delete',
+                    icon: 'trash' as const,
+                    onPress: () =>
+                      Alert.alert(`Delete ${list.name}?`, 'It goes to Trash for 30 days.', [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Delete',
+                          style: 'destructive',
+                          onPress: () => {
+                            props.onGone(list.id);
+                            void act((flint, at) => flint.deleteList(list.id, at));
+                          },
+                        },
+                      ]),
+                  },
+                ]),
+          ]}
+        />
+      );
+    }
+    case 'toGroup': {
+      const { list, group } = sheet;
+      const groups = workspace
+        .listsView()
+        .items.flatMap((item) => (item.kind === 'group' ? [item] : []));
+      const place = (to: string | null, index: number) => () =>
+        void act((flint) => flint.placeList(list.id, { group: to, index }));
+      return (
+        <ChoiceSheet
+          title={`Move ${list.name} to`}
+          onClose={onClose}
+          choices={[
+            ...groups.map(({ id, name, lists }) => ({
+              label: name,
+              icon: 'folder' as const,
+              on: id === group,
+              onPress: id === group ? () => undefined : place(id, lists.length),
+            })),
+            ...(group
+              ? [{ label: 'No group', icon: 'lists' as const, onPress: place(null, 0) }]
+              : []),
+            {
+              label: 'New group',
+              icon: 'plus',
+              onPress: () => onSheet({ kind: 'newGroup', listId: list.id }),
+            },
+          ]}
+        />
+      );
+    }
+    case 'newGroup':
+      return (
+        <NameSheet
+          title="New group"
+          name=""
+          problem={(name) => workspace.groupNameProblem(name)}
+          onClose={onClose}
+          actions={[
+            {
+              label: 'Make the group',
+              onPress: (name) => {
+                onClose();
+                void act((flint) => flint.newGroup(name, sheet.listId));
+              },
+            },
+          ]}
+        />
+      );
+    case 'group': {
+      const { group } = sheet;
+      return (
+        <ChoiceSheet
+          title={group.name}
+          onClose={onClose}
+          choices={[
+            {
+              label: 'Rename',
+              icon: 'pencil',
+              onPress: () => onSheet({ kind: 'renameGroup', group }),
+            },
+            {
+              label: 'Move to the top',
+              icon: 'top',
+              onPress: () =>
+                void act((flint) => flint.placeList(group.id, { group: null, index: 0 })),
+            },
+            {
+              label: 'Delete the group, keep its lists',
+              icon: 'trash',
+              onPress: () => void act((flint) => flint.deleteGroup(group.id)),
+            },
+          ]}
+        />
+      );
+    }
+    case 'renameGroup':
+      return (
+        <NameSheet
+          title="Rename the group"
+          name={sheet.group.name}
+          problem={(name) => workspace.groupNameProblem(name, sheet.group.id)}
+          onClose={onClose}
+          actions={[
+            {
+              label: 'Rename',
+              onPress: (name) => {
+                onClose();
+                void act((flint) => flint.renameGroup(sheet.group.id, name));
+              },
+            },
+          ]}
+        />
+      );
+    case 'sortTasks': {
+      const { listId } = sheet;
+      const by = props.tempSort?.listId === listId ? props.tempSort.by : null;
+      const choice = (label: string, sort: TaskSort | null) => ({
+        label,
+        on: by === sort,
+        onPress: () => props.onTempSort(sort && { listId, by: sort }),
+      });
+      return (
+        <ChoiceSheet
+          title="Sort for now"
+          onClose={onClose}
+          choices={[
+            choice('My order', null),
+            choice('Priority', 'priority'),
+            choice('Reminder time', 'reminder'),
+            choice('Date added', 'added'),
+          ]}
+        />
+      );
+    }
+    case 'sortLists': {
+      const choice = (label: string, sort: ListsSort) => ({
+        label,
+        on: props.listsSort === sort,
+        onPress: () => props.onListsSort(sort),
+      });
+      return (
+        <ChoiceSheet
+          title="Sort lists"
+          onClose={onClose}
+          choices={[
+            choice('My order', 'manual'),
+            choice('Recently edited', 'edited'),
+            choice('Created', 'created'),
+          ]}
+        />
       );
     }
     case 'rename':
@@ -508,7 +761,7 @@ function Sheets(props: {
         <NameSheet
           title="Rename"
           name={sheet.list.name}
-          listId={sheet.list.id}
+          problem={(name) => workspace.nameProblem(name, sheet.list.id)}
           onClose={onClose}
           actions={[
             {

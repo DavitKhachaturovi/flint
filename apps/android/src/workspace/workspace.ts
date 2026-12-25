@@ -3,9 +3,12 @@ import {
   applyOp,
   allTasks,
   bulk,
+  convertToNote,
+  convertToTasks,
   completeTask,
   deleteTask,
   documentMode,
+  duplicateDocument,
   duplicateTask,
   editTitle,
   findTask,
@@ -45,12 +48,21 @@ import {
 } from '@flint/core/time';
 import { readText, type FlintFiles } from './files';
 import { ListFile } from './list-file';
-import { dayStamp, MetaFile, SidebarFile, TodayFile } from './side-files';
+import {
+  dayStamp,
+  MetaFile,
+  placeItem,
+  SidebarFile,
+  TodayFile,
+  type Destination,
+  type SidebarItem,
+} from './side-files';
 import {
   HEADER,
   listView,
   taskRow,
   type ListsItem,
+  type ListsSort,
   type ListSummary,
   type ListsView,
   type ListView,
@@ -79,6 +91,8 @@ type Mode = 'tasks' | 'note';
 interface Loaded {
   name: string;
   file: ListFile;
+  /** Last written, epoch ms (LIST-06, Recently edited). */
+  edited: number;
 }
 
 type Undo = (now: Date) => Promise<void>;
@@ -148,9 +162,10 @@ export class Workspace {
     );
     entries.sort((a, b) => a.name.localeCompare(b.name));
     workspace.lists = await Promise.all(
-      entries.map(async ({ name }) => ({
+      entries.map(async ({ name, modified }) => ({
         name: name.slice(0, -3),
         file: await ListFile.open(files, name),
+        edited: modified,
       })),
     );
     await Promise.all(
@@ -166,6 +181,7 @@ export class Workspace {
     }
     await workspace.expireTrash(now);
     workspace.meta.seen(workspace.taskKeys(), now);
+    workspace.meta.seen(workspace.listIds(), now);
     await workspace.saveSideFiles();
     return workspace;
   }
@@ -225,6 +241,13 @@ export class Workspace {
     );
   }
 
+  /** The lists with an ID of their own: their first sight is kept as tasks' is. */
+  private listIds(): string[] {
+    return this.lists.map((list) => this.idOf(list)).filter((id) => !id.startsWith('file:'));
+  }
+
+  private readonly added = (key: string): string | null => this.meta.created(key);
+
   /** The list a task is in now: a moved task keeps its ID (docs/04 §3). */
   locate(key: string): string | null {
     const list = this.taskLists().find(({ file }) => findTask(file.document, key));
@@ -253,13 +276,15 @@ export class Workspace {
       list.file.document,
       { id: listId, name: listName, mode: this.modeOf(list), readOnly: list.file.readOnly },
       now,
+      this.added,
     );
   }
 
   task(key: string, now: Date): TaskRow | null {
     for (const list of this.taskLists()) {
       const found = findTask(list.file.document, key);
-      if (found) return taskRow(found.task, this.home(list), now, found.parent !== null);
+      if (found)
+        return taskRow(found.task, this.home(list), now, this.added, found.parent !== null);
     }
     return null;
   }
@@ -275,21 +300,29 @@ export class Workspace {
       mode,
       open: mode === 'tasks' ? open : 0,
       quick: this.isQuick(list),
+      edited: list.edited,
+      created: this.meta.created(this.idOf(list)) ?? '',
     };
   }
 
-  listsView(): ListsView {
+  /** The groups and lists as the screen shows them; under a sort, groups keep their places. */
+  listsView(sort: ListsSort = 'manual'): ListsView {
     const all = this.lists.map((list) => this.summary(list)).filter(({ id }) => id !== INBOX);
     const byId = new Map(all.filter(({ quick }) => !quick).map((list) => [list.id, list]));
-    const pick = (ids: readonly string[]): ListSummary[] => ids.flatMap((id) => byId.get(id) ?? []);
+    const pick = (ids: readonly string[]): ListSummary[] => {
+      const lists = ids.flatMap((id) => byId.get(id) ?? []);
+      if (sort === 'edited') lists.sort((a, b) => b.edited - a.edited);
+      if (sort === 'created') lists.sort((a, b) => b.created.localeCompare(a.created));
+      return lists;
+    };
+    const order = this.sidebar.arrange([...byId.keys()]);
+    const loose = pick(order.flatMap((item) => (item.kind === 'list' ? [item.id] : [])));
     return {
-      items: this.sidebar
-        .arrange([...byId.keys()])
-        .flatMap((item): ListsItem[] =>
-          item.kind === 'group'
-            ? [{ ...item, lists: pick(item.lists) }]
-            : pick([item.id]).map((list) => ({ kind: 'list', list })),
-        ),
+      items: order.flatMap((item): ListsItem[] => {
+        if (item.kind === 'group') return [{ ...item, lists: pick(item.lists) }];
+        const list = loose.shift();
+        return list ? [{ kind: 'list', list }] : [];
+      }),
       quick: all.filter(({ quick }) => quick),
       trash: this.trashCount,
     };
@@ -384,12 +417,13 @@ export class Workspace {
   }
 
   private async saveSideFiles(): Promise<void> {
-    await Promise.all([this.meta.save(this.files), this.today.save(this.files)]);
+    await Promise.all([this.meta, this.today, this.sidebar].map((file) => file.save(this.files)));
   }
 
   /** Applies an operation and writes it; what undoes it, naming tasks by the IDs just written. */
   private async apply(list: Loaded, op: Op, now: Date): Promise<Op> {
     const { applied, renamed } = await list.file.change(this.files, op, now, this.isTaken);
+    list.edited = now.getTime();
     const id = (key: string): string => renamed.get(key) ?? key;
     this.meta.touch(
       applied.touched.map(({ key }) => id(key)),
@@ -585,8 +619,14 @@ export class Workspace {
   }
 
   /** Today's own order (TODAY-01); the lists stay as they are. */
-  orderToday(keys: readonly string[]): Promise<void> {
-    return this.run(() => Promise.resolve(this.today.setOrder(keys)));
+  orderToday(keys: readonly string[]): Promise<Done | null> {
+    return this.run(() => {
+      const before = this.today.order;
+      if (before.join('\n') === keys.join('\n')) return Promise.resolve(null);
+      this.today.setOrder(keys);
+      this.lastUndo = () => Promise.resolve(this.today.setOrder(before));
+      return Promise.resolve({ label: 'Task moved', listId: INBOX, key: null });
+    });
   }
 
   /** TODAY-02: yesterday's unfinished tasks stay pinned, or are unpinned. */
@@ -762,19 +802,31 @@ export class Workspace {
     return same ? 'A list with that name exists' : null;
   }
 
-  private async create(name: string, mode: Mode, id = this.newId()): Promise<Loaded> {
+  private async create(
+    name: string,
+    mode: Mode,
+    id = this.newId(),
+    text = header(id, mode),
+  ): Promise<Loaded> {
     const path = `${name}.md`;
     if ((await this.files.read(path)).kind !== 'missing')
       throw new NameProblem('A list with that name exists');
-    await this.files.write(path, header(id, mode));
-    const list = { name, file: await ListFile.open(this.files, path) };
+    await this.files.write(path, text);
+    const list = { name, file: await ListFile.open(this.files, path), edited: Date.now() };
     this.lists.push(list);
+    this.meta.seen([id], new Date());
     return list;
   }
 
   /** Removes a list Flint just made, only while nothing is in it. */
   private async dropEmpty(list: Loaded): Promise<void> {
-    if (serializeDocument(list.file.document).replace(HEADER, '') !== '') return;
+    const id = list.file.document.frontmatter?.id ?? '';
+    await this.dropUnchanged(list, header(id, this.modeOf(list)));
+  }
+
+  /** Removes a list Flint made, only while it is still exactly as made. */
+  private async dropUnchanged(list: Loaded, text: string): Promise<void> {
+    if (serializeDocument(list.file.document) !== text) return;
     await this.files.remove(list.file.path);
     this.lists = this.lists.filter((each) => each !== list);
   }
@@ -826,6 +878,136 @@ export class Workspace {
         this.trashCount--;
       };
       return { label: `Deleted ${list.name}`, listId: INBOX, key: null };
+    });
+  }
+
+  /** LIST-04: a note becomes a task list or the other way; nothing in it is lost (D-22, D-77). */
+  convertList(id: string, now: Date): Promise<Done | null> {
+    return this.run(async () => {
+      const list = this.find(id);
+      if (id === INBOX || list.file.readOnly !== null) return null;
+      const toNote = this.modeOf(list) === 'tasks';
+      const { document, path } = list.file;
+      const op = (toNote ? convertToNote : convertToTasks)(document, path);
+      const label = toNote ? 'Now a note' : 'Now a task list';
+      const done = await this.change(list, op, label, '', now);
+      return { ...done, listId: this.idOf(list), key: null };
+    });
+  }
+
+  /** LIST-01, D-72: "<name> copy" right below it, new IDs, no reminders (they would ring twice). */
+  duplicateList(id: string, now: Date): Promise<Done> {
+    return this.run(async () => {
+      const list = this.find(id);
+      const base = `${this.nameOf(list)} copy`;
+      let name = base;
+      for (let count = 2; this.nameProblem(name) !== null; count++) {
+        if (count > 99) throw new NameProblem('The copy needs a shorter name');
+        name = `${base} ${count}`;
+      }
+      const made = new Set<string>();
+      const fresh = (): string => {
+        const next = generateId((taken) => made.has(taken) || this.isTaken(taken));
+        made.add(next);
+        return next;
+      };
+      const copyId = fresh();
+      const text = duplicateDocument(list.file.document, copyId, fresh);
+      const copy = await this.create(name, this.modeOf(list), copyId, text);
+      this.meta.seen([...made], now);
+      const items = this.arranged();
+      const group = items.find((item) => item.kind === 'group' && item.lists.includes(id));
+      const place: Destination =
+        group?.kind === 'group'
+          ? { group: group.id, index: group.lists.indexOf(id) + 1 }
+          : { group: null, index: items.findIndex((item) => item.id === id) + 1 };
+      if (id !== INBOX) this.sidebar.setItems(placeItem(items, copyId, place));
+      this.lastUndo = () => this.dropUnchanged(copy, text);
+      return { label: `Duplicated as ${name}`, listId: copyId, key: null };
+    });
+  }
+
+  // ── Groups and the order of lists (LIST-05, LIST-06) ──
+
+  private arranged(): SidebarItem[] {
+    return this.sidebar.arrange(
+      this.lists
+        .filter((list) => this.idOf(list) !== INBOX && !this.isQuick(list))
+        .map((list) => this.idOf(list)),
+    );
+  }
+
+  private arrange(items: readonly SidebarItem[], label: string, listId: string = INBOX): Done {
+    const before = this.arranged();
+    this.sidebar.setItems(items);
+    this.lastUndo = () => {
+      this.sidebar.setItems(before);
+      return Promise.resolve();
+    };
+    return { label, listId, key: null };
+  }
+
+  /** A list or a group to a place among the others, or a list into a group. */
+  placeList(id: string, to: Destination): Promise<Done | null> {
+    return this.run(() => {
+      const before = this.arranged();
+      const after = placeItem(before, id, to);
+      const same = JSON.stringify(after) === JSON.stringify(before);
+      return Promise.resolve(same ? null : this.arrange(after, 'Moved', id));
+    });
+  }
+
+  groupNameProblem(name: string, except?: string): string | null {
+    const wanted = name.trim().toLowerCase();
+    if (wanted === '') return 'It needs a name';
+    if ([...wanted].length > 60) return 'That name is too long';
+    return this.arranged().some(
+      (item) =>
+        item.kind === 'group' && item.id !== except && item.name.trim().toLowerCase() === wanted,
+    )
+      ? 'A group with that name exists'
+      : null;
+  }
+
+  /** D-80: a new group goes to the top; `listId` goes into it. */
+  newGroup(name: string, listId?: string): Promise<Done> {
+    return this.run(() => {
+      const problem = this.groupNameProblem(name);
+      if (problem) return Promise.reject(new NameProblem(problem));
+      const items = this.arranged();
+      const id = `g-${generateId((taken) => items.some((item) => item.id === `g-${taken}`))}`;
+      const group: SidebarItem = { kind: 'group', id, name: name.trim(), lists: [] };
+      const made = [group, ...items];
+      return Promise.resolve(
+        this.arrange(
+          listId ? placeItem(made, listId, { group: id, index: 0 }) : made,
+          `Created ${group.name}`,
+        ),
+      );
+    });
+  }
+
+  renameGroup(id: string, name: string): Promise<Done> {
+    return this.run(() => {
+      const problem = this.groupNameProblem(name, id);
+      if (problem) return Promise.reject(new NameProblem(problem));
+      const items = this.arranged().map((item) =>
+        item.kind === 'group' && item.id === id ? { ...item, name: name.trim() } : item,
+      );
+      return Promise.resolve(this.arrange(items, `Renamed to ${name.trim()}`));
+    });
+  }
+
+  /** Its lists stay, in its place (D-73). */
+  deleteGroup(id: string): Promise<Done | null> {
+    return this.run(() => {
+      const items = this.arranged();
+      const group = items.find((item) => item.kind === 'group' && item.id === id);
+      if (group?.kind !== 'group') return Promise.resolve(null);
+      const after = items.flatMap((item): SidebarItem[] =>
+        item === group ? group.lists.map((list) => ({ kind: 'list', id: list })) : [item],
+      );
+      return Promise.resolve(this.arrange(after, `Deleted ${group.name} · its lists stay`));
     });
   }
 
@@ -937,7 +1119,11 @@ export class Workspace {
       for (let count = 1; this.nameProblem(free) !== null; count++)
         free = `${name} (restored${count > 1 ? ` ${count}` : ''})`;
       await this.files.rename(path, `${free}.md`);
-      const list = { name: free, file: await ListFile.open(this.files, `${free}.md`) };
+      const list = {
+        name: free,
+        file: await ListFile.open(this.files, `${free}.md`),
+        edited: now.getTime(),
+      };
       this.lists.push(list);
       this.trashCount--;
       this.lastUndo = async () => {
