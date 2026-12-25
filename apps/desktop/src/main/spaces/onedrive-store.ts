@@ -35,19 +35,6 @@ const SPACE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** A `.flintmine` is small; a larger file isn't read to find out. */
 const MINE_LIMIT = 5_000_000;
 
-/** `"{4F…},14"` → its number, and the same tag with another: every version of a file shares the rest. */
-function numbered(
-  eTag: string,
-): { readonly number: number; readonly with: (number: number) => string } | null {
-  const found = /^(.*,)(\d+)("?)$/.exec(eTag);
-  return found
-    ? {
-        number: Number(found[2]),
-        with: (number) => `${found[1] ?? ''}${number}${found[3] ?? ''}`,
-      }
-    : null;
-}
-
 async function call<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
@@ -71,7 +58,7 @@ async function call<T>(run: () => Promise<T>): Promise<T> {
 function refOf(facts: ItemFacts): SpaceFileRef {
   return {
     id: packRef(facts.ref),
-    revision: facts.eTag,
+    revision: facts.cTag,
     size: facts.size,
     modifiedTime: facts.modifiedTime,
   };
@@ -146,27 +133,14 @@ export function oneDriveSpaceStore({ drive, folderName }: OneDriveStoreOptions):
     write: (fileId, content, expect) =>
       call(async () => refOf(await drive.write(at(fileId), content, expect))),
     revisions: (fileId) =>
-      call(async () => {
-        const versions = await drive.versions(at(fileId));
-        // The version list has numbers only: the file's own eTag gives them their form.
-        const now = numbered((await drive.info(at(fileId))).eTag);
-        return versions.map((version) => ({
-          revision: now ? now.with(Number.parseInt(version.id, 10)) : version.id,
-          modifiedTime: version.modifiedTime,
-          size: version.size,
-        }));
-      }),
-    readRevision: (fileId, revision) =>
-      call(async () => {
-        const file = at(fileId);
-        // The newest version is only to be had as the file itself: the tag is asked again after
-        // reading, as someone may write in between (it is then an older version, read as one).
-        if ((await drive.info(file)).eTag === revision) {
-          const content = await drive.read(file);
-          if ((await drive.info(file)).eTag === revision) return content;
-        }
-        return drive.readVersion(file, `${numbered(revision)?.number ?? revision}.0`);
-      }),
+      call(async () =>
+        (await drive.revisions(at(fileId))).map(({ cTag, modifiedTime, size }) => ({
+          revision: cTag,
+          modifiedTime,
+          size,
+        })),
+      ),
+    readRevision: (fileId, revision) => call(() => drive.readRevision(at(fileId), revision)),
     create: (name, _mimeType, content) =>
       call(async () =>
         refOf(await drive.create(await drive.folder(folderName), name, content, SPACE_MARK)),

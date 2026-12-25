@@ -20,6 +20,10 @@ interface Item {
   parent: string;
   description: string;
   gone: boolean;
+  /** Renames and restores: they move the eTag and make no version (measured, D-197). */
+  moves: number;
+  /** Descriptions set: they make a version and leave the cTag. */
+  marks: number;
   readonly created: number;
   readonly shared: Map<string, string>;
   /** Its versions, oldest first: number `index + 1`. */
@@ -56,6 +60,8 @@ class Graph {
       parent,
       description: '',
       gone: false,
+      moves: 0,
+      marks: 0,
       created: this.clock,
       shared: new Map(),
       versions: [],
@@ -70,7 +76,18 @@ class Graph {
   }
 
   eTag(item: Item): string {
-    return `"{${item.id.slice(-8)}},${item.versions.length}"`;
+    return `"{${item.id.slice(-8)}},${item.versions.length + item.moves}"`;
+  }
+
+  /** The content's tag: only a write moves it. */
+  cTag(item: Item): string {
+    return `"c:{${item.id.slice(-8)}},${item.versions.length - item.marks}"`;
+  }
+
+  /** Renamed (or put back from the recycle bin) by hand, in OneDrive itself. */
+  rename(item: Item, name: string): void {
+    item.name = name;
+    item.moves++;
   }
 
   private view(item: Item): object {
@@ -79,6 +96,7 @@ class Graph {
       id: item.id,
       name: item.name,
       eTag: this.eTag(item),
+      cTag: this.cTag(item),
       size: last?.content.length ?? 0,
       createdDateTime: new Date(item.created).toISOString(),
       lastModifiedDateTime: new Date(last?.time ?? item.created).toISOString(),
@@ -136,6 +154,7 @@ class Graph {
       if (rest === '' && method === 'PATCH') {
         item.description = String(sent()['description']);
         // A description makes a version of its own (R-S4).
+        item.marks++;
         this.push(item, item.versions.at(-1)?.content ?? new Uint8Array());
         return json(this.view(item));
       }
@@ -154,7 +173,8 @@ class Graph {
       }
       if (rest === '/content') {
         const expected = new Headers(init.headers).get('If-Match');
-        if (expected !== this.eTag(item)) return error(412, 'notAllowed');
+        if (expected !== this.eTag(item) && expected !== this.cTag(item))
+          return error(412, 'notAllowed');
         const then = this.gap;
         this.gap = null;
         then?.();
@@ -333,6 +353,26 @@ describe('oneDriveSpaceStore', () => {
     expect(decode(done.content)).toBe('alex\nsam\nstart');
     expect(decode((await alex.read(id)).content)).toBe('alex\nsam\nstart');
   });
+
+  it.each([1, 2, 3])(
+    'renamed or put back by hand in OneDrive (%i times), a file goes on: saved, and what was replaced merged back (D-197)',
+    async (times) => {
+      const { graph, alex, id } = await shared();
+      const item = graph.item(id);
+      for (let n = 0; n < times; n++) graph.rename(item, `Ours ${n}.flintspace`);
+      // Every revision is still told and read as itself, the newest being the file.
+      const before = await alex.revisions(id);
+      expect(before.at(-1)?.revision).toBe((await alex.info(id)).revision);
+      for (const { revision } of before)
+        expect(decode(await alex.readRevision(id, revision))).toBe('start');
+      const plain = await writeSafely(alex, id, encode('start'), encode('start\none'), merge);
+      expect(decode(plain.content)).toBe('one\nstart');
+      graph.gap = () => graph.push(item, encode('one\nsam\nstart'));
+      const written = await writeSafely(alex, id, plain.content, encode('alex\none\nstart'), merge);
+      expect(decode(written.content)).toBe('alex\none\nsam\nstart');
+      expect(decode((await alex.read(id)).content)).toBe('alex\none\nsam\nstart');
+    },
+  );
 
   it('members with their addresses; removed, the file is gone for them', async () => {
     const { alex, sam, id } = await shared();
