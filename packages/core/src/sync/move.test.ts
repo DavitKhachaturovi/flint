@@ -13,7 +13,7 @@ const note = (id: string, ...lines: string[]): string =>
 const task = (id: string, text: string, done = false): string =>
   `- [${done ? 'x' : ' '}] ${text} [id:: ${id}]`;
 const list = (id: string, ...lines: string[]): string =>
-  `---\nflint: 1\nid: ${id}\n---\n${lines.join('\n')}\n`;
+  `---\nflint: 1\nid: ${id}\nmode: tasks\n---\n${lines.join('\n')}\n`;
 
 const NOTE = note('n1', 'one', '', 'two', '', 'three');
 const LIST = list('k1', task('t1', 'Milk'), task('t2', 'Eggs'));
@@ -258,7 +258,6 @@ describe('moving your own lists (D-197)', () => {
     FakeDrive.like = 'onedrive';
     b.places = { google: at.google, microsoft: new FakeDrive() };
     FakeDrive.like = 'google';
-    b.places.microsoft.folder(null, 'Another');
     await expect(b.follow('microsoft')).rejects.toMatchObject({ problem: 'not-there' });
     expect(b.state.provider).toBe('google');
     b.places = at;

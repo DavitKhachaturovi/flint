@@ -69,6 +69,7 @@ export async function moveListsAway(
     app,
     now,
     folderName,
+    gathered: () => engine.gather(),
     settled: async () => (await engine.run()).status === 'synced',
   });
 }

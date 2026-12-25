@@ -322,7 +322,19 @@ export class SyncEngine {
       const file = files.find((each) => each.kind === 'list' && each.flintId === id);
       if (!file || !state.items[id]) continue;
       if (local.busy?.(id)) return false;
-      await this.settle(id, file);
+      const own = await this.settle(id, file);
+      // As a run does: what is here was made from that write, though Flint closed before it said so.
+      const item = state.items[id];
+      if (own?.content && own.first && item.fileId === file.id) {
+        await this.bases.set(id, decoder.decode(own.content));
+        state.items[id] = { ...item, revision: own.revision };
+        await this.save();
+      }
+      // Not known yet what it replaced (the version list lags): looked for again, a few times.
+      if (state.writes[id]) {
+        await this.save();
+        return false;
+      }
       const mine = await local.read(id);
       if (!state.replaced[id] || mine === null) continue;
       const text = await this.withWaiting(id, file, local.now(), mine);

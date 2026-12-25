@@ -261,7 +261,6 @@ describe('switching to the other place', () => {
     await synced(b);
     const there = onedrive;
     onedrive = FakeDrive.oneDrive();
-    onedrive.folder(null, 'Another');
     b.next.account = { ...MICROSOFT, email: 'other@example.com' };
     await b.service.act({ kind: 'follow', other: true });
     expect(b.service.status()).toMatchObject({
@@ -400,4 +399,138 @@ describe('switching to the other place', () => {
     await synced(again);
     expect(again.service.status()).toMatchObject({ phase: 'synced', provider: 'microsoft' });
   });
+});
+
+const reaches = async (is: () => boolean, ms = 6_000): Promise<boolean> => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (is()) return true;
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  return is();
+};
+
+describe('a switch and what comes in between (its review, D-197)', () => {
+  it('cancelled while OneDrive can’t be reached: it syncs on with Google', async () => {
+    const { a, b } = await two();
+    a.next.before = () => Promise.reject(new DriveError('offline'));
+    const switching = a.service.act({ kind: 'switch', to: 'microsoft' });
+    await until(() => a.service.status().moving?.waits === 'OneDrive can’t be reached.');
+    await a.service.act({ kind: 'cancel-switch' });
+    a.edit('one', 'one after Cancel');
+    const over = await reaches(() => a.service.status().moving === null);
+    await a.service.act({ kind: 'sync-now' });
+    await synced(b);
+    void switching;
+    expect(over).toBe(true);
+  });
+
+  it('the account signed in again (Add account) while a move waits: sync goes on', async () => {
+    const { a, b } = await two();
+    let down = true;
+    a.next.before = () => (down ? Promise.reject(new DriveError('offline')) : Promise.resolve());
+    const switching = a.service.act({ kind: 'switch', to: 'microsoft' });
+    await until(() => a.service.status().moving?.waits === 'OneDrive can’t be reached.');
+    expect(await a.service.signedInAgain({ ...GOOGLE, refreshToken: 'g2' })).toBe(true);
+    down = false;
+    a.service.wake();
+    await switching;
+    a.edit('one', 'one later');
+    await a.service.request();
+    await reaches(
+      () => a.service.status().phase === 'synced' && a.service.status().provider === 'microsoft',
+    );
+    await synced(b);
+    expect(a.service.status().phase).toBe('synced');
+  });
+
+  it('state.json can’t be written as this PC arrives: sync goes on', async () => {
+    const { a } = await two();
+    const real = a.store.writeState.bind(a.store);
+    a.store.writeState = (state) =>
+      state.provider === 'microsoft' ? Promise.reject(new Error('ENOSPC')) : real(state);
+    await a.service.act({ kind: 'switch', to: 'microsoft' });
+    a.store.writeState = real;
+    await a.service.request();
+    await reaches(() => a.service.status().phase === 'synced', 3_000);
+    expect(a.service.status().phase).toBe('synced');
+  });
+
+  it('the account disconnected while the lists are copied to it: it doesn’t come back', async () => {
+    const { a } = await two();
+    a.next.before = async (what) => {
+      if (what !== 'create' || onedrive.contents().size !== 1) return;
+      a.next.before = null;
+      // `mainRemoveAccount`: not the one your own lists sync with, so its file goes.
+      if (!(await a.service.disconnect('microsoft:you@example.com')))
+        await a.accounts.remove('microsoft:you@example.com');
+      expect(await a.accounts.get('microsoft:you@example.com')).toBeNull();
+    };
+    await a.service.act({ kind: 'switch', to: 'microsoft' });
+    expect(await a.accounts.get('microsoft:you@example.com')).toBeNull();
+  });
+
+  it('Microsoft renews the sign-in during the move: the new one is kept', async () => {
+    const { a } = await two();
+    a.next.before = async (what) => {
+      if (what !== 'create' || onedrive.contents().size !== 1) return;
+      a.next.before = null;
+      const renewed = { ...MICROSOFT, refreshToken: 'm2' };
+      expect((await a.service.renewed(renewed)) || (await a.accounts.renew(renewed))).toBe(true);
+      expect((await a.accounts.get('microsoft:you@example.com'))?.refreshToken).toBe('m2');
+    };
+    await a.service.act({ kind: 'switch', to: 'microsoft' });
+    expect((await a.store.readAccount())?.refreshToken).toBe('m2');
+  });
+
+  it('Google Drive is full: switching to OneDrive is the way out', async () => {
+    const { a } = await two();
+    google.quota = 1200;
+    a.edit('one', 'one and much more');
+    await a.service.act({ kind: 'switch', to: 'microsoft' });
+    expect(a.service.status().provider).toBe('microsoft');
+  }, 60_000);
+
+  it('Flint closed between any two files written on arriving: it goes on, and nothing is lost', async () => {
+    const bad: string[] = [];
+    for (let at = 1; at <= 6; at++) {
+      listsOf.clear();
+      google = new FakeDrive();
+      onedrive = FakeDrive.oneDrive();
+      await rm(root, { recursive: true, force: true, maxRetries: 10 });
+      const { a, b } = await two();
+      b.edit('three', 'three from B');
+      await a.service.act({ kind: 'switch', to: 'microsoft' });
+      await synced(b);
+      // B arrives; from its `at`th write on (the state's with the new place, the accounts) nothing lands.
+      let writes = 0;
+      let armed = false;
+      const guard = (of: object, names: readonly string[]): void => {
+        for (const name of names) {
+          const real = (Reflect.get(of, name) as (...args: unknown[]) => Promise<unknown>).bind(of);
+          Reflect.set(of, name, (...args: unknown[]) => {
+            if (name === 'writeAccount' || name === 'keep')
+              armed ||= b.service.status().phase === 'moving';
+            return armed && ++writes >= at ? Promise.reject(new Error('closed')) : real(...args);
+          });
+        }
+      };
+      guard(b.store, ['writeAccount', 'writeState', 'dropAccount']);
+      guard(b.accounts, ['keep', 'remove']);
+      await b.service.act({ kind: 'follow' }).catch(() => undefined);
+      await b.service.close();
+      const again = await pc('LAPTOP');
+      await synced(again);
+      if (again.service.status().phase === 'moved') await again.service.act({ kind: 'follow' });
+      await synced(again, a);
+      const { phase, provider } = again.service.status();
+      if (
+        phase !== 'synced' ||
+        provider !== 'microsoft' ||
+        a.text() !== NOTE.replace('three', 'three from B')
+      )
+        bad.push(`${at}: ${phase} ${provider} ${(await again.files()).join(' ')}`);
+    }
+    expect(bad).toEqual([]);
+  }, 120_000);
 });

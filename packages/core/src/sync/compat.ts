@@ -26,6 +26,8 @@ export interface MovePlace {
 
 /** Your lists moved from here. */
 export interface Moved extends MovePlace {
+  /** Names the move: `moved.json` in the new place tells of it by the same ID, whatever the clocks. */
+  readonly id: string;
   /** Their folder there. */
   readonly folder: string;
   readonly at: number;
@@ -40,17 +42,25 @@ export interface CompatFile {
   devices: Record<string, { app: string; version: string; sync: number; seen: string }>;
   moved?: Moved | null;
   /** Lists are being copied here: no device uses the place yet. `was`: its mark until then. */
-  filling?: { readonly device: string; readonly at: number; readonly was?: Moved | null } | null;
+  filling?: {
+    /** The move's ID, as its mark will have it. */
+    readonly id: string;
+    readonly device: string;
+    /** Brought up to date while it copies. */
+    readonly at: number;
+    readonly was?: Moved | null;
+  } | null;
 }
 
 /** The mark of a place your lists moved away from; null when there is none (or it isn't one). */
 export function readMoved(compat: Partial<CompatFile> | null): Moved | null {
   const value = compat?.moved as Partial<Moved> | null | undefined;
   if (!value || typeof value !== 'object') return null;
-  const { provider, account, folder, at, device } = value;
+  const { id, provider, account, folder, at, device } = value;
   if (provider !== 'google' && provider !== 'microsoft') return null;
   if (typeof account !== 'string' || typeof folder !== 'string') return null;
   return {
+    id: typeof id === 'string' ? id : '',
     provider,
     account,
     folder,

@@ -1,0 +1,150 @@
+/**
+ * SYNC-01 (D-197): moves, follows and syncs that land in the middle of each other, two moves at once
+ * too, cut off anywhere: no word is lost and every PC ends at one place, with the same lists. (A task
+ * may be there twice when it couldn't be told which copy was newer.) `ONLY=<run>` replays one.
+ */
+import { expect, it } from 'vitest';
+import { CutPc, type Stop } from '../../test/cut-off-pcs.js';
+import { numbers } from '../../test/several-lists.js';
+import { FakeDrive } from './fake-drive.js';
+
+type Where = 'google' | 'microsoft';
+const ONE_WAY = process.env['ONE_WAY'] === '1';
+const CUTS = process.env['CUTS'] !== '0';
+const RUNS = Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 300) / 4);
+const SEED = Number(process.env['FLINT_FUZZ_SEED'] ?? 1);
+const NOTE = '---\nflint: 1\nid: n1\nmode: note\n---\none\n\ntwo\n\nthree\n';
+const LIST = `---\nflint: 1\nid: k1\nmode: tasks\n---\n- [ ] Milk [id:: t1aaaa]\n- [ ] Eggs [id:: t2aaaa]\n- [ ] Bread [id:: t3aaaa]\n`;
+
+it(`moves, follows and syncs in the middle of each other (${RUNS} runs)`, async () => {
+  const bad: string[] = [];
+  let mid = 0;
+  const only = process.env['ONLY'];
+  for (let run = 0; run < RUNS; run++) {
+    if (only !== undefined && run !== Number(only)) continue;
+    let moving = 0;
+    const next = numbers(SEED * 7_919 + run);
+    const below = (count: number): number => Math.floor(next() * count);
+    const both = { google: new FakeDrive(), microsoft: FakeDrive.oneDrive() };
+    const at: Where = below(2) === 0 ? 'google' : 'microsoft';
+    const pcs = ['A', 'B', 'C'].slice(0, 2 + below(2)).map((name) => {
+      const pc = new CutPc(name, both[at]);
+      pc.places = both;
+      pc.state.provider = at;
+      pc.saved = JSON.stringify(pc.state);
+      return pc;
+    });
+    pcs[0]?.lists.set('n1', { name: 'Trip', text: NOTE });
+    pcs[0]?.lists.set('k1', { name: 'Groceries', text: LIST });
+    for (let round = 0; round < 2; round++) for (const pc of pcs) await pc.sync();
+    const log: string[] = [];
+    const typed: { id: string; word: string }[] = [];
+    const active = new Set<CutPc>();
+    const other = (pc: CutPc): Where => (pc.state.provider === 'google' ? 'microsoft' : 'google');
+    const stop = (): Stop | null =>
+      CUTS && below(4) === 0
+        ? { how: below(2) === 0 ? 'offline' : 'closed', at: 1 + below(60), after: below(2) === 0 }
+        : null;
+    const type = (pc: CutPc): void => {
+      const word = `w${typed.length}x`;
+      const id = below(2) === 0 ? 'n1' : 'k1';
+      const place = id === 'n1' ? ['one', 'two', 'three'] : ['Milk', 'Eggs', 'Bread'];
+      const where = place[below(3)] ?? '';
+      pc.edit(id, (text) => text.replace(where, `${where} ${word}`));
+      if (pc.text(id).includes(word)) typed.push({ id, word });
+      log.push(`${pc.device} types ${word}`);
+    };
+    const act = async (pc: CutPc): Promise<void> => {
+      if (active.has(pc)) return;
+      active.add(pc);
+      const what = below(10);
+      const cut = stop();
+      const name = what < 6 ? 'sync' : what < 8 ? 'move' : 'follow';
+      const twice = name === 'move' && moving > 0 && process.env['NO_DOUBLE'] === '1';
+      const kind =
+        twice || (name === 'move' && ONE_WAY && pc.state.provider !== at) ? 'sync' : name;
+      if (kind === 'move') moving++;
+      log.push(
+        `${pc.device} ${kind} from ${pc.state.provider}${cut ? ` ${JSON.stringify(cut)}` : ''} {`,
+      );
+      const peers = pcs.filter((each) => each !== pc && !active.has(each));
+      const peer = peers[below(peers.length)];
+      if (peer && below(2) === 0) {
+        const when = 1 + below(40);
+        let steps = 0;
+        pc.before = async (step) => {
+          if (++steps !== when) return;
+          pc.before = null;
+          mid++;
+          log.push(`  (at ${step})`);
+          if (below(2) === 0) type(peer);
+          await act(peer);
+        };
+      }
+      let closed = false;
+      try {
+        if (kind === 'sync') await pc.sync(cut);
+        else if (kind === 'move') await pc.move(other(pc), cut);
+        else await pc.follow(other(pc), cut);
+      } catch (error) {
+        log.push(`  ${pc.device}: ${String(error)}`);
+        closed = true;
+      }
+      pc.before = null;
+      if (kind === 'move') moving--;
+      if (closed) pc.restart();
+      log.push(`} ${pc.device} at ${pc.state.provider}`);
+      active.delete(pc);
+    };
+    for (let step = 0; step < 14; step++) {
+      for (const drive of [both.google, both.microsoft]) drive.clock += 200_000;
+      const pc = pcs[below(pcs.length)] as CutPc;
+      if (below(3) === 0) type(pc);
+      else await act(pc);
+    }
+    for (let round = 0; round < 8; round++)
+      for (const pc of pcs) {
+        for (const drive of [both.google, both.microsoft]) drive.clock += 200_000;
+        const tried = async (what: () => Promise<unknown>): Promise<void> => {
+          await what().catch(() => pc.restart());
+        };
+        if (pc.state.moving) await tried(() => pc.move(pc.state.moving?.to.provider ?? 'google'));
+        if ((await pc.sync()) === 'moved') await tried(() => pc.follow(other(pc)));
+      }
+    for (let round = 0; round < 6; round++) for (const pc of pcs) await pc.sync();
+    const why: string[] = [];
+    if (new Set(pcs.map((pc) => pc.state.provider)).size !== 1) why.push('two places');
+    for (const { id, word } of typed)
+      for (const pc of pcs)
+        if (!pc.text(id).includes(word)) why.push(`${word} lost on ${pc.device}`);
+    const ids = pcs[0]?.text('k1').match(/^- \[/gm)?.length;
+    if (ids === undefined || ids < 3) why.push(`${ids} tasks`);
+    if (why.length === 0 && new Set(pcs.map((pc) => pc.text('n1') + pc.text('k1'))).size !== 1)
+      why.push('differ');
+    if (only !== undefined)
+      for (const pc of pcs)
+        log.push(
+          `${pc.device} says ${await pc.sync()} moving ${JSON.stringify(pc.state.moving ?? null)} follow: ${await pc
+            .follow(other(pc))
+            .then(
+              () => 'ok',
+              (e: Error) => {
+                pc.restart();
+                return e.message;
+              },
+            )}`,
+        );
+    if (only !== undefined)
+      log.push(
+        `google ${both.google.contents('meta').get('compat.json')}`,
+        `onedrive ${both.microsoft.contents('meta').get('compat.json')} ${both.microsoft.names().join()}`,
+        ...pcs.map((pc) => `${pc.device} ${pc.text('n1')}${pc.text('k1')}`),
+        JSON.stringify(typed),
+      );
+    if (why.length > 0) bad.push(`run ${run}: ${why.join(', ')}\n${log.join('\n')}`);
+  }
+  const summary = bad.map((each) => each.split('\n')[0]);
+  const shortest = [...bad].sort((x, y) => x.length - y.length).slice(0, 4);
+  expect(mid).toBeGreaterThan(0);
+  expect(summary.length, shortest.join('\n\n')).toBe(0);
+}, 150_000);

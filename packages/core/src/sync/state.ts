@@ -75,6 +75,7 @@ export interface Copied {
 
 /** D-197: this device is moving your own lists to another place (`move.ts`). */
 export interface Moving {
+  readonly id: string;
   readonly to: MovePlace;
   folderId: string | null;
   /** Whether the new place was free (new, or left before); false: another device syncs there. */
@@ -174,6 +175,7 @@ function readMoving(value: unknown): Moving | null {
   if (to.provider !== 'google' && to.provider !== 'microsoft') return null;
   const copied = moving.copied && typeof moving.copied === 'object' ? moving.copied : {};
   return {
+    id: typeof moving.id === 'string' ? moving.id : '',
     to: { provider: to.provider, account: to.account },
     folderId: typeof moving.folderId === 'string' ? moving.folderId : null,
     mine: typeof moving.mine === 'boolean' ? moving.mine : null,

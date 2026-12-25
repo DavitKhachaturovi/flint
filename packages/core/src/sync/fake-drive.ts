@@ -195,7 +195,7 @@ export class FakeDrive {
           stored.file.name.toLowerCase() === wanted.toLowerCase(),
       );
     if (!this.one || !taken(name)) return name;
-    if (kind !== 'list') throw new DriveError('changed', `${name} was just made`);
+    if (kind !== 'list') throw new DriveError('changed', 'one of that name was just made');
     let number = 1;
     while (taken(`${name} ${number}`)) number++;
     return `${name} ${number}`;

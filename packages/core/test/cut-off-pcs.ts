@@ -194,6 +194,7 @@ export class CutPc {
       now: () => this.drive.clock,
       folderName: 'Flint',
       cancelled: () => this.giveUp,
+      gathered: () => this.engine.gather(),
       settled: async () => {
         for (let run = 0; run < 4; run++) {
           const { status, again } = await this.engine.run();
@@ -237,10 +238,7 @@ export class CutPc {
     this.stop = stop;
     this.steps = 0;
     try {
-      const next = await followMove({
-        ...this.goesTo(provider),
-        gathered: () => this.engine.gather(),
-      });
+      const next = await followMove(this.goesTo(provider));
       await this.arrive(provider, next);
     } finally {
       this.stop = null;
