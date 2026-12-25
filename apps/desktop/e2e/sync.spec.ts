@@ -394,6 +394,12 @@ test('removed from Drive on another device: kept here with the quiet note', asyn
       globalThis as unknown as { __flintE2E: { syncDrive: { trashInDrive(name: string): void } } }
     ).__flintE2E.syncDrive.trashInDrive('Reading');
   });
+  // (As its Flint does: recorded, or it would be looked at again for a minute first, D-199.)
+  await setMeta('removed.json', ['removed', 'read'], {
+    how: 'unsynced',
+    at: Date.now() + CLOCK_OFFSET,
+    device: 'DAVIT-LAPTOP',
+  });
   await syncNow();
   await nav('Reading').click();
   await expect(main.locator('.list-header .sync-line')).toHaveText(

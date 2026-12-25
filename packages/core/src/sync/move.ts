@@ -30,6 +30,7 @@ import { isNewerFormat, parseDocument } from '../format/document.js';
 import { conflictTime } from './conflict.js';
 import {
   DriveError,
+  metaOf,
   type BaseStore,
   type Drive,
   type RemoteFile,
@@ -151,10 +152,6 @@ function lastIndex<T>(list: readonly T[], is: (each: T) => boolean): number {
 
 const isGone = (error: unknown): boolean =>
   error instanceof DriveError && error.problem === 'other' && /\b404\b/.test(error.message);
-
-/** A place's bookkeeping file, found in its listing. */
-const metaOf = (files: readonly RemoteFile[], name: string): RemoteFile | undefined =>
-  files.find((file) => file.kind === 'meta' && file.flintId === name);
 
 async function readMeta<T>(
   drive: Drive,

@@ -8,6 +8,7 @@ import { atOnce } from './at-once.js';
 import { conflictTime } from './conflict.js';
 import {
   DriveError,
+  metaOf,
   type BaseStore,
   type Drive,
   type LocalGroup,
@@ -1283,8 +1284,7 @@ export class SyncEngine {
     state.folderPath = folder.path;
     if (found?.status === 'rejected') throw found.reason;
     const files = found && folder.id === known ? [...found.value] : await drive.list(folder.id);
-    const meta = (name: string): RemoteFile | undefined =>
-      files.find((file) => file.kind === 'meta' && file.flintId === name);
+    const meta = (name: string): RemoteFile | undefined => metaOf(files, name);
     const groupsFileRemote = meta('groups.json');
     const itemsFileRemote = meta('items.json');
     const removedFileRemote = meta('removed.json');

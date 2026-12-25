@@ -19,6 +19,8 @@ export interface RemoteFile {
   readonly size: number;
   /** When it was last written, by Google's clock (ms). */
   readonly modifiedTime: number;
+  /** When it was made, by the provider's clock (ms), where two files can have one name (Google). */
+  readonly created?: number;
   /** The PC that wrote it last (`appProperties.device`), when known (OneDrive can't say). */
   readonly device: string | null;
   /** Which stored version it is (`RemoteVersion.id`), when Drive says so. */
@@ -32,6 +34,21 @@ export interface RemoteVersion {
   /** Its content's revision, as `RemoteFile.revision` (two versions with one content share it). */
   readonly revision: string;
   readonly modifiedTime: number;
+}
+
+/**
+ * A place's bookkeeping file, found in its listing. Google takes two of one name (PCs that made it in
+ * the same moment): every PC reads and writes the oldest, the ID deciding between equals, however
+ * they are listed (D-199).
+ */
+export function metaOf(files: readonly RemoteFile[], name: string): RemoteFile | undefined {
+  let oldest: RemoteFile | undefined;
+  for (const file of files) {
+    if (file.kind !== 'meta' || file.flintId !== name) continue;
+    const by = oldest ? (file.created ?? 0) - (oldest.created ?? 0) : -1;
+    if (!oldest || by < 0 || (by === 0 && file.id < oldest.id)) oldest = file;
+  }
+  return oldest;
 }
 
 export interface RemoteFolder {

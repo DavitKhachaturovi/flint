@@ -160,6 +160,7 @@ export class GoogleDrive implements Drive {
       revision: file.md5Checksum ?? file.headRevisionId ?? file.modifiedTime ?? '',
       size: Number(file.size ?? 0),
       modifiedTime: file.modifiedTime ? Date.parse(file.modifiedTime) : 0,
+      ...(file.createdTime !== undefined && { created: Date.parse(file.createdTime) }),
       device: properties['device'] ?? null,
       ...(file.headRevisionId !== undefined && { version: file.headRevisionId }),
     };

@@ -106,3 +106,29 @@ it('refused at first, then written over and put back while it is read again: not
   await settle(a, b);
   for (const pc of [a, b]) expect(bodyOf(pc.text('k1')).join()).toContain('From a third');
 });
+
+it('two bookkeeping files of one name (made by two PCs at once): every PC goes by the oldest', async () => {
+  const [a, b] = (await synced({ k1: taskList('k1', milk) })) as [CutPc, CutPc];
+  const { drive } = a;
+  const folder = a.state.folderId ?? '';
+  const old = drive.fileNamed('compat.json') ?? expect.fail();
+  const text = decodeUtf8(drive.read(old));
+  drive.clock += 1_000;
+  drive.create(folder, 'meta', 'compat.json', 'compat.json', encodeUtf8(text), 'THIRD-PC');
+  // The mark of a move, in the one that counts.
+  const moved = {
+    provider: 'microsoft',
+    account: 'you@example.com',
+    id: 'm1',
+    folder: 'f',
+    at: 1,
+    device: 'THIRD-PC',
+  };
+  const marked = { ...(JSON.parse(text) as object), moved };
+  drive.update(old, encodeUtf8(JSON.stringify(marked)), { device: 'THIRD-PC' });
+  const list = drive.list.bind(drive);
+  for (const listing of [list, (id: string) => list(id).reverse()]) {
+    drive.list = listing;
+    for (const pc of [a, b]) expect(await pc.sync()).toBe('moved');
+  }
+});
