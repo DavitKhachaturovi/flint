@@ -36,6 +36,20 @@ describe('how fast an account is asked (D-199)', () => {
     expect(at() - start).toBe(5_000);
   });
 
+  it('never goes by the PC’s clock: set back, nothing waits for it', async () => {
+    const waits: number[] = [];
+    const real = Date.now;
+    try {
+      const pace = new RequestPace({ wait: async (ms) => void waits.push(ms) });
+      await pace.ready(true);
+      Date.now = () => real() - 3_600_000;
+      await pace.ready(true);
+      expect(waits).toEqual([]);
+    } finally {
+      Date.now = real;
+    }
+  });
+
   it('reads Retry-After as seconds or a date', () => {
     const said = (value: string) => new Response('', { headers: { 'Retry-After': value } });
     expect(retryAfter(said('7'))).toBe(7_000);

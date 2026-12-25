@@ -202,7 +202,11 @@ describe('GoogleDrive, requests side by side (D-199)', () => {
       answer({ error: { errors: [{ reason: 'storageQuotaExceeded' }] } }, 403),
     );
     await expect(full.drive.read({ id: 'x' })).rejects.toMatchObject({ problem: 'quota' });
-    const api = scripted(() => answer({ error: { errors: [{ reason: 'quotaExceeded' }] } }, 403));
-    await expect(api.drive.read({ id: 'x' })).rejects.toMatchObject({ problem: 'other' });
+    // Another quota than the storage's, and too many invites: neither, and not tried again.
+    for (const reason of ['quotaExceeded', 'sharingRateLimitExceeded']) {
+      const other = scripted(() => answer({ error: { errors: [{ reason }] } }, 403));
+      await expect(other.drive.read({ id: 'x' })).rejects.toMatchObject({ problem: 'other' });
+      expect(other.told.asked).toHaveLength(1);
+    }
   });
 });

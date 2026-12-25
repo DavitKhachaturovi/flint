@@ -122,8 +122,10 @@ export interface SyncState {
   notices: string[];
   /** Lists and groups to stop syncing everywhere at the next run ("Also remove from Drive"). */
   removals: string[];
-  /** Lists whose attachments didn't all reach Drive yet (Drive was full): tried again. */
+  /** Lists whose attachments didn't all reach Drive yet (it was full, or a run stopped): tried again. */
   pending: string[];
+  /** D-199: Drive had no room for a text in the last run. */
+  full: boolean;
   lastSync: number | null;
   /** D-190 Q9: writes whose check isn't done, by list ID or `meta:<file>`. */
   writes: Record<string, readonly WriteMark[]>;
@@ -159,6 +161,7 @@ export function emptyState(): SyncState {
     notices: [],
     removals: [],
     pending: [],
+    full: false,
     lastSync: null,
     landing: [],
     writes: {},
@@ -231,6 +234,7 @@ export function readState(text: string | null): SyncState {
     state.notices = list(value.notices);
     state.removals = list(value.removals);
     state.pending = list(value.pending);
+    state.full = value.full === true;
     // Anything not in this form (another build's) is left out, never a reason to stop syncing.
     const landing: unknown[] = Array.isArray(value.landing) ? value.landing : [];
     if (landing.every(isLanding)) state.landing = landing;

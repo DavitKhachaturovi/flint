@@ -1199,6 +1199,7 @@ async function relocate(
     landing: [],
     // A picture may have gone up after its text was copied: each list's are looked at once more.
     pending: [...new Set([...state.pending, ...Object.keys(items)])],
+    full: false,
     moving: null,
   };
 }

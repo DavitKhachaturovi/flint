@@ -3216,10 +3216,13 @@ async function start(): Promise<void> {
         pace: () =>
           syncHooks
             ? 500
-            : BrowserWindow.getFocusedWindow()
-              ? 1_000
-              : powerMonitor.getSystemIdleTime() >= 300
-                ? 180_000
+            : powerMonitor.getSystemIdleTime() >= 300
+              ? // (In front of a PC nobody is at: every 10 s, as nothing says when they are back.)
+                BrowserWindow.getFocusedWindow()
+                ? 10_000
+                : 180_000
+              : BrowserWindow.getFocusedWindow()
+                ? 1_000
                 : 10_000,
         onChanges: (account, fileIds, spaces, contents) => {
           hub.service.remoteChanged(account, fileIds);

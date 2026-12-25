@@ -15,7 +15,7 @@ export class RequestPace {
   /** Nothing is asked before this. */
   private until = 0;
   /** When the next write's turn would be if none had been saved up. */
-  private turn = 0;
+  private turn = -Infinity;
 
   constructor(
     options: {
@@ -23,7 +23,8 @@ export class RequestPace {
       readonly wait?: (ms: number) => Promise<void>;
     } = {},
   ) {
-    this.now = options.now ?? (() => Date.now());
+    // (Never the PC's clock: set back an hour, everything would wait for an hour.)
+    this.now = options.now ?? (() => performance.now());
     this.wait = options.wait ?? sleep;
   }
 

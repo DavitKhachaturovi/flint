@@ -26,6 +26,8 @@ interface Watched {
 const DELETED = 'deleted';
 /** At most two requests a second for an account (D-199): several files of others' are one each. */
 const EACH_MS = 500;
+/** How many requests a look takes, by account (a feed is made anew for each look). */
+const asks = new WeakMap<OneDrive, number>();
 
 export function oneDriveFeed(
   drive: OneDrive,
@@ -108,14 +110,13 @@ export function oneDriveFeed(
         changed.add(file);
       }
     };
-    links = 1 + shared.size;
+    asks.set(drive, 1 + shared.size);
     await Promise.all([ownDrive(), ...[...shared].map(([file, ref]) => sharedFile(file, ref))]);
     return next;
   };
 
-  let links = 1;
   return {
-    every: (pace) => Math.max(pace, links * EACH_MS),
+    every: (pace) => Math.max(pace, (asks.get(drive) ?? 1) * EACH_MS),
     changesStart: async () =>
       // The rounds at start-up cover what changed before it, so what this names isn't told.
       JSON.stringify(

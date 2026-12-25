@@ -112,7 +112,9 @@ export class GoogleDrive implements Drive {
       const busy =
         response.status === 429 ||
         response.status >= 500 ||
-        (response.status === 403 && /rateLimitExceeded|User rate limit exceeded/i.test(text));
+        // (Too many invites, `sharingRateLimitExceeded`, is another matter: that takes a day.)
+        (response.status === 403 &&
+          /"(?:userR|r)ateLimitExceeded"|User rate limit exceeded/.test(text));
       if (busy && attempt < TRIES) {
         const backOff = 1000 * 2 ** attempt * (1 + Math.random() / 4);
         // Every other request of this account waits too.

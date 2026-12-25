@@ -255,4 +255,6 @@ it('asks at most twice a second for an account, however many files others share 
   expect(feed.every?.(1_000)).toBe(2_500);
   expect(feed.every?.(10_000)).toBe(10_000);
   expect(bothFeeds(feed, noFeed).every?.(1_000)).toBe(2_500);
+  // (The app makes the feed anew for each look.)
+  expect(oneDriveFeed(own, () => shared).every?.(1_000)).toBe(2_500);
 });
