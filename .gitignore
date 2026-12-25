@@ -15,3 +15,5 @@ dist-bench/
 apps/android/android/
 apps/android/.expo/
 apps/android/modules/*/android/build/
+# The phone view's gallery (apps/android/scripts/phone-view.mjs).
+apps/android/.phone-view/
