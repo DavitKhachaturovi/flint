@@ -4,7 +4,7 @@ import { isSyncAction, waitingCount, waitingText } from './sync.js';
 const lists = (...names: string[]) => names.map((name) => ({ listId: name, name }));
 const files = (...names: string[]) => names.map((name) => ({ name, size: 1_932_735_283 }));
 
-describe('what a full drive keeps from syncing (D-198)', () => {
+describe('what a full drive keeps from syncing (D-199)', () => {
   it('names the lists, a few at most, and one attachment by its name and size', () => {
     expect(waitingText({ waiting: lists('Groceries') })).toBe('Groceries');
     expect(waitingText({ waiting: lists('Groceries', 'Trip'), files: files('a', 'b') })).toBe(

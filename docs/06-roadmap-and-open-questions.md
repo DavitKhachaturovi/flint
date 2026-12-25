@@ -317,7 +317,7 @@ Production code from the start (D-18), each risk checked before the work that de
 - **The join link:** the drive's ID is 16 hex digits and a file's ID is that ID, `!`, one letter and 32 hex digits, seen on one owner's OneDrive; other accounts may have older, shorter IDs, so the parser must not demand this exact length.
 - A file in the owner's recycle bin answers 404 to the member (the space ended, SPACE-08).
 
-**How fast both really are (D-198):** `node scripts/sync-speed-check.mjs`, then two sign-ins (Google, Microsoft): whether Google's cheap question notices a change as soon as the list does, files one at a time and side by side and whether a provider asks to slow down, what OneDrive's changes say about a file, whether the storage left can be read with Flint's permissions. **Not run yet.**
+**How fast both really are (D-199):** `node scripts/sync-speed-check.mjs`, then two sign-ins (Google, Microsoft): whether Google's cheap question notices a change as soon as the list does, files one at a time and side by side and whether a provider asks to slow down, what OneDrive's changes say about a file, whether the storage left can be read with Flint's permissions. **Not run yet.**
 
 **Still to check:** the work account's message. Microsoft's default policy lets users approve apps from verified publishers only, so an administrator is expected to be needed even with `Files.ReadWrite`.
 

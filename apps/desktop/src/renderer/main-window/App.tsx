@@ -923,7 +923,7 @@ export function App(): ReactElement {
   }, [updates, onScreen, showToast]);
   /** Opens the sync card; null while its button isn't on screen. */
   const showSyncCard = useRef<(() => void) | null>(null);
-  /** D-198: full drives already told about: again only once there was room in between. */
+  /** D-199: full drives already told about: again only once there was room in between. */
   const toldFull = useRef(new Set<string>());
   useEffect(() => {
     if (!onScreen) return;
@@ -6265,7 +6265,7 @@ export function App(): ReactElement {
         </span>
       );
     }
-    // D-198: it waits for room, also one that never got there.
+    // D-199: it waits for room, also one that never got there.
     if (sync.problem?.waiting?.some((entry) => entry.listId === id))
       return (
         <span className="sync-line">
@@ -7995,7 +7995,7 @@ interface Attention {
 
 /**
  * SYNC-01, D-163: unresolved sync conflicts in these lists or notes; SYNC-02 (D-166): and how many
- * of them wait for a newer Flint; D-198: or for room in a full drive.
+ * of them wait for a newer Flint; D-199: or for room in a full drive.
  */
 function conflictsIn(sync: SyncStatusView, ids: readonly string[]): Attention {
   return {

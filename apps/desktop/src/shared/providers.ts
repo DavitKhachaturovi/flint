@@ -14,7 +14,7 @@ export const PROVIDERS: Readonly<
       readonly account: string;
       /** Where a deleted file goes there. */
       readonly trash: string;
-      /** Where its storage is managed (Free up space, D-198). */
+      /** Where its storage is managed (Free up space, D-199). */
       readonly storage: string;
     }
   >

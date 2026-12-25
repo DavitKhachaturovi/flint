@@ -1,5 +1,5 @@
 /**
- * How fast one account is asked (SYNC-01, D-198): requests go side by side, so what a provider says
+ * How fast one account is asked (SYNC-01, D-199): requests go side by side, so what a provider says
  * about too many of them counts for all, and writes keep to the rate Google recommends.
  */
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));

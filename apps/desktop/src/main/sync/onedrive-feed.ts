@@ -24,7 +24,7 @@ interface Watched {
 }
 
 const DELETED = 'deleted';
-/** At most two requests a second for an account (D-198): several files of others' are one each. */
+/** At most two requests a second for an account (D-199): several files of others' are one each. */
 const EACH_MS = 500;
 
 export function oneDriveFeed(

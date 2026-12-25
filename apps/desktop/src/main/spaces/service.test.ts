@@ -196,7 +196,7 @@ describe('spaces’ sync in the app (SPACE-02)', () => {
     expect(EVERY_MS).toBe(180_000);
   });
 
-  it('a full drive: whose it is, nothing lost, and on by itself once there is room (D-198)', async () => {
+  it('a full drive: whose it is, nothing lost, and on by itself once there is room (D-199)', async () => {
     const { cloud, pc } = await members();
     const alex = await pc('ALEX-PC', 'alex@example.com');
     const sam = await pc('SAM-PC', 'sam@example.com');

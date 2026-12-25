@@ -245,7 +245,7 @@ it('one of the two sources may start or end while the account is watched', async
   expect(last).toMatchObject({ fileIds: ['own'] });
 });
 
-it('asks at most twice a second for an account, however many files others share (D-198)', async () => {
+it('asks at most twice a second for an account, however many files others share (D-199)', async () => {
   const scripted = new Graph();
   const own = scripted.drive('alex@example.com');
   const shared = ['a', 'b', 'c', 'd'].map((item) => packRef({ drive: 'others', item }));

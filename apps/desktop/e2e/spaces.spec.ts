@@ -673,7 +673,7 @@ test('S5: a change Alex makes in the OneDrive space arrives by itself (SPACE-08)
   });
 });
 
-test('a full drive in a space says whose it is, and goes on by itself once there is room (D-198)', async () => {
+test('a full drive in a space says whose it is, and goes on by itself once there is room (D-199)', async () => {
   const full = (on: boolean): Promise<void> =>
     app.evaluate((_electron, value) => {
       const accounts = (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.spaceCloud

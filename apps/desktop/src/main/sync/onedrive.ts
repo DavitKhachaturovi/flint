@@ -229,7 +229,7 @@ export class OneDrive {
         .catch(() => '');
       const busy = status === 429 || status >= 500;
       if (busy && status !== 507 && attempt < TRIES) {
-        // Every other request of this account waits too (D-198).
+        // Every other request of this account waits too (D-199).
         this.pace.hold(Math.min(retryAfter(response) ?? 1000 * 2 ** attempt, LONGEST_WAIT_MS));
         continue;
       }

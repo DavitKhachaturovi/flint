@@ -130,7 +130,7 @@ export function oneDriveFiles(drive: OneDrive): Drive {
 
     async list(folderId): Promise<RemoteFile[]> {
       const folder = await drive.ownFile(folderId);
-      // Attachments, their subfolder known from before, are listed at the same time (D-198); never the
+      // Attachments, their subfolder known from before, are listed at the same time (D-199); never the
       // bookkeeping: `compat.json` could be from before a move that emptied the place (D-197).
       const early = new Map<string, Promise<readonly ItemFacts[] | null>>();
       const known = subfolders.get(`${folderId}/attachment`);

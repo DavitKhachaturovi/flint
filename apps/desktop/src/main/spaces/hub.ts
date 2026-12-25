@@ -76,7 +76,7 @@ export interface SpaceDetails {
   readonly owned: boolean;
   readonly people: readonly SpacePerson[];
   readonly status: SpaceStatus | null;
-  /** D-198: a drive is full: yours, or that of `by` (null: their name isn't known). */
+  /** D-199: a drive is full: yours, or that of `by` (null: their name isn't known). */
   readonly full?: { readonly yours: boolean; readonly by: string | null };
   /** D-190 Q15: its lists another member took out, kept here (who, by name, and when, ISO). */
   readonly detached?: readonly {
@@ -356,7 +356,7 @@ export class SpaceHub {
       const isYours = owner
         ? owner.address === link.account.toLowerCase()
         : link.extra?.['owned'] === true;
-      // D-198: whose drive is full. A space's files count for whoever made it.
+      // D-199: whose drive is full. A space's files count for whoever made it.
       const theirs = status?.full === 'space' && !isYours;
       out.push({
         ...this.base(space),

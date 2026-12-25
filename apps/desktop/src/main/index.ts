@@ -3082,7 +3082,7 @@ async function start(): Promise<void> {
     app.on('before-quit', () => void hub.stop());
     // The spaces preview (11 Dec 2026): Drive's change feed, one call per account, at a pace that
     // follows Flint: every second in front, 10 s behind other windows, 3 min while the PC is idle
-    // (D-198); at once when a Flint window comes to the front. A change starts the rounds it needs.
+    // (D-199); at once when a Flint window comes to the front. A change starts the rounds it needs.
     /** Test runs: an account whose sign-in no longer works. */
     const signedOutFeed: FeedSource = {
       changesStart: () => Promise.reject(new DriveError('auth')),

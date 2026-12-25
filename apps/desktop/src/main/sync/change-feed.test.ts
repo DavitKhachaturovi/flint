@@ -248,7 +248,7 @@ describe('the change feed', () => {
   });
 });
 
-it('a source that wants to be asked less often is, and at once when Flint comes to the front (D-198)', async () => {
+it('a source that wants to be asked less often is, and at once when Flint comes to the front (D-199)', async () => {
   const timers = handTimers();
   let now = 0;
   const asked: string[] = [];

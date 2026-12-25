@@ -42,7 +42,7 @@ it.each(MODES)(
         pc.saved = JSON.stringify(pc.state);
         return pc;
       });
-      // D-198: copies side by side, answered in any order.
+      // D-199: copies side by side, answered in any order.
       const draw = numbers(run);
       if (run % 4 > 1) for (const pc of pcs) pc.turns = () => Math.floor(draw() * 6);
       if (clocks) for (const pc of pcs) pc.skew = (below(7) - 3) * 3_600_000;

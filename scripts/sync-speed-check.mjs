@@ -1,5 +1,5 @@
 /**
- * D-198 (SYNC-01): how fast Google Drive and OneDrive really are for Flint's sync, on your own
+ * D-199 (SYNC-01): how fast Google Drive and OneDrive really are for Flint's sync, on your own
  * accounts. Run it, open the address it prints, and sign in twice: Google, then Microsoft.
  *
  *   node scripts/sync-speed-check.mjs [--google | --microsoft] [--out <results.json>]

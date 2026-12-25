@@ -91,7 +91,7 @@ export interface SyncReport {
   readonly conflicts: ReadonlyMap<string, number>;
   /** Attachments that didn't fit in Drive (name and size). */
   readonly didNotFit: readonly { readonly name: string; readonly size: number }[];
-  /** Lists and notes whose text waits until Drive has room again (D-198). */
+  /** Lists and notes whose text waits until Drive has room again (D-199). */
   readonly waiting: readonly RemoteName[];
   /** What Drive has that this PC doesn't sync (for Choose…). */
   readonly remoteOnly: readonly RemoteOnlyItem[];
@@ -177,7 +177,7 @@ const WRITES_MAX = 8;
 const isGone = (error: DriveError): boolean =>
   error.problem === 'other' && /\b404\b/.test(error.message);
 
-/** D-198: files read, and new ones made, side by side. */
+/** D-199: files read, and new ones made, side by side. */
 const READS_AT_ONCE = 8;
 const WRITES_AT_ONCE = 4;
 /** An attachment above this goes up or comes down alone (it is in memory as a whole). */
@@ -324,7 +324,7 @@ export class SyncEngine {
   }
 
   /**
-   * D-198: whether a file the change feed names holds just what this PC last synced: its own write,
+   * D-199: whether a file the change feed names holds just what this PC last synced: its own write,
    * told back to it. `folder`: where it is, when known (a list taken out of the folder isn't).
    */
   knows(id: string, name: string, revision: string, folder: string | null): boolean {
@@ -1381,7 +1381,7 @@ export class SyncEngine {
     const itemsBefore = JSON.stringify(itemsFile);
     const removedBefore = JSON.stringify(removedFile);
     const removedAtFirst = { ...removedFile.removed };
-    /** D-198: Drive is full: what can't be written waits, everything else goes on. */
+    /** D-199: Drive is full: what can't be written waits, everything else goes on. */
     let full = false;
     this.unsure.clear();
     this.withheld.clear();
@@ -1548,7 +1548,7 @@ export class SyncEngine {
       ...[...remote.keys()].filter(wanted),
       ...Object.keys(state.items),
     ]);
-    // D-198: what the decisions below will read is read before them, side by side.
+    // D-199: what the decisions below will read is read before them, side by side.
     const ahead = new Map<string, Uint8Array>();
     const toRead = [...ids].flatMap((id) => {
       const file = remote.get(id);
@@ -2019,7 +2019,7 @@ export class SyncEngine {
     });
     const theirsOf = (id: string): Set<string> => taskIds(texts.get(id)?.theirs ?? null);
     const isNew = (id: string): boolean => (texts.get(id)?.file ?? null) === null;
-    // D-198: new files go first, side by side, as nothing there depends on them: not one that gets a
+    // D-199: new files go first, side by side, as nothing there depends on them: not one that gets a
     // task from a list there. The others go one after the other, each checked in its versions before
     // the next (D-190 Q9).
     const there = new Set(going.flatMap(({ id }) => (isNew(id) ? [] : [...theirsOf(id)])));

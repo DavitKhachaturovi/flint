@@ -31,7 +31,7 @@ export interface SyncProblem {
   /** `filling` (D-197): another device is copying your lists here; sync goes on when it is done. */
   readonly kind: 'auth' | 'quota' | 'folder-gone' | 'error' | 'update' | 'filling';
   readonly message: string;
-  /** Drive full: what didn't fit, and the lists and notes that wait for room (D-198). */
+  /** Drive full: what didn't fit, and the lists and notes that wait for room (D-199). */
   readonly files?: readonly { readonly name: string; readonly size: number }[];
   readonly waiting?: readonly { readonly listId: string; readonly name: string }[];
   /** `update`: who updated Drive's folder, when known: "Flint for Android 1.4.0 on PIXEL-9". */
@@ -193,7 +193,7 @@ export type SyncAction =
   /** Open in Drive: the Flint folder, or (`id`) a synced list's or note's file. */
   | { readonly kind: 'open-drive'; readonly id?: string }
   | { readonly kind: 'restore-in-drive' }
-  /** D-198, Free up space: the provider's storage page. */
+  /** D-199, Free up space: the provider's storage page. */
   | { readonly kind: 'free-space'; readonly provider: SyncProvider }
   | { readonly kind: 'new-folder' }
   /** SYNC-02: Update Flint (checks for an update, APP-06). */
@@ -224,7 +224,7 @@ export function syncCounts(lists: number, notes: number, groups: number, and = t
 }
 
 /**
- * D-198: what a full drive keeps from syncing: "Groceries, Trip and 2 attachments"; '' when that
+ * D-199: what a full drive keeps from syncing: "Groceries, Trip and 2 attachments"; '' when that
  * isn't known (only bookkeeping didn't fit). At most three names, then a count.
  */
 export function waitingText(problem: Pick<SyncProblem, 'waiting' | 'files'>): string {

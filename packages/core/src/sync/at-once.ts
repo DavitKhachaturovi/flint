@@ -1,5 +1,5 @@
 /**
- * Independent requests side by side (SYNC-01, D-198): at most `limit` under way at a time, begun in
+ * Independent requests side by side (SYNC-01, D-199): at most `limit` under way at a time, begun in
  * the order given. When one fails no other is begun, those under way end first (nothing of a run
  * is still going on after it), and the first failure is thrown.
  */

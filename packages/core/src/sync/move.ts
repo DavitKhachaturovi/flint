@@ -49,7 +49,7 @@ const CLAIM_RENEW_MS = 10 * 60_000;
 /** Moves remembered in a place, for devices that were away meanwhile. */
 const MOVES_MAX = 12;
 const TRIES = 5;
-/** D-198: files copied side by side; one above that size goes alone (it is in memory as a whole). */
+/** D-199: files copied side by side; one above that size goes alone (it is in memory as a whole). */
 const COPIES_AT_ONCE = 4;
 const LARGE_FILE = 5 * 1024 * 1024;
 
@@ -889,7 +889,7 @@ async function copyAll(
       progress?.(++done, newest.size);
     };
     const wantedFiles = [...newest.values()];
-    // D-198: files the new place lacks are copied side by side, each checked and noted by itself.
+    // D-199: files the new place lacks are copied side by side, each checked and noted by itself.
     // One written over a copy, or a large one, goes alone.
     const alone = (file: RemoteFile): boolean =>
       file.size > LARGE_FILE ||

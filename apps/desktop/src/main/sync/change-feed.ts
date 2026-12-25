@@ -3,7 +3,7 @@
  * one cheap call per account says which of Flint's files changed since the last call, and only
  * then does a sync round run (spaces and personal sync alike). Asked at a pace main decides
  * (every second while Flint is in front, 10 s behind other windows, 3 min while the PC is idle;
- * D-198), or slower where a source says so (`every`),
+ * D-199), or slower where a source says so (`every`),
  * and at once when Flint comes to the front. A first call only takes the starting point: the
  * rounds at start-up cover what changed before it. Google's and Microsoft's accounts have a feed
  * each, so one provider being slow doesn't hold up the other.

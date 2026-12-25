@@ -43,7 +43,7 @@ export class CutPc {
   /** Called before each step: another PC may do something there. */
   before: ((step: string) => Promise<void>) | null = null;
   readonly busy = new Set<string>();
-  /** D-198: how long each step takes, so that those side by side end in any order. */
+  /** D-199: how long each step takes, so that those side by side end in any order. */
   turns: (() => number) | null = null;
   /** How far this PC's clock is off (ms). */
   skew = 0;
@@ -324,7 +324,7 @@ export interface Scene {
   /** Lists are also deleted or moved to a space, and come back as they were. */
   readonly leaving?: boolean;
   readonly prepare?: (pc: CutPc, index: number) => void;
-  /** D-198: requests side by side are answered in any order. */
+  /** D-199: requests side by side are answered in any order. */
   readonly uneven?: boolean;
   /** After a stop, before the next edit. */
   readonly stopped?: (pc: CutPc) => void;

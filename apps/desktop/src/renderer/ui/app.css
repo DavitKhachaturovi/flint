@@ -7669,7 +7669,7 @@ body[data-tour-step='5'] .main .row .pin-hover {
   display: flex;
   gap: 8px;
 }
-/* D-198: a full drive, in the sync card and in a space's: it comes in (D-89). */
+/* D-199: a full drive, in the sync card and in a space's: it comes in (D-89). */
 .sync-popover-more .sync-problem,
 .space-card-full {
   animation: extra-in var(--fl-dur-state) ease;

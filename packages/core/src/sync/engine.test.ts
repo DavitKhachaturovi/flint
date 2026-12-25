@@ -483,7 +483,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     expect(work.attachments.get('big.mp4')?.length).toBe(5000);
   });
 
-  it('tells its own writes from another PC’s, when the change feed names them (D-198)', async () => {
+  it('tells its own writes from another PC’s, when the change feed names them (D-199)', async () => {
     const { drive, laptop, work } = await twoPcs();
     laptop.attachments.set('small.png', new Uint8Array(10));
     laptop.edit('trip', (text) => text + '\n![](attachments/small.png)\n');
@@ -521,7 +521,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     for (const pc of [laptop, work]) expect(pc.groupList[0]?.lists).toEqual(['groc', 'new']);
   });
 
-  it('a full Drive: what others changed still arrives, and the lists that wait are named (D-198)', async () => {
+  it('a full Drive: what others changed still arrives, and the lists that wait are named (D-199)', async () => {
     const { drive, laptop, work } = await twoPcs();
     laptop.attachments.set('small.png', new Uint8Array(10));
     laptop.edit('trip', (text) => text + '\n![](attachments/small.png)\n');
@@ -556,7 +556,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     expect(work.groupList.find((group) => group.name === 'Work')?.lists).toEqual(['groc', 'mine']);
   });
 
-  it('a full Drive: a group never names a list that isn’t there yet, for another PC to drop (D-198)', async () => {
+  it('a full Drive: a group never names a list that isn’t there yet, for another PC to drop (D-199)', async () => {
     const { drive, laptop, work } = await twoPcs();
     laptop.add('new', 'New', `${head('new')}- [ ] ${'long '.repeat(400)}[id:: nnnnnn]\n`);
     laptop.groupList = [{ id: 'g-new', name: 'Group', lists: ['groc', 'new'] }];
@@ -571,7 +571,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       expect(pc.groupList.map((group) => group.lists)).toEqual([['groc', 'new']]);
   });
 
-  it('a full Drive: a task moved between lists meanwhile is never in neither there (D-198)', async () => {
+  it('a full Drive: a task moved between lists meanwhile is never in neither there (D-199)', async () => {
     for (const [from, to] of [
       ['one', 'two'],
       ['two', 'one'],
@@ -601,7 +601,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     }
   });
 
-  it('a full Drive: a list deleted there and edited here goes back up once there is room (D-198)', async () => {
+  it('a full Drive: a list deleted there and edited here goes back up once there is room (D-199)', async () => {
     const { drive, laptop, work } = await twoPcs();
     laptop.lists.delete('groc');
     await laptop.sync();
@@ -617,7 +617,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     expect(work.engine.state.notices).toEqual([]);
   });
 
-  it('a first sync: new files side by side, a few at a time; the same lists whatever is answered first or cut off (D-198)', async () => {
+  it('a first sync: new files side by side, a few at a time; the same lists whatever is answered first or cut off (D-199)', async () => {
     let most = 0;
     await fc.assert(
       fc.asyncProperty(

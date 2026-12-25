@@ -47,7 +47,7 @@ export interface SpaceStatus {
   /** What needs doing or what went wrong, in plain words (S3's card shows it). */
   readonly problem: string | null;
   readonly lastSync: number | null;
-  /** D-198: a drive is full: the one the space's files are in, or your own (your pins, reminders). */
+  /** D-199: a drive is full: the one the space's files are in, or your own (your pins, reminders). */
   readonly full?: 'space' | 'yours';
 }
 
@@ -440,7 +440,7 @@ export class SpaceSyncService {
       return;
     }
     this.set(runner, 'syncing', runner.status.problem, runner.status.full);
-    /** Your own drive, where your `.flintmine` is, has no room: the space itself goes on (D-198). */
+    /** Your own drive, where your `.flintmine` is, has no room: the space itself goes on (D-199). */
     let yours: unknown = null;
     const local = this.options.local(space);
     const data = this.options.data(space);

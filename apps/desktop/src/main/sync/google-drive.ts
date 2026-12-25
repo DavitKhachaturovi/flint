@@ -178,7 +178,7 @@ export class GoogleDrive implements Drive {
 
   /**
    * How often to ask, given Flint's pace: as often as it likes while the cheap question tells
-   * (D-198), else as before.
+   * (D-199), else as before.
    */
   every(pace: number): number {
     return this.misled < MISLED ? pace : Math.max(pace, pace <= 1000 ? 3_000 : 30_000);
@@ -186,7 +186,7 @@ export class GoogleDrive implements Drive {
 
   /**
    * The files changed since `token` and the token to ask next. Whether anything changed at all is
-   * asked first, as that costs a twentieth of the list (5 quota units, not 100; D-198): the token to
+   * asked first, as that costs a twentieth of the list (5 quota units, not 100; D-199): the token to
    * start from now is still the one known. An account where the two never agree is asked for the
    * list each time.
    */
@@ -335,7 +335,7 @@ export class GoogleDrive implements Drive {
     const gone = (): never => {
       throw new DriveError('folder-gone');
     };
-    // Attachments, their subfolder known from before, are listed at the same time (D-198); what is in
+    // Attachments, their subfolder known from before, are listed at the same time (D-199); what is in
     // the folder now says whether it is still the one. Never the bookkeeping: it is listed after the
     // lists, or `compat.json` could be from before a move that emptied the place in between (D-197).
     const inside = new Map<string, Promise<ApiFile[] | null>>();

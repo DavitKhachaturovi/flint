@@ -485,7 +485,7 @@ test('offline: the cloud says so, changes wait, and go up once back', async () =
   await main.keyboard.press('Escape');
 });
 
-test('a full Drive: said once, what waits is named, the rest goes on, and it goes on by itself (D-198)', async () => {
+test('a full Drive: said once, what waits is named, the rest goes on, and it goes on by itself (D-199)', async () => {
   const toast = main.locator('.toast');
   await setDrive({ quota: 0 });
   await nav('Groceries').click();

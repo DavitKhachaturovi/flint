@@ -690,7 +690,7 @@ function stateText(space: SpaceView): string {
   return 'Synced';
 }
 
-/** D-198: what a full drive means for the space. */
+/** D-199: what a full drive means for the space. */
 function fullText(space: SpaceView, full: { yours: boolean; by: string | null }): string {
   if (!full.yours)
     return `${space.name} is stored there. Your changes are safe on this PC and will sync once ${full.by ?? 'they'} ${full.by === null ? 'make' : 'makes'} room.`;

@@ -9,7 +9,7 @@ function hand() {
   return { pace, at: () => now, pass: (ms: number) => (now += ms) };
 }
 
-describe('how fast an account is asked (D-198)', () => {
+describe('how fast an account is asked (D-199)', () => {
   it('a burst of writes goes at once, then three a second; reads never wait for that', async () => {
     const { pace, at, pass } = hand();
     const start = at();
