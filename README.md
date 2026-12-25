@@ -21,8 +21,8 @@ I built Flint for myself. I wanted one app that does both a real task list (like
 - **Your clipboard history, beside your tasks.** Windows' clipboard history (Win+V) in the side panel, one click to insert into whatever you're typing in Flint. Its contents stay hidden until you hover, so screen shares don't leak what you copied.
 - **Short links you define by example.** Paste one link and type how it should look (`AB#1234`, `PROJ-42`); Flint works out the pattern and links it everywhere, both ways.
 - **Plain markdown files.** Every list and note is a `.md` file in a folder you choose, readable in Obsidian (Dataview-compatible fields) or any editor. No Flint account, no lock-in.
-- **Sync through your own Google Drive.** Keep chosen lists, notes and groups in step across your PCs (or everything): plain `.md` files in a Flint folder in your Drive, merged task by task, and where two PCs changed the same lines of a note both versions are kept for you to pick. There's no Flint server, and Flint can't see your other files in Drive.
-- **Spaces, private or shared.** Keep work, home and side projects apart (`Ctrl+Shift+S` switches). A space stays on this PC, syncs to your own PCs, or is shared with people through your Google Drive: they click the link in your invite, and changes show within seconds while Flint is open. Pins and reminders stay each person's own.
+- **Sync through your own Google Drive or OneDrive.** Keep chosen lists, notes and groups in step across your PCs (or everything), and switch between the two whenever you like: plain `.md` files in a Flint folder of your own, merged task by task, and where two PCs changed the same lines of a note both versions are kept for you to pick. There's no Flint server, and for this Flint can't open your other files there.
+- **Spaces, private or shared.** Keep work, home and side projects apart (`Ctrl+Shift+S` switches). A space stays on this PC, syncs to your own PCs, or is shared with people through your Google Drive or OneDrive: they click the link in your invite, and changes show within seconds while Flint is open. Pins and reminders stay each person's own.
 - **Works with AI agents.** Turn it on in Settings → AI agents and Claude, Cursor, VS Code and other MCP apps can find, read, add and change your tasks and notes; for scripts there's the `flint` command, and for Claude a skill that teaches it how Flint works. It's off by default, can be read-only, any list can be hidden, and you can undo what an agent changed.
 - **Today, pins and real reminders.** Pin tasks from any list into Today; reminders arrive as Windows notifications, also during Do Not Disturb (with Windows' default settings).
 - **Inbox triage.** Sort a pile of captures one task at a time with single keys.
@@ -38,8 +38,8 @@ Download the latest `Flint-Setup-x.y.z.exe` from [Releases](https://github.com/D
 
 Your notes stay on your PC unless you choose otherwise, and Flint has no server of its own:
 
-- **Sync:** only what you choose goes to your own Google Drive.
-- **Shared spaces:** a space's lists, notes and attachments are kept in the Google Drive of the person who made it. Everyone in it can read, change and delete them.
+- **Sync:** only what you choose goes to your own Google Drive or OneDrive.
+- **Shared spaces:** a space's lists, notes and attachments are kept in the Google Drive or OneDrive of the person who made it. Everyone in it can read, change and delete them.
 - **AI agents:** what an agent reads from Flint goes to that agent's AI provider, not through Flint.
 
 All three are off until you turn them on. Flint sends no telemetry, and otherwise only contacts GitHub to check for updates, which you can turn off. The full policy: [flintnotes.app/privacy](https://flintnotes.app/privacy/).

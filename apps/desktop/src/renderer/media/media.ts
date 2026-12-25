@@ -154,6 +154,24 @@ function markUnsynced(holder: HTMLElement, badge: HTMLElement, link: string): vo
   badge.append(cloud);
 }
 
+/**
+ * D-198: a picture is never cropped. Until it has loaded (and when it is tiny) it takes a 64 px
+ * place; once its own size is known, a wide one gives up the least height and a tall one the least
+ * width, so it only gets smaller to fit. Every picture in the window, however it was drawn (`load`
+ * doesn't bubble, so it is caught on the way down).
+ */
+if (typeof document !== 'undefined')
+  document.addEventListener(
+    'load',
+    (event) => {
+      const image = event.target;
+      if (!(image instanceof HTMLImageElement)) return;
+      image.classList.toggle('fl-wide', image.naturalWidth >= 64);
+      image.classList.toggle('fl-tall', image.naturalHeight >= 64);
+    },
+    true,
+  );
+
 const icon = (path: string): string =>
   `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
 const FILE_ICON = icon(

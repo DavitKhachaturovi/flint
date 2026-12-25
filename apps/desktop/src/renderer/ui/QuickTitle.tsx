@@ -20,7 +20,10 @@ export function QuickTitle(props: {
   // D-102: saved on Enter and when the field is left (as everything in Flint), when it changed.
   // Sent once: going on into the text leaves the field too (its blur isn't a second save).
   const sent = useRef<string | null>(null);
+  /** Esc: the blur it makes isn't a save (D-198). */
+  const cancelled = useRef(false);
   const save = (): void => {
+    if (cancelled.current) return;
     const next = text.trim();
     if (next === '' || next === title || next === sent.current) return;
     sent.current = next;
@@ -66,7 +69,9 @@ export function QuickTitle(props: {
           }
           if (event.key === 'Escape') {
             setText(title);
+            cancelled.current = true;
             event.currentTarget.blur();
+            cancelled.current = false;
           }
         }}
       />

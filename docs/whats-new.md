@@ -2,6 +2,15 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
+## 1.11.0 (25 Dec 2026)
+
+- **Your own lists on OneDrive:** they can now sync through OneDrive instead of Google Drive. In Settings → **Sync & accounts**, choose **Start syncing…** and pick where. Flint then asks Microsoft for one folder of its own, not for your other files.
+- **Switch whenever you like:** next to **Where**, choose **Switch to OneDrive…**, or back to Google Drive. Flint copies your lists and checks that they arrived. Your old files stay where they are.
+- **Your other PCs come along:** after a switch they pause and offer **Switch this PC too…**. What you changed on them in the meantime comes with you.
+- **Fewer lost edits:** Flint now also keeps your changes when it closes or loses its connection while a list is being deleted, brought back or synced.
+
+Update every PC that syncs with you before you switch. One that still has an older Flint stops syncing after a switch and asks for the update.
+
 ## 1.10.0 (24 Dec 2026)
 
 - **Spaces on OneDrive:** a space can now live in your OneDrive as well as in Google Drive. Choose **New space…**, then **Your devices** or **With people**, and pick **Microsoft OneDrive**. Your own lists, outside spaces, still sync through Google Drive.

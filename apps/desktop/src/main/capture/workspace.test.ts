@@ -1048,6 +1048,57 @@ describe('quick notes (NOTE-08, D-99)', () => {
     expect(quick()).toBeDefined();
   });
 
+  it('CAP-12, D-198: a capture in Note mode: today’s latest quick note, a new one, or the one picked', async () => {
+    const workspace = await open();
+    const put = async (text: string, note = '', at = now): Promise<string> => {
+      const saved = await workspace.captureToNote({ text, note }, at);
+      return saved.kind === 'saved' ? saved.noteId : saved.kind;
+    };
+    const textOf = (id: string): string | null | undefined => workspace.view(id, now)?.noteText;
+    // None today: a new one. Its shorthand stays text. The next goes below it, after a blank line.
+    const first = await put('Ask Alex !h ##Unicorn @15:00');
+    expect(await put('second\nand more')).toBe(first);
+    expect(textOf(first)).toBe('Ask Alex !h ##Unicorn @15:00\n\nsecond\nand more');
+    // One undo step each.
+    await workspace.undoLast(now);
+    expect(textOf(first)).toBe('Ask Alex !h ##Unicorn @15:00');
+    // A new one when asked for; from then on it is the latest.
+    const later = new Date(now.getTime() + 60_000);
+    const second = await put('fresh', '+', later);
+    expect(second).not.toBe(first);
+    expect(await put('goes there', '', later)).toBe(second);
+    // The one picked, also an older one; one that is gone: a new note, never lost.
+    expect(await put('picked', first, later)).toBe(first);
+    expect(textOf(first)).toContain('\n\npicked');
+    const instead = await put('its note is gone', 'nope', later);
+    expect(textOf(instead)).toBe('its note is gone');
+    // Tomorrow, none of these is today's.
+    const tomorrow = new Date(now.getTime() + 86_400_000);
+    expect(workspace.latestQuickNote(tomorrow)).toBeNull();
+    // Nothing typed: nothing made.
+    const count = workspace.summaries(now).length;
+    expect(await put('  \n', '+')).toBe('empty');
+    expect(workspace.summaries(now)).toHaveLength(count);
+  });
+
+  it('CAP-12: a Windows line ending stays, and pictures go along as links', async () => {
+    await writeFile(
+      join(folder, 'Log.md'),
+      '---\r\nflint: 1\r\nid: log1\r\nmode: note\r\n---\r\nMonday\r\n',
+    );
+    await writeFile(join(folder, 'shot.tmp'), 'x');
+    const workspace = await open();
+    const picture = { file: join(folder, 'shot.tmp'), extension: 'png' };
+    await workspace.captureToNote(
+      { text: 'Tuesday\nlate', note: 'log1', attachments: [picture, picture] },
+      now,
+    );
+    const text = (await readFile(join(folder, 'Log.md'), 'utf8')).split('---\r\n')[2] ?? '';
+    expect(text).toMatch(
+      /^Monday\r\n\r\nTuesday\r\nlate\r\n\r\n!\[\]\((attachments\/[^)]+)\)\r\n\r\n!\[\]\((?!\1)attachments\/[^)]+\)$/,
+    );
+  });
+
   it('D-102: a quick note with text takes its title (the file renamed, still a quick note)', async () => {
     const workspace = await open();
     const id = (await workspace.newQuickNote(now)) ?? '';

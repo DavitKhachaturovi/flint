@@ -84,6 +84,10 @@ export const ImageIcon = ({ size = 14 }: IconProps): ReactElement =>
 export const BodyIcon = ({ size = 14 }: IconProps): ReactElement =>
   svg(size, <path d="M4 7h16M4 12h16M4 17h10" />);
 
+/** TASK-04, D-198: a task's subtasks: a branch with two items. */
+export const SubtasksIcon = ({ size = 14 }: IconProps): ReactElement =>
+  svg(size, <path d="M5 4v11a3 3 0 0 0 3 3h3M5 9h6M15 9h5M15 18h5" />);
+
 export const BackIcon = ({ size = 15 }: IconProps): ReactElement =>
   svg(size, <path d="M19 12H5m6-6-6 6 6 6" />);
 

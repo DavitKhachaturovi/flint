@@ -29,6 +29,8 @@ it.each(MODES)(
     const only = process.env['ONLY'];
     for (let run = 0; run < Math.ceil(RUNS / MODES.length); run++) {
       if (only !== undefined && run !== Number(only)) continue;
+      // Half of them over days, a third with lists made and deleted.
+      const [days, lists] = [run % 2 === 1, run % 3 === 2];
       const next = numbers(SEED * 7_919 + run);
       const below = (count: number): number => Math.floor(next() * count);
       const both = { google: new FakeDrive(), microsoft: FakeDrive.oneDrive() };
@@ -88,6 +90,30 @@ it.each(MODES)(
         );
         log.push(`${pc.device} adds ${which}`);
       };
+      const made: { id: string; gone: boolean }[] = [];
+      const make = (pc: CutPc): void => {
+        const id = `m${made.length}`;
+        made.push({ id, gone: false });
+        pc.lists.set(id, { name: `New ${id}`, text: NOTE.replace('id: n1', `id: ${id}`) });
+        log.push(`${pc.device} makes ${id}`);
+      };
+      const drop = (pc: CutPc): void => {
+        const all = made.filter(({ id, gone }) => !gone && pcs.every((each) => each.lists.has(id)));
+        const which = all[below(all.length)];
+        if (!which) return make(pc);
+        which.gone = true;
+        pc.leave(which.id, 'deleted');
+        log.push(`${pc.device} deletes ${which.id}`);
+      };
+      const typeNew = (pc: CutPc): void => {
+        const all = made.filter(({ id, gone }) => !gone && pc.lists.has(id));
+        const which = all[below(all.length)];
+        if (!which) return;
+        const word = `w${typed.length}x`;
+        pc.edit(which.id, (text) => text.replace('two', `two ${word}`));
+        if (pc.text(which.id).includes(word)) typed.push({ id: which.id, word });
+        log.push(`${pc.device} types ${word} in ${which.id}`);
+      };
       const other = (pc: CutPc): Where => (pc.state.provider === 'google' ? 'microsoft' : 'google');
       const stop = (): Stop | null =>
         below(4) === 0
@@ -143,6 +169,15 @@ it.each(MODES)(
       for (let step = 0; step < 24; step++) {
         for (const drive of [both.google, both.microsoft]) drive.clock += 200_000;
         const pc = pcs[below(pcs.length)] as CutPc;
+        if (days && below(6) === 0) {
+          const hours = [1.2, 2, 25, 72][below(4)] ?? 2;
+          log.push(`(${hours} hours later)`);
+          for (const drive of [both.google, both.microsoft]) drive.clock += hours * 3_600_000;
+        }
+        if (lists && below(5) === 0) {
+          [make, drop, typeNew, typeNew][below(4)]?.(pc);
+          continue;
+        }
         const kind = below(9);
         if (kind === 0) type(pc);
         else if (kind === 1) add(pc);
@@ -152,6 +187,8 @@ it.each(MODES)(
       }
       for (let round = 0; round < 8; round++)
         for (const pc of pcs) {
+          if (days && round % 2 === 1)
+            for (const drive of [both.google, both.microsoft]) drive.clock += 26 * 3_600_000;
           for (const drive of [both.google, both.microsoft]) drive.clock += 200_000;
           const tried = async (what: () => Promise<unknown>): Promise<void> => {
             await what().catch(() => pc.restart());
@@ -177,11 +214,12 @@ it.each(MODES)(
       for (const pc of pcs) {
         const says = await pc.sync();
         if (says !== 'synced') why.push(`${pc.device} says ${says}`);
-        if (pc.state.notices.length > 0)
-          why.push(`${pc.device} stopped ${pc.state.notices.join('+')}`);
+        // (One made here may stop with a notice: another PC looked between its delete and the note of it.)
+        const stopped = pc.state.notices.filter((id) => !made.some((one) => one.id === id));
+        if (stopped.length > 0) why.push(`${pc.device} stopped ${stopped.join('+')}`);
       }
       if (new Set(pcs.map((pc) => pc.state.provider)).size !== 1) why.push('two places');
-      for (const { id, word } of typed)
+      for (const { id, word } of typed.filter((each) => !made.some((one) => one.id === each.id)))
         for (const pc of pcs)
           if (!pc.text(id).includes(word)) why.push(`${word} lost on ${pc.device}`);
       for (const each of added)
@@ -190,6 +228,12 @@ it.each(MODES)(
           if (!removed.includes(each) && !pc.text('k1').includes(each))
             why.push(`${each} lost on ${pc.device}`);
         }
+      for (const { id, gone } of made)
+        if (!gone && !pcs.some((pc) => pc.lists.has(id))) why.push(`list ${id} is gone`);
+      const all = [...pcs.flatMap((pc) => [...pc.lists.values()].map((each) => each.text))].join();
+      for (const { id, word } of typed)
+        if (!made.some((one) => one.id === id && one.gone) && !all.includes(word))
+          why.unshift(`GONE ${word}`);
       const ids = pcs[0]?.text('k1').match(/^- \[/gm)?.length;
       if (ids === undefined || ids < 3) why.push(`${ids} tasks`);
       if (why.length === 0 && new Set(pcs.map((pc) => pc.text('n1') + pc.text('k1'))).size !== 1)

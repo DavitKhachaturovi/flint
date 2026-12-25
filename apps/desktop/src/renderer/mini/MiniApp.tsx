@@ -40,6 +40,7 @@ import {
 } from '../main-window/Focus.js';
 import { openListPicker } from '../pickers/pickers.js';
 import { Composer, listInfos } from '../ui/Composer.js';
+import { leaveField, useLeaveFields } from '../ui/leave-field.js';
 import { applySpeed, durationMs, nudge, reducedMotion } from '../ui/motion.js';
 import { parseAt } from '../ui/presence.js';
 import { showQuestion, showUndoNotice, ToastView, useToast } from '../ui/Toast.js';
@@ -47,7 +48,7 @@ import type { ConfirmNotice, UndoNotice } from '../media/media.js';
 import { EdgeTab } from './EdgeTab.js';
 import { MiniList } from './MiniList.js';
 import { MiniReminder } from './MiniReminder.js';
-import { NoteTab } from './NoteTab.js';
+import { NoteTab, pickNote } from './NoteTab.js';
 import { useShowMotion, useStage } from './stage.js';
 import { flashAgentRows } from '../ui/agent-flash.js';
 
@@ -91,7 +92,11 @@ const openTasks = (view: ListView | null): TaskRow[] =>
 /** `YYYY-MM-DDTHH:MM`, later than now. */
 const isLater = (at: string, now: Date): boolean => (parseAt(at)?.getTime() ?? 0) > now.getTime();
 
-/** D-109, Q4: Today's pinned (Today's order), then later reminders today that aren't pinned. */
+/**
+ * D-109, Q4: Today's pinned (Today's order), then today's reminders that aren't pinned, by time.
+ * D-198: one whose time has passed stays, with its overdue dot, until it is done, snoozed or
+ * turned off (it used to vanish at its time).
+ */
 function todayRows(
   view: ListView | null,
   now: Date,
@@ -109,7 +114,7 @@ function todayRows(
   // D-111: with today's reminders turned off too (struck), so the bell turns them back on.
   const muted = new Set((view.today.muted ?? []).map((each) => each.key));
   const coming = [...view.today.reminders, ...(view.today.muted ?? [])]
-    .filter((each) => !each.done && !placed.has(each.key) && isLater(each.at, now))
+    .filter((each) => !each.done && !placed.has(each.key))
     .sort((a, b) => a.at.localeCompare(b.at))
     .map((each): TaskRow => {
       routes.set(each.key, { listId: each.listId, homeId: each.listId });
@@ -121,7 +126,7 @@ function todayRows(
         priority: null,
         reminder: each.time,
         reminderAt: each.at,
-        reminderState: muted.has(each.key) ? 'muted' : 'on',
+        reminderState: muted.has(each.key) ? 'muted' : isLater(each.at, now) ? 'on' : 'overdue',
         done: false,
         completed: null,
         body: '',
@@ -355,13 +360,28 @@ export function MiniApp(): ReactElement {
   const leaveRef = useRef(leaveNote);
   leaveRef.current = leaveNote;
 
+  useLeaveFields();
   const setTab = (next: MiniTab): void => {
     if (next === tab) return;
+    // D-198: a title being typed is saved before its tab goes.
+    leaveField();
     if (tab === 'note') leaveRef.current();
     setTabState(next);
     setSelected(null);
     window.flintMini.setState({ tab: next });
   };
+  /** Another note in the Note tab (the picker, the ⋯ menu); '' starts a new one. */
+  const switchNote = (id: string): void => {
+    leaveRef.current();
+    setNoteId(id);
+    window.flintMini.setState({ noteId: id || null });
+  };
+  /** D-198: a click on the Note tab while it is the active one, or on its chevron, as MINI-03. */
+  const openNote = (button: HTMLElement): void =>
+    pickNote(button, notes, tab === 'note' ? noteId : null, (id) => {
+      setTab('note');
+      switchNote(id);
+    });
   const setTabRef = useRef(setTab);
   setTabRef.current = setTab;
   const showToastRef = useRef(showToast);
@@ -720,6 +740,8 @@ export function MiniApp(): ReactElement {
               // MINI-03, D-158: the second tab is the list it shows: a click on it while it is the
               // active tab, or on its chevron at any time, opens the list picker.
               const isList = each.id === 'inbox';
+              // D-198: the Note tab likewise opens any note.
+              const isNote = each.id === 'note';
               const name = isList ? shownListName : each.name;
               return (
                 <button
@@ -731,21 +753,21 @@ export function MiniApp(): ReactElement {
                     'trash-tab',
                     tab === each.id ? 'on' : '',
                     isList ? 'mini-tab-list' : '',
+                    isNote ? 'mini-tab-note' : '',
                   ].join(' ')}
                   title={
                     isList
                       ? `${name} (Ctrl+${index + 1}) · click again to choose a list`
-                      : `${each.name} (Ctrl+${index + 1})`
+                      : isNote
+                        ? `Note (Ctrl+${index + 1}) · click again to open another note`
+                        : `${each.name} (Ctrl+${index + 1})`
                   }
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={(event) => {
-                    if (!isList) {
-                      setTab(each.id);
-                      return;
-                    }
                     const onChevron =
                       event.target instanceof Element && event.target.closest('.mini-tab-pick');
-                    if (tab === each.id || onChevron) pickList(event.currentTarget);
+                    if ((isList || isNote) && (tab === each.id || onChevron))
+                      (isList ? pickList : openNote)(event.currentTarget);
                     else setTab(each.id);
                   }}
                 >
@@ -763,7 +785,14 @@ export function MiniApp(): ReactElement {
                       </span>
                     </>
                   ) : (
-                    each.name
+                    <>
+                      {each.name}
+                      {isNote && (
+                        <span className="mini-tab-pick" aria-hidden="true">
+                          <ChevronIcon size={11} />
+                        </span>
+                      )}
+                    </>
                   )}
                 </button>
               );
@@ -912,11 +941,7 @@ export function MiniApp(): ReactElement {
                   setNoteId(id);
                   window.flintMini.setState({ noteId: id });
                 }}
-                onSwitch={(id) => {
-                  leaveRef.current();
-                  setNoteId(id);
-                  window.flintMini.setState({ noteId: id || null });
-                }}
+                onSwitch={switchNote}
                 onKeep={() => {
                   if (!noteId) return;
                   void window.flintMain.keepQuickNote(noteId).then(() => setKept(true));

@@ -112,6 +112,17 @@ export const main = {
   reserveId(): Promise<string | null> {
     return invoke(Channels.mainReserveId) as Promise<string | null>;
   },
+  /** AGENT-01, D-198: Copy ID (a task, a list, a note). */
+  copyId(id: string): Promise<boolean> {
+    return invoke(Channels.mainCopyId, id) as Promise<boolean>;
+  },
+  /** DATA-05, D-198: Export as PDF… (a save dialog in the main process); null: cancelled. */
+  exportPdf(id: string): Promise<{ readonly ok: boolean; readonly message: string } | null> {
+    return invoke(Channels.mainExportPdf, id) as Promise<{
+      readonly ok: boolean;
+      readonly message: string;
+    } | null>;
+  },
   undo(): Promise<string | null> {
     return invoke(Channels.mainUndo) as Promise<string | null>;
   },

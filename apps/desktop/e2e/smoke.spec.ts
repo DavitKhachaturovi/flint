@@ -121,6 +121,16 @@ function machineState(): string {
   return `flint:// ${handler('flint')}; flint-dev:// ${handler('flint-dev')}; development shortcut ${String(stamp)}`;
 }
 
+/** D-198: the reminders know this list (one that arrives whole with passed reminders is quiet). */
+const listKnown = (id: string): Promise<void> =>
+  expect
+    .poll(
+      () =>
+        readFile(join(dataDirectory, 'appdata', 'reminders-state.json'), 'utf8').catch(() => ''),
+      { timeout: 15_000 },
+    )
+    .toContain(`"${id}"`);
+
 const port = (address: string): string => address.slice(address.lastIndexOf(':') + 1);
 const isLoopback = (address: string): boolean => /^(127\.|\[::1\])/.test(address);
 
@@ -134,6 +144,9 @@ let poller: NodeJS.Timeout | undefined;
 
 test.beforeAll(async () => {
   dataDirectory = await mkdtemp(join(tmpdir(), 'flint-e2e-'));
+  // D-198: not Flint's first start on this PC, so what was due earlier counts as missed here.
+  await mkdir(join(dataDirectory, 'appdata'), { recursive: true });
+  await writeFile(join(dataDirectory, 'appdata', 'reminders-state.json'), '{"fired":{}}\n');
   machineBefore = machineState();
   proxy = createServer((request, response) => {
     proxied.push(`${request.method} ${request.url}`);
@@ -269,8 +282,23 @@ test('shorthand chips, the ## menu and the close-match card (CAP-04, CAP-05, D-2
 
   await box.fill('x ##');
   await expect(popup.locator('.suggestion').first()).toBeVisible();
+  // D-198: ↑/↓ only move the highlight, the menu and the text staying; Enter takes the list.
+  const marked = popup.locator('.suggestion[aria-selected="true"] .name');
+  const all = await popup.locator('.suggestion .name').allTextContents();
+  expect(all.length).toBeGreaterThan(1);
+  for (const name of all) {
+    await box.press('ArrowDown');
+    await expect(marked).toHaveText(name);
+  }
   await box.press('ArrowDown');
-  await expect(box).toHaveValue(/^x ##(Inbox|Unicorn)$/);
+  await expect(marked).toHaveText(all[0] ?? '');
+  await box.press('ArrowUp');
+  await expect(marked).toHaveText(all.at(-1) ?? '');
+  await expect(popup.locator('.suggestion')).toHaveCount(all.length);
+  await expect(box).toHaveValue('x ##');
+  await box.press('Enter');
+  await expect(box).toHaveValue(/^x ##.+/);
+  await expect(popup.locator('#suggestions')).toBeHidden();
   // A click takes a suggestion like Enter does: the menu closes.
   await box.fill('x ##uni');
   await popup.locator('.suggestion', { hasText: 'Unicorn' }).click();
@@ -864,6 +892,8 @@ test('reminders fire once, missed ones say so; Done and Snooze change the task (
     `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
   const now = appNow();
   const hourAgo = new Date(now.getTime() - 60 * 60_000);
+  await writeFile(file, '---\nflint: 1\nid: cal1\nmode: tasks\n---\n');
+  await listKnown('cal1');
   await writeFile(
     file,
     [
@@ -2782,6 +2812,8 @@ test('the rest of M6: the Overdue card, Snooze, the missed toast, R, the chime (
   const yesterday = new Date(appNow().getTime() - 24 * 3600_000);
   const earlier = new Date(appNow().getTime() - 2 * 3600_000);
   const file = join(flint, 'Overdue.md');
+  await writeFile(file, '---\nflint: 1\nid: ovd0\nmode: tasks\n---\n');
+  await listKnown('ovd0');
   await writeFile(
     file,
     [

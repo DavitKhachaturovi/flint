@@ -212,6 +212,14 @@ export function noteAppend(note: string, raw: string): string {
   const text = isCodeBlock(block.kind)
     ? fencedBlock(block.text.trim(), block.kind === 'json' ? 'json' : '')
     : block.text.trimEnd();
+  return paragraphAfter(note, text);
+}
+
+/**
+ * CAP-12, D-198: `text` as the last paragraph of `note`: what to insert at its end, a blank line
+ * before it unless the note is empty or already ends in one. The text goes in as it is.
+ */
+export function paragraphAfter(note: string, text: string): string {
   const before = normalizeNewlines(note);
   if (before.trim() === '') return text;
   const gap = before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';

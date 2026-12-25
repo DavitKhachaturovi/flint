@@ -51,6 +51,28 @@ describe('due reminders (REM-01, REM-05, REM-07; D-64)', () => {
     ]);
   });
 
+  it('stays quiet about what passed before this PC could show it: before its first start or sync, or in a list that just arrived (REM-07, D-198)', () => {
+    const tasks = [
+      task('old', minutes(-600)),
+      task('mine', minutes(-30)),
+      task('new-list', minutes(-30), { listId: 'home' }),
+      task('just-now', minutes(-1), { listId: 'home' }),
+    ];
+    const from = { since: minutes(-60).getTime(), newLists: new Set(['home']) };
+    const { due, fired } = dueReminders(tasks, {}, now, from);
+    expect(due.map((entry) => [entry.task.id, entry.missed])).toEqual([
+      ['mine', true],
+      ['just-now', false],
+    ]);
+    // Counted as shown, so a later check stays quiet too; a new time rings as usual.
+    expect(Object.keys(fired).sort()).toEqual(['just-now', 'mine', 'new-list', 'old']);
+    expect(dueReminders(tasks, fired, minutes(1)).due).toEqual([]);
+    const snoozed = [task('old', minutes(5))];
+    expect(dueReminders(snoozed, fired, minutes(6), from).due.map((e) => e.task.id)).toEqual([
+      'old',
+    ]);
+  });
+
   it('never shows completed tasks, and keeps their record so reopening does not repeat it', () => {
     const fired = { a1: '2026-10-31T14:00' };
     const done = [

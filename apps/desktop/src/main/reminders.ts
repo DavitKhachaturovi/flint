@@ -41,11 +41,17 @@ const firedKey = (at: LocalDateTime): string => formatLocalDateTime(at);
  * The open tasks whose reminder time has come and that haven't been shown for that time, oldest
  * first, and the `fired` record to keep afterwards. Entries for tasks that are gone or whose
  * reminder changed are dropped; completed tasks keep theirs, so reopening one doesn't repeat it.
+ *
+ * D-198: a reminder this PC could never have shown is no miss of its own: one whose time was before
+ * `from.since` (Flint's first start here, or the sync just connected), or that had passed when its
+ * whole list arrived (`from.newLists`: a first sync, a space joined). It counts as shown; Today's
+ * Overdue card lists it.
  */
 export function dueReminders(
   tasks: readonly ReminderTask[],
   fired: FiredReminders,
   now: Date,
+  from: { readonly since?: number; readonly newLists?: ReadonlySet<string> } = {},
 ): { readonly due: Due[]; readonly fired: Record<string, string> } {
   const next: Record<string, string> = {};
   const due: Due[] = [];
@@ -60,7 +66,9 @@ export function dueReminders(
     if (at > now.getTime()) continue;
     // D-66: a time that passes while the reminder is off is used up silently, so turning the
     // reminder back on later never pops a notification for a time already gone.
-    if (!task.muted) due.push({ task, missed: now.getTime() - at > LATE_MS });
+    const missed = now.getTime() - at > LATE_MS;
+    const before = missed && (at < (from.since ?? 0) || from.newLists?.has(task.listId) === true);
+    if (!task.muted && !before) due.push({ task, missed });
     next[task.id] = key;
   }
   due.sort((a, b) => toDate(a.task.at).getTime() - toDate(b.task.at).getTime());

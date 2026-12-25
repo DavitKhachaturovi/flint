@@ -354,6 +354,7 @@ function TaskDetails(props: {
         </button>
         {editingTitle ? (
           <PanelTitleField
+            key={task.key}
             initial={task.title}
             onLeave={(text) => {
               setEditingTitle(false);
@@ -457,6 +458,7 @@ function TaskDetails(props: {
               // D-86: typed here; Enter adds it and keeps the field for the next one. D-112:
               // left empty, it plays the list's remove animation.
               <PanelSubtaskField
+                key={task.key}
                 leaving={addingSubtask === 'leaving'}
                 onAdd={(text) => handlers.onNewSubtask(task, text)}
                 onLeave={(empty) => setAddingSubtask(empty && !reducedMotion() ? 'leaving' : false)}

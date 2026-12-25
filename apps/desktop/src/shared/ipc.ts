@@ -85,6 +85,10 @@ export const Channels = {
 
   mainChange: 'main:change',
   mainReserveId: 'main:reserve-id',
+  /** AGENT-01, D-198: Copy ID: a task's, list's or note's ID on the clipboard, for an agent. */
+  mainCopyId: 'main:copy-id',
+  /** DATA-05, D-198: Export as PDF…: a note, where the user chooses. */
+  mainExportPdf: 'main:export-pdf',
   mainChanged: 'main:changed',
   /** MINI-01, D-109: the main window, the palette or the hotkey: show mini mode, or hide it. */
   miniToggle: 'mini:toggle',
@@ -346,6 +350,24 @@ export interface CaptureDraft {
   readonly blocks: readonly CaptureBlock[];
   /** Stretches of the title that came from a selection or paste: plain text, never shorthand (D-45). */
   readonly inert?: readonly TextRange[];
+  /** CAP-12, D-198: Note mode: it goes into this note (none: a task). */
+  readonly note?: CaptureNote;
+}
+
+/**
+ * CAP-12, D-198: where a capture in Note mode goes: `''` today's latest quick note (a new one when
+ * there is none), `'+'` a new quick note, else the ID of the note picked.
+ */
+export type CaptureNote = string;
+export const LATEST_NOTE: CaptureNote = '';
+export const NEW_NOTE: CaptureNote = '+';
+
+/** A note the popup can add to, newest first. */
+export interface PopupNote {
+  readonly id: string;
+  readonly label: string;
+  readonly quick: boolean;
+  readonly made?: number;
 }
 
 /** "Previous draft · Restore" (D-39): bring it back (the current one takes its place) or drop it. */
@@ -363,6 +385,9 @@ export interface PopupShown {
   readonly notice: PopupNotice | null;
   /** The lists for `##` chips, autocomplete and the new-list card (CAP-04, CAP-05). */
   readonly lists: readonly ListInfo[];
+  /** CAP-12, D-198: the notes, and which of them is today's latest quick note (null: none yet). */
+  readonly notes: readonly PopupNote[];
+  readonly latestNote: string | null;
   /** Capture-selection (CAP-07): the selected text, added to the selection area (D-38). */
   readonly prefill?: string;
   /** A one-off line at the top of the popup, e.g. why no selection could be read (CAP-07). */

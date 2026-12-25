@@ -28,6 +28,8 @@ export interface SyncedItem {
   readonly localName: string;
   /** Deleted here, and its file is being put into Drive's trash: noted before, for a stop there. */
   readonly trashing?: boolean;
+  /** Deleted on another device, and being put into Trash here: noted before, likewise. */
+  readonly leaving?: boolean;
 }
 
 export interface LinkedFile {

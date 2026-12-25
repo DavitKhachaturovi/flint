@@ -26,12 +26,18 @@ export interface ReminderServiceOptions {
   /** `reminders-state.json` in app data. */
   readonly statePath: string;
   readonly tasks: () => ReminderTask[];
+  /** Every list's ID: one that wasn't there before has just arrived (D-198). */
+  readonly lists: () => readonly string[];
   readonly show: (plan: ToastPlan) => void;
   readonly log: (message: string) => void;
 }
 
 export class ReminderService {
   private fired: FiredReminders;
+  /** D-198: reminders from before this moment aren't this PC's to announce (ms; 0: all are). */
+  private since: number;
+  /** The lists at the last check. */
+  private known: ReadonlySet<string>;
   private timer: NodeJS.Timeout | undefined;
   private saving: Promise<void> = Promise.resolve();
   /** D-182: the screen is locked (the lock screen or the PIN after a wake); what comes due waits. */
@@ -39,24 +45,38 @@ export class ReminderService {
   private held: Due[] = [];
   private readonly options: ReminderServiceOptions;
 
-  private constructor(options: ReminderServiceOptions, fired: FiredReminders) {
+  private constructor(
+    options: ReminderServiceOptions,
+    state: { fired: FiredReminders; since: number; lists: readonly string[] | null },
+  ) {
     this.options = options;
-    this.fired = fired;
+    this.fired = state.fired;
+    this.since = state.since;
+    this.known = new Set(state.lists ?? options.lists());
   }
 
   /** Loads what was shown before and checks at once: anything due meanwhile shows as missed. */
   static async start(options: ReminderServiceOptions): Promise<ReminderService> {
     let fired: FiredReminders = {};
+    let since = 0;
+    let lists: readonly string[] | null = null;
     try {
       const state = JSON.parse(await readFile(options.statePath, 'utf8')) as {
         fired?: unknown;
+        since?: unknown;
+        lists?: unknown;
       };
       if (typeof state.fired === 'object' && state.fired !== null)
         fired = state.fired as FiredReminders;
-    } catch {
-      // No state yet (first run) or unreadable: every reminder due now counts as missed once.
+      if (typeof state.since === 'number') since = state.since;
+      if (Array.isArray(state.lists))
+        lists = state.lists.filter((id): id is string => typeof id === 'string');
+    } catch (error) {
+      // D-198: the first start on this PC: what was due before it isn't a miss of this PC. A file
+      // that can't be read is something else: every reminder due now counts as missed once.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') since = Date.now();
     }
-    const service = new ReminderService(options, fired);
+    const service = new ReminderService(options, { fired, since, lists });
     powerMonitor.on('resume', () => service.check());
     // D-182: Windows drops a toast shown on the lock screen; the reminders wait for the unlock.
     powerMonitor.on('lock-screen', () => service.lock());
@@ -69,9 +89,15 @@ export class ReminderService {
   check(now = new Date()): void {
     clearTimeout(this.timer);
     const tasks = this.options.tasks();
-    const { due, fired } = dueReminders(tasks, this.fired, now);
-    const changed = JSON.stringify(fired) !== JSON.stringify(this.fired);
+    const lists = this.options.lists();
+    const newLists = new Set(lists.filter((id) => !this.known.has(id)));
+    const { due, fired } = dueReminders(tasks, this.fired, now, { since: this.since, newLists });
+    const changed =
+      JSON.stringify(fired) !== JSON.stringify(this.fired) ||
+      newLists.size > 0 ||
+      lists.length !== this.known.size;
     this.fired = fired;
+    this.known = new Set(lists);
     if (due.length > 0) {
       const ids = due.map((entry) => entry.task.id).join(', ');
       if (this.locked) {
@@ -88,6 +114,16 @@ export class ReminderService {
       ? Math.max(250, Math.min(MAX_WAIT_MS, next.getTime() - now.getTime()))
       : MAX_WAIT_MS;
     this.timer = setTimeout(() => this.check(), wait);
+  }
+
+  /**
+   * D-198: this PC has just been connected to lists kept elsewhere: the reminders in them that have
+   * already passed rang there, or wait in Today's Overdue; they don't all ring here at once.
+   */
+  joined(now = new Date()): void {
+    this.check(now);
+    this.since = now.getTime();
+    this.save();
   }
 
   /** D-182: the screen locks: reminders that come due wait for the unlock. */
@@ -115,7 +151,8 @@ export class ReminderService {
   }
 
   private save(): void {
-    const text = `${JSON.stringify({ fired: this.fired }, null, 2)}\n`;
+    const state = { fired: this.fired, since: this.since, lists: [...this.known] };
+    const text = `${JSON.stringify(state, null, 2)}\n`;
     const path = this.options.statePath;
     this.saving = this.saving
       .then(() => writeFileAtomic(path, text, { tempDirectory: join(dirname(path), 'tmp') }))
