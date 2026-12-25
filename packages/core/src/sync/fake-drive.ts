@@ -227,7 +227,8 @@ export class FakeDrive {
       revision: this.tag(id, content, 1),
       size: content.length,
       modifiedTime: this.clock,
-      ...(!this.one && { created: this.clock }),
+      // (Told apart also while the clock stands: one made later is never the older one.)
+      ...(!this.one && { created: this.clock + this.counter / 1000 }),
       device: this.one ? null : device,
     };
     this.beforeWrite?.(file);
