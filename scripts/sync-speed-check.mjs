@@ -185,7 +185,10 @@ async function speeds(told, make, read) {
 async function google() {
   let secret = process.env.FLINT_GOOGLE_CLIENT_SECRET ?? '';
   if (secret === '') {
-    const env = await readFile('apps/desktop/.env.local', 'utf8').catch(() => '');
+    const env = await readFile(
+      new URL('../apps/desktop/.env.local', import.meta.url),
+      'utf8',
+    ).catch(() => '');
     secret = /^FLINT_GOOGLE_CLIENT_SECRET=(.+)$/m.exec(env)?.[1]?.trim() ?? '';
   }
   if (secret === '') return note('Google', 'ERROR', 'no FLINT_GOOGLE_CLIENT_SECRET');
