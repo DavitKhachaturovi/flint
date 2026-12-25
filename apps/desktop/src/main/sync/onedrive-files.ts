@@ -172,7 +172,7 @@ export function oneDriveFiles(drive: OneDrive): Drive {
         return remote(await drive.createNamed(folder, name, content), kind, flintId);
       } catch (error) {
         // Another device made it a moment ago: the next run reads it, and merges.
-        if (isTaken(error)) throw new DriveError('changed', `${name} was just made`);
+        if (isTaken(error)) throw new DriveError('changed', 'one of that name was just made');
         // The subfolder was removed by hand: looked for, or made, again.
         if (isMissing(error)) subfolders.delete(`${folderId}/${kind}`);
         throw error;

@@ -6,24 +6,27 @@
  */
 import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import type { AccountView, ListSummary, SpaceView } from '../../shared/ipc.js';
-import { PROVIDERS, providerOf, type Provider } from '../../shared/providers.js';
+import { otherPlace, PROVIDERS, providerOf, type Provider } from '../../shared/providers.js';
 import { syncedAgo, type SyncMode, type SyncStatusView } from '../../shared/sync.js';
 import { durationMs, reducedMotion } from '../ui/motion.js';
 import { CloudIcon, PeopleIcon, PlusIcon } from './icons.js';
 import { Choice, Row, rowMatches } from './SettingsRow.js';
 import { MICROSOFT_ACCESS, othersIn, type AddingAccount } from './SpaceShare.js';
 import { SpaceTile } from './Spaces.js';
-import { act, isConnected, ModeOptions, ProblemRow, SyncDialog, useMinute } from './Sync.js';
+import { act, isConnected, ProblemRow, SyncDialog, useMinute } from './Sync.js';
 import {
   accountLabel,
   goesOn,
   inOrder,
   isPaused,
+  movingText,
+  OWN_FOLDER,
   ownLists,
   sameAddress,
   sharedNow,
   spacesWith,
   usedFor,
+  whenMoved,
 } from './sync-accounts-text.js';
 
 /** The section's name (SETTINGS_SECTIONS; messages that send you here say it too). */
@@ -144,7 +147,7 @@ function Controls(props: { readonly state: string; readonly children: ReactNode 
   );
 }
 
-function Button(props: {
+export function Button(props: {
   readonly kind: 'primary' | 'secondary' | 'quiet';
   readonly disabled?: boolean;
   readonly onClick: () => void;
@@ -169,14 +172,16 @@ const Says = (props: { readonly state: string; readonly children: ReactNode }): 
   </span>
 );
 
-/** A sign-in open in the browser. */
-const Waiting = (props: { readonly provider: Provider }): ReactElement => (
+/** A sign-in open in the browser. `why`: what Microsoft's page asks for, when it isn't everything. */
+const Waiting = (props: { readonly provider: Provider; readonly why?: string }): ReactElement => (
   <>
     <span className="sync-waiting">
       <i className="sync-pulse" />
       Waiting for {PROVIDERS[props.provider].account}. Finish signing in in your browser.
     </span>
-    {props.provider === 'microsoft' && <span className="sync-waiting-why">{MICROSOFT_ACCESS}</span>}
+    {props.provider === 'microsoft' && (
+      <span className="sync-waiting-why">{props.why ?? MICROSOFT_ACCESS}</span>
+    )}
   </>
 );
 
@@ -200,7 +205,10 @@ const TEXTS = {
   what: { name: 'What syncs', words: `${WORDS} everything chosen` },
   chosen: { name: 'Chosen items', words: `${WORDS} chosen choose` },
   devices: { name: 'Devices', words: `${WORDS} devices pc phone android version` },
-  folder: { name: 'Drive folder', words: `${WORDS} folder my drive open markdown` },
+  where: {
+    name: 'Where',
+    words: `${WORDS} folder my drive onedrive open switch move change place markdown`,
+  },
   share: {
     name: 'Share lists with people',
     words: 'share shared space people invite google drive onedrive',
@@ -220,7 +228,13 @@ export function SyncAccounts(props: {
   readonly onStart: () => void;
   /** Try again: the last start that failed, as it was chosen. */
   readonly onStartAgain: () => void;
+  /** Whose sign-in that was. */
+  readonly startedWith: Provider;
   readonly onStop: () => void;
+  /** Switch to the other place: asked first. */
+  readonly onSwitch: () => void;
+  /** Try again: the last switch, with the same account. */
+  readonly onSwitchAgain: () => void;
   readonly onMode: (mode: SyncMode) => void;
   readonly onChoose: () => void;
   readonly onShare: () => void;
@@ -233,8 +247,10 @@ export function SyncAccounts(props: {
   // Your own lists' sign-in is over (Google asks again), also while it is being renewed.
   const paused = isPaused(sync);
   // With an account connected, a sign-in is that one's (whoever noticed that it was needed).
-  const renewing = sync.email !== null && sync.phase === 'signing-in';
-  const on = isConnected(sync) || paused || renewing;
+  const renewing = sync.signing?.why === 'again';
+  /** Another PC moved your lists: here they wait. */
+  const moved = sync.moved !== null && sync.moving === null;
+  const on = !moved && (isConnected(sync) || paused || renewing || sync.signing?.why === 'switch');
   const signedOut = (account: AccountView): boolean =>
     account.signedOut || (account.personal && paused);
   const own = {
@@ -256,7 +272,7 @@ export function SyncAccounts(props: {
   // A section found by its own name shows all its rows, as every section does.
   const named = SYNC_ACCOUNTS.toLowerCase().includes(props.filter);
   const filter = named ? '' : props.filter;
-  const inWell = [TEXTS.what, TEXTS.chosen, TEXTS.devices, TEXTS.folder, TEXTS.problem].some(
+  const inWell = [TEXTS.what, TEXTS.chosen, TEXTS.devices, TEXTS.where, TEXTS.problem].some(
     (text) => rowMatches(text, filter),
   );
   const accountsMatch = [add, ...accounts.map(accountText)].some((text) =>
@@ -269,9 +285,7 @@ export function SyncAccounts(props: {
   )
     return null;
 
-  const ready = accounts.filter((account) => account.provider === 'google' && !account.signedOut);
-  /** Only Microsoft is connected: your own lists sync through Google Drive alone. */
-  const microsoft = accounts.some((account) => account.provider === 'microsoft');
+  const ready = accounts.filter((account) => !account.signedOut);
   const ownRow = (): ReactElement => {
     const line = (
       state: string,
@@ -285,8 +299,11 @@ export function SyncAccounts(props: {
         filter={filter}
         className={problem === null ? 'sync-own' : 'sync-own top'}
         lead={
-          <span className="tile settings-tile sync-cloud" key={mark ?? 'none'}>
-            <CloudIcon size={16} width={1.9} mark={mark ?? 'none'} />
+          <span className="account-lead">
+            <span className="tile settings-tile sync-cloud" key={mark ?? 'none'}>
+              <CloudIcon size={16} width={1.9} mark={mark ?? 'none'} />
+            </span>
+            {state === 'moved' && <span className="sync-dot" />}
           </span>
         }
         note={<Says state={state}>{says}</Says>}
@@ -296,25 +313,88 @@ export function SyncAccounts(props: {
       </Row>
     );
     const why =
-      'The same lists and notes on all your devices, through your Google Drive. Only you see them.';
+      'Lists and notes outside your spaces, the same on all your devices, through Google Drive or OneDrive. Only you see them.';
     if (sync.phase === 'unavailable')
       return line('unavailable', 'none', 'Not set up in this build.', null);
-    if (sync.phase === 'signing-in' && !renewing)
+    const { signing, moving } = sync;
+    if (signing && signing.why !== 'again')
       return line(
-        'waiting',
-        'none',
-        <Waiting provider="google" />,
+        `waiting-${signing.why}`,
+        signing.why === 'follow' ? 'alert' : signing.why === 'switch' ? 'check' : 'none',
+        <Waiting
+          provider={signing.provider}
+          why={
+            signing.why === 'follow' && sync.moved
+              ? `${OWN_FOLDER} Use the account that ${sync.moved.device} uses.`
+              : OWN_FOLDER
+          }
+        />,
         <Button kind="secondary" onClick={() => void act({ kind: 'cancel-connect' })}>
           Cancel
         </Button>,
       );
+    if (moving)
+      return line(
+        moving.settled ? 'finishing' : 'moving',
+        'arrow',
+        <>
+          <span className="sync-waiting">
+            <i className="sync-pulse" />
+            {movingText(moving)}
+          </span>
+          <span className="sync-waiting-why">
+            {moving.settled
+              ? 'Your other devices know already: Flint finishes this by itself.'
+              : `You can go on working. ${providerOf(sync).cloud} stays in use until everything has arrived.`}
+          </span>
+        </>,
+        moving.settled ? null : (
+          <Button kind="secondary" onClick={() => void act({ kind: 'cancel-switch' })}>
+            Cancel
+          </Button>
+        ),
+      );
+    if (sync.moved) {
+      const { provider, device, at } = sync.moved;
+      const going = sync.phase === 'syncing';
+      return line(
+        going ? 'going' : 'moved',
+        'alert',
+        <>
+          <b>Paused: your lists moved to {PROVIDERS[provider].cloud}</b>
+          {device === '' ? ' ' : ` on ${device}, `}
+          {whenMoved(at, now)}. Changes you make here wait, and go along when you switch.
+        </>,
+        <>
+          {sync.switchOther && (
+            <Button
+              kind="primary"
+              disabled={going}
+              onClick={() => void act({ kind: 'follow', other: true })}
+            >
+              Try another account
+            </Button>
+          )}
+          {!sync.switchOther && (
+            <Button kind="primary" disabled={going} onClick={() => void act({ kind: 'follow' })}>
+              {going ? 'Switching…' : 'Switch this PC too…'}
+            </Button>
+          )}
+          <Button kind="quiet" onClick={props.onStop}>
+            Stop syncing…
+          </Button>
+        </>,
+        sync.switchError,
+      );
+    }
     const last = sync.lastSync === null ? '' : ` Last synced ${syncedAgo(sync.lastSync, now)}.`;
     if (paused)
       return line(
         'paused',
         'alert',
         <>
-          <b>Paused</b> until you sign in to {sync.email ?? 'Google'} again, below.{last}
+          <b>Paused</b> until you sign in to {sync.email ?? providerOf(sync).account} again, below.
+          {last}
         </>,
         <Button kind="quiet" onClick={props.onStop}>
           Stop syncing…
@@ -324,7 +404,7 @@ export function SyncAccounts(props: {
       return line(
         'setup',
         'none',
-        `Google · ${sync.email ?? ''} is connected. Choose what should sync to start.`,
+        `${providerOf(sync).account} · ${sync.email ?? ''} is connected. Choose what should sync to start.`,
         <Button kind="primary" onClick={props.onStart}>
           Start syncing…
         </Button>,
@@ -339,29 +419,18 @@ export function SyncAccounts(props: {
           {failed === null && ready.length > 0 && (
             <span className="sync-ready">
               <b>
-                Uses{' '}
                 {ready.length === 1 && ready[0]
-                  ? `${ready[0].email}, already connected.`
-                  : 'a Google account you already connected.'}
+                  ? `${accountLabel(ready[0])} is already connected.`
+                  : 'You already connected accounts for it.'}
               </b>{' '}
-              No new sign-in.
-            </span>
-          )}
-          {failed === null && ready.length === 0 && microsoft && (
-            <span className="sync-ready">
-              <b>This needs a Google account.</b> With OneDrive, make a space for your devices: its
-              lists sync through your OneDrive.
+              No new sign-in with {ready.length === 1 ? 'it' : 'them'}.
             </span>
           )}
         </>,
         <Button kind="primary" onClick={failed === null ? props.onStart : props.onStartAgain}>
-          {failed !== null
-            ? 'Try again'
-            : ready.length === 0 && microsoft
-              ? 'Add Google and start…'
-              : 'Start syncing…'}
+          {failed !== null ? 'Try again' : 'Start syncing…'}
         </Button>,
-        failed === null ? null : `${notConnected('google', failed)} Nothing changed.`,
+        failed === null ? null : `${notConnected(props.startedWith, failed)} Nothing changed.`,
       );
     }
     const how =
@@ -374,10 +443,25 @@ export function SyncAccounts(props: {
             : sync.lastSync === null
               ? 'Not synced yet.'
               : `Synced ${syncedAgo(sync.lastSync, now)}.`;
+    if (sync.switchError !== null)
+      return line(
+        'switch-failed',
+        'check',
+        `On, with ${providerOf(sync).cloud} · ${sync.email ?? ''}. ${how}`,
+        <>
+          <Button kind="primary" onClick={props.onSwitchAgain}>
+            Try again
+          </Button>
+          <Button kind="quiet" onClick={() => void act({ kind: 'cancel-switch' })}>
+            Not now
+          </Button>
+        </>,
+        `Your lists didn’t move. ${sync.switchError}`,
+      );
     return line(
       'on',
       sync.phase === 'attention' ? 'alert' : sync.phase === 'offline' ? 'slash' : 'check',
-      `On, with Google · ${sync.email ?? ''}. ${how}`,
+      `On, with ${providerOf(sync).cloud} · ${sync.email ?? ''}. ${how}`,
       <>
         <Button
           kind="secondary"
@@ -429,10 +513,14 @@ export function SyncAccounts(props: {
         note={
           <Says state={state}>
             {busy ? (
-              <Waiting provider={provider} />
+              <Waiting
+                provider={provider}
+                {...(account.personal && account.folderOnly && { why: OWN_FOLDER })}
+              />
             ) : (
               <span title={names.length > 3 ? usedFor(account.personal, names, names.length) : ''}>
                 {usedFor(account.personal, names)}
+                {account.folderOnly && ' Can open only its folder Apps › Flint.'}
               </span>
             )}
           </Says>
@@ -566,6 +654,7 @@ export function SyncAccounts(props: {
               now={now}
               onMode={props.onMode}
               onChoose={props.onChoose}
+              onSwitch={props.onSwitch}
             />
           </Fold>
         ))}
@@ -617,12 +706,19 @@ function OwnSettings(props: {
   readonly now: number;
   readonly onMode: (mode: SyncMode) => void;
   readonly onChoose: () => void;
+  readonly onSwitch: () => void;
 }): ReactElement {
   const { sync, filter, now } = props;
+  const place = providerOf(sync);
+  const other = PROVIDERS[otherPlace(sync.provider)];
   return (
     <div className="sync-under">
       {sync.problem && !isPaused(sync) && (
-        <Row {...TEXTS.problem} filter={filter} note={<ProblemRow problem={sync.problem} />} />
+        <Row
+          {...TEXTS.problem}
+          filter={filter}
+          note={<ProblemRow problem={sync.problem} provider={sync.provider} />}
+        />
       )}
       <Row {...TEXTS.what} filter={filter} note="Everything, or only what you choose.">
         <Choice
@@ -677,116 +773,41 @@ function OwnSettings(props: {
         />
       )}
       <Row
-        {...TEXTS.folder}
+        {...TEXTS.where}
         filter={filter}
         note={
-          <>
-            <span className="sync-folder-path">{sync.folderPath ?? 'My Drive › Flint'}</span> ·
-            plain markdown files
-          </>
+          <span className="sync-changing" key={sync.provider}>
+            {place.cloud} · <span className="sync-folder-path">{sync.folderPath ?? ''}</span>
+          </span>
         }
       >
-        <Button
-          kind="secondary"
-          disabled={sync.folderId === null}
-          onClick={() => void act({ kind: 'open-drive' })}
-        >
-          Open in Drive
-        </Button>
+        {sync.moving === null && (
+          <span className="settings-buttons">
+            <Button
+              kind="quiet"
+              disabled={sync.folderId === null}
+              onClick={() => void act({ kind: 'open-drive' })}
+            >
+              Open in {place.short}
+            </Button>
+            <Button
+              kind="secondary"
+              disabled={sync.mode === null || sync.signing !== null || isPaused(sync)}
+              onClick={props.onSwitch}
+            >
+              Switch to {other.cloud}…
+            </Button>
+          </span>
+        )}
       </Row>
     </div>
-  );
-}
-
-/**
- * Start syncing… with a Google account connected already (mockup 19, 4b): which account, then What
- * should sync?. `onStart` gets the account's key, or null for a sign-in in the browser.
- */
-export function StartDialog(props: {
-  readonly accounts: readonly AccountView[];
-  readonly folderPath: string | null;
-  readonly onStart: (account: string | null, mode: SyncMode) => void;
-  readonly onClose: () => void;
-}): ReactElement {
-  const google = props.accounts.filter((account) => account.provider === 'google');
-  const [pick, setPick] = useState<string | null>(
-    google.find((account) => !account.signedOut)?.key ?? null,
-  );
-  const [mode, setMode] = useState<SyncMode>('chosen');
-  const start = (close: () => void): void => {
-    props.onStart(pick, mode);
-    close();
-  };
-  const option = (key: string | null, name: string, detail: ReactNode): ReactElement => (
-    <button
-      key={key ?? 'another'}
-      type="button"
-      role="radio"
-      aria-checked={pick === key}
-      className={pick === key ? 'sync-option on' : 'sync-option'}
-      onClick={() => setPick(key)}
-    >
-      <span className="sync-option-name">
-        <span className={pick === key ? 'radio on' : 'radio'} />
-        {name}
-      </span>
-      {detail}
-    </button>
-  );
-  return (
-    <SyncDialog
-      label="Sync your own lists"
-      className="sync-setup sync-start"
-      onClose={props.onClose}
-      onEnter={start}
-      giveBack
-    >
-      {(close) => (
-        <>
-          <span className="sync-dialog-title">Sync your own lists</span>
-          <span className="space-field-label">With</span>
-          <div className="sync-options" role="radiogroup" aria-label="With">
-            {google
-              .filter((account) => !account.signedOut)
-              .map((account) =>
-                option(
-                  account.key,
-                  'Google',
-                  <span className="space-account" title={account.email}>
-                    {account.email}
-                  </span>,
-                ),
-              )}
-            {option(
-              null,
-              'Another Google account…',
-              <span className="sync-caption">Sign in in your browser</span>,
-            )}
-          </div>
-          <span className="space-field-label">What should sync?</span>
-          <ModeOptions mode={mode} onMode={setMode} />
-          <div className="sync-dialog-foot">
-            <span className="sync-caption sync-foot-note">
-              Goes to {props.folderPath ?? 'My Drive › Flint'}. You can change this any time.
-            </span>
-            <div className="sync-dialog-buttons">
-              <Button kind="quiet" onClick={close}>
-                Cancel
-              </Button>
-              <Button kind="primary" onClick={() => start(close)}>
-                Start syncing
-              </Button>
-            </div>
-          </div>
-        </>
-      )}
-    </SyncDialog>
   );
 }
 
 /** Stop syncing your own lists on this PC? The account stays, and its spaces go on (mockup 19, 7b). */
 export function StopOwnDialog(props: {
   readonly email: string | null;
+  readonly provider: Provider;
   /** The spaces that sync with the same account, by name. */
   readonly spaces: readonly string[];
   readonly onStop: () => void;
@@ -814,9 +835,10 @@ export function StopOwnDialog(props: {
             <span className="space-dialog-title">{title}</span>
           </div>
           <span className="sync-stop-text">
-            They stay here and in Google Drive, and your other devices go on syncing them.{' '}
+            They stay here and in {PROVIDERS[props.provider].cloud}, and your other devices go on
+            syncing them.{' '}
             <b>
-              Google · {props.email ?? ''} stays connected
+              {PROVIDERS[props.provider].account} · {props.email ?? ''} stays connected
               {props.spaces.length > 0 ? ':' : '.'}
             </b>
             {props.spaces.length > 0 && ` ${goesOn(props.spaces)}`}
@@ -905,7 +927,7 @@ export function DisconnectDialog(props: {
           )}
           <span className="sync-stop-text">
             {any
-              ? `Nothing is deleted: they stay on this PC and in ${driveName(account.provider)}. `
+              ? `Nothing is deleted: they stay on this PC and in ${provider.cloud}. `
               : 'Nothing syncs with it on this PC. '}
             <b>Your other devices stay signed in</b>
             {any ? ' and go on syncing. Connect the account again to carry on here.' : '.'}
@@ -934,9 +956,6 @@ export function DisconnectDialog(props: {
     </SyncDialog>
   );
 }
-
-const driveName = (provider: Provider): string =>
-  provider === 'google' ? 'Google Drive' : 'OneDrive';
 
 /** "shared with Sam and Nino", "your devices". */
 function sharedWith(space: SpaceView): string {

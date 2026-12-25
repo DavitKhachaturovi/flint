@@ -93,7 +93,7 @@ import type { AgentSpace } from './agents/api.js';
 import { AgentService } from './agents/service.js';
 import { ChangeFeed, type FeedSource } from './sync/change-feed.js';
 import { fetchWithoutPassingAuth } from './sync/download.js';
-import { bothFeeds, oneDriveFeed, oneDriveFolderFeed } from './sync/onedrive-feed.js';
+import { bothFeeds, noFeed, oneDriveFeed, oneDriveFolderFeed } from './sync/onedrive-feed.js';
 import { oneDriveFiles } from './sync/onedrive-files.js';
 import type { GoogleDrive } from './sync/google-drive.js';
 import { agentSpacesOf } from './agents/spaces.js';
@@ -2846,7 +2846,12 @@ async function start(): Promise<void> {
     app.on('before-quit', () => void sync.close());
     if (syncHooks && syncFake) {
       syncHooks.syncDrive = syncFake;
-      if (syncFakeOneDrive) syncHooks.syncOneDrive = syncFakeOneDrive;
+      if (syncFakeOneDrive) {
+        syncHooks.syncOneDrive = syncFakeOneDrive;
+        const places = { google: syncFake, microsoft: syncFakeOneDrive };
+        syncHooks.moveListsAway = async (to, account) =>
+          (await import('./sync/other-device.js')).moveListsAway(places, to, account);
+      }
       // Twice: a run already under way may have started before what the test just did; the one
       // queued behind it (or a new one) has it.
       syncHooks.syncNow = async () => {
@@ -2989,12 +2994,20 @@ async function start(): Promise<void> {
   };
   /** A Google sign-in's answer: the account your own lists sync with, signed in again, or another. */
   const connectGoogle = async (account: { email: string; refreshToken: string }): Promise<void> => {
-    if (!(await sync?.signedInAgain(account))) await spaceAccounts?.add(account);
+    if (!(await sync?.signedInAgain(account))) {
+      await spaceAccounts?.add(account);
+      // A switch may be waiting for it.
+      sync?.wake();
+    }
     await refreshAccounts();
   };
   const connectMicrosoft = async (tokens: MicrosoftTokens): Promise<void> => {
     const account = microsoftAccount(tokens);
-    if (!(await sync?.signedInAgain(account))) await spaceAccounts?.add(account);
+    if (!(await sync?.signedInAgain(account))) {
+      await spaceAccounts?.add(account);
+      // A switch may be waiting for it.
+      sync?.wake();
+    }
     await refreshAccounts();
   };
   /** Microsoft accounts that let Flint open its own folder only (D-197): no spaces with them yet. */
@@ -3076,10 +3089,13 @@ async function start(): Promise<void> {
       changes: () => Promise.reject(new DriveError('auth')),
     };
     const microsoftFeed = (account: string, drive: OneDrive): FeedSource => {
-      const own = oneDriveFolderFeed(drive, () => sync?.status().folderId ?? null);
-      const spaces = oneDriveFeed(drive, () => hub.service.spaceFileIds(account));
-      if (ownOnly.has(account)) return own;
-      return account === personalAccount ? bothFeeds(spaces, own) : spaces;
+      const own = account === personalAccount;
+      return bothFeeds(
+        ownOnly.has(account)
+          ? noFeed
+          : oneDriveFeed(drive, () => hub.service.spaceFileIds(account)),
+        own ? oneDriveFolderFeed(drive, () => sync?.status().folderId ?? null) : noFeed,
+      );
     };
     // A feed per provider: one that is slow or busy never holds up the other's (S5).
     const sourceOf = (account: string, token: string): FeedSource =>
@@ -3312,6 +3328,7 @@ async function start(): Promise<void> {
       email: account.email,
       provider: account.provider ?? 'google',
       personal: accountKey(account.provider, account.email) === personal,
+      folderOnly: account.access === 'own',
       signedOut:
         signedOut.has(accountKey(account.provider, account.email)) ||
         (accountKey(account.provider, account.email) === personal &&
@@ -3332,6 +3349,9 @@ async function start(): Promise<void> {
     moving: null,
     moved: null,
     switchError: null,
+    switchOther: false,
+    signing: null,
+    left: null,
     email: null,
     lastSync: null,
     folderId: null,

@@ -22,6 +22,7 @@ import {
   type SyncStatusView,
 } from '../../shared/sync.js';
 import type { ListSummary, SidebarItem } from '../../shared/ipc.js';
+import { PROVIDERS, providerOf } from '../../shared/providers.js';
 import { createPortal } from 'react-dom';
 import { CloudIcon, type CloudMark } from './icons.js';
 
@@ -31,6 +32,9 @@ export const SYNC_OFF: SyncStatusView = {
   moving: null,
   moved: null,
   switchError: null,
+  switchOther: false,
+  signing: null,
+  left: null,
   email: null,
   lastSync: null,
   folderId: null,
@@ -72,7 +76,7 @@ export function act(action: SyncAction): Promise<void> {
 }
 
 export function isConnected(status: SyncStatusView): boolean {
-  return ['synced', 'syncing', 'offline', 'attention'].includes(status.phase);
+  return ['synced', 'syncing', 'offline', 'attention', 'moving', 'moved'].includes(status.phase);
 }
 
 /** Whether a list or note syncs on this PC. */
@@ -90,10 +94,12 @@ export function cloudMark(status: SyncStatusView): CloudMark {
     case 'synced':
       return 'check';
     case 'syncing':
+    case 'moving':
       return 'arrow';
     case 'offline':
       return 'slash';
     case 'attention':
+    case 'moved':
       return 'alert';
     default:
       return 'none';
@@ -148,9 +154,20 @@ export function chosenNames(
 
 /** The popover's state line. */
 function stateLine(status: SyncStatusView): { title: string; detail: string } {
+  const place = (provider: SyncStatusView['provider']): string => PROVIDERS[provider].cloud;
   switch (status.phase) {
     case 'syncing':
       return { title: 'Syncing…', detail: status.email ?? '' };
+    case 'moving':
+      return {
+        title: `Moving to ${place(status.moving?.to ?? 'google')}…`,
+        detail: 'You can go on working',
+      };
+    case 'moved':
+      return {
+        title: 'Paused',
+        detail: `Your lists moved to ${place(status.moved?.provider ?? 'google')}`,
+      };
     case 'offline':
       return { title: 'Offline', detail: "Changes sync when you're back" };
     case 'attention':
@@ -193,16 +210,21 @@ export function SyncButton(props: {
 }): ReactElement {
   const { status, lists, onSettings, onOpen } = props;
   const [open, setOpen] = useState<DOMRect | null>(null);
+  const { cloud } = providerOf(status);
   const label =
     status.phase === 'synced'
-      ? 'Synced with Google Drive'
+      ? `Synced with ${cloud}`
       : status.phase === 'syncing'
-        ? 'Syncing with Google Drive'
-        : status.phase === 'offline'
-          ? 'Offline'
-          : status.phase === 'attention'
-            ? 'Sync needs attention'
-            : 'Sync with Google Drive';
+        ? `Syncing with ${cloud}`
+        : status.phase === 'moving'
+          ? `Moving your lists to ${PROVIDERS[status.moving?.to ?? 'google'].cloud}`
+          : status.phase === 'moved'
+            ? 'Sync is paused: your lists moved'
+            : status.phase === 'offline'
+              ? 'Offline'
+              : status.phase === 'attention'
+                ? 'Sync needs attention'
+                : 'Sync your own lists';
   return (
     <>
       <button
@@ -223,7 +245,9 @@ export function SyncButton(props: {
         <span className="sync-cloud" key={status.phase}>
           <CloudIcon size={16} width={1.9} mark={cloudMark(status)} />
         </span>
-        {status.phase === 'attention' && <span className="sync-dot" />}
+        {(status.phase === 'attention' || status.phase === 'moved') && (
+          <span className="sync-dot" />
+        )}
       </button>
       {open &&
         createPortal(
@@ -270,7 +294,7 @@ function SyncPopover(props: {
       ref={card}
       className="sync-popover"
       role="dialog"
-      aria-label="Google Drive sync"
+      aria-label={`${providerOf(status).cloud} sync`}
       style={{ left: Math.max(8, at.left - 100), top: at.bottom + 6 }}
     >
       <div className="sync-popover-head">
@@ -284,7 +308,7 @@ function SyncPopover(props: {
       </div>
       <p className="sync-popover-summary">
         {syncSummary(status, lists)} {syncSummary(status, lists) === 'Nothing' ? 'syncs' : 'sync'}{' '}
-        with Google Drive. Everything else stays on this PC.
+        with {providerOf(status).cloud}. Everything else stays on this PC.
       </p>
       {(status.conflicts.length > 0 || status.newer.length > 0 || problem) && (
         <div className="sync-popover-more">
@@ -309,21 +333,35 @@ function SyncPopover(props: {
               {item.name} needs a newer Flint
             </button>
           ))}
-          {problem && <ProblemRow problem={problem} />}
+          {problem && <ProblemRow problem={problem} provider={status.provider} />}
         </div>
       )}
       <div className="sync-popover-foot">
         <button type="button" className="quiet-button" onClick={onSettings}>
           Sync settings…
         </button>
-        <button
-          type="button"
-          className="primary-button small"
-          disabled={status.phase === 'syncing'}
-          onClick={() => void act({ kind: 'sync-now' })}
-        >
-          Sync now
-        </button>
+        {status.phase === 'moved' ? (
+          <button
+            type="button"
+            className="primary-button small"
+            onClick={() => {
+              // Where it waits for the sign-in, and says so if it fails.
+              onSettings();
+              void act({ kind: 'follow' });
+            }}
+          >
+            Switch this PC too…
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="primary-button small"
+            disabled={status.phase === 'syncing' || status.phase === 'moving'}
+            onClick={() => void act({ kind: 'sync-now' })}
+          >
+            Sync now
+          </button>
+        )}
       </div>
     </div>
   );
@@ -332,8 +370,10 @@ function SyncPopover(props: {
 /** A problem and the one action that fixes it (D-161 Q8). */
 export function ProblemRow(props: {
   readonly problem: NonNullable<SyncStatusView['problem']>;
+  readonly provider: SyncStatusView['provider'];
 }): ReactElement {
   const { problem } = props;
+  const place = PROVIDERS[props.provider];
   if (problem.kind === 'update') {
     // SYNC-02 (D-166): Drive's folder needs a newer Flint; nothing here changes meanwhile.
     return (
@@ -341,8 +381,8 @@ export function ProblemRow(props: {
         <span>
           Update Flint to keep syncing.{' '}
           {problem.raisedBy
-            ? `The Flint folder in Drive was updated by ${problem.raisedBy}.`
-            : 'The Flint folder in Drive was updated by a newer Flint.'}
+            ? `The Flint folder in ${place.short} was updated by ${problem.raisedBy}.`
+            : `The Flint folder in ${place.short} was updated by a newer Flint.`}
         </span>
         <button
           type="button"
@@ -371,14 +411,14 @@ export function ProblemRow(props: {
   if (problem.kind === 'folder-gone') {
     return (
       <div className="sync-problem">
-        <span>The Flint folder is in Drive's trash</span>
+        <span>The Flint folder is in {place.trash}</span>
         <span className="sync-problem-actions">
           <button
             type="button"
             className="secondary-button small"
             onClick={() => void act({ kind: 'restore-in-drive' })}
           >
-            Restore it in Drive
+            Restore it in {place.short}
           </button>
           <button
             type="button"
@@ -396,7 +436,7 @@ export function ProblemRow(props: {
     return (
       <div className="sync-problem">
         <span>
-          Google Drive is full
+          {place.cloud} is full
           {files.length > 0 &&
             ` · didn't fit: ${files.map((file) => `${file.name}, ${sizeText(file.size)}`).join('; ')}`}
         </span>
@@ -579,7 +619,7 @@ export function SetupDialog(props: {
               <CloudIcon size={15} mark="check" />
             </span>
             <div className="sync-popover-state">
-              <span className="sync-dialog-title">Connected to Google Drive</span>
+              <span className="sync-dialog-title">Connected to {providerOf(status).cloud}</span>
               <span className="sync-popover-detail">
                 {status.email ?? ''} · folder {status.folderPath ?? 'My Drive › Flint'}
               </span>
@@ -715,14 +755,16 @@ export function ChooseDialog(props: {
         <>
           <span className="sync-dialog-title">Choose what syncs</span>
           <span className="sync-caption">
-            Ticked items sync with Google Drive on this PC. Items from Drive come to this PC when
-            you tick them.
+            Ticked items sync with {providerOf(status).cloud} on this PC. Items from{' '}
+            {providerOf(status).short} come to this PC when you tick them.
           </span>
           <div className="choose-scroll">
             <span className="section-label choose-label">On this PC</span>
             {local.map(row)}
             {remote.length > 0 && (
-              <span className="section-label choose-label">In Drive, not on this PC</span>
+              <span className="section-label choose-label">
+                In {providerOf(status).short}, not on this PC
+              </span>
             )}
             {remote.map(row)}
           </div>
@@ -757,6 +799,7 @@ export function StopDialog(props: {
   readonly mode: 'tasks' | 'note' | 'group';
   /** A group's lists, for its title. */
   readonly lists?: number;
+  readonly provider: SyncStatusView['provider'];
   readonly onClose: () => void;
 }): ReactElement {
   const { id, name, mode, lists = 0, onClose } = props;
@@ -797,7 +840,9 @@ export function StopDialog(props: {
               )}
             </span>
             <span className="sync-stop-option-text">
-              <span className="sync-stop-option-name">Also remove from Drive</span>
+              <span className="sync-stop-option-name">
+                Also remove from {PROVIDERS[props.provider].short}
+              </span>
               <span className="sync-caption">
                 Stops syncing on every device. Each device keeps its own copy as a local{' '}
                 {what === 'group' ? 'list' : what}.
@@ -859,11 +904,14 @@ export function SyncQuestion(props: {
 }
 
 /** "Sync everything on this PC? …" (D-161 Q9). */
-export function everythingText(preview: SyncEverythingPreview): string {
+export function everythingText(
+  preview: SyncEverythingPreview,
+  provider: SyncStatusView['provider'],
+): string {
   const start = `${preview.start} ${preview.start === 1 ? 'list or note starts' : 'lists and notes start'} syncing`;
   const from =
     preview.fromDrive > 0
-      ? `, and ${preview.fromDrive} from Drive ${preview.fromDrive === 1 ? 'comes' : 'come'} to this PC${
+      ? `, and ${preview.fromDrive} from ${PROVIDERS[provider].short} ${preview.fromDrive === 1 ? 'comes' : 'come'} to this PC${
           preview.stoppedHere > 0
             ? ` (including ${preview.stoppedHere} you stopped syncing here)`
             : ''

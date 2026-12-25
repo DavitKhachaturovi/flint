@@ -125,21 +125,26 @@ export class FakeDrive {
     };
   }
 
+  private placed(name: string): string {
+    if (!this.one) return `My Drive › ${name}`;
+    return `My files › Apps › Flint${name === 'Flint' ? '' : ` › ${name}`}`;
+  }
+
   folder(knownId: string | null, name: string): RemoteFolder {
     this.check('folder');
     if (knownId !== null) {
       const known = this.folders.get(knownId);
       if (!known || known.trashed || known.deleted) throw new DriveError('folder-gone');
-      return { id: knownId, path: `My Drive › ${known.name}` };
+      return { id: knownId, path: this.placed(known.name) };
     }
     // drive.file: only folders this app created are visible; reuse one with this name.
     for (const [id, folder] of this.folders) {
       if (folder.name === name && !folder.trashed && !folder.deleted)
-        return { id, path: `My Drive › ${name}` };
+        return { id, path: this.placed(name) };
     }
     const id = this.next('folder-');
     this.folders.set(id, { name, trashed: false, deleted: false });
-    return { id, path: `My Drive › ${name}` };
+    return { id, path: this.placed(name) };
   }
 
   /** A file as Drive answers it: with the version it holds (`headRevisionId`). */
@@ -190,7 +195,7 @@ export class FakeDrive {
           stored.file.name.toLowerCase() === wanted.toLowerCase(),
       );
     if (!this.one || !taken(name)) return name;
-    if (kind !== 'list') throw new DriveError('changed', `${name} was just made`);
+    if (kind !== 'list') throw new DriveError('changed', 'one of that name was just made');
     let number = 1;
     while (taken(`${name} ${number}`)) number++;
     return `${name} ${number}`;

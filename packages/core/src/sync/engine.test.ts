@@ -538,7 +538,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     const { drive, laptop } = await twoPcs();
     drive.renameFolder(laptop.engine.state.folderId as string, 'Archive › Flint');
     expect((await laptop.sync()).status).toBe('synced');
-    expect(laptop.engine.state.folderPath).toBe('My Drive › Archive › Flint');
+    expect(laptop.engine.state.folderPath).toContain(' › Archive › Flint');
   });
 
   it('a revoked sign-in says so and loses nothing', async () => {

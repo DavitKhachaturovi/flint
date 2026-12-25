@@ -972,3 +972,18 @@ for (const leaving of [false, true])
       { numRuns: RUNS, ...SAME_RUNS },
     );
   }, 300_000);
+
+it('a list deleted and brought back around a stop, or a task moved in it: words the random runs once lost', async () => {
+  for (const [seed, count] of [
+    // A delete that was cut off, undone, and the list put up by another PC meanwhile.
+    [1020744511, 3],
+    // Closed while it took over a delete; the list came back, the very same.
+    [1776050258, 2],
+    // Closed while two lists were written that a task moved between; one changed, a third one left.
+    [1888103466, 2],
+  ] as const) {
+    const outcome = await cutOffPcs(seed, { count, leaving: true });
+    expectKept(outcome);
+    expect([outcome.agree, outcome.quiet]).toEqual([true, true]);
+  }
+});

@@ -19,12 +19,20 @@ import { madeFrom } from './diff.js';
 import { mergeLists, type ListVersions } from './merge.js';
 import { taskIds, withoutTasks } from './tasks-of.js';
 import type { Combine } from './text-merge.js';
-import { JUST_MOVED } from './state.js';
+import { JUST_MOVED, timed } from './state.js';
 import { madeAtOnce, mergeJson, writtenOver, type SideBySide, type WriteMark } from './replaced.js';
 import type { Landing, LinkedFile, SyncState, SyncedGroup, SyncedItem } from './state.js';
 import { documentLines, isNewerFormat, parseDocument, type TaskNode } from '../format/document.js';
 import { sha256 } from '../spaces/sha256.js';
-import { readMoved, SYNC_VERSION, type CompatFile, type Moved, type SyncApp } from './compat.js';
+import {
+  LEFT_AFTER_MS,
+  OPEN_AFTER_MS,
+  readMoved,
+  SYNC_VERSION,
+  type CompatFile,
+  type Moved,
+  type SyncApp,
+} from './compat.js';
 import { decodeUtf8, encodeUtf8 } from './utf8.js';
 
 /**
@@ -288,7 +296,7 @@ export class SyncEngine {
   private readonly metaCache = new Map<string, { revision: string; text: string }>();
 
   constructor(options: EngineOptions) {
-    this.drive = options.drive;
+    this.drive = timed(options.drive, options.state, () => options.local.now());
     this.local = options.local;
     this.bases = options.bases;
     this.state = options.state;
@@ -308,6 +316,64 @@ export class SyncEngine {
   private readonly withheld = new Set<string>();
 
   /**
+   * D-197: opens a place whose filling was left half-way, when nothing else will. Before its mark
+   * (or by this device itself, that no longer moves anything): what was copied is of no use, and
+   * goes. Long after it: the copies are your lists, and stay.
+   */
+  private async opened(
+    compatFile: RemoteFile | undefined,
+    { id, at, device, marked, was, rescue = [] }: NonNullable<CompatFile['filling']>,
+    now: number,
+  ): Promise<boolean> {
+    if (!compatFile) return false;
+    const { state } = this;
+    const mine = device === this.local.device && state.moving === null;
+    // By this device's clock alone: how long it has seen the claim as it is. Another's may be wrong.
+    const claim = `${id} ${at}`;
+    if (state.waiting?.claim !== claim || state.waiting.since > now)
+      state.waiting = { claim, since: now };
+    const age = now - state.waiting.since;
+    if (marked ? age <= OPEN_AFTER_MS : !mine && age <= LEFT_AFTER_MS) return false;
+    let file = compatFile;
+    const write = async (value: CompatFile): Promise<void> => {
+      file = await this.drive.update(file, encoder.encode(JSON.stringify(value, null, 2)), {
+        device: this.local.device,
+        expect: file.revision,
+      });
+    };
+    if (!marked) {
+      // Claimed by this device first: the one that was copying may wake up in the middle of this.
+      const own = {
+        id: `cleared-${id}`,
+        device: this.local.device,
+        at: now,
+        was: was ?? null,
+        rescue,
+        marked: false,
+      };
+      await write({ flint: 1, sync: SYNC_VERSION, devices: {}, filling: own });
+      const files = await this.drive.list(state.folderId ?? '');
+      const there = files.find((each) => each.id === file.id);
+      const holds = json<Partial<CompatFile> | null>(
+        there ? await this.drive.read(there) : null,
+        null,
+      );
+      if (!there || holds?.filling?.id !== own.id) return false;
+      file = there;
+      for (const each of files)
+        if (each.id !== file.id && !rescue.includes(each.id)) await this.drive.trash(each);
+    }
+    // A place your lists had left before: they still are where they went, and it says so again.
+    const open: CompatFile =
+      !marked && was
+        ? { flint: 1, sync: SYNC_VERSION, devices: {}, moved: was }
+        : { flint: 1, sync: 1, devices: {} };
+    await write(open);
+    state.waiting = null;
+    return true;
+  }
+
+  /**
    * D-197, before this device follows a move: what its last writes at the old place replaced is
    * brought into its lists here, reading only. False: a list couldn't be written now, or Drive
    * refused; asked again later.
@@ -317,12 +383,31 @@ export class SyncEngine {
     if (!(await this.land([], () => undefined, 'callout'))) return false;
     const keys = new Set([...Object.keys(state.writes), ...Object.keys(state.replaced)]);
     if (state.folderId === null || keys.size === 0) return true;
-    const files = await drive.list(state.folderId);
+    let files: RemoteFile[];
+    try {
+      files = await drive.list(state.folderId);
+    } catch (error) {
+      // Deleted since: nothing tells any more what was replaced there.
+      if (error instanceof DriveError && error.problem === 'folder-gone') return true;
+      throw error;
+    }
     for (const id of keys) {
       const file = files.find((each) => each.kind === 'list' && each.flintId === id);
       if (!file || !state.items[id]) continue;
       if (local.busy?.(id)) return false;
-      await this.settle(id, file);
+      const own = await this.settle(id, file);
+      // As a run does: what is here was made from that write, though Flint closed before it said so.
+      const item = state.items[id];
+      if (own?.content && own.first && item.fileId === file.id) {
+        await this.bases.set(id, decoder.decode(own.content));
+        state.items[id] = { ...item, revision: own.revision };
+        await this.save();
+      }
+      // Not known yet what it replaced (the version list lags): looked for again, a few times.
+      if (state.writes[id]) {
+        await this.save();
+        return false;
+      }
       const mine = await local.read(id);
       if (!state.replaced[id] || mine === null) continue;
       const text = await this.withWaiting(id, file, local.now(), mine);
@@ -746,6 +831,7 @@ export class SyncEngine {
             written: false,
             before,
             undo,
+            had: [...new Set([...(each.had ?? []), ...taskIds(each.before)])],
             text: merged.get(each.listId) ?? each.text,
           };
         }),
@@ -826,12 +912,14 @@ export class SyncEngine {
       const now = texts.get(each.listId) ?? null;
       return now === null ? [] : [{ ...each, now }];
     });
-    // Tasks whose own list left too: they would be nowhere, and stay where they are now.
+    // Tasks whose own list left too, or that were here before and have no list to go back to: they
+    // would be nowhere, and stay where they are now.
     const staying = new Set<string>();
+    const had = new Set(state.landing.flatMap((each) => each.had ?? []));
     for (const { now, text } of here)
       for (const task of taskIds(now)) {
         const homes = state.landing.filter((each) => taskIds(each.text).has(task));
-        if (taskIds(text).has(task) || homes.length === 0) continue;
+        if (taskIds(text).has(task) || (homes.length === 0 && !had.has(task))) continue;
         if (homes.every(({ listId }) => (texts.get(listId) ?? null) === null)) staying.add(task);
       }
     // They, and what was typed since it was noted, are kept.
@@ -1083,6 +1171,10 @@ export class SyncEngine {
       }
       return result;
     } catch (error) {
+      // The folder your lists left was deleted: where they went is still known.
+      const { moved } = this.state;
+      if (error instanceof DriveError && error.problem === 'folder-gone' && moved)
+        return report('moved', { moved });
       if (error instanceof DriveError) {
         const status: SyncStatus =
           error.problem === 'offline' ||
@@ -1176,8 +1268,29 @@ export class SyncEngine {
     }
     // D-197: your lists moved from here, or are being copied here: this device waits.
     const moved = readMoved(compatRead);
+    state.moved = moved;
     if (moved) return report('moved', { moved, devices: compatDevices(compat) });
-    if (compatRead?.filling) return report('filling', { filling: compatRead.filling.device });
+    if (compatRead?.filling) {
+      if (await this.opened(compatFileRemote, compatRead.filling, now))
+        setAgain('a move that was left half-way is cleared away');
+      return report('filling', { filling: compatRead.filling.device });
+    }
+    // A list's file is missing: it was deleted, or the files were listed while a move had emptied the
+    // place, and `compat.json` was read when it had ended (D-197). Looked at once more to tell.
+    state.waiting = null;
+    const listed = new Set(files.map((file) => file.id));
+    if (Object.values(state.items).some((item) => !listed.has(item.fileId))) {
+      const which = (all: readonly RemoteFile[]): string =>
+        all
+          .filter((file) => file.kind === 'list' || file.flintId === 'compat.json')
+          .map((file) => `${file.id} ${file.kind === 'list' ? '' : file.revision}`)
+          .sort()
+          .join('\n');
+      if (which(await drive.list(folder.id)) !== which(files)) {
+        setAgain('the files changed while they were listed');
+        return report('synced');
+      }
+    }
     const compatBefore = compatFileRemote ? JSON.stringify(compatRead) : '';
     const mineEntry = compat.devices[device];
     const seenAt = Date.parse(String(mineEntry?.seen ?? ''));
@@ -1385,6 +1498,28 @@ export class SyncEngine {
         await bases.delete(id);
         continue;
       }
+      if (previous?.trashing) {
+        // A run stopped while it deleted this list.
+        const { fileId, revision, name, localName } = previous;
+        const rest: SyncedItem = { fileId, revision, name, localName };
+        if (file?.id === previous.fileId) {
+          // It is there still: as if nothing had begun.
+          previous = rest;
+          state.items[id] = rest;
+        } else if (mineItem) {
+          // Undone here since: it goes up again as a new list. Another PC may have put its own copy
+          // there meanwhile, that knows nothing of what this one last said: nothing is left out.
+          previous = undefined;
+          delete state.items[id];
+          await bases.delete(id);
+        } else if (!file) {
+          removedFile.removed[id] ??= { how: 'deleted', at: now, device, file: previous.fileId };
+          delete state.items[id];
+          await bases.delete(id);
+          delete itemsFile.items[id];
+          continue;
+        }
+      }
       if (previous) {
         const base = await bases.get(id);
         // This PC's last write wasn't among Drive's versions yet (`write`). The file still holds it:
@@ -1459,7 +1594,10 @@ export class SyncEngine {
           // What this PC's last write replaced isn't known yet (Drive's version list may lag): the
           // delete waits, as another PC's edit wins over it.
           if (file.revision === previous.revision && this.holds(id)) continue;
-          if (file.revision === previous.revision) {
+          // (Another file: the list was deleted and is back, which this PC hasn't synced yet.)
+          if (file.id === previous.fileId && file.revision === previous.revision) {
+            state.items[id] = { ...previous, trashing: true };
+            await this.save();
             await drive.trash(file);
             removedFile.removed[id] = { how: 'deleted', at: now, device, file: file.id };
             delete state.items[id];

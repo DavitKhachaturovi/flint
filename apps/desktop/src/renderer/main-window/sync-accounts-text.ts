@@ -3,7 +3,7 @@
  * the components so it is tested on its own.
  */
 import type { AccountView, ListSummary, SpaceView } from '../../shared/ipc.js';
-import { providerOf } from '../../shared/providers.js';
+import { PROVIDERS, providerOf, type Provider } from '../../shared/providers.js';
 import type { SyncStatusView } from '../../shared/sync.js';
 
 /** "Google · you@example.com". */
@@ -64,7 +64,7 @@ export function ownLists(
   };
 }
 
-/** Whether Google asks for your own lists' account to be signed in again. */
+/** Whether the provider asks for your own lists' account to be signed in again. */
 export const isPaused = (sync: SyncStatusView): boolean => sync.problem?.kind === 'auth';
 
 /** Settings → Spaces' line for Personal. */
@@ -73,7 +73,7 @@ export function personalNote(
   own: ReturnType<typeof ownLists>,
   connected: boolean,
 ): string {
-  if (isPaused(sync)) return 'Only you. Sync is paused.';
+  if (isPaused(sync) || sync.phase === 'moved') return 'Only you. Sync is paused.';
   if (!connected) return 'Only you, on this PC.';
   if (own.syncing === 0) return 'Only you. Nothing syncs to your devices yet.';
   const verb = own.syncing === 1 ? 'syncs' : 'sync';
@@ -120,3 +120,46 @@ export const inOrder = (accounts: readonly AccountView[]): AccountView[] =>
       a.email.localeCompare(b.email) ||
       a.provider.localeCompare(b.provider),
   );
+
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+/** "today at 10:02", "on 3 February", "on 3 February 2025". */
+export function whenMoved(at: number, now: number): string {
+  const [then, today] = [new Date(at), new Date(now)];
+  if (then.toDateString() === today.toDateString())
+    return `today at ${String(then.getHours()).padStart(2, '0')}:${String(then.getMinutes()).padStart(2, '0')}`;
+  const year = then.getFullYear() === today.getFullYear() ? '' : ` ${then.getFullYear()}`;
+  return `on ${then.getDate()} ${MONTHS[then.getMonth()] ?? ''}${year}`;
+}
+
+/** What Microsoft's page asks for when only your own lists sync there (D-197 Q3). */
+export const OWN_FOLDER =
+  'It asks for one folder of Flint’s own, Apps › Flint. Flint can’t open the rest of your OneDrive.';
+
+/** How far a move is: "Moving to OneDrive: 4 of 9 files copied." */
+export function movingText(moving: NonNullable<SyncStatusView['moving']>): string {
+  const place = PROVIDERS[moving.to].cloud;
+  if (moving.waits !== null) return `Moving to ${place} waits: ${moving.waits}`;
+  if (moving.total === 0) return `Moving to ${place}…`;
+  return `Moving to ${place}: ${moving.done} of ${moving.total} files copied.`;
+}
+
+/** The connected accounts that can hold your own lists at a place, in the order they are offered. */
+export const accountsAt = (
+  accounts: readonly AccountView[],
+  provider: Provider,
+): readonly AccountView[] =>
+  inOrder(accounts).filter((account) => account.provider === provider && !account.signedOut);

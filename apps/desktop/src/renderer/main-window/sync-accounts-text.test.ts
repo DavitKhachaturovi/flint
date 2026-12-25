@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { AccountView, ListSummary, SpaceView } from '../../shared/ipc.js';
 import type { SyncStatusView } from '../../shared/sync.js';
 import {
+  accountsAt,
+  movingText,
+  whenMoved,
   goesOn,
   inOrder,
   nameList,
@@ -19,6 +22,7 @@ const account = (patch: Partial<AccountView> = {}): AccountView => ({
   provider: 'google',
   personal: false,
   signedOut: false,
+  folderOnly: false,
   spaces: [],
   ...patch,
 });
@@ -43,6 +47,9 @@ const sync = (patch: Partial<SyncStatusView> = {}): SyncStatusView => ({
   moving: null,
   moved: null,
   switchError: null,
+  switchOther: false,
+  signing: null,
+  left: null,
   email: 'you@example.com',
   lastSync: null,
   folderId: null,
@@ -134,5 +141,46 @@ describe('Sync & accounts: your own lists (SYNC-01)', () => {
     ).toBe('Home, Unicorn with Alex and Nino, Trip with Sam, and 1 more');
     expect(goesOn(['Home'])).toBe('Home goes on syncing.');
     expect(goesOn(['Home', 'Work'])).toBe('Home and Work go on syncing.');
+  });
+});
+
+describe('from one place to the other (D-197)', () => {
+  const at = (day: number, hour: number, minute = 0, year = 2026): number =>
+    new Date(year, 2, day, hour, minute).getTime();
+
+  it('when your lists moved: today by the clock, else by the day', () => {
+    expect(whenMoved(at(10, 9, 5), at(10, 18))).toBe('today at 09:05');
+    expect(whenMoved(at(3, 23), at(10, 18))).toBe('on 3 March');
+    expect(whenMoved(at(3, 23, 0, 2025), at(10, 18))).toBe('on 3 March 2025');
+  });
+
+  it('how far a move is, and why it waits', () => {
+    const moving = { to: 'microsoft' as const, done: 0, total: 0, settled: false, waits: null };
+    expect(movingText(moving)).toBe('Moving to OneDrive…');
+    expect(movingText({ ...moving, done: 4, total: 9 })).toBe(
+      'Moving to OneDrive: 4 of 9 files copied.',
+    );
+    expect(movingText({ ...moving, to: 'google', waits: 'Google Drive can’t be reached.' })).toBe(
+      'Moving to Google Drive waits: Google Drive can’t be reached.',
+    );
+  });
+
+  it('offers a place’s accounts that work, the one your lists have first', () => {
+    const accounts = [
+      account({ key: 'microsoft:b@example.com', email: 'b@example.com', provider: 'microsoft' }),
+      account({ key: 'microsoft:a@example.com', email: 'a@example.com', provider: 'microsoft' }),
+      account({
+        key: 'microsoft:c@example.com',
+        email: 'c@example.com',
+        provider: 'microsoft',
+        signedOut: true,
+      }),
+      account({ key: 'g@example.com', email: 'g@example.com' }),
+    ];
+    expect(accountsAt(accounts, 'microsoft').map((each) => each.email)).toEqual([
+      'a@example.com',
+      'b@example.com',
+    ]);
+    expect(accountsAt(accounts, 'google')).toHaveLength(1);
   });
 });

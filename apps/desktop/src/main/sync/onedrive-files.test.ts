@@ -168,3 +168,24 @@ describe('the recycle bin', () => {
     expect(await drive.restore?.({ id: 'GONE', kind: 'list', flintId: 'l-9' })).toBeNull();
   });
 });
+
+it('no list’s or attachment’s name is in an error: errors go into the log', async () => {
+  const graph = new Graph();
+  const files = oneDriveFiles(graph.drive('alex@example.com'));
+  const { id } = await files.folder(null, 'Flint');
+  const refuse = () =>
+    new Response(JSON.stringify({ error: { code: 'quotaLimitReached' } }), { status: 507 });
+  graph.first.push(refuse());
+  const said = (error: unknown): string => (error instanceof Error ? error.message : '');
+  const list = await files
+    .create(id, 'list', 'Divorce lawyer', 'n1', new Uint8Array([1]), 'A')
+    .then(() => 'made', said);
+  await files.create(id, 'attachment', 'first.png', 'first.png', new Uint8Array([1]), 'A');
+  const taken = await files
+    .create(id, 'attachment', 'first.png', 'first.png', new Uint8Array([1]), 'A')
+    .then(() => 'made', said);
+  expect(list).toContain('507');
+  expect(list).not.toMatch(/Divorce/);
+  expect(taken).toContain('just made');
+  expect(taken).not.toContain('first.png');
+});

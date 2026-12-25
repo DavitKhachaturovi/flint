@@ -519,6 +519,8 @@ export interface AccountView {
   readonly personal: boolean;
   /** Its sign-in no longer works: nothing syncs with it until it is signed in again. */
   readonly signedOut: boolean;
+  /** Microsoft's: it lets Flint open its own folder only (D-197): no spaces until it gives more. */
+  readonly folderOnly: boolean;
   /** The spaces that sync with it, by name. */
   readonly spaces: readonly string[];
 }

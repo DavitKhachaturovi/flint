@@ -153,6 +153,12 @@ const APP_FOLDER = '/me/drive/special/approot';
 const TRIES = 4;
 const LONGEST_WAIT_MS = 30_000;
 
+/** Which request it was, for the log: "/drives/…/items/…:/…:/content", with no ID or name in it. */
+export const requestName = (path: string): string =>
+  (path.split('?')[0] ?? '')
+    .replace(/:\/[^/]*?(?=:\/|:?$)/g, ':/…')
+    .replace(/(drives|items|permissions|versions)\/[^/:]+/g, '$1/…');
+
 const time = (text: string | undefined): number => (text === undefined ? 0 : Date.parse(text) || 0);
 
 export interface OneDriveOptions {
@@ -187,7 +193,7 @@ export class OneDrive {
     const wait =
       this.options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
     // "GET /drives/…/items/…/content": which request it was, for the log, without the IDs.
-    const asked = `${init.method ?? 'GET'} ${(path.split('?')[0] ?? '').replace(/(drives|items|permissions|root:)\/[^/]+/g, '$1/…')}`;
+    const asked = `${init.method ?? 'GET'} ${requestName(path)}`;
     let fresh = false;
     for (let attempt = 1; ; attempt++) {
       const token = await this.options.token(fresh);

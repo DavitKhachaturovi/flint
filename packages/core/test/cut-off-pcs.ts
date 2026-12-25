@@ -4,7 +4,13 @@
  */
 import { DriveError, type Drive, type LocalItem, type LocalSide } from '../src/sync/drive.js';
 import { SyncEngine, type SyncReport } from '../src/sync/engine.js';
-import { cancelMove, followMove, movePlace, type MoveOptions } from '../src/sync/move.js';
+import {
+  cancelMove,
+  followMove,
+  leftHalfWay,
+  movePlace,
+  type MoveOptions,
+} from '../src/sync/move.js';
 import { FakeDrive } from '../src/sync/fake-drive.js';
 import { readState, type SyncState } from '../src/sync/state.js';
 import { numbers, People, START, TASKS, type Outcome } from './several-lists.js';
@@ -37,6 +43,8 @@ export class CutPc {
   /** Called before each step: another PC may do something there. */
   before: ((step: string) => Promise<void>) | null = null;
   readonly busy = new Set<string>();
+  /** How far this PC's clock is off (ms). */
+  skew = 0;
   /** Lists sent to Drive. */
   uploads = 0;
 
@@ -107,7 +115,7 @@ export class CutPc {
     const { state, lists, bases, drive } = this;
     const local: LocalSide = {
       device: this.device,
-      now: () => drive.clock,
+      now: () => drive.clock + this.skew,
       busy: (id) => this.busy.has(id),
       elsewhere: (id) => this.away.has(id),
       items: () =>
@@ -191,9 +199,10 @@ export class CutPc {
       read: (id) => Promise.resolve(this.lists.get(id)?.text ?? null),
       device,
       app: { name: 'Flint', version: '1.11.0' },
-      now: () => this.drive.clock,
+      now: () => this.drive.clock + this.skew,
       folderName: 'Flint',
       cancelled: () => this.giveUp,
+      gathered: () => this.engine.gather(),
       settled: async () => {
         for (let run = 0; run < 4; run++) {
           const { status, again } = await this.engine.run();
@@ -237,9 +246,12 @@ export class CutPc {
     this.stop = stop;
     this.steps = 0;
     try {
-      const next = await followMove({
-        ...this.goesTo(provider),
-        gathered: () => this.engine.gather(),
+      const options = this.goesTo(provider);
+      const next = await followMove(options).catch(async (error: unknown) => {
+        // Left half-way by a PC that is gone: brought to an end here, as the app does.
+        const left = !this.closed && (await leftHalfWay(options).catch(() => false));
+        if (!left) throw error;
+        return movePlace(options);
       });
       await this.arrive(provider, next);
     } finally {
