@@ -1,5 +1,13 @@
 import { useEffect, type ReactElement, type ReactNode } from 'react';
-import { BackHandler, KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  BackHandler,
+  Keyboard,
+  KeyboardAvoidingView,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   FadeIn,
@@ -35,6 +43,9 @@ export function Sheet(props: {
     });
     return () => back.remove();
   }, [onClose]);
+
+  // A field in it keeps Android's keyboard up after it is gone, unless told.
+  useEffect(() => () => Keyboard.dismiss(), []);
 
   const pull = Gesture.Pan()
     .activeOffsetY(8)
