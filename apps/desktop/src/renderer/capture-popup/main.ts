@@ -600,12 +600,15 @@ input.addEventListener('keydown', (event) => {
     else if (!choiceBox.hidden) acceptChoice();
     else submit();
   } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && suggestions.length > 0) {
-    // Proposed (03 §3): ↑/↓ choose another suggested list.
+    // ↑/↓ go through the lists; Enter takes one (D-198: writing its name into the title at once
+    // left it as the only match, so the menu closed on the first press).
     event.preventDefault();
     const step = event.key === 'ArrowDown' ? 1 : -1;
-    selected = (selected + step + suggestions.length) % suggestions.length;
-    const list = suggestions[selected];
-    if (list) chooseList(list);
+    selected =
+      selected < 0 && step < 0
+        ? suggestions.length - 1
+        : (selected + step + suggestions.length) % suggestions.length;
+    update();
   } else if (event.key === 'ArrowDown' && blocks.length > 0) {
     // Down from the title goes to the first editable block.
     const field = blocksBox.querySelector<HTMLTextAreaElement>('textarea');

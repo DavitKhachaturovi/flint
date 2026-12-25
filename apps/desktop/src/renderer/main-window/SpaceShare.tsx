@@ -53,13 +53,17 @@ export function othersIn(space: SpaceView): string[] {
 
 const ADDRESS = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
 
-/** E-mail chips (SPACE-05): Enter, comma or space adds one; Backspace on empty takes the last. */
+/**
+ * E-mail chips (SPACE-05): Enter, comma, space or the Add button adds one; Backspace on empty takes
+ * the last. Add shows while something is typed (D-198).
+ */
 function PeopleField(props: {
   readonly people: readonly string[];
   readonly onChange: (people: string[]) => void;
   readonly id: string;
 }): ReactElement {
   const [text, setText] = useState('');
+  const field = useRef<HTMLInputElement>(null);
   const add = (raw: string): boolean => {
     const address = raw.trim().replace(/[,;]$/, '');
     if (!ADDRESS.test(address)) return false;
@@ -84,6 +88,7 @@ function PeopleField(props: {
         </span>
       ))}
       <input
+        ref={field}
         id={props.id}
         className="space-chips-input"
         value={text}
@@ -98,6 +103,25 @@ function PeopleField(props: {
           }
         }}
       />
+      <button
+        type="button"
+        className={text.trim() === '' ? 'space-chips-add' : 'space-chips-add on'}
+        title="Add (Enter)"
+        tabIndex={text.trim() === '' ? -1 : 0}
+        aria-hidden={text.trim() === ''}
+        disabled={!ADDRESS.test(text.trim().replace(/[,;]$/, ''))}
+        // The field keeps the focus, ready for the next address.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => {
+          add(text);
+          field.current?.focus();
+        }}
+      >
+        Add
+        <span className="space-chips-key" aria-hidden="true">
+          ↵
+        </span>
+      </button>
     </div>
   );
 }
@@ -519,8 +543,12 @@ export function InviteDialog(props: {
                   {(space.people ?? []).map((person) => (
                     <div key={person.address} className="space-member">
                       <span className="space-disc">{person.name.slice(0, 1).toUpperCase()}</span>
-                      <span>{person.address === space.account ? 'You' : person.name}</span>
-                      <span className="space-member-address">{person.address}</span>
+                      <span className="space-member-name" title={person.name}>
+                        {person.address === space.account ? 'You' : person.name}
+                      </span>
+                      <span className="space-member-address" title={person.address}>
+                        {person.address}
+                      </span>
                       {person.owner && (
                         <span className="space-member-note">
                           its files are in this {providerOf(space).short}
@@ -718,7 +746,9 @@ export function PeopleLine(props: {
           </span>
         ))}
       </span>
-      <span>With {names(others)}</span>
+      <span className="space-people-names" title={`With ${names(others)}`}>
+        With {names(others)}
+      </span>
     </button>
   );
 }
@@ -738,6 +768,24 @@ export function SpaceCard(props: {
   const card = useRef<HTMLDivElement>(null);
   useDismiss(card, props.onClose);
   useLayoutEffect(() => card.current?.focus(), []);
+  // D-198: under the line it opened from, but never past the window's bottom: it moves up as far as
+  // it has to, and with many people only their list scrolls.
+  const below = props.at.bottom + 6;
+  const [top, setTop] = useState(below);
+  useLayoutEffect(() => {
+    const element = card.current;
+    if (!element) return;
+    const fit = (): void =>
+      setTop(Math.max(12, Math.min(below, window.innerHeight - element.offsetHeight - 12)));
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(element);
+    window.addEventListener('resize', fit);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', fit);
+    };
+  }, [below]);
   const mark =
     space.sync?.phase === 'attention' ? 'alert' : space.sync?.phase === 'synced' ? 'check' : 'none';
   return (
@@ -747,7 +795,7 @@ export function SpaceCard(props: {
       role="dialog"
       aria-label={space.name}
       tabIndex={-1}
-      style={{ left: props.at.left, top: props.at.bottom + 6 }}
+      style={{ left: props.at.left, top }}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.stopPropagation();
@@ -772,13 +820,19 @@ export function SpaceCard(props: {
         <>
           <div className="space-card-sep" />
           <span className="space-section-label">People</span>
-          {(space.people ?? []).map((person) => (
-            <div key={person.address} className="space-member">
-              <span className="space-disc">{person.name.slice(0, 1).toUpperCase()}</span>
-              <span>{person.address === space.account ? 'You' : person.name}</span>
-              <span className="space-member-address">{person.address}</span>
-            </div>
-          ))}
+          <div className="space-members space-card-people">
+            {(space.people ?? []).map((person) => (
+              <div key={person.address} className="space-member">
+                <span className="space-disc">{person.name.slice(0, 1).toUpperCase()}</span>
+                <span className="space-member-name" title={person.name}>
+                  {person.address === space.account ? 'You' : person.name}
+                </span>
+                <span className="space-member-address" title={person.address}>
+                  {person.address}
+                </span>
+              </div>
+            ))}
+          </div>
         </>
       )}
       <div className="space-card-foot">

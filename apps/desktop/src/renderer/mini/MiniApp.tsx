@@ -40,6 +40,7 @@ import {
 } from '../main-window/Focus.js';
 import { openListPicker } from '../pickers/pickers.js';
 import { Composer, listInfos } from '../ui/Composer.js';
+import { leaveField, useLeaveFields } from '../ui/leave-field.js';
 import { applySpeed, durationMs, nudge, reducedMotion } from '../ui/motion.js';
 import { parseAt } from '../ui/presence.js';
 import { showQuestion, showUndoNotice, ToastView, useToast } from '../ui/Toast.js';
@@ -91,7 +92,11 @@ const openTasks = (view: ListView | null): TaskRow[] =>
 /** `YYYY-MM-DDTHH:MM`, later than now. */
 const isLater = (at: string, now: Date): boolean => (parseAt(at)?.getTime() ?? 0) > now.getTime();
 
-/** D-109, Q4: Today's pinned (Today's order), then later reminders today that aren't pinned. */
+/**
+ * D-109, Q4: Today's pinned (Today's order), then today's reminders that aren't pinned, by time.
+ * D-198: one whose time has passed stays, with its overdue dot, until it is done, snoozed or
+ * turned off (it used to vanish at its time).
+ */
 function todayRows(
   view: ListView | null,
   now: Date,
@@ -109,7 +114,7 @@ function todayRows(
   // D-111: with today's reminders turned off too (struck), so the bell turns them back on.
   const muted = new Set((view.today.muted ?? []).map((each) => each.key));
   const coming = [...view.today.reminders, ...(view.today.muted ?? [])]
-    .filter((each) => !each.done && !placed.has(each.key) && isLater(each.at, now))
+    .filter((each) => !each.done && !placed.has(each.key))
     .sort((a, b) => a.at.localeCompare(b.at))
     .map((each): TaskRow => {
       routes.set(each.key, { listId: each.listId, homeId: each.listId });
@@ -121,7 +126,7 @@ function todayRows(
         priority: null,
         reminder: each.time,
         reminderAt: each.at,
-        reminderState: muted.has(each.key) ? 'muted' : 'on',
+        reminderState: muted.has(each.key) ? 'muted' : isLater(each.at, now) ? 'on' : 'overdue',
         done: false,
         completed: null,
         body: '',
@@ -355,8 +360,11 @@ export function MiniApp(): ReactElement {
   const leaveRef = useRef(leaveNote);
   leaveRef.current = leaveNote;
 
+  useLeaveFields();
   const setTab = (next: MiniTab): void => {
     if (next === tab) return;
+    // D-198: a title being typed is saved before its tab goes.
+    leaveField();
     if (tab === 'note') leaveRef.current();
     setTabState(next);
     setSelected(null);

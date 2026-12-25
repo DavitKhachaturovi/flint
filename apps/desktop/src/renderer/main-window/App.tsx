@@ -190,6 +190,7 @@ import { setBuiltInLinksOff, setLinkPatterns } from '../../shared/link-patterns.
 import { relink, type ConfirmNotice, type LinkedNotice, type UndoNotice } from '../media/media.js';
 import { useInertText } from './inert-text.js';
 import { sidebarMotion } from './sidebar-motion.js';
+import { leaveField, useLeaveFields } from '../ui/leave-field.js';
 import { useScrollsWhenTaller } from '../ui/scrolls.js';
 import { applySpeed, durationMs, nudge, reducedMotion } from '../ui/motion.js';
 import {
@@ -268,6 +269,15 @@ const tasksCount = (count: number): string => (count === 1 ? '1 task' : `${count
 const ARCHIVE_DAYS = 14;
 const ARCHIVE_OFFER_AT = 50;
 const ARCHIVE_DISMISSED = 'flint.archive.dismissed';
+/** TASK-06, D-198: the Completed section, open unless it was folded last. */
+const COMPLETED_OPEN = 'flint.completed.open';
+const completedWasOpen = (): boolean => {
+  try {
+    return window.localStorage.getItem(COMPLETED_OPEN) !== '0';
+  } catch {
+    return true;
+  }
+};
 /** D-172: whether the context panel is shown on Focus (off by default). */
 const FOCUS_PANEL = 'flint.focus.panel';
 /** D-92: Focus shows the first five high-priority tasks that aren't pinned, then "Show all N". */
@@ -758,7 +768,17 @@ export function App(): ReactElement {
   expandedRef.current = expanded;
   const [editingBody, setEditingBody] = useState<string | null>(null);
   const content = useRef<HTMLDivElement>(null);
-  const [completedOpen, setCompletedOpen] = useState(true);
+  const [completedOpen, setCompletedOpenState] = useState(completedWasOpen);
+  /** TASK-06, D-198: open or folded, kept for the next start (this machine's, like the sort). */
+  const setCompletedOpen = useCallback((open: boolean): void => {
+    setCompletedOpenState(open);
+    try {
+      window.localStorage.setItem(COMPLETED_OPEN, open ? '1' : '0');
+    } catch {
+      // A convenience: safe to lose.
+    }
+  }, []);
+  useLeaveFields();
   const { toast, showToast, hideToast } = useToast(TOAST_MS);
   const showToastRef = useRef(showToast);
   showToastRef.current = showToast;
@@ -1270,6 +1290,8 @@ export function App(): ReactElement {
     readonly match: LineMatch;
   } | null>(null);
   const show = useCallback((place: Place, select: string | null = null, back = false): void => {
+    // D-198: what is being typed in place is saved where it is, before the page changes.
+    leaveField();
     const root = scroller.current;
     if (root)
       scrollMemory.current.set(placeKey(listIdRef.current, pageRef.current), root.scrollTop);
@@ -2225,6 +2247,8 @@ export function App(): ReactElement {
   // The new row reads the latest Edit state when a key arrives, before React has re-rendered.
   const editingRef = useRef(editing);
   editingRef.current = editing;
+  const lastNewRow = useRef<NewEditing | null>(null);
+  if (editing?.kind === 'new') lastNewRow.current = editing;
 
   const leaveTask = useCallback(
     (key: string, text: string, how: Leave): void => {
@@ -2287,8 +2311,11 @@ export function App(): ReactElement {
   } | null>(null);
   const leaveNew = useCallback(
     (text: string, empty: boolean, how: Leave, id: string | null): void => {
-      const current = editingRef.current;
-      if (current?.kind !== 'new') return;
+      const now = editingRef.current;
+      // D-198: the page changed under the row: what was typed is still added where it was typed.
+      const gone = now?.kind !== 'new';
+      const current = gone ? (empty ? null : lastNewRow.current) : now;
+      if (!current) return;
       if (empty) {
         const shown = shownNewRow.current;
         if (shown && shown.seq === current.seq && !reducedMotion()) {
@@ -2325,6 +2352,7 @@ export function App(): ReactElement {
       const key = here ? id : null;
       if (key && current.level !== 'same')
         void change({ kind: current.level === 'in' ? 'indent' : 'outdent', key });
+      if (gone) return;
       if (how === 'enter') {
         setEditing({
           ...current,
@@ -6738,7 +6766,8 @@ export function App(): ReactElement {
                               task.subtasks.some((sub) => sub.key === match.row.key),
                           )
                         )
-                          setCompletedOpen(true);
+                          // Opened for the match, not by the user: not remembered (D-198).
+                          setCompletedOpenState(true);
                         if (match.where === 'body' && !panelShownRef.current)
                           setExpanded((current) => new Set([...current, match.row.key]));
                         followSelection.current = 'smooth';

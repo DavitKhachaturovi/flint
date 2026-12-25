@@ -2123,6 +2123,9 @@ async function start(): Promise<void> {
   await drafts.load();
   /** The follow-up message for the next popup open (D-26), and what its Undo reverts. */
   let notice: { readonly popup: PopupNotice; readonly undo: CreatedList | null } | null = null;
+  /** D-198: set once the reminders run; called when your own lists start syncing on this PC. */
+  let remindersJoined = (): void => undefined;
+  let syncWasOn: boolean | null = null;
   /** What the popup's renderer last reported: does it hold anything (D-41)? */
   let popupHasContent = drafts.hasContent;
 
@@ -2809,6 +2812,11 @@ async function start(): Promise<void> {
           groups: () => Promise.resolve(workspace.syncGroups()),
           log,
           onStatus: (view) => {
+            // D-198: connected just now (not at a start): the reminders already passed in the lists
+            // about to arrive don't all ring here.
+            const on = !['unavailable', 'disconnected', 'signing-in'].includes(view.phase);
+            if (on && syncWasOn === false) remindersJoined();
+            if (view.phase !== 'unavailable') syncWasOn = on;
             if (!mainWindow.isDestroyed())
               mainWindow.webContents.send(Channels.mainSyncChanged, view);
           },
@@ -3515,9 +3523,11 @@ async function start(): Promise<void> {
     const reminders = await ReminderService.start({
       statePath: join(app.getPath('userData'), 'reminders-state.json'),
       tasks: () => workspace.reminderTasks(),
+      lists: () => workspace.listInfos().map((info) => info.id),
       show: showReminders,
       log,
     });
+    remindersJoined = () => reminders.joined();
     if (hooks)
       hooks.screenLock = (locked) => {
         if (locked) reminders.lock();

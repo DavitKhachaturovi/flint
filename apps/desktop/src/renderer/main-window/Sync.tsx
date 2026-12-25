@@ -24,6 +24,7 @@ import {
 import type { ListSummary, SidebarItem } from '../../shared/ipc.js';
 import { PROVIDERS, providerOf } from '../../shared/providers.js';
 import { createPortal } from 'react-dom';
+import { nudgeElement } from '../ui/motion.js';
 import { CloudIcon, type CloudMark } from './icons.js';
 
 export const SYNC_OFF: SyncStatusView = {
@@ -505,6 +506,16 @@ export function SyncDialog(props: {
   const { label, onClose, children } = props;
   const [leaving, setLeaving] = useState(false);
   const card = useRef<HTMLDivElement>(null);
+  /** D-198: something was typed in it: a click outside no longer closes it, only Esc and Cancel. */
+  const typed = useRef(false);
+  const holdsText = (): boolean =>
+    typed.current &&
+    card.current !== null &&
+    (
+      [...card.current.querySelectorAll('input, textarea')] as (
+        HTMLInputElement | HTMLTextAreaElement
+      )[]
+    ).some((field) => field.value.trim() !== '');
   useGiveBack(card, props.giveBack === true);
   useLayoutEffect(() => card.current?.focus(), []);
   const close = (): void => {
@@ -515,7 +526,11 @@ export function SyncDialog(props: {
     <div
       className={leaving ? 'palette-layer sync-layer leaving' : 'palette-layer sync-layer'}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) close();
+        if (event.target !== event.currentTarget) return;
+        if (!holdsText()) return close();
+        // The caret stays where it was; the card says no with a nudge.
+        event.preventDefault();
+        if (card.current) nudgeElement(card.current, 'right');
       }}
       onAnimationEnd={(event) => {
         if (leaving && event.target === event.currentTarget) onClose();
@@ -523,6 +538,7 @@ export function SyncDialog(props: {
     >
       <div
         ref={card}
+        onInput={() => (typed.current = true)}
         className={`palette sync-dialog ${props.className ?? ''}`}
         role="dialog"
         aria-label={label}
