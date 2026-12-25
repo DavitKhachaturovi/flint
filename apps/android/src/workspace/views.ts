@@ -1,0 +1,180 @@
+import {
+  getBody,
+  isCompletedStatus,
+  serializeDocument,
+  type FlintDocument,
+  type Priority,
+  type TaskNode,
+} from '@flint/core';
+import { titlePlain } from '@flint/core/markdown';
+import { taskLabel } from '@flint/core/shorthand';
+import { atDefaultTime, describeTime, toDate } from '@flint/core/time';
+
+/** What the phone's screens show (MOB-04 to MOB-06), made from the files; nothing here is kept. */
+export interface TaskRow {
+  readonly key: string;
+  readonly listId: string;
+  readonly listName: string;
+  /** The title as shown: without markdown, or a label for an untitled task (D-45). */
+  readonly title: string;
+  readonly priority: Priority | null;
+  readonly done: boolean;
+  /** When it was completed, `09:12` today, else empty. */
+  readonly doneAt: number | null;
+  readonly pinned: boolean;
+  /** `off`: turned off (REM-12). */
+  readonly reminder: {
+    readonly label: string;
+    readonly at: number;
+    readonly state: 'on' | 'overdue' | 'off';
+  } | null;
+  readonly body: string;
+  readonly images: number;
+  readonly subtasks: readonly TaskRow[];
+}
+
+export type ListItem =
+  | { readonly kind: 'task'; readonly task: TaskRow }
+  /** Anything in the file that isn't a task: shown, never edited (TASK-15). */
+  | { readonly kind: 'text' | 'heading'; readonly text: string };
+
+export interface ListView {
+  readonly id: string;
+  readonly name: string;
+  readonly mode: 'tasks' | 'note';
+  readonly readOnly: string | null;
+  readonly open: number;
+  readonly items: readonly ListItem[];
+  readonly completed: readonly TaskRow[];
+  readonly noteText: string | null;
+}
+
+export interface TodayView {
+  /** Open pinned tasks in Today's order, then the pinned ones done, until the day changes. */
+  readonly pinned: readonly TaskRow[];
+  readonly open: number;
+  readonly high: readonly TaskRow[];
+  /** The next reminder still to come today. */
+  readonly next: TaskRow | null;
+  readonly remindersLeft: number;
+  readonly overdue: readonly TaskRow[];
+  readonly progress: { readonly done: number; readonly total: number };
+  /** Unfinished tasks pinned before today, until the question is answered (TODAY-02). */
+  readonly rollover: readonly TaskRow[];
+}
+
+export interface ListSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly mode: 'tasks' | 'note';
+  readonly open: number;
+  readonly quick: boolean;
+}
+
+export type ListsItem =
+  | { readonly kind: 'list'; readonly list: ListSummary }
+  | {
+      readonly kind: 'group';
+      readonly id: string;
+      readonly name: string;
+      readonly lists: readonly ListSummary[];
+    };
+
+export interface ListsView {
+  readonly items: readonly ListsItem[];
+  readonly quick: readonly ListSummary[];
+  readonly trash: number;
+}
+
+export interface TrashItem {
+  readonly file: string;
+  readonly kind: 'task' | 'list' | 'note';
+  readonly title: string;
+  readonly from: string | null;
+  readonly at: number;
+}
+
+const IMAGE = /!\[[^\]\n]*\]\([^)\n]+\)/g;
+
+export function taskRow(
+  task: TaskNode,
+  home: { readonly listId: string; readonly listName: string },
+  now: Date,
+): TaskRow {
+  const { line } = task;
+  const body = getBody(task);
+  const done = isCompletedStatus(line.status);
+  const reminder = line.fields.reminder ? atDefaultTime(line.fields.reminder.value) : null;
+  const at = reminder ? toDate(reminder).getTime() : 0;
+  const completion = line.fields.completion?.value.value;
+  return {
+    key: task.key,
+    ...home,
+    title: taskLabel(titlePlain(line.title.trim()), body, 400),
+    priority: line.fields.priority?.value ?? null,
+    done,
+    doneAt: done && completion ? toDate(completion).getTime() : null,
+    pinned: line.fields.pinned !== undefined,
+    reminder: reminder
+      ? {
+          label: describeTime(reminder, now),
+          at,
+          state: line.fields.muted ? 'off' : !done && at <= now.getTime() ? 'overdue' : 'on',
+        }
+      : null,
+    body,
+    images: body.match(IMAGE)?.length ?? 0,
+    subtasks: task.children.flatMap((child) =>
+      child.kind === 'task' ? [taskRow(child, home, now)] : [],
+    ),
+  };
+}
+
+/** A note's text without Flint's header. */
+export const HEADER = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
+
+export function listView(
+  document: FlintDocument,
+  list: Pick<ListView, 'id' | 'name' | 'mode' | 'readOnly'>,
+  now: Date,
+): ListView {
+  if (list.mode === 'note')
+    return {
+      ...list,
+      open: 0,
+      items: [],
+      completed: [],
+      noteText: serializeDocument(document).replace(HEADER, ''),
+    };
+  const home = { listId: list.id, listName: list.name };
+  const items: ListItem[] = [];
+  const completed: TaskRow[] = [];
+  let below = false;
+  for (const block of document.blocks) {
+    if (block.kind === 'task') {
+      const task = taskRow(block, home, now);
+      if (below) completed.push(task);
+      else items.push({ kind: 'task', task });
+      continue;
+    }
+    below ||= block.completedHeading;
+    if (below) continue;
+    let text: string[] = [];
+    const flush = (): void => {
+      const joined = text.join('\n').trim();
+      if (joined !== '') items.push({ kind: 'text', text: joined });
+      text = [];
+    };
+    for (const { text: line } of block.lines) {
+      const heading = /^ {0,3}#{1,6}[ \t]+(.*)$/.exec(line)?.[1];
+      if (heading === undefined) text.push(line);
+      else {
+        flush();
+        items.push({ kind: 'heading', text: heading.trim() });
+      }
+    }
+    flush();
+  }
+  const open = items.filter((item) => item.kind === 'task' && !item.task.done).length;
+  return { ...list, open, items, completed, noteText: null };
+}

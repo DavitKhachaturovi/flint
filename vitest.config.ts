@@ -19,6 +19,8 @@ const TESTS = [
   'apps/desktop/src/renderer/highlight/**/*.test.ts',
   // D-185: flint.exe, the CLI and the MCP server (AGENT-02, AGENT-03).
   'apps/cli/src/**/*.test.ts',
+  // D-165: the phone's workspace (no React Native needed).
+  'apps/android/src/**/*.test.ts',
 ];
 /** D-156: the tests that measure time. */
 const TIMING = '**/*.timing.test.ts';
