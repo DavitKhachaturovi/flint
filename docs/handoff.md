@@ -2,9 +2,9 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0. 1.10.0: prepared (24 Dec 2026), not released
+## 0. 1.10.0: released (25 Dec 2026)
 
-Version, notes and What's new are in; the installer is built locally for Davit to try. When Davit OKs it: `main` is fast-forwarded to the green `next` commit (it already contains `main`'s README commits), Davit tags it. Left to try on real accounts: a OneDrive space shared with another person; a deleted list on Google Drive (04 §7).
+`main` and `v1.10.0` are at `4f9b369`. Left to try on real accounts: a OneDrive space shared with another person; a deleted list on Google Drive (04 §7). **Next:** your own lists through OneDrive too (D-197, being grilled); Flint for Android goes on in its own session (06 §7). Smaller, agreed for later: 06 §3 and §0's "Later".
 
 ## 1. 1.9.1: released (23 Dec 2026)
 

@@ -1820,3 +1820,9 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 
 ### D-196 — Two races in the main window (LIST-01, UI-04), found by the flaky-test batch
 - **Date:** 24 Dec 2026 · **Status:** Proposed. A list chosen in the palette while another program was still filling its file showed a blank page; Ctrl+K within 120 ms of Esc did nothing, and what was typed next went to the page. Both fixed.
+
+### D-197 — Your own lists through OneDrive too (SYNC-01): the grill
+- **Date:** 25 Dec 2026 · **Status:** Being grilled with Davit, one question at a time; nothing built yet.
+- **Davit:** your own lists (Personal's, outside spaces) sync through **Google Drive or OneDrive**, chosen by the user, who can switch at any time.
+- **Agreed limits:** **one at a time** (the same lists through both would be two copies that can disagree); **switching is a deliberate step**: the lists go to the new place, it is checked that they arrived, and only then the old one is left, its files staying there.
+- **Q1, your other devices when one switches (recommended, accepted):** they **pause and offer to switch** ("Your lists moved to OneDrive", Switch this PC too); each needs its own sign-in there. *Not selected:* leaving them alone (they would go on syncing with the old place: two versions). *Proposed:* the old folder's `compat.json` says where the lists moved, and its sync version is raised, so that a Flint from before this (1.10 and older) pauses with "Update Flint to keep syncing" (SYNC-02, D-166) instead of syncing on alone.
