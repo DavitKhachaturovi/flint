@@ -224,6 +224,7 @@ export function SwitchDialog(props: {
             <Fact icon={<FolderIcon size={15} />}>
               Flint copies your {props.count} to <b>{PLACE_PATHS[to]}</b>, and checks that they
               arrived.
+              {!left && ' Older copies there from an earlier switch are replaced.'}
             </Fact>
             <Fact icon={<CheckIcon size={15} />}>
               Then this PC syncs there. What’s in {here.cloud} stays, but is no longer updated.

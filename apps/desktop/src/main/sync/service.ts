@@ -11,6 +11,7 @@ import {
   countConflicts,
   emptyState,
   followMove,
+  leftHalfWay,
   movePlace,
   sideOf,
   type Drive,
@@ -720,7 +721,9 @@ export class SyncService {
         this.options.checkForUpdates?.();
         return;
       case 'new-folder':
-        // Start a new folder: what this PC syncs goes up into a fresh "Flint" folder.
+        // Start a new folder: what this PC syncs goes up into a fresh "Flint" folder. (Not when it is
+        // known where your lists went: this PC goes along there.)
+        if (this.moved) return;
         this.state.folderId = null;
         this.state.folderPath = null;
         this.state.items = {};
@@ -1013,8 +1016,10 @@ export class SyncService {
     await this.running?.catch(() => undefined);
     for (let delay = 2_000; goesOn(); delay = Math.min(delay * 2, EVERY_MS)) {
       try {
-        const next = await movePlace(this.moveOptions(account));
-        await this.inTurn(() => this.arrive(engine, account, next));
+        // As it is stored by now: signed in again meanwhile, that is what counts.
+        const latest = (await this.options.accounts.get(keyOf(account))) ?? account;
+        const next = await movePlace(this.moveOptions(latest));
+        await this.inTurn(() => this.arrive(engine, latest, next));
         return;
       } catch (error) {
         if (!goesOn()) return;
@@ -1171,6 +1176,14 @@ export class SyncService {
           await this.pause(delay);
           continue;
         }
+        // The device that moved them is gone since: this one brings it to an end.
+        const busy = error instanceof MoveError && error.problem === 'busy';
+        if (busy && (await leftHalfWay(this.moveOptions(account)).catch(() => false))) {
+          if (!goesOn()) return;
+          this.move = null;
+          return this.runMove(account);
+        }
+        if (!goesOn()) return;
         this.switchError = this.movedNot(error, moved.provider);
         this.switchOther = error instanceof MoveError && error.problem === 'not-there';
         break;

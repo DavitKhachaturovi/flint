@@ -9,9 +9,7 @@ import { numbers } from '../../test/several-lists.js';
 import { FakeDrive } from './fake-drive.js';
 
 type Where = 'google' | 'microsoft';
-const ONE_WAY = process.env['ONE_WAY'] === '1';
-const CUTS = process.env['CUTS'] !== '0';
-const RUNS = Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 300) / 4);
+const RUNS = Number(process.env['FLINT_FUZZ_RUNS'] ?? 300);
 const SEED = Number(process.env['FLINT_FUZZ_SEED'] ?? 1);
 const NOTE = '---\nflint: 1\nid: n1\nmode: note\n---\none\n\ntwo\n\nthree\n';
 const LIST = `---\nflint: 1\nid: k1\nmode: tasks\n---\n- [ ] Milk [id:: t1aaaa]\n- [ ] Eggs [id:: t2aaaa]\n- [ ] Bread [id:: t3aaaa]\n`;
@@ -22,7 +20,6 @@ it(`moves, follows and syncs in the middle of each other (${RUNS} runs)`, async 
   const only = process.env['ONLY'];
   for (let run = 0; run < RUNS; run++) {
     if (only !== undefined && run !== Number(only)) continue;
-    let moving = 0;
     const next = numbers(SEED * 7_919 + run);
     const below = (count: number): number => Math.floor(next() * count);
     const both = { google: new FakeDrive(), microsoft: FakeDrive.oneDrive() };
@@ -40,9 +37,38 @@ it(`moves, follows and syncs in the middle of each other (${RUNS} runs)`, async 
     const log: string[] = [];
     const typed: { id: string; word: string }[] = [];
     const active = new Set<CutPc>();
+    /** Tasks added on their own line, and those taken out again after every PC had them. */
+    const added: string[] = [];
+    const removed: string[] = [];
+    const remove = (pc: CutPc): boolean => {
+      const all = added.filter(
+        (each) => !removed.includes(each) && pcs.every((other) => other.text('k1').includes(each)),
+      );
+      const which = all[below(all.length)];
+      if (which === undefined) return false;
+      pc.edit('k1', (text) =>
+        text
+          .split('\n')
+          .filter((line) => !line.includes(which))
+          .join('\n'),
+      );
+      removed.push(which);
+      log.push(`${pc.device} removes ${which}`);
+      return true;
+    };
+    const add = (pc: CutPc): void => {
+      const which = `add${added.length}z`;
+      added.push(which);
+      pc.edit(
+        'k1',
+        (text) =>
+          `${text.trimEnd()}\n- [ ] ${which} [id:: a${String(added.length).padStart(4, '0')}]\n`,
+      );
+      log.push(`${pc.device} adds ${which}`);
+    };
     const other = (pc: CutPc): Where => (pc.state.provider === 'google' ? 'microsoft' : 'google');
     const stop = (): Stop | null =>
-      CUTS && below(4) === 0
+      below(4) === 0
         ? { how: below(2) === 0 ? 'offline' : 'closed', at: 1 + below(60), after: below(2) === 0 }
         : null;
     const type = (pc: CutPc): void => {
@@ -59,11 +85,7 @@ it(`moves, follows and syncs in the middle of each other (${RUNS} runs)`, async 
       active.add(pc);
       const what = below(10);
       const cut = stop();
-      const name = what < 6 ? 'sync' : what < 8 ? 'move' : 'follow';
-      const twice = name === 'move' && moving > 0 && process.env['NO_DOUBLE'] === '1';
-      const kind =
-        twice || (name === 'move' && ONE_WAY && pc.state.provider !== at) ? 'sync' : name;
-      if (kind === 'move') moving++;
+      const kind = what < 6 ? 'sync' : what < 8 ? 'move' : 'follow';
       log.push(
         `${pc.device} ${kind} from ${pc.state.provider}${cut ? ` ${JSON.stringify(cut)}` : ''} {`,
       );
@@ -91,16 +113,19 @@ it(`moves, follows and syncs in the middle of each other (${RUNS} runs)`, async 
         closed = true;
       }
       pc.before = null;
-      if (kind === 'move') moving--;
       if (closed) pc.restart();
       log.push(`} ${pc.device} at ${pc.state.provider}`);
       active.delete(pc);
     };
-    for (let step = 0; step < 14; step++) {
+    for (let step = 0; step < 24; step++) {
       for (const drive of [both.google, both.microsoft]) drive.clock += 200_000;
       const pc = pcs[below(pcs.length)] as CutPc;
-      if (below(3) === 0) type(pc);
-      else await act(pc);
+      const kind = below(9);
+      if (kind === 0) type(pc);
+      else if (kind === 1) add(pc);
+      else if (kind === 2) {
+        if (!remove(pc)) add(pc);
+      } else await act(pc);
     }
     for (let round = 0; round < 8; round++)
       for (const pc of pcs) {
@@ -117,6 +142,12 @@ it(`moves, follows and syncs in the middle of each other (${RUNS} runs)`, async 
     for (const { id, word } of typed)
       for (const pc of pcs)
         if (!pc.text(id).includes(word)) why.push(`${word} lost on ${pc.device}`);
+    for (const each of added)
+      for (const pc of pcs) {
+        // (A deleted one may come back: rarely, and in syncs without any move just as often.)
+        if (!removed.includes(each) && !pc.text('k1').includes(each))
+          why.push(`${each} lost on ${pc.device}`);
+      }
     const ids = pcs[0]?.text('k1').match(/^- \[/gm)?.length;
     if (ids === undefined || ids < 3) why.push(`${ids} tasks`);
     if (why.length === 0 && new Set(pcs.map((pc) => pc.text('n1') + pc.text('k1'))).size !== 1)
@@ -145,6 +176,6 @@ it(`moves, follows and syncs in the middle of each other (${RUNS} runs)`, async 
   }
   const summary = bad.map((each) => each.split('\n')[0]);
   const shortest = [...bad].sort((x, y) => x.length - y.length).slice(0, 4);
-  expect(mid).toBeGreaterThan(0);
   expect(summary.length, shortest.join('\n\n')).toBe(0);
-}, 150_000);
+  if (only === undefined) expect(mid).toBeGreaterThan(0);
+}, 300_000);

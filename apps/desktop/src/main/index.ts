@@ -2994,12 +2994,20 @@ async function start(): Promise<void> {
   };
   /** A Google sign-in's answer: the account your own lists sync with, signed in again, or another. */
   const connectGoogle = async (account: { email: string; refreshToken: string }): Promise<void> => {
-    if (!(await sync?.signedInAgain(account))) await spaceAccounts?.add(account);
+    if (!(await sync?.signedInAgain(account))) {
+      await spaceAccounts?.add(account);
+      // A switch may be waiting for it.
+      sync?.wake();
+    }
     await refreshAccounts();
   };
   const connectMicrosoft = async (tokens: MicrosoftTokens): Promise<void> => {
     const account = microsoftAccount(tokens);
-    if (!(await sync?.signedInAgain(account))) await spaceAccounts?.add(account);
+    if (!(await sync?.signedInAgain(account))) {
+      await spaceAccounts?.add(account);
+      // A switch may be waiting for it.
+      sync?.wake();
+    }
     await refreshAccounts();
   };
   /** Microsoft accounts that let Flint open its own folder only (D-197): no spaces with them yet. */

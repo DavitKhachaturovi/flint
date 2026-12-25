@@ -3,7 +3,7 @@
  * JSON; a missing or unreadable file is a new connection.
  */
 
-import type { MovePlace } from './compat.js';
+import { readMoved, type Moved, type MovePlace } from './compat.js';
 import type { Replaced, WriteMark } from './replaced.js';
 
 export type SyncMode = 'everything' | 'chosen';
@@ -69,8 +69,11 @@ export interface Copied {
   readonly revision: string;
   /** Its content's hash (lists and bookkeeping). */
   readonly hash: string | null;
-  /** Its file in the new place. */
+  /** Its file in the new place, and that one's revision then. */
   readonly to: string;
+  readonly toRevision?: string;
+  /** It was there already, the very same: not this move's to take away. */
+  readonly found?: boolean;
 }
 
 /** D-197: this device is moving your own lists to another place (`move.ts`). */
@@ -127,6 +130,8 @@ export interface SyncState {
   /** Where they are; not said: Google Drive (before D-197 there was no other). */
   provider: 'google' | 'microsoft';
   moving: Moving | null;
+  /** Where they went from here, as last read: known also once the old folder is deleted. */
+  moved: Moved | null;
   /** The place they left, as this device knows: going back replaces what is there (D-197 Q2). */
   left: Left | null;
 }
@@ -152,6 +157,7 @@ export function emptyState(): SyncState {
     replaced: {},
     provider: 'google',
     moving: null,
+    moved: null,
     left: null,
   };
 }
@@ -228,6 +234,7 @@ export function readState(text: string | null): SyncState {
     ) as SyncState['replaced'];
     state.provider = value.provider === 'microsoft' ? 'microsoft' : 'google';
     state.moving = readMoving(value.moving);
+    state.moved = readMoved({ moved: value.moved ?? null });
     const { left } = value;
     if (left && typeof left.account === 'string' && typeof left.at === 'number')
       state.left = {

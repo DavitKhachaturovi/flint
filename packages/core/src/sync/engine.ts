@@ -24,7 +24,15 @@ import { madeAtOnce, mergeJson, writtenOver, type SideBySide, type WriteMark } f
 import type { Landing, LinkedFile, SyncState, SyncedGroup, SyncedItem } from './state.js';
 import { documentLines, isNewerFormat, parseDocument, type TaskNode } from '../format/document.js';
 import { sha256 } from '../spaces/sha256.js';
-import { readMoved, SYNC_VERSION, type CompatFile, type Moved, type SyncApp } from './compat.js';
+import {
+  LEFT_AFTER_MS,
+  OPEN_AFTER_MS,
+  readMoved,
+  SYNC_VERSION,
+  type CompatFile,
+  type Moved,
+  type SyncApp,
+} from './compat.js';
 import { decodeUtf8, encodeUtf8 } from './utf8.js';
 
 /**
@@ -308,6 +316,36 @@ export class SyncEngine {
   private readonly withheld = new Set<string>();
 
   /**
+   * D-197: opens a place whose filling was left half-way, when nothing else will. Before its mark
+   * (or by this device itself, that no longer moves anything): what was copied is of no use, and
+   * goes. Long after it: the copies are your lists, and stay.
+   */
+  private async opened(
+    files: readonly RemoteFile[],
+    compatFile: RemoteFile | undefined,
+    { at, device, marked, was, rescue = [] }: NonNullable<CompatFile['filling']>,
+    now: number,
+  ): Promise<boolean> {
+    if (!compatFile) return false;
+    const mine = device === this.local.device && this.state.moving === null;
+    const age = Math.abs(now - at);
+    if (marked ? age <= OPEN_AFTER_MS : !mine && age <= LEFT_AFTER_MS) return false;
+    if (!marked)
+      for (const file of files)
+        if (file.id !== compatFile.id && !rescue.includes(file.id)) await this.drive.trash(file);
+    // A place your lists had left before: they still are where they went, and it says so again.
+    const open: CompatFile =
+      !marked && was
+        ? { flint: 1, sync: SYNC_VERSION, devices: {}, moved: was }
+        : { flint: 1, sync: 1, devices: {} };
+    await this.drive.update(compatFile, encoder.encode(JSON.stringify(open, null, 2)), {
+      device: this.local.device,
+      expect: compatFile.revision,
+    });
+    return true;
+  }
+
+  /**
    * D-197, before this device follows a move: what its last writes at the old place replaced is
    * brought into its lists here, reading only. False: a list couldn't be written now, or Drive
    * refused; asked again later.
@@ -317,7 +355,14 @@ export class SyncEngine {
     if (!(await this.land([], () => undefined, 'callout'))) return false;
     const keys = new Set([...Object.keys(state.writes), ...Object.keys(state.replaced)]);
     if (state.folderId === null || keys.size === 0) return true;
-    const files = await drive.list(state.folderId);
+    let files: RemoteFile[];
+    try {
+      files = await drive.list(state.folderId);
+    } catch (error) {
+      // Deleted since: nothing tells any more what was replaced there.
+      if (error instanceof DriveError && error.problem === 'folder-gone') return true;
+      throw error;
+    }
     for (const id of keys) {
       const file = files.find((each) => each.kind === 'list' && each.flintId === id);
       if (!file || !state.items[id]) continue;
@@ -1095,6 +1140,10 @@ export class SyncEngine {
       }
       return result;
     } catch (error) {
+      // The folder your lists left was deleted: where they went is still known.
+      const { moved } = this.state;
+      if (error instanceof DriveError && error.problem === 'folder-gone' && moved)
+        return report('moved', { moved });
       if (error instanceof DriveError) {
         const status: SyncStatus =
           error.problem === 'offline' ||
@@ -1188,8 +1237,28 @@ export class SyncEngine {
     }
     // D-197: your lists moved from here, or are being copied here: this device waits.
     const moved = readMoved(compatRead);
+    state.moved = moved;
     if (moved) return report('moved', { moved, devices: compatDevices(compat) });
-    if (compatRead?.filling) return report('filling', { filling: compatRead.filling.device });
+    if (compatRead?.filling) {
+      if (await this.opened(files, compatFileRemote, compatRead.filling, now))
+        setAgain('a move that was left half-way is cleared away');
+      return report('filling', { filling: compatRead.filling.device });
+    }
+    // A list's file is missing: it was deleted, or the files were listed while a move had emptied the
+    // place, and `compat.json` was read when it had ended (D-197). Looked at once more to tell.
+    const listed = new Set(files.map((file) => file.id));
+    if (Object.values(state.items).some((item) => !listed.has(item.fileId))) {
+      const which = (all: readonly RemoteFile[]): string =>
+        all
+          .filter((file) => file.kind === 'list' || file.flintId === 'compat.json')
+          .map((file) => `${file.id} ${file.kind === 'list' ? '' : file.revision}`)
+          .sort()
+          .join('\n');
+      if (which(await drive.list(folder.id)) !== which(files)) {
+        setAgain('the files changed while they were listed');
+        return report('synced');
+      }
+    }
     const compatBefore = compatFileRemote ? JSON.stringify(compatRead) : '';
     const mineEntry = compat.devices[device];
     const seenAt = Date.parse(String(mineEntry?.seen ?? ''));

@@ -30,6 +30,9 @@ const MICROSOFT: Account = {
   access: 'own',
 };
 
+const clock = { now: Date.UTC(2026, 2, 10, 9, 0) };
+/** The only sign-in OneDrive takes now; null: any. */
+const valid = { token: null as string | null };
 let root: string;
 let google: FakeDrive;
 let onedrive: FakeDrive;
@@ -38,6 +41,8 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'flint-switch-'));
   google = new FakeDrive();
   onedrive = FakeDrive.oneDrive();
+  clock.now = Date.UTC(2026, 2, 10, 9, 0);
+  valid.token = null;
 });
 afterEach(async () => {
   for (const each of services) await each.close();
@@ -56,7 +61,7 @@ async function pc(device: string, first: Record<string, string> = {}) {
   listsOf.set(device, lists);
   const local = {
     device,
-    now: () => Date.UTC(2026, 2, 10, 9, 0),
+    now: () => clock.now,
     items: () =>
       Promise.resolve(
         [...lists].map(([listId, { name }]) => ({ listId, name, group: null, skip: false })),
@@ -112,7 +117,20 @@ async function pc(device: string, first: Record<string, string> = {}) {
         cancel: () => undefined,
       };
     },
-    drive: () => watched(provider === 'google' ? google : onedrive),
+    drive: (account) => {
+      const drive = watched(provider === 'google' ? google : onedrive);
+      if (provider === 'google') return drive;
+      return new Proxy(drive, {
+        get: (of, key) => {
+          const value: unknown = Reflect.get(of, key);
+          if (typeof value !== 'function') return value;
+          return (...args: unknown[]): unknown =>
+            valid.token !== null && account.refreshToken !== valid.token
+              ? Promise.reject(new DriveError('auth'))
+              : (Reflect.apply(value, of, args) as unknown);
+        },
+      });
+    },
     open: (url) => void opened.push(url),
     folderUrl: (id) => `https://${provider}.example/${id}`,
     fileUrl: (id) => `https://${provider}.example/${id}`,
@@ -533,4 +551,130 @@ describe('a switch and what comes in between (its review, D-197)', () => {
     }
     expect(bad).toEqual([]);
   }, 120_000);
+});
+
+const marked = (): boolean =>
+  google.contents('meta').get('compat.json')?.includes('"moved"') === true;
+
+describe('a switch another PC, or this one, was stopped in', () => {
+  it('the PC that moved them is gone after the mark: the other one gets on, days later', async () => {
+    const { a, b } = await two();
+    let stopped = false;
+    a.next.before = async () => {
+      if (stopped || !marked()) return;
+      stopped = true;
+      void a.service.close();
+      await Promise.resolve();
+    };
+    await a.service.act({ kind: 'switch', to: 'microsoft' }).catch(() => undefined);
+    expect(stopped).toBe(true);
+    clock.now += 3 * 86_400_000;
+    google.clock = onedrive.clock = clock.now;
+    await synced(b);
+    // All the window offers in this phase: Switch this PC too…, or Stop syncing….
+    expect(b.service.status()).toMatchObject({ phase: 'moved' });
+    await b.service.act({ kind: 'follow' });
+    const follow = b.service.status();
+    await b.service.act({ kind: 'stop-syncing' });
+    await b.service.act({ kind: 'connect', provider: 'microsoft', mode: 'everything' });
+    await synced(b);
+    const start = b.service.status();
+    await b.service.act({ kind: 'stop-syncing' });
+    await b.service.act({ kind: 'connect', provider: 'google', mode: 'everything' });
+    await synced(b);
+    const back = b.service.status();
+    expect([follow.phase, start.phase, back.phase]).toContain('synced');
+  }, 60_000);
+
+  it('Google disconnected in the middle of a switch, then started with OneDrive', async () => {
+    const { a } = await two();
+    a.next.before = async (what) => {
+      if (what !== 'create' || onedrive.contents().size !== 1) return;
+      a.next.before = null;
+      await a.service.disconnect('you@example.com');
+    };
+    await a.service.act({ kind: 'switch', to: 'microsoft' });
+    expect(a.service.status().phase).toBe('disconnected');
+    clock.now += 3 * 86_400_000;
+    google.clock = onedrive.clock = clock.now;
+    await a.service.act({ kind: 'connect', provider: 'microsoft', mode: 'everything' });
+    await synced(a);
+    const { phase } = a.service.status();
+    expect(phase).toBe('synced');
+  }, 60_000);
+
+  it('OneDrive asks to sign in again after the mark: doing so is enough', async () => {
+    const { a } = await two();
+    a.next.before = (what) => {
+      if (marked() && what === 'list') valid.token = 'm2';
+      return Promise.resolve();
+    };
+    void a.service.act({ kind: 'switch', to: 'microsoft' });
+    try {
+      expect(
+        await reaches(() => a.service.status().moving?.waits?.includes('sign in') === true),
+      ).toBe(true);
+      // Sign in again, in its account's row (`connectMicrosoft`).
+      const again = { ...MICROSOFT, refreshToken: 'm2' };
+      if (!(await a.service.signedInAgain(again))) await a.accounts.add(again);
+      for (let time = 0; time < 5 && a.service.status().provider === 'google'; time++) {
+        a.service.wake();
+        await reaches(() => a.service.status().provider === 'microsoft', 600);
+      }
+      expect(a.service.status().provider).toBe('microsoft');
+    } finally {
+      valid.token = null;
+    }
+  }, 60_000);
+
+  it('the old folder deleted after the switch, a PC still to go along', async () => {
+    const { a, b } = await two();
+    const old = a.service.status().folderId ?? '';
+    await a.service.act({ kind: 'switch', to: 'microsoft' });
+    await synced(b);
+    expect(b.service.status().phase).toBe('moved');
+    google.trashFolder(old);
+    await synced(b);
+    expect(b.service.status().phase).toBe('moved');
+    await b.service.act({ kind: 'follow' });
+    await synced(b);
+    expect(b.service.status().provider).toBe('microsoft');
+  }, 60_000);
+
+  it('the PC that moved them is gone: Switch brings it to an end too', async () => {
+    const { a, b } = await two();
+    let stopped = false;
+    a.next.before = async () => {
+      if (stopped || !marked()) return;
+      stopped = true;
+      void a.service.close();
+      await Promise.resolve();
+    };
+    await a.service.act({ kind: 'switch', to: 'microsoft' }).catch(() => undefined);
+    clock.now += 3 * 86_400_000;
+    google.clock = onedrive.clock = clock.now;
+    await synced(b);
+    await b.service.act({ kind: 'switch', to: 'microsoft' });
+    await synced(b);
+    expect(b.service.status()).toMatchObject({ phase: 'synced', provider: 'microsoft' });
+  }, 60_000);
+
+  it('the old folder deleted: no new one is made, and what was deleted since stays deleted', async () => {
+    const { a, b } = await two();
+    const old = a.service.status().folderId ?? '';
+    await a.service.act({ kind: 'switch', to: 'microsoft' });
+    await synced(b);
+    a.lists.delete('n2');
+    a.edit('two', 'two, from A');
+    await synced(a);
+    expect(onedrive.contents().size).toBe(1);
+    google.trashFolder(old);
+    await synced(b);
+    await b.service.act({ kind: 'new-folder' });
+    await synced(b);
+    expect(b.service.status().phase).toBe('moved');
+    await b.service.act({ kind: 'follow' });
+    await synced(b, a, b, a);
+    expect([...a.lists.keys()]).toEqual(['n1']);
+  }, 60_000);
 });

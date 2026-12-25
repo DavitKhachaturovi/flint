@@ -10,6 +10,14 @@
  */
 export const SYNC_VERSION = 2;
 
+/** A move nothing was heard of for this long was left half-way: any device may go on with it. */
+export const LEFT_AFTER_MS = 60 * 60_000;
+/**
+ * As long after its mark, a place it was filling opens to a device that has nowhere else to go on
+ * from; what it has are whole copies, and what it lacks comes with the devices still to go along.
+ */
+export const OPEN_AFTER_MS = 24 * LEFT_AFTER_MS;
+
 /** The app a device runs, as recorded in `compat.json`. */
 export interface SyncApp {
   /** `Flint` (Windows) or `Flint for Android`. */
@@ -49,6 +57,10 @@ export interface CompatFile {
     /** Brought up to date while it copies. */
     readonly at: number;
     readonly was?: Moved | null;
+    /** Files of the place that were written after your lists left it, still to be brought along. */
+    readonly rescue?: readonly string[];
+    /** The old place is marked: the other devices know, and the move is only finished from here on. */
+    readonly marked?: boolean;
   } | null;
 }
 
