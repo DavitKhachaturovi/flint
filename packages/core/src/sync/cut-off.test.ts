@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { cutOffPcs, settle, synced, type CutPc, type Stop } from '../../test/cut-off-pcs.js';
 import { SAME_RUNS } from '../../test/same-runs.js';
 import { DriveError } from './drive.js';
+import { FakeDrive } from './fake-drive.js';
 import { bodyOf, expectKept, noteOf, taskList } from '../../test/several-lists.js';
 import { madeFrom } from './diff.js';
 import { readState } from './state.js';
@@ -620,11 +621,13 @@ describe('a list deleted on one PC, edited on another that hadn’t seen its lat
 
   it('a copy Drive refuses to give holds back that list only, and not for good', async () => {
     const pcs = await changed();
+    // OneDrive's isn't read there but put back.
+    const refused = FakeDrive.like === 'onedrive' ? 'drive restore' : 'drive read trashed';
     const [b, , a] = pcs as [CutPc, CutPc, CutPc];
     a.edit('k2', (text) => `${text}- [ ] Tea [id:: tea01]\n`);
     await a.sync();
     b.before = (step) =>
-      step === 'drive read trashed'
+      step === refused
         ? Promise.reject(new DriveError('other', 'Drive answered 403'))
         : Promise.resolve();
     await b.sync();
@@ -637,7 +640,7 @@ describe('a list deleted on one PC, edited on another that hadn’t seen its lat
     const others = await changed();
     let times = 0;
     (others[0] as CutPc).before = (step) =>
-      step === 'drive read trashed' && times++ < 2
+      step === refused && times++ < 2
         ? Promise.reject(new DriveError('other', 'Drive answered 403'))
         : Promise.resolve();
     await settle(...others);
@@ -788,30 +791,34 @@ describe('an edit this PC’s write replaced, and the list deleted before it was
     for (const pc of [a, b]) expect([pc.state.writes, pc.state.replaced]).toEqual([{}, {}]);
   });
 
-  it('and with no conflict; at once when Drive says there are none', async () => {
-    for (const refusal of [403, 404] as const) {
-      const [a, b] = await replaced(8);
-      await a.sync();
-      a.edit('n1', (text) => `${text}last\n`);
-      await a.sync();
-      a.leave('n1', 'deleted');
-      await a.sync();
-      a.drive.trashedVersions = false;
-      a.drive.refusal = refusal;
-      b.edit('n1', (text) => `${text}typed\n`);
-      if (refusal === 404) await b.sync();
-      else for (let run = 0; run < 3; run++) await settle(b, a);
-      expect(bodyOf(b.text('n1')), String(refusal)).toEqual([
-        'one',
-        '',
-        'end',
-        'from B',
-        'last',
-        'typed',
-      ]);
-      if (refusal === 404) expect(b.drive.contents().get('n1')).toContain('typed');
-    }
-  });
+  // (OneDrive gives them all, once the file is put back.)
+  it.skipIf(FakeDrive.like === 'onedrive')(
+    'and with no conflict; at once when Drive says there are none',
+    async () => {
+      for (const refusal of [403, 404] as const) {
+        const [a, b] = await replaced(8);
+        await a.sync();
+        a.edit('n1', (text) => `${text}last\n`);
+        await a.sync();
+        a.leave('n1', 'deleted');
+        await a.sync();
+        a.drive.trashedVersions = false;
+        a.drive.refusal = refusal;
+        b.edit('n1', (text) => `${text}typed\n`);
+        if (refusal === 404) await b.sync();
+        else for (let run = 0; run < 3; run++) await settle(b, a);
+        expect(bodyOf(b.text('n1')), String(refusal)).toEqual([
+          'one',
+          '',
+          'end',
+          'from B',
+          'last',
+          'typed',
+        ]);
+        if (refusal === 404) expect(b.drive.contents().get('n1')).toContain('typed');
+      }
+    },
+  );
 
   it('deleted here while Drive’s version list lags: it comes back with the other PC’s edit', async () => {
     for (let at = 1; at <= 16; at++) {

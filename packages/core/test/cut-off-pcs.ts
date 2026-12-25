@@ -94,6 +94,9 @@ export class CutPc {
       versions: (...args) => this.step('drive versions', () => real.versions(...args)),
       readVersion: (...args) => this.step('drive readVersion', () => real.readVersion(...args)),
       trash: (...args) => this.step('drive trash', () => real.trash(...args)),
+      ...(real.restore && {
+        restore: (file) => this.step('drive restore', () => real.restore?.(file) ?? null),
+      }),
     };
     const local: LocalSide = {
       device: this.device,

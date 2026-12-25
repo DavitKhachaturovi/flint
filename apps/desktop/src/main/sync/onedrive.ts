@@ -43,6 +43,12 @@ export interface ItemFacts {
   readonly description: string;
 }
 
+/** A folder, and the names from the top of the OneDrive down to it. */
+export interface PlacedFolder {
+  readonly ref: DriveRef;
+  readonly path: readonly string[];
+}
+
 /** One item of a change feed's answer. */
 export interface ItemChange {
   readonly id: string;
@@ -117,7 +123,12 @@ interface GraphItem {
   readonly description?: string;
   readonly createdDateTime?: string;
   readonly lastModifiedDateTime?: string;
-  readonly parentReference?: { readonly driveId?: string };
+  readonly parentReference?: {
+    readonly driveId?: string;
+    readonly name?: string;
+    /** `/drives/{id}/root:/Apps/Flint` */
+    readonly path?: string;
+  };
   readonly folder?: object;
 }
 
@@ -135,6 +146,8 @@ interface GraphPermission {
 
 const FACTS =
   'id,name,eTag,cTag,size,description,createdDateTime,lastModifiedDateTime,parentReference';
+/** The app's own folder (`Apps/Flint`), made by the first request for it. */
+const APP_FOLDER = '/me/drive/special/approot';
 /** Requests tried again when Graph is busy, and how long each wait may be. */
 const TRIES = 4;
 const LONGEST_WAIT_MS = 30_000;
@@ -243,7 +256,18 @@ export class OneDrive {
   }
 
   private async ownDrive(): Promise<string> {
-    this.own ??= (await this.json<{ id: string }>('/me/drive?$select=id')).id;
+    if (this.own !== null) return this.own;
+    try {
+      this.own = (await this.json<{ id: string }>('/me/drive?$select=id')).id;
+    } catch (error) {
+      // With access to the app's folder only, Graph may not tell of the drive around it.
+      const drive =
+        error instanceof GraphError && (error.status === 403 || error.status === 404)
+          ? (await this.json<GraphItem>(APP_FOLDER)).parentReference?.driveId
+          : undefined;
+      if (drive === undefined) throw error;
+      this.own = drive;
+    }
     return this.own;
   }
 
@@ -397,16 +421,7 @@ export class OneDrive {
 
   /** The files in a folder of this account. */
   async files(folder: DriveRef): Promise<ItemFacts[]> {
-    const out: ItemFacts[] = [];
-    let path: string | null = `${this.path(folder)}/children?$select=${FACTS},folder&$top=200`;
-    while (path !== null) {
-      const page: { value?: GraphItem[]; '@odata.nextLink'?: string } = await this.json(path);
-      for (const item of page.value ?? [])
-        if (!item.folder) out.push(this.facts(item, folder.drive));
-      const next = page['@odata.nextLink'];
-      path = next?.startsWith(GRAPH) ? next.slice(GRAPH.length) : null;
-    }
-    return out;
+    return (await this.children(folder)).files;
   }
 
   /**
@@ -427,11 +442,118 @@ export class OneDrive {
         body: content as BodyInit,
       },
     );
-    const ref = { drive: folder.drive, item: made.id };
+    return this.describe({ drive: folder.drive, item: made.id }, description);
+  }
+
+  // ── Your own lists (SYNC-01, D-197): the app's own folder, its files made, renamed, put back. ──
+
+  /** How far this file's version numbers are ahead of its cTag's, as far as is known (`revisions`). */
+  aheadOf({ ref, description }: Pick<ItemFacts, 'ref' | 'description'>): number {
+    return this.ahead.get(packRef(ref)) ?? (description === '' ? 0 : 1);
+  }
+
+  /** A folder and where it is, from the top: `['Apps', 'Flint']`. */
+  private placed(item: GraphItem, drive: string): PlacedFolder {
+    const { path, name } = item.parentReference ?? {};
+    const above = /root:\/?(.*)$/.exec(path ?? '')?.[1];
+    const parents =
+      above === undefined
+        ? name === undefined
+          ? []
+          : [name]
+        : above.split('/').filter((each) => each !== '');
+    const plain = (text: string): string => {
+      try {
+        return decodeURIComponent(text);
+      } catch {
+        return text;
+      }
+    };
+    return { ref: this.facts(item, drive).ref, path: [...parents.map(plain), item.name ?? ''] };
+  }
+
+  /** The app's own folder, or the one named `child` in it; made when there is none. */
+  async appFolder(child: string | null): Promise<PlacedFolder> {
+    const app = await this.json<GraphItem>(APP_FOLDER);
+    this.own ??= app.parentReference?.driveId ?? null;
+    const placed = this.placed(app, await this.ownDrive());
+    if (child === null) return placed;
+    return { ref: await this.childFolder(placed.ref, child), path: [...placed.path, child] };
+  }
+
+  async folderAt(ref: DriveRef): Promise<PlacedFolder> {
+    return this.placed(await this.json<GraphItem>(`${this.path(ref)}?$select=${FACTS}`), ref.drive);
+  }
+
+  /** A folder in a folder, made when there is none. */
+  async childFolder(parent: DriveRef, name: string): Promise<DriveRef> {
+    try {
+      const made = await this.send<GraphItem>(`${this.path(parent)}/children`, 'POST', {
+        name,
+        folder: {},
+        '@microsoft.graph.conflictBehavior': 'fail',
+      });
+      return { drive: parent.drive, item: made.id };
+    } catch (error) {
+      if (!(error instanceof GraphError) || error.status !== 409) throw error;
+      const found = await this.json<GraphItem>(
+        `${this.path(parent)}:/${encodeURIComponent(name)}?$select=id`,
+      );
+      return { drive: parent.drive, item: found.id };
+    }
+  }
+
+  /** What is in a folder. */
+  async children(
+    folder: DriveRef,
+  ): Promise<{ readonly files: ItemFacts[]; readonly folders: ItemFacts[] }> {
+    const files: ItemFacts[] = [];
+    const folders: ItemFacts[] = [];
+    let path: string | null = `${this.path(folder)}/children?$select=${FACTS},folder&$top=200`;
+    while (path !== null) {
+      const page: { value?: GraphItem[]; '@odata.nextLink'?: string } = await this.json(path);
+      for (const item of page.value ?? [])
+        (item.folder ? folders : files).push(this.facts(item, folder.drive));
+      const next = page['@odata.nextLink'];
+      path = next?.startsWith(GRAPH) ? next.slice(GRAPH.length) : null;
+    }
+    return { files, folders };
+  }
+
+  /** A new file under exactly this name: 409 `nameAlreadyExists` when it is taken. */
+  async createNamed(folder: DriveRef, name: string, content: Uint8Array): Promise<ItemFacts> {
+    return this.facts(
+      await this.json<GraphItem>(
+        `${this.path(folder)}:/${encodeURIComponent(name)}:/content?@microsoft.graph.conflictBehavior=fail`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: content as BodyInit,
+        },
+      ),
+      folder.drive,
+    );
+  }
+
+  /** Sets a file's description: a version more, the content's tag as it was. */
+  async describe(ref: DriveRef, description: string): Promise<ItemFacts> {
     return this.facts(
       await this.send<GraphItem>(this.path(ref), 'PATCH', { description }),
       ref.drive,
     );
+  }
+
+  /** Renames a file: 409 `nameAlreadyExists` when another in its folder has the name. */
+  async rename(ref: DriveRef, name: string): Promise<ItemFacts> {
+    return this.facts(await this.send<GraphItem>(this.path(ref), 'PATCH', { name }), ref.drive);
+  }
+
+  /**
+   * Takes a file out of the recycle bin (personal accounts), its ID, content and versions as they
+   * were: 404 when it is gone for good, 409 `nameAlreadyExists` when it isn't in it.
+   */
+  async restore(ref: DriveRef): Promise<void> {
+    await this.send<GraphItem>(`${this.path(ref)}/restore`, 'POST', {});
   }
 
   /** Where to ask for the changes from now on: the account's own drive (null) or one file. */

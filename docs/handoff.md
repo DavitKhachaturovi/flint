@@ -4,7 +4,7 @@ For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/READM
 
 ## 0. 1.10.0: released (25 Dec 2026)
 
-`main` and `v1.10.0` are at `4f9b369`. Left to try on real accounts: a OneDrive space shared with another person; a deleted list on Google Drive (04 §7). **Next:** your own lists through OneDrive too (D-197, being grilled); Flint for Android goes on in its own session (06 §7). Smaller, agreed for later: 06 §3 and §0's "Later".
+`main` and `v1.10.0` are at `4f9b369`. Left to try on real accounts: a OneDrive space shared with another person; a deleted list on Google Drive (04 §7). **Next:** your own lists through OneDrive too (D-197: decided and drawn, mockup 19; the OneDrive client and the engine's part are built and tested on stand-ins; next the narrow sign-in, then switching with a stop at every step, then the screens); Flint for Android goes on in its own session (06 §7). Smaller, agreed for later: 06 §3 and §0's "Later".
 
 ## 1. 1.9.1: released (23 Dec 2026)
 

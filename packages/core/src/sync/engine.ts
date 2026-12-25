@@ -247,6 +247,11 @@ function blockText(node: TaskNode): string {
     .join('\n');
 }
 
+/** The ID a list's or note's text says it has; null when it says none. */
+export function listIdOf(content: Uint8Array): string | null {
+  return parseDocument(decoder.decode(content)).frontmatter?.id ?? null;
+}
+
 /** A merge base as noted: told apart, not kept twice. */
 const baseMark = (base: string | null): string | null =>
   base === null ? null : sha256(encodeUtf8(base));
@@ -927,6 +932,34 @@ export class SyncEngine {
     return null;
   }
 
+  /**
+   * Takes the first of these files out of the trash again; null when none is there any more, or it
+   * is refused again and again. `later`: refused this time, and this list waits.
+   */
+  private async putBack(
+    listId: string,
+    files: readonly unknown[],
+  ): Promise<RemoteFile | 'later' | null> {
+    for (const id of new Set(files)) {
+      if (typeof id !== 'string') continue;
+      try {
+        const file = await this.drive.restore?.({ id, kind: 'list', flintId: listId });
+        this.refused.delete(id);
+        if (!file) continue;
+        // Another list's file (a broken record) says nothing about this one.
+        if ((listIdOf(await this.drive.read(file)) ?? listId) === listId) return file;
+        await this.drive.trash(file);
+      } catch (error) {
+        if (!(error instanceof DriveError) || error.problem !== 'other') throw error;
+        if (isGone(error)) continue;
+        const times = (this.refused.get(id) ?? 0) + 1;
+        this.refused.set(id, times);
+        if (times < LOOK_TRIES) return 'later';
+      }
+    }
+    return null;
+  }
+
   /** These versions are in Drive's file now; one Drive refused this time waits on. */
   private returned(key: string, versions: readonly SideBySide[]): void {
     for (const version of versions)
@@ -1152,6 +1185,27 @@ export class SyncEngine {
     const removedBefore = JSON.stringify(removedFile);
     this.unsure.clear();
     this.withheld.clear();
+    // D-197: where a file in the trash can't be read, a list deleted elsewhere and edited here is
+    // taken out of it first; from here on it is a list changed on both sides, like any other.
+    const putBack = new Map<string, { file: RemoteFile; record: RemovedFile['removed'][string] }>();
+    /** Not given back this time: these lists wait. */
+    const held = new Set<string>();
+    if (drive.restore) {
+      const here = new Set((await local.items()).map((item) => item.listId));
+      for (const [id, item] of Object.entries(state.items)) {
+        const record = removedFile.removed[id];
+        if (record?.how !== 'deleted' || !here.has(id) || local.busy?.(id)) continue;
+        if (files.some((file) => file.kind === 'list' && file.flintId === id)) continue;
+        const base = await bases.get(id);
+        if (base === null || (await local.read(id)) === base) continue;
+        const back = await this.putBack(id, [record.file, item.fileId]);
+        if (back === 'later') held.add(id);
+        if (!back || back === 'later') continue;
+        files.push(back);
+        delete removedFile.removed[id];
+        putBack.set(id, { file: back, record });
+      }
+    }
     // D-190 Q9: writes of a run that stopped before its check, then what replaced versions held.
     for (const key of Object.keys(state.writes)) {
       const isIt = (id: string | undefined): boolean =>
@@ -1177,6 +1231,16 @@ export class SyncEngine {
         await bases.set(key, decoder.decode(own.content));
         state.items[key] = { ...item, revision: own.revision };
       }
+    }
+    // What was edited here had been written after all, and seen by the PC that deleted the list.
+    for (const [id, { file, record }] of putBack) {
+      const item = state.items[id];
+      if (state.replaced[id] || this.unsure.has(id) || item?.revision !== file.revision) continue;
+      if ((await local.read(id)) !== (await bases.get(id))) continue;
+      await drive.trash(file);
+      files.splice(files.indexOf(file), 1);
+      removedFile.removed[id] = record;
+      putBack.delete(id);
     }
     /** Bookkeeping versions Drive refused this time: they wait on. */
     const unread = new Set<string>();
@@ -1283,6 +1347,7 @@ export class SyncEngine {
         setAgain(`${id}: being typed in`);
         continue;
       }
+      if (held.has(id)) continue;
       let previous = state.items[id];
       const mineItem = localById.get(id);
       const file = remote.get(id) ?? null;
@@ -1476,16 +1541,17 @@ export class SyncEngine {
     // A task in another list of Drive's was moved there before its list was deleted: what that list
     // last said doesn't have it any more.
     const lastOf = new Map<string, string>();
-    if (revived.size > 0) {
+    const comesBack = (id: string): boolean => revived.has(id) || putBack.has(id);
+    if (revived.size + putBack.size > 0) {
       const elsewhere = new Set<string>();
       for (const id of ids) {
-        if (revived.has(id)) continue;
+        if (comesBack(id)) continue;
         const version = versions.find((each) => each.listId === id);
         const text = version ? version.theirs : await bases.get(id);
         for (const task of taskIds(text)) elsewhere.add(task);
       }
       for (const [index, version] of versions.entries()) {
-        if (!revived.has(version.listId) || version.theirs === null) continue;
+        if (!comesBack(version.listId) || version.theirs === null) continue;
         const has = [...taskIds(version.theirs)].some((task) => elsewhere.has(task));
         const theirs = has ? withoutTasks(version.theirs, elsewhere) : version.theirs;
         versions[index] = { ...version, theirs };
@@ -1557,11 +1623,15 @@ export class SyncEngine {
         state.replaced[listId] ||
         (this.unsure.has(listId) && !(revived.has(listId) && this.withheld.has(listId))),
     );
+    // OneDrive doesn't say which PC wrote a file: with two of them, it was the other one.
+    const others = Object.keys(compat.devices).filter((each) => each !== device);
+    const theOther = others.length === 1 ? (others[0] ?? null) : null;
     const merged = mergeLists(versions, {
       combine: sideBySide ? 'agreed' : 'arrival',
       mineDevice: device,
       theirsDevice: (listId) =>
-        (mergingBack.has(listId) ? null : texts.get(listId)?.file?.device) ?? 'another PC',
+        (mergingBack.has(listId) ? null : (texts.get(listId)?.file?.device ?? theOther)) ??
+        'another PC',
       when: (listId) => {
         const file = texts.get(listId)?.file;
         return conflictTime(new Date(file ? file.modifiedTime : now));
