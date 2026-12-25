@@ -74,7 +74,8 @@ describe('GoogleDrive, requests side by side (D-198)', () => {
     const asked: string[] = [];
     const waits: number[] = [];
     let under = 0;
-    const told = { asked, waits, most: 0 };
+    const parents: string[] = [];
+    const told = { asked, waits, parents, most: 0 };
     let now = 0;
     const drive = new GoogleDrive({
       token: async () => 'token',
@@ -89,6 +90,8 @@ describe('GoogleDrive, requests side by side (D-198)', () => {
         told.most = Math.max(told.most, ++under);
         const at = new URL(url);
         asked.push(`${init?.method ?? 'GET'} ${at.pathname.replace('/drive/v3/', '')}`);
+        const parent = /^'(.+?)' in parents/.exec(at.searchParams.get('q') ?? '')?.[1];
+        if (parent !== undefined) parents.push(parent);
         await new Promise((done) => setImmediate(done));
         under--;
         return reply(at, init ?? {});
@@ -110,13 +113,13 @@ describe('GoogleDrive, requests side by side (D-198)', () => {
     return answer({ files: [{ id: `in-${parent}`, name: `${parent}.x` }] });
   };
 
-  it('lists the folder and its two subfolders at once from the second time on', async () => {
+  it('lists the attachments with the folder from the second time on, the bookkeeping only after it', async () => {
     const { drive, told } = scripted(folders('pictures'));
     const first = await drive.list('top');
     expect(told.most).toBe(1);
     expect((await drive.list('top')).map((file) => file.id)).toEqual(first.map((file) => file.id));
-    expect(told.most).toBe(3);
-    expect(told.asked).toHaveLength(6);
+    expect(told.most).toBe(2);
+    expect(told.parents).toEqual(['top', 'pictures', 'meta', 'pictures', 'top', 'meta']);
   });
 
   it('a subfolder that is another by now: the new one is listed', async () => {

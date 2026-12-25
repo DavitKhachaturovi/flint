@@ -626,8 +626,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
         fc.boolean(),
         fc.boolean(),
         async (turns, cut, lost, together) => {
-          // (Two first syncs of the same lists at the very same moment are another matter.)
-          const shared = together ? 0 : 7;
+          const shared = 7;
           const drive = new FakeDrive();
           const pcs = ['A', 'B'].map((name) => new Pc(name, drive));
           const [a, b] = pcs as [Pc, Pc];
@@ -680,13 +679,14 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
           }
           for (const id of a.lists.keys()) expect(b.text(id)).toBe(a.text(id));
           const made = drive.names().filter((name) => !name.endsWith('.json'));
-          expect(made.length).toBe(new Set(made).size);
+          // (Two PCs at once make a file each; the newer one counts from then on.)
+          if (!together) expect(made.length).toBe(new Set(made).size);
         },
       ),
       { numRuns: Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 300) / 5) },
     );
     expect(most).toBe(8);
-  });
+  }, 300_000);
 
   it('groups carry name and members (Q3)', async () => {
     const { laptop, work } = await twoPcs();

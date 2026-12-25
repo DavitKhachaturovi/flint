@@ -335,18 +335,17 @@ export class GoogleDrive implements Drive {
     const gone = (): never => {
       throw new DriveError('folder-gone');
     };
-    // The subfolders known from before are listed at the same time (D-198); what is in the folder now
-    // says whether they are still the ones.
+    // Attachments, their subfolder known from before, are listed at the same time (D-198); what is in
+    // the folder now says whether it is still the one. Never the bookkeeping: it is listed after the
+    // lists, or `compat.json` could be from before a move that emptied the place in between (D-197).
     const inside = new Map<string, Promise<ApiFile[] | null>>();
-    for (const kind of ['attachment', 'meta'] as const) {
-      const known = this.subfolders.get(`${folderId}/${kind}`);
-      // (One that is gone, or refused: asked again below if it is there after all.)
-      if (known)
-        inside.set(
-          known,
-          this.children(known).catch(() => null),
-        );
-    }
+    const early = this.subfolders.get(`${folderId}/attachment`);
+    // (One that is gone, or refused: asked again below if it is there after all.)
+    if (early)
+      inside.set(
+        early,
+        this.children(early).catch(() => null),
+      );
     const top = await this.children(folderId).catch((error: unknown) => {
       if (error instanceof DriveError && error.problem === 'other' && /404/.test(error.message))
         gone();

@@ -273,10 +273,14 @@ export function timed(drive: Drive, state: SyncState, now: () => number): Drive 
       if (typeof value !== 'function') return value;
       if (key !== 'create' && key !== 'update') return value.bind(of) as unknown;
       return async (...args: unknown[]): Promise<unknown> => {
+        const asked = now();
         const written = (await Reflect.apply(value, of, args)) as RemoteFile;
-        // (A new name alone doesn't change the time.)
-        if ((key === 'create' || args[1] !== null) && written.modifiedTime > 0)
-          state.ahead = now() - written.modifiedTime;
+        // (A new name alone doesn't change the time.) It was written between asking and the answer:
+        // a slow one, beside others (D-198), says no more than that.
+        if ((key === 'create' || args[1] !== null) && written.modifiedTime > 0) {
+          const [least, most] = [asked, now()].map((at) => at - written.modifiedTime);
+          state.ahead = Math.min(Math.max(state.ahead, least ?? 0), most ?? 0);
+        }
         return written;
       };
     },
