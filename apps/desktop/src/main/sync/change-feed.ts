@@ -2,7 +2,8 @@
  * Drive's change feed for every connected account (the spaces preview, 11 Dec 2026; docs/05 §5):
  * one cheap call per account says which of Flint's files changed since the last call, and only
  * then does a sync round run (spaces and personal sync alike). Asked at a pace main decides
- * (about every 3 s while Flint is in front, 30 s behind other windows, 3 min while the PC is idle)
+ * (every second while Flint is in front, 10 s behind other windows, 3 min while the PC is idle;
+ * D-198), or slower where a source says so (`every`),
  * and at once when Flint comes to the front. A first call only takes the starting point: the
  * rounds at start-up cover what changed before it. Google's and Microsoft's accounts have a feed
  * each, so one provider being slow doesn't hold up the other.
@@ -15,7 +16,18 @@ export interface FeedSource {
     readonly token: string;
     /** Whether a `.flintmine` is among them (D-195); not said: it may be. */
     readonly spaces?: boolean;
+    /** What the changed files hold now, where it is known: what Flint wrote itself is told by it. */
+    readonly contents?: ReadonlyMap<string, FileContent>;
   }>;
+  /** How often this one is asked at most, given Flint's pace (ms); not said: at that pace. */
+  every?(pace: number): number;
+}
+
+/** A changed file's name and its content's revision (`RemoteFile.revision`), its folder when known. */
+export interface FileContent {
+  readonly name: string;
+  readonly revision: string;
+  readonly folder: string | null;
 }
 
 export interface FeedTimers {
@@ -29,17 +41,23 @@ export interface ChangeFeedOptions {
   /** How long until the next call (ms). */
   readonly pace: () => number;
   /** Files changed in an account (never empty). */
-  readonly onChanges: (account: string, fileIds: ReadonlySet<string>, spaces: boolean) => void;
+  readonly onChanges: (
+    account: string,
+    fileIds: ReadonlySet<string>,
+    spaces: boolean,
+    contents: ReadonlyMap<string, FileContent>,
+  ) => void;
   /** The feed lost track of an account for a while (offline, a refused call): sync it whole. */
   readonly onGap: (account: string) => void;
   /** An account's sign-in no longer works, or works again. */
   readonly onSignedOut?: (account: string, signedOut: boolean) => void;
   readonly log: (message: string) => void;
   readonly timers?: FeedTimers;
+  readonly clock?: () => number;
 }
 
 /** The most calls a feed that keeps failing sits out (3 min at the pace in front). */
-const MOST_SKIPPED = 60;
+const MOST_SKIPPED = 180;
 
 const realTimers: FeedTimers = {
   setTimeout: (run, ms) => {
@@ -62,6 +80,8 @@ export class ChangeFeed {
    * is asked less and less often, so its account isn't synced whole every few seconds.
    */
   private readonly failing = new Map<string, { times: number; skip: number }>();
+  /** When each account was last asked. */
+  private readonly last = new Map<string, number>();
   /** What was last logged about an account: the same again isn't. */
   private readonly said = new Map<string, string>();
   /** Counts `fresh`: a failure from before it is about an old sign-in. */
@@ -102,7 +122,11 @@ export class ChangeFeed {
       return this.polling;
     }
     this.timers.clearTimeout(this.timer);
-    this.polling = this.poll().finally(() => {
+    return this.ask(true);
+  }
+
+  private ask(all: boolean): Promise<void> {
+    this.polling = this.poll(all).finally(() => {
       this.polling = null;
       if (this.again) {
         this.again = false;
@@ -115,11 +139,15 @@ export class ChangeFeed {
   private next(): void {
     if (this.stopped) return;
     this.timers.clearTimeout(this.timer);
-    this.timer = this.timers.setTimeout(() => void this.now(), this.options.pace());
+    this.timer = this.timers.setTimeout(() => {
+      if (!this.stopped && !this.polling) void this.ask(false);
+    }, this.options.pace());
   }
 
-  private async poll(): Promise<void> {
+  /** `all`: also those whose turn it isn't yet. */
+  private async poll(all: boolean): Promise<void> {
     const { asked: since } = this;
+    const clock = this.options.clock ?? Date.now;
     const sources = this.options.sources();
     // An account disconnected: its token goes (connected again, it starts afresh).
     for (const account of [...this.tokens.keys()])
@@ -128,6 +156,12 @@ export class ChangeFeed {
         this.failing.delete(account);
       }
     for (const [account, source] of sources) {
+      const pace = this.options.pace();
+      const every = source.every?.(pace) ?? pace;
+      const gone = clock() - (this.last.get(account) ?? -Infinity);
+      // (A timer may be early by a little; a clock set back counts as time gone by.)
+      if (!all && every > pace && gone >= 0 && gone < every - pace / 10) continue;
+      this.last.set(account, clock());
       const failing = this.failing.get(account);
       if (failing && failing.skip > 0) {
         failing.skip--;
@@ -148,7 +182,12 @@ export class ChangeFeed {
         this.said.delete(account);
         this.tokens.set(account, changed.token);
         if (changed.fileIds.length > 0)
-          this.options.onChanges(account, new Set(changed.fileIds), changed.spaces ?? true);
+          this.options.onChanges(
+            account,
+            new Set(changed.fileIds),
+            changed.spaces ?? true,
+            changed.contents ?? new Map(),
+          );
       } catch (error) {
         if (this.asked !== since) {
           this.tokens.delete(account);

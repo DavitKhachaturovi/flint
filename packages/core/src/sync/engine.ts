@@ -310,7 +310,7 @@ export class SyncEngine {
   private readonly random: (() => number) | undefined;
   private readonly save: () => Promise<void>;
   /** The bookkeeping files as last read or written, by revision: an idle run reads none. */
-  private readonly metaCache = new Map<string, { revision: string; text: string }>();
+  private readonly metaCache = new Map<string, { id: string; revision: string; text: string }>();
 
   constructor(options: EngineOptions) {
     this.drive = timed(options.drive, options.state, () => options.local.now());
@@ -321,6 +321,26 @@ export class SyncEngine {
     this.app = options.app ?? { name: 'Flint', version: '' };
     this.random = options.random;
     this.save = options.save ?? (() => Promise.resolve());
+  }
+
+  /**
+   * D-198: whether a file the change feed names holds just what this PC last synced: its own write,
+   * told back to it. `folder`: where it is, when known (a list taken out of the folder isn't).
+   */
+  knows(id: string, name: string, revision: string, folder: string | null): boolean {
+    const { state } = this;
+    if (revision === '') return false;
+    const list = Object.values(state.items).find((item) => item.fileId === id);
+    if (list)
+      return (
+        list.revision === revision &&
+        `${list.name}.md` === name &&
+        (folder === null || folder === state.folderId)
+      );
+    const attachment = state.attachments[name];
+    if (attachment?.fileId === id) return attachment.revision === revision;
+    const meta = this.metaCache.get(name);
+    return meta?.id === id && meta.revision === revision;
   }
 
   /** Waiting versions this PC can't merge now (refused by Drive, or a newer Flint's): how often. */
@@ -1262,7 +1282,11 @@ export class SyncEngine {
       const cached = this.metaCache.get(file.flintId);
       if (cached && cached.revision === file.revision) return encoder.encode(cached.text);
       const content = await drive.read(file);
-      this.metaCache.set(file.flintId, { revision: file.revision, text: decoder.decode(content) });
+      this.metaCache.set(file.flintId, {
+        id: file.id,
+        revision: file.revision,
+        text: decoder.decode(content),
+      });
       return content;
     };
 
@@ -2232,7 +2256,7 @@ export class SyncEngine {
             name === 'compat.json'
               ? await drive.update(file, content, { device, expect: file.revision })
               : await this.write(key, file, content);
-          this.metaCache.set(name, { revision: written.revision, text: pretty });
+          this.metaCache.set(name, { id: written.id, revision: written.revision, text: pretty });
           mergedBack();
         } catch (error) {
           if (error instanceof DriveError && error.problem === 'changed') {
@@ -2246,7 +2270,7 @@ export class SyncEngine {
       } else {
         try {
           const written = await drive.create(folder.id, 'meta', name, name, content, device);
-          this.metaCache.set(name, { revision: written.revision, text: pretty });
+          this.metaCache.set(name, { id: written.id, revision: written.revision, text: pretty });
         } catch (error) {
           if (!isFull(error)) throw error;
           full = true;

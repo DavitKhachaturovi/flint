@@ -3081,8 +3081,8 @@ async function start(): Promise<void> {
     powerMonitor.on('resume', () => hub.service.wake());
     app.on('before-quit', () => void hub.stop());
     // The spaces preview (11 Dec 2026): Drive's change feed, one call per account, at a pace that
-    // follows Flint: about every 3 s in front, 30 s behind other windows, 3 min while the PC is
-    // idle; at once when a Flint window comes to the front. A change starts the rounds it needs.
+    // follows Flint: every second in front, 10 s behind other windows, 3 min while the PC is idle
+    // (D-198); at once when a Flint window comes to the front. A change starts the rounds it needs.
     /** Test runs: an account whose sign-in no longer works. */
     const signedOutFeed: FeedSource = {
       changesStart: () => Promise.reject(new DriveError('auth')),
@@ -3118,15 +3118,16 @@ async function start(): Promise<void> {
           syncHooks
             ? 500
             : BrowserWindow.getFocusedWindow()
-              ? 3_000
+              ? 1_000
               : powerMonitor.getSystemIdleTime() >= 300
                 ? 180_000
-                : 30_000,
-        onChanges: (account, fileIds, spaces) => {
+                : 10_000,
+        onChanges: (account, fileIds, spaces, contents) => {
           hub.service.remoteChanged(account, fileIds);
           const known = hub.service.spaceFileIds(account);
-          if (![...fileIds].some((id) => !known.has(id))) return;
-          if (sync && account === personalAccount) sync.remoteChanged();
+          const others = new Set([...fileIds].filter((id) => !known.has(id)));
+          if (others.size === 0) return;
+          if (sync && account === personalAccount) sync.remoteChanged(others, contents);
           if (spaces) lookForOwnSoon();
         },
         onGap: (account) => {

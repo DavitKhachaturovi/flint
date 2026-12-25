@@ -37,6 +37,7 @@ import type {
 } from '../../shared/sync.js';
 import { PROVIDER_NAMES, accountKey } from '../spaces/accounts.js';
 import { signInProblem } from './oauth.js';
+import type { FileContent } from './change-feed.js';
 import type { Account, SyncStore } from './store.js';
 
 export const AFTER_CHANGE_MS = 5_000;
@@ -308,8 +309,20 @@ export class SyncService {
     this.quickTimer.unref?.();
   }
 
-  /** Drive's change feed says this account's files changed (another device): sync now. */
-  remoteChanged(): void {
+  /**
+   * Drive's change feed says these files of this account changed: sync now, unless all of them hold
+   * what this PC wrote itself a moment ago (D-198).
+   */
+  remoteChanged(
+    fileIds: ReadonlySet<string> = new Set(),
+    contents: ReadonlyMap<string, FileContent> = new Map(),
+  ): void {
+    const { engine } = this;
+    const own = (id: string): boolean => {
+      const now = contents.get(id);
+      return now !== undefined && engine?.knows(id, now.name, now.revision, now.folder) === true;
+    };
+    if (fileIds.size > 0 && [...fileIds].every(own)) return;
     void this.request();
   }
 

@@ -29,12 +29,15 @@ export const googleAvailable = (): boolean => CLIENT.id !== '' && CLIENT.secret 
  */
 export function googleDriveFor(fetch: Fetch, refreshToken: string, tokens?: Tokens): GoogleDrive {
   let current: Tokens | null = tokens ?? null;
+  // Requests go side by side (D-198): one renewal for all that ask for it.
+  let renewing: Promise<Tokens> | null = null;
   return new GoogleDrive({
     fetch,
     token: async (fresh) => {
       if (!current || fresh || current.expires - Date.now() < 60_000) {
+        renewing ??= refresh(CLIENT, refreshToken, fetch).finally(() => (renewing = null));
         try {
-          current = await refresh(CLIENT, refreshToken, fetch);
+          current = await renewing;
         } catch (error) {
           if (error instanceof AuthExpired) {
             const { DriveError } = await import('@flint/core/sync');

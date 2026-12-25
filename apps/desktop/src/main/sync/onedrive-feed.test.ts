@@ -244,3 +244,15 @@ it('one of the two sources may start or end while the account is watched', async
   const last = await bothFeeds(noFeed, source('own')).changes(third.token);
   expect(last).toMatchObject({ fileIds: ['own'] });
 });
+
+it('asks at most twice a second for an account, however many files others share (D-198)', async () => {
+  const scripted = new Graph();
+  const own = scripted.drive('alex@example.com');
+  const shared = ['a', 'b', 'c', 'd'].map((item) => packRef({ drive: 'others', item }));
+  const feed = oneDriveFeed(own, () => shared);
+  expect(feed.every?.(1_000)).toBe(1_000);
+  await feed.changesStart().catch(() => undefined);
+  expect(feed.every?.(1_000)).toBe(2_500);
+  expect(feed.every?.(10_000)).toBe(10_000);
+  expect(bothFeeds(feed, noFeed).every?.(1_000)).toBe(2_500);
+});

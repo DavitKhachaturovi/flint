@@ -7,6 +7,7 @@
 import { DriveError } from '@flint/core/sync';
 import { GRAPH } from './microsoft.js';
 import type { Fetch } from './oauth.js';
+import { RequestPace, retryAfter } from './request-pace.js';
 
 /** A file of any account: its drive's ID and its own. */
 export interface DriveRef {
@@ -55,6 +56,9 @@ export interface ItemChange {
   readonly name: string;
   readonly eTag: string | null;
   readonly deleted: boolean;
+  /** Its content's tag, when Graph says it. */
+  readonly cTag: string | null;
+  readonly folder: boolean;
 }
 
 /** A stored content of a file: its version, and the cTag the file had with it. */
@@ -179,9 +183,11 @@ export class OneDrive {
   private own: string | null = null;
   /** How far a file's version numbers are ahead of its cTag's, by `packRef` (`revisions`). */
   private readonly ahead = new Map<string, number>();
+  private readonly pace: RequestPace;
 
   constructor(options: OneDriveOptions) {
     this.options = options;
+    this.pace = new RequestPace(options.wait && { wait: options.wait });
   }
 
   private path({ drive, item }: DriveRef): string {
@@ -190,12 +196,12 @@ export class OneDrive {
 
   /** One request, retried on 401 (once, a fresh token) and while Graph is busy (as long as it asks). */
   private async request(path: string, init: RequestInit = {}, content = false): Promise<Response> {
-    const wait =
-      this.options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
     // "GET /drives/…/items/…/content": which request it was, for the log, without the IDs.
     const asked = `${init.method ?? 'GET'} ${requestName(path)}`;
     let fresh = false;
     for (let attempt = 1; ; attempt++) {
+      // (Microsoft names no rate for writes: only what it asks for is waited for.)
+      await this.pace.ready(false);
       const token = await this.options.token(fresh);
       let response: Response;
       try {
@@ -223,8 +229,8 @@ export class OneDrive {
         .catch(() => '');
       const busy = status === 429 || status >= 500;
       if (busy && status !== 507 && attempt < TRIES) {
-        const asked = Number(response.headers.get('Retry-After')) * 1000;
-        await wait(Math.min(asked > 0 ? asked : 1000 * 2 ** attempt, LONGEST_WAIT_MS));
+        // Every other request of this account waits too (D-198).
+        this.pace.hold(Math.min(retryAfter(response) ?? 1000 * 2 ** attempt, LONGEST_WAIT_MS));
         continue;
       }
       if (status === 401) throw new GraphError('auth', status, code, asked);
@@ -597,6 +603,8 @@ export class OneDrive {
           name: item.name ?? '',
           eTag: item.eTag ?? null,
           deleted: item.deleted !== undefined,
+          cTag: item.cTag ?? null,
+          folder: item.folder !== undefined,
         });
       const link = page['@odata.nextLink'] ?? page['@odata.deltaLink'];
       // Never the account's token to another address than Graph's.

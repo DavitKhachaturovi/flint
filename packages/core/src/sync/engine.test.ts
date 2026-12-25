@@ -483,6 +483,34 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     expect(work.attachments.get('big.mp4')?.length).toBe(5000);
   });
 
+  it('tells its own writes from another PC’s, when the change feed names them (D-198)', async () => {
+    const { drive, laptop, work } = await twoPcs();
+    laptop.attachments.set('small.png', new Uint8Array(10));
+    laptop.edit('trip', (text) => text + '\n![](attachments/small.png)\n');
+    laptop.groupList = [{ id: 'g-pers', name: 'Personal', lists: ['groc'] }];
+    await laptop.sync();
+    const { engine } = laptop;
+    const folder = engine.state.folderId ?? '';
+    const unknown = (): string[] =>
+      drive.list(folder).flatMap(({ id, kind, name, revision }) => {
+        const inDrive = kind === 'list' ? `${name}.md` : name;
+        return engine.knows(id, inDrive, revision, kind === 'list' ? folder : 'sub') ? [] : [name];
+      });
+    expect(unknown()).toEqual([]);
+    await work.sync();
+    work.edit('groc', (text) => text.replace('Oat', 'Soy'));
+    await work.sync();
+    expect(unknown()).toContain('Groceries');
+    await laptop.sync();
+    expect(unknown()).toEqual([]);
+    // Renamed, or taken out of the folder, by hand: its content as it was.
+    const { id, name, revision } = drive.fileNamed('Trip ideas') ?? expect.fail();
+    expect(engine.knows(id, `${name}.md`, revision, folder)).toBe(true);
+    expect(engine.knows(id, 'Other.md', revision, folder)).toBe(false);
+    expect(engine.knows(id, `${name}.md`, revision, 'elsewhere')).toBe(false);
+    expect(engine.knows('another', `${name}.md`, revision, folder)).toBe(false);
+  });
+
   it('a new list in a group both PCs have arrives in it, and stays', async () => {
     const { laptop, work } = await twoPcs();
     laptop.groupList = [{ id: 'g', name: 'Group', lists: ['groc'] }];

@@ -247,3 +247,48 @@ describe('the change feed', () => {
     feed.stop();
   });
 });
+
+it('a source that wants to be asked less often is, and at once when Flint comes to the front (D-198)', async () => {
+  const timers = handTimers();
+  let now = 0;
+  const asked: string[] = [];
+  const counting = (name: string, every?: (pace: number) => number): FeedSource => ({
+    changesStart: () => Promise.resolve('0'),
+    changes: (token) => {
+      asked.push(name);
+      return Promise.resolve({ fileIds: [], token });
+    },
+    ...(every && { every }),
+  });
+  const sources = new Map([
+    ['quick', counting('quick')],
+    ['slow', counting('slow', (pace) => Math.max(pace, 3_000))],
+  ]);
+  const feed = new ChangeFeed({
+    sources: () => sources,
+    pace: () => 1_000,
+    onChanges: () => undefined,
+    onGap: () => undefined,
+    log: () => undefined,
+    timers,
+    clock: () => now,
+  });
+  feed.start();
+  await feed.now();
+  asked.length = 0;
+  const settled = (): Promise<void> => new Promise((done) => setImmediate(done));
+  await settled();
+  asked.length = 0;
+  for (let second = 0; second < 6; second++) {
+    now += 1_000;
+    timers.fire();
+    await settled();
+  }
+  expect(asked.filter((name) => name === 'quick')).toHaveLength(6);
+  expect(asked.filter((name) => name === 'slow')).toHaveLength(2);
+  asked.length = 0;
+  now += 10;
+  await feed.now();
+  expect(asked).toEqual(['quick', 'slow']);
+  feed.stop();
+});
