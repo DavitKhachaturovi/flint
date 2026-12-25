@@ -3,13 +3,14 @@
  * accounts before the space store for it is built (S5). Run it, open the address it prints in the
  * browser profile with the personal accounts, and sign in twice: the owner, then the member.
  *
- *   node scripts/onedrive-check.mjs [--gap | --own] [--out <results.json>]
+ *   node scripts/onedrive-check.mjs [--gap | --own [--outside]] [--out <results.json>]
  *
  * `--gap`: only the write gap, closer: many races between the two accounts, and whether a write that
  * was accepted and then replaced can still be read back from the file's versions.
  *
  * `--own` (D-197): one account and one sign-in, asking only for Flint's own folder
- * (`Files.ReadWrite.AppFolder`): whether that is enough for personal sync.
+ * (`Files.ReadWrite.AppFolder`): whether that is enough for personal sync; `--outside`: only what
+ * it reaches outside that folder.
  *
  * It makes one folder of its own in the owner's OneDrive, works only on the files in it, shares them
  * with the member (no e-mail is sent) and moves the folder to the recycle bin at the end. Tokens
@@ -390,6 +391,49 @@ async function gapCheck(owner, member, drive, folder) {
 // ── Only Flint's own folder (--own) ────────────────────────────────────────────────────────────
 
 /**
+ * What the narrow access reaches outside the app's folder. Nothing of the account's own is
+ * downloaded, changed or shown: items are only counted, a file's content is asked for without
+ * following the download link, and the one file written there is the check's own, removed at once.
+ */
+async function outside(who, own) {
+  let others = [];
+  await ask('The top of the OneDrive lists nothing of the account’s own', async () => {
+    const root = await graph(who, 'GET', '/me/drive/root?$select=id,folder');
+    const listed = await graph(
+      who,
+      'GET',
+      '/me/drive/root/children?$select=id,folder,file,specialFolder&$top=200',
+    );
+    const all = listed.body?.value ?? [];
+    others = all.filter((each) => each.id !== own.id && each.id !== own.parentReference?.id);
+    return [
+      others.length === 0 ? 'YES' : 'NO',
+      `${said(listed)}; ${all.length} listed, ${others.length} besides the app’s own; the folder says it holds ${root.body?.folder?.childCount ?? '?'}`,
+    ];
+  });
+  await ask('The content of a file outside is refused', async () => {
+    const file = others.find((each) => each.file);
+    if (!file) return ['INFO', 'no file outside was listed, so none could be asked for'];
+    const response = await fetch(`${GRAPH}/me/drive/items/${file.id}/content`, {
+      headers: { Authorization: `Bearer ${who.tokens.access_token}` },
+      redirect: 'manual',
+    });
+    await response.body?.cancel();
+    return [response.status >= 400 ? 'YES' : 'NO', String(response.status)];
+  });
+  await ask('Writing outside is refused', async () => {
+    const name = `flint-check-${randomBytes(6).toString('hex')}.txt`;
+    const answer = await put(who, `/me/drive/root:/${name}:`, text('Flint check: safe to delete'));
+    if (answer.status >= 300) return ['YES', said(answer)];
+    const gone = await graph(who, 'DELETE', `/me/drive/items/${answer.body.id}`);
+    return [
+      'NO',
+      `${said(answer)}; removed again: ${said(gone)}${gone.status === 204 ? '' : `, delete ${name} by hand`}`,
+    ];
+  });
+}
+
+/**
  * D-197 Q3: whether `Files.ReadWrite.AppFolder` is enough for personal sync (your own lists): one
  * account, everything a provider has to do for it (`packages/core/src/sync/drive.ts`), in a folder
  * of its own inside the app's folder.
@@ -415,10 +459,8 @@ async function ownCheck() {
   console.log('\nThe folder, and nothing else');
   const own = await must(graph(who, 'GET', '/me/drive/special/approot'), 'opening the app folder');
   note('The app’s folder opens', 'YES', `“${own.name}”, in “${own.parentReference?.name ?? '?'}”`);
-  await ask('The rest of the OneDrive is closed (only the status is looked at)', async () => {
-    const answer = await graph(who, 'GET', '/me/drive/root/children?$select=id&$top=1');
-    return [answer.status >= 400 ? 'YES' : 'NO', said(answer)];
-  });
+  await outside(who, own);
+  if (process.argv.includes('--outside')) return;
 
   const folder = await must(
     graph(who, 'POST', `/me/drive/items/${own.id}/children`, {
