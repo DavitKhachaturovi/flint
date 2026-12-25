@@ -1598,24 +1598,28 @@ async function start(): Promise<void> {
         return { ok: false, problem: 'Flint could not change the sidebar' } as const;
       });
   });
-  ipcMain.handle(Channels.mainSaveNote, async (event, id: unknown, text: unknown) => {
-    if (!owns(event.sender) || typeof id !== 'string' || typeof text !== 'string') return null;
-    const now = new Date();
-    const outcome = await workspace.saveNote(id, text, now).catch((error: unknown) => {
-      log(`could not save the note: ${String(error)}`);
-      return { ok: false, problem: 'Flint could not save the note' } as const;
-    });
-    // D-122: step 4: a quick note with something in it (an empty one opened isn't "made").
-    if (
-      outcome.ok &&
-      tour.running &&
-      tour.currentStep === 3 &&
-      text.trim() !== '' &&
-      workspace.summaries(now).some((list) => list.id === outcome.listId && list.quick)
-    )
-      tourEvent('made');
-    return outcome;
-  });
+  ipcMain.handle(
+    Channels.mainSaveNote,
+    async (event, id: unknown, text: unknown, base: unknown) => {
+      if (!owns(event.sender) || typeof id !== 'string' || typeof text !== 'string') return null;
+      const now = new Date();
+      const shown = typeof base === 'string' ? base : undefined;
+      const outcome = await workspace.saveNote(id, text, now, shown).catch((error: unknown) => {
+        log(`could not save the note: ${String(error)}`);
+        return { ok: false, problem: 'Flint could not save the note' } as const;
+      });
+      // D-122: step 4: a quick note with something in it (an empty one opened isn't "made").
+      if (
+        outcome.ok &&
+        tour.running &&
+        tour.currentStep === 3 &&
+        text.trim() !== '' &&
+        workspace.summaries(now).some((list) => list.id === outcome.listId && list.quick)
+      )
+        tourEvent('made');
+      return outcome;
+    },
+  );
   // AGENT-01, D-198: Copy ID: only an ID (a short word), never text from a page.
   ipcMain.handle(Channels.mainCopyId, async (event, id: unknown) => {
     if (!owns(event.sender) || typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) return false;
@@ -2905,9 +2909,15 @@ async function start(): Promise<void> {
           onStatus: (view) => {
             // D-198: connected just now (not at a start): the reminders already passed in the lists
             // about to arrive don't all ring here.
-            const on = !['unavailable', 'disconnected', 'signing-in'].includes(view.phase);
-            if (on && syncWasOn === false) remindersJoined();
-            if (view.phase !== 'unavailable') syncWasOn = on;
+            // Signing in again, or to switch, is no new start: a task that arrives after it rings.
+            const off =
+              view.phase === 'disconnected' ||
+              (view.phase === 'signing-in' && view.signing?.why === 'start');
+            if (off) syncWasOn = false;
+            else if (view.phase !== 'unavailable' && view.phase !== 'signing-in') {
+              if (syncWasOn === false) remindersJoined();
+              syncWasOn = true;
+            }
             if (!mainWindow.isDestroyed())
               mainWindow.webContents.send(Channels.mainSyncChanged, view);
           },

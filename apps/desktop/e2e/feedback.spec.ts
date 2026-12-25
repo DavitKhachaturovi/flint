@@ -444,6 +444,34 @@ test('the capture popup’s Note mode: Ctrl+J, plain text, the latest quick note
   await expect(box).toBeFocused();
   await box.press('Enter');
   await expect.poll(() => file('Roadmap')).toMatch(/Last line\.\n\none more thing$/);
+
+  // Switched to Note mode, nothing typed, closed: the next one is a task again.
+  await shown();
+  await box.press('Control+j');
+  await box.press('Escape');
+  await shown();
+  await expect(popup.locator('.note-mode')).toHaveAttribute('aria-pressed', 'false');
+
+  // Into the note being typed in at that moment: the capture and the typing both stay, and the
+  // editor shows both.
+  await open('Roadmap');
+  const editor = main.locator('.note-editor .cm-content');
+  await editor.getByText('First line.').click();
+  await main.keyboard.press('End');
+  await main.keyboard.type(' Before.');
+  await box.press('Control+j');
+  await box.fill('from the popup');
+  await target.click();
+  await popup.locator('.fl-picker .fl-picker-row', { hasText: 'Roadmap' }).click();
+  await box.press('Enter');
+  await main.keyboard.type(' During. After.');
+  await expect
+    .poll(() => file('Roadmap'))
+    .toMatch(/First line\. Before\. During\. After\.[^]*one more thing\n\nfrom the popup$/);
+  await expect(editor).toContainText('from the popup');
+  await main.keyboard.type(' Later.');
+  await expect.poll(() => file('Roadmap')).toMatch(/After\. Later\.[^]*\n\nfrom the popup$/);
+  expect((await file('Roadmap')).match(/from the popup/g)).toHaveLength(1);
 });
 
 test('a shared space: Add beside the address, a click outside keeps what was typed, long names stay in the card, which stays in the window (SPACE-05, SPACE-08, D-198)', async () => {
@@ -493,6 +521,12 @@ test('a shared space: Add beside the address, a click outside keeps what was typ
   // A press beside it doesn't throw it away.
   await main.mouse.click(5, 300);
   await expect(dialog).toBeVisible();
+  // Nor the people alone, already added, with no other field filled in.
+  await main.locator('#space-name').fill('');
+  await main.mouse.click(5, 300);
+  await expect(dialog).toBeVisible();
+  await expect(main.locator('.space-chip')).toHaveCount(people.length);
+  await main.locator('#space-name').fill('Trip crew');
   await expect(main.locator('#space-name')).toHaveValue('Trip crew');
   await main.locator('.space-new .primary-button', { hasText: 'Create and invite' }).click();
   await main.locator('.space-sheet').waitFor();
