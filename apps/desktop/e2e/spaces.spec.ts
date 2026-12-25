@@ -685,11 +685,9 @@ test('a full drive in a space says whose it is, and goes on by itself once there
   const path = join(flint, 'Spaces', 'Unicorn', 'Launch.md');
   await full(true);
   await writeFile(path, `${await readFile(path, 'utf8')}- [ ] Third step [id:: lau3t]\n`);
-  await expect(cloud).toHaveAttribute(
-    'title',
-    'Needs attention · Alex’s OneDrive is full',
-    { timeout: 10_000 },
-  );
+  await expect(cloud).toHaveAttribute('title', 'Needs attention · Alex’s OneDrive is full', {
+    timeout: 10_000,
+  });
   await expect(main.locator('.toast')).toContainText(
     'Alex’s OneDrive is full · Unicorn isn’t syncing all your changes',
   );
