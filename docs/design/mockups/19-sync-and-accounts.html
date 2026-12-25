@@ -260,7 +260,7 @@ function brand(){ return '<div class="brand"><img src="../../../assets/icon/flin
 function nav(icon, name, count, on){ return '<button class="nav' + (on ? ' on' : '') + '"><span class="tile">' + ic(icon) + '</span><span class="nav-name">' + name + '</span>' + (count ? '<span class="nav-count">' + count + '</span>' : '') + '</button>'; }
 function side(st){
   var one = st.spaces.length === 1; // one space: the old "Lists" label (D-189)
-  var title = {'':'Sync is off', ck:'Synced · 2 min ago', alert:'Needs attention: sign in again'}[st.cloud || ''];
+  var title = {'':'Sync is off', ck:'Synced · 2 min ago', alert:st.own === 'moved' ? 'Needs attention: your lists moved' : 'Needs attention: sign in again'}[st.cloud || ''];
   var tools = '<span class="tool" title="' + title + '">' + cl(st.cloud || '', 16) + (st.cloud === 'alert' ? '<i class="att-dot"></i>' : '') + '</span><span class="tool">' + ic('sort') + '</span><span class="tool">' + ic('plus') + '</span>';
   var headRow = one ? '<div class="section-label" style="padding:4px 0 4px 10px"><span class="grow">Lists</span></div>' :
     '<button class="space-btn">' + stile(SP.p) + '<span class="space-name">Personal</span><span class="space-chev">' + ic('chevDown', 12, 2.4) + '</span></button>';
@@ -277,24 +277,35 @@ function row(lead, name, note, ctl, cls){ return '<div class="settings-row ' + (
 function mark(lead, on){ return '<span class="lead-mark">' + lead + (on ? '<i class="att-dot"></i>' : '') + '</span>'; }
 function tile(svg){ return '<span class="tile b">' + svg + '</span>'; }
 function waiting(text){ return '<span class="waiting"><i class="pulse"></i>' + text + '</span>'; }
-var OWN = 'Sync your own lists', OWN_WHY = 'The same lists and notes on all your devices, through your Google Drive. Only you see them.';
+var OWN = 'Sync your own lists', OWN_WHY = 'Lists and notes outside your spaces, the same on all your devices, through Google Drive or OneDrive. Only you see them.';
+/* D-197: one place at a time; `where` is g (Google Drive) or m (OneDrive). */
+var PLACE = {
+  g: {name:'Google Drive', who:'Google', path:'My Drive › Flint', at:'My Drive › Flint', open:'Open in Drive', to:'Switch to OneDrive…'},
+  m: {name:'OneDrive', who:'Microsoft', path:'OneDrive › Apps › Flint', at:'My files › Apps › Flint', open:'Open in OneDrive', to:'Switch to Google Drive…'}
+};
+var ONLY = 'It asks for one folder of Flint’s own, Apps › Flint. Flint can’t open the rest of your OneDrive.';
 
 /* 1. Sync your own lists (SYNC-01). */
 function ownRow(st){
   var o = st.own, t = function(m, dot){ return mark(tile(cl(m, 16, 1.9)), dot); };
   if (o === 'off') return row(t(''), OWN, OWN_WHY, btn('primary', 'Start syncing…'), 'first');
-  if (o === 'ready') return row(t(''), OWN, OWN_WHY + '<br><b>Uses you@example.com, already connected.</b> No new sign-in.', btn('primary', 'Start syncing…'), 'first');
+  if (o === 'ready') return row(t(''), OWN, OWN_WHY + '<br><b>Google · you@example.com is already connected.</b> No new sign-in with it.', btn('primary', 'Start syncing…'), 'first');
   if (o === 'waiting') return row(t(''), OWN, waiting('Waiting for Google. Finish signing in in your browser.'), btn('secondary', 'Cancel'), 'first');
   if (o === 'failed') return row(t(''), OWN, OWN_WHY + '<span class="problem" role="alert">Google wasn’t connected: the sign-in wasn’t finished within 2 minutes. Nothing changed.</span>', btn('primary', 'Try again'), 'first top');
-  if (o === 'paused') return row(t('alert'), OWN, '<b>Paused</b> until you sign in to you@example.com again, below. Last synced yesterday, 18:40.', btn('quiet', 'Stop syncing…'), 'first') + under(o);
-  return row(t('ck'), OWN, 'On, with Google · you@example.com. Synced 2 min ago.', btn('secondary', 'Sync now') + btn('quiet', 'Stop syncing…'), 'first') + under(o);
+  if (o === 'moving') return row(t(''), OWN, waiting('Moving to OneDrive: 4 of 6 lists and notes copied.') + '<span style="display:block;margin-top:3px">You can go on working. Google Drive stays in use until everything has arrived.</span>', btn('secondary', 'Cancel'), 'first') + under(st);
+  if (o === 'movefailed') return row(t('ck'), OWN, 'On, with Google Drive · you@example.com. Synced 2 min ago.<span class="problem" role="alert">Your lists didn’t move: your OneDrive is full. Nothing changed: they still sync with Google Drive.</span>', btn('secondary', 'Try again') + btn('quiet', 'Stop syncing…'), 'first top') + under(st);
+  if (o === 'moved') return row(t('alert', true), OWN, '<b>Paused: your lists moved to OneDrive</b> on DESKTOP, today at 10:02. Changes you make here wait, and go along when you switch.', btn('primary', 'Switch this PC too…') + btn('quiet', 'Stop syncing…'), 'first top');
+  if (o === 'movedwait') return row(t('alert'), OWN, waiting('Waiting for Microsoft. Finish signing in in your browser.') + '<span style="display:block;margin-top:3px">' + ONLY + ' Use the account that DESKTOP uses.</span>', btn('secondary', 'Cancel'), 'first top');
+  if (o === 'paused') return row(t('alert'), OWN, '<b>Paused</b> until you sign in to you@example.com again, below. Last synced yesterday, 18:40.', btn('quiet', 'Stop syncing…'), 'first') + under(st);
+  return row(t('ck'), OWN, 'On, with ' + PLACE[st.where || 'g'].name + ' · you@example.com. Synced 2 min ago.', btn('secondary', 'Sync now') + btn('quiet', 'Stop syncing…'), 'first') + under(st);
 }
-function under(o){
+function under(st){
+  var o = st.own, w = PLACE[st.where || 'g'];
   return '<div class="under">' +
     row('', 'What syncs', 'Everything, or only what you choose.', '<div class="choice"><span>Everything</span><span class="on">Chosen items</span></div>') +
     row('', 'Chosen items', '5 lists, 1 note and 1 group: Inbox, Backend, Side projects (Website, Flint ideas), Reading, Trip ideas.', btn('secondary', 'Choose…')) +
     row('', 'Devices', '<span class="path">DESKTOP</span> · this PC, ' + (o === 'paused' ? 'yesterday, 18:40' : '2 min ago') + ' &nbsp;&nbsp; <span class="path">LAPTOP</span> · 1 h ago', '') +
-    row('', 'Drive folder', '<span class="path">My Drive › Flint</span> · plain markdown files', btn('secondary', 'Open in Drive')) +
+    row('', 'Where', w.name + ' · <span class="path">' + w.at + '</span>', o === 'moving' ? '' : btn('quiet', w.open) + btn('secondary', w.to)) +
   '</div>';
 }
 /* 2. Share lists with people (SPACE-05). */
@@ -322,25 +333,39 @@ function syncCard(st){ return '<div class="card settings-section"><span class="p
 function spacesCard(st){
   var has = function(id){ return st.spaces.indexOf(id) >= 0; };
   var g = 'you@example.com', m = st.twice ? 'you@example.com' : 'you@contoso.example';
-  var on = st.own === 'on';
+  var on = ['on', 'moving', 'movefailed'].indexOf(st.own) >= 0;
   return '<div class="card settings-section"><span class="panel-label" style="padding-bottom:4px">Spaces</span>' +
-    row(stile(SP.p, 'l'), 'Personal', on ? 'Only you. 6 lists and notes sync to your devices; 3 stay on this PC.' : st.own === 'paused' ? 'Only you. Sync is paused.' : 'Only you, on this PC.', '', 'first') +
+    row(stile(SP.p, 'l'), 'Personal', on ? 'Only you. 6 lists and notes sync to your devices; 3 stay on this PC.' : ['paused', 'moved', 'movedwait'].indexOf(st.own) >= 0 ? 'Only you. Sync is paused.' : 'Only you, on this PC.', '', 'first') +
     (has('h') ? row(mark(stile(SP.h, 'l'), st.own === 'paused'), 'Home', 'With Sam · ' + (st.own === 'paused' ? '<b>not syncing until you sign in to Google again</b>' : 'in your Google Drive (' + g + ')'), btn('secondary', 'Invite…') + btn('quiet', 'Leave…')) : '') +
     (has('u') ? row(stile(SP.u, 'l'), 'Unicorn', 'With Alex and Nino · in Alex’s OneDrive (' + m + ')', btn('secondary', 'Invite…') + btn('quiet', 'Leave…')) : '') +
     row(tile(ic('plus', 15)), 'Add a space', 'For this PC, your devices or other people. To join one, click the link in its invite, or paste it here.', btn('secondary', 'New space…') + btn('secondary', 'Join with a link…')) + '</div>';
 }
 
 /* ---------- Dialogs ---------- */
-function startDialog(){
-  var opt = function(on, name, note){ return '<div class="opt' + (on ? ' on' : '') + '"><div class="o1"><span class="radio' + (on ? ' on' : '') + '"></span>' + name + '</div><div class="o2">' + note + '</div></div>'; };
-  return '<div class="dim"></div><div class="dialog" style="width:600px;top:150px"><div class="dt">Sync your own lists</div>' +
-    '<div class="dlabel">With</div><div class="opts">' +
-      '<div class="opt on"><div class="o1"><span class="radio on"></span>Google</div><div class="o2 mono" style="font-size:11.5px">you@example.com</div></div>' +
-      '<div class="opt"><div class="o1"><span class="radio"></span>Another Google account…</div><div class="o2">Sign in in your browser</div></div></div>' +
+var opt = function(on, name, note){ return '<div class="opt' + (on ? ' on' : '') + '"><div class="o1"><span class="radio' + (on ? ' on' : '') + '"></span>' + name + '</div><div class="o2">' + note + '</div></div>'; };
+var ADDR = function(a){ return '<span class="mono" style="font-size:11.5px">' + a + '</span>'; };
+function chooseDialog(where, google, microsoft, note){
+  return '<div class="dim"></div><div class="dialog" style="width:600px;top:130px"><div class="dt">Sync your own lists</div>' +
+    '<div class="dlabel">Where?</div><div class="opts">' +
+      opt(where === 'g', 'Google Drive', google) + opt(where === 'm', 'OneDrive', microsoft) + '</div>' +
+    (note ? '<p class="dp">' + note + '</p>' : '') +
     '<div class="dlabel">What should sync?</div><div class="opts">' +
       opt(false, 'Everything', 'All lists, notes and groups, and new ones too. Simplest if this is your own computer.') +
       opt(true, 'Only what I choose', 'Nothing syncs until you turn it on for a list, note or group. Good for a work PC.') + '</div>' +
-    '<div class="actions"><span class="left">Goes to My Drive › Flint. You can change this any time.</span>' + btn('quiet', 'Cancel') + btn('primary', 'Start syncing') + '</div></div>';
+    '<div class="actions"><span class="left">Goes to ' + PLACE[where].path + '. You can switch at any time.</span>' + btn('quiet', 'Cancel') + btn('primary', where === 'm' ? 'Sign in and start' : 'Start syncing') + '</div></div>';
+}
+function startDialog(){ return chooseDialog('g', ADDR('you@example.com') + '<br><span class="link">Another account…</span>', 'Sign in in your browser', ''); }
+function startOneDrive(){ return chooseDialog('m', ADDR('you@example.com'), 'Sign in in your browser', '<b>Microsoft asks for one folder of Flint’s own.</b> Flint can’t open the rest of your OneDrive. It asks for more only if you make or join a shared space there.'); }
+function fact(icon, text){ return '<div class="stop"><span style="flex:0 0 18px;display:inline-flex;justify-content:center;color:var(--fl-text-muted)">' + ic(icon, 15) + '</span><span>' + text + '</span></div>'; }
+function switchDialog(back){
+  return '<div class="dim"></div><div class="dialog" style="width:560px;top:' + (back ? 130 : 160) + 'px"><div class="hd"><span class="tile" style="width:38px;height:38px;border-radius:11px">' + cl('', 19) + '</span><div><div class="dt">Switch your own lists to ' + (back ? 'Google Drive' : 'OneDrive') + '?</div><div class="dsub">you@example.com</div></div></div>' +
+    (back ? '<span class="problem" style="margin:0"><b style="font-weight:600">Google Drive still has your lists from 3 February,</b> when you left it. Your lists as they are now replace them. The old ones go to Google Drive’s trash, which keeps them for 30 days.</span>' : '') +
+    '<div class="well">' +
+      fact('folder', 'Flint copies your 6 lists and notes to <b style="font-weight:500">' + (back ? PLACE.g : PLACE.m).path + '</b>, and checks that they arrived.') +
+      fact('check', 'Then this PC syncs there. What’s in ' + (back ? 'OneDrive' : 'Google Drive') + ' stays, but is no longer updated.') +
+      fact('pc', 'LAPTOP pauses, and offers to switch too.') +
+      fact('people', 'Your spaces stay where they are: Home goes on in Google Drive.') + '</div>' +
+    '<div class="actions">' + btn('quiet', 'Cancel') + btn('primary', back ? 'Switch and replace' : 'Switch to OneDrive') + '</div></div>';
 }
 function disconnectDialog(){
   return '<div class="dim"></div><div class="dialog" style="width:520px;top:190px"><div class="hd"><span class="pdisc" style="width:38px;height:38px;font-size:16px">G</span><div><div class="dt">Disconnect Google on this PC?</div><div class="dsub">you@example.com</div></div></div>' +
@@ -351,6 +376,8 @@ function disconnectDialog(){
     '<p class="dp">To end Flint’s access on every device, remove it in <span class="link">your Google Account</span>.</p>' +
     '<div class="actions">' + btn('quiet', 'Cancel') + btn('primary', 'Disconnect on this PC') + '</div></div>';
 }
+function backDialog(){ return switchDialog(true); }
+function goDialog(){ return switchDialog(false); }
 function stopDialog(){
   return '<div class="dim"></div><div class="dialog" style="width:520px;top:190px"><div class="hd"><span class="tile" style="width:38px;height:38px;border-radius:11px">' + cl('slash', 19) + '</span><div class="dt">Stop syncing your own lists on this PC?</div></div>' +
     '<p class="dp">They stay here and in Google Drive, and your other devices go on syncing them. <b>Google · you@example.com stays connected:</b> Home goes on syncing.</p>' +
@@ -361,6 +388,9 @@ function stopDialog(){
 var G = {provider:'Google', email:'you@example.com', use:'Syncs your own lists and the space Home.'};
 var M = {provider:'Microsoft', email:'you@contoso.example', use:'Syncs the space Unicorn.'};
 var ALL = ['p','h','u'];
+var GS = {provider:'Google', email:'you@example.com', use:'Syncs the space Home.'};
+var MS = {provider:'Microsoft', email:'you@example.com', use:'Connected. Nothing syncs with it yet.'};
+var MO = {provider:'Microsoft', email:'you@example.com', use:'Syncs your own lists. Can open only its folder Apps › Flint.'};
 var STATES = [
   {id:'none', label:'1 · Nothing connected', own:'off', spaces:['p'],
    cap:'Two things to do, each with its own button: <b>sync your own lists</b>, <b>share lists with people</b>. Accounts come under them, and say that you don’t have to start there.'},
@@ -371,7 +401,9 @@ var STATES = [
   {id:'notused', label:'4 · Connected, sync off', own:'ready', spaces:['p','h'], accounts:[{provider:'Google', email:'you@example.com', use:'Syncs the space Home.'}],
    cap:'The same button in the same place as before connecting. The line under it says which account it will use, and that there is no second sign-in.'},
   {id:'start', label:'4b · Start syncing', own:'ready', spaces:['p','h'], accounts:[{provider:'Google', email:'you@example.com', use:'Syncs the space Home.'}], over:startDialog,
-   cap:'What Start syncing opens when a Google account is connected: today’s “What should sync?” with the account above it. With none connected, the browser’s sign-in comes first and this follows, as today.'},
+   cap:'<b>New (D-197):</b> what Start syncing opens: where, then what. An account that is already connected shows under its place; the browser’s sign-in comes after this, only when it is needed.'},
+  {id:'startonedrive', label:'4c · With OneDrive', own:'off', spaces:['p'], over:startOneDrive,
+   cap:'<b>New:</b> OneDrive chosen, no Microsoft account yet. It says beforehand what Microsoft’s page will ask for: one folder.'},
   {id:'waiting', label:'5 · Waiting', own:'waiting', spaces:['p'],
    cap:'The row you clicked waits, with Cancel where the button was. Nothing else moves.'},
   {id:'waitingadd', label:'5b · Waiting, adding', own:'on', cloud:'ck', spaces:['p','h'], accounts:[G], adding:true,
@@ -383,12 +415,26 @@ var STATES = [
   {id:'disconnect', label:'7 · Disconnect', own:'on', cloud:'ck', spaces:ALL, accounts:[G, M], over:disconnectDialog,
    cap:'<b>Recommended:</b> Flint forgets the account on this PC only. It names what stops syncing here and says that the other devices go on. Asking Google to revoke would sign out Flint on all of them.'},
   {id:'stop', label:'7b · Stop syncing', own:'on', cloud:'ck', spaces:ALL, accounts:[G, M], over:stopDialog,
-   cap:'Stopping your own lists’ sync is a different, smaller thing than disconnecting: the account stays for its spaces.'}
+   cap:'Stopping your own lists’ sync is a different, smaller thing than disconnecting: the account stays for its spaces.'},
+  {id:'switch', label:'8 · Switch', own:'on', cloud:'ck', spaces:['p','h'], accounts:[G, MS], over:goDialog,
+   cap:'<b>New:</b> from “Where”. Four facts, one line each: what is copied, what stays behind, what your other devices do, what doesn’t move.'},
+  {id:'switchback', label:'8b · Going back', own:'on', where:'m', cloud:'ck', spaces:['p','h'], accounts:[GS, MO], over:backDialog,
+   cap:'<b>New:</b> the same question for a place you left before: its old copies are replaced, and it says so first, with their date and where they go.'},
+  {id:'moving', label:'8c · Moving', own:'moving', cloud:'ck', spaces:['p','h'], accounts:[G, MS],
+   cap:'<b>New:</b> the row says how far it is. Cancel leaves everything as it was; the copies made so far go to OneDrive’s recycle bin.'},
+  {id:'movefailed', label:'8d · Couldn’t move', own:'movefailed', cloud:'ck', spaces:['p','h'], accounts:[G, MS],
+   cap:'<b>New:</b> said in its row, with the reason and what is still true: the old place goes on as before.'},
+  {id:'onedrive', label:'8e · On, with OneDrive', own:'on', where:'m', cloud:'ck', spaces:['p','h'], accounts:[GS, MO],
+   cap:'<b>New:</b> after switching. Google stays connected for Home; each account’s line says what it syncs now.'},
+  {id:'moved', label:'9 · Your other PC', own:'moved', cloud:'alert', spaces:['p','h'], accounts:[GS],
+   cap:'<b>New:</b> LAPTOP after DESKTOP switched. It pauses rather than going on with the old copies, and one button brings it along. The dot on the sidebar’s cloud leads here.'},
+  {id:'movedwait', label:'9b · Bringing it along', own:'movedwait', cloud:'alert', spaces:['p','h'], accounts:[GS],
+   cap:'<b>New:</b> it needs the same Microsoft account. With another one, Flint says that your lists aren’t there and offers Try another account.'}
 ];
 var NOTES = '<h2>Sync &amp; accounts: one section for two <span style="font-weight:400;color:var(--fl-text-muted)">(Proposed)</span></h2>' +
   '<div><h3>Why one is better than two</h3><ul><li>“Connect Google Drive” and “Add Google…” were the same act, the same browser page, with different results. Here you start from <b>what you want</b>, and Flint asks for an account when it needs one.</li><li>Two well-separated sections would still show your Google account in both, each with a Disconnect that means something else.</li><li>An account shows everything it is used for, in one place, before you disconnect it.</li></ul>' +
   '<h3>Reading order</h3><p>Your own lists, then other people, then the accounts behind both. Only the first thing worth doing is a white button; when nothing is waiting for you, none is.</p></div>' +
-  '<div><h3>Kept apart</h3><ul><li><b>Spaces</b> stays its own section, right below: it lists the spaces and their people.</li><li>Your own lists sync with Google only (D-161); a Microsoft account never offers it.</li><li>Square marks are lists and spaces, round ones are accounts.</li></ul>' +
+  '<div><h3>Kept apart</h3><ul><li><b>Spaces</b> stays its own section, right below: it lists the spaces and their people.</li><li>Your own lists sync with <b>one place at a time</b>, Google Drive or OneDrive (D-197); spaces are each in their own.</li><li>Square marks are lists and spaces, round ones are accounts.</li></ul>' +
   '<h3>Motion (03 §5, D-89)</h3><p>A row’s line crossfades in place when its state changes (<code>--fl-dur-state</code>); the settings under “Sync your own lists” and an account’s row fold in and out. The waiting dot pulses; it stands still under reduce-motion.</p></div>';
 
 function render(id){
