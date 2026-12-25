@@ -271,47 +271,81 @@ export class GoogleDrive implements Drive {
       );
       if (file.trashed) gone();
       // Made here a moment ago and nothing in it yet (the first sync was cut off): looked once more
-      // for an older one, that the search didn't know then. From its first file on it stays.
+      // for another, that the search didn't know then. From its first file on it stays.
       if (this.made?.id === file.id) {
         const { name: called } = this.made;
         if ((await this.children(file.id)).length > 0) this.made = null;
         else {
-          const [oldest] = await this.folders('flintFolder', called);
-          if (oldest && olderFirst(oldest, file) < 0) return this.instead(oldest, file);
+          const other = await this.chosen(await this.folders('flintFolder', called));
+          if (other && other.id !== file.id) {
+            this.made = null;
+            return { id: other.id, path: await this.path(other) };
+          }
         }
       }
       return { id: file.id, path: await this.path(file) };
     }
     // drive.file sees only what Flint made: a folder another of this user's PCs made is reused.
-    const [existing] = await this.folders('flintFolder', name);
+    const existing = await this.chosen(await this.folders('flintFolder', name));
     if (existing) return { id: existing.id, path: await this.path(existing) };
     const made = await this.makeFolder('flintFolder', name);
     this.made = { id: made.id, name };
     // Drive takes a second folder of the same name (D-199): another PC may be making one right now, and
     // neither would ever see the other's lists. The search lags behind what was just made: looked for
-    // until it knows this one, and a moment longer. Then every PC takes the oldest.
+    // until it knows this one, and a moment longer. Then every PC takes the same (`chosen`). The other
+    // one stays, empty: whether another PC has just put something in it can't be told for sure.
     for (let looked = LOOK_EVERY_MS; ; looked += LOOK_EVERY_MS) {
       await this.wait(LOOK_EVERY_MS);
       const all = await this.folders('flintFolder', name);
       const known = all.some((file) => file.id === made.id);
       if ((!known || looked < LOOK_FOR_MS) && looked < LOOK_AT_MOST_MS) continue;
-      const [oldest = made] = [...all, made].sort(olderFirst);
-      return oldest.id === made.id
-        ? { id: made.id, path: `My Drive › ${made.name}` }
-        : this.instead(oldest, made);
+      const one = (await this.chosen(known ? all : [...all, made])) ?? made;
+      if (one.id === made.id) return { id: made.id, path: `My Drive › ${made.name}` };
+      this.made = null;
+      return { id: one.id, path: await this.path(one) };
     }
   }
 
-  /** The older folder another PC made; the one made here goes, unless someone put files in it. */
-  private async instead(oldest: ApiFile, made: ApiFile): Promise<RemoteFolder> {
-    this.made = null;
-    if ((await this.children(made.id)).length === 0)
-      await this.json(`${DRIVE_API}/files/${encodeURIComponent(made.id)}?fields=id`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trashed: true }),
-      });
-    return { id: oldest.id, path: await this.path(oldest) };
+  /**
+   * The one of several sync folders that every PC takes (D-199): not one your lists moved away from,
+   * the one a device synced with last, one with lists before an empty one, the oldest. There are two
+   * when PCs made one each in the same moment (both empty: the oldest), or when a folder that was
+   * replaced by a new one came back from Drive's trash (the one in use, not the old lines).
+   */
+  private async chosen(all: readonly ApiFile[]): Promise<ApiFile | undefined> {
+    if (all.length < 2) return all[0];
+    const known = await Promise.all(
+      all.map(async (folder) => {
+        const files = await this.list(folder.id);
+        const file = files.find((each) => each.kind === 'meta' && each.flintId === 'compat.json');
+        let compat: { moved?: unknown; devices?: Record<string, { seen?: unknown } | null> } = {};
+        try {
+          if (file)
+            compat = JSON.parse(Buffer.from(await this.read(file)).toString('utf8')) as object;
+        } catch (error) {
+          // (Unreadable text says nothing; a failed request does stop this.)
+          if (!(error instanceof SyntaxError)) throw error;
+        }
+        const seen = Object.values(compat?.devices ?? {}).map(
+          (device) => Date.parse(String(device?.seen)) || 0,
+        );
+        return {
+          folder,
+          order: [
+            compat?.moved ? 1 : 0,
+            -Math.max(0, ...seen),
+            files.some((each) => each.kind === 'list') ? 0 : 1,
+          ],
+        };
+      }),
+    );
+    known.sort((one, other) => {
+      const at = one.order.findIndex((value, index) => value !== other.order[index]);
+      return at < 0
+        ? olderFirst(one.folder, other.folder)
+        : (one.order[at] ?? 0) - (other.order[at] ?? 0);
+    });
+    return known[0]?.folder;
   }
 
   /** Flint's folders of that name in this account, told by their mark, the oldest first. */

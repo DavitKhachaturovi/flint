@@ -207,6 +207,20 @@ async function google() {
     headers: JSON_TYPE,
     body: JSON.stringify({ name: FOLDER, mimeType: 'application/vnd.google-apps.folder' }),
   });
+  const made = performance.now();
+  await ask('A new folder is found by a search (how far Google’s search lags)', async () => {
+    const query = new URLSearchParams({
+      q: `name = '${FOLDER}' and trashed = false and mimeType = 'application/vnd.google-apps.folder'`,
+      fields: 'files(id)',
+    });
+    while (performance.now() - made < 30_000) {
+      const { files = [] } = await call('GET', `${api}/files?${query}`);
+      if (files.some((file) => file.id === folder.id))
+        return ['INFO', `after ${seconds(performance.now() - made)}`];
+      await wait(200);
+    }
+    return ['NO', 'not within 30 s'];
+  });
   const send = (method, path, metadata, text) =>
     call(method, `${upload}/files${path}?uploadType=multipart&fields=id`, {
       headers: { 'Content-Type': 'multipart/related; boundary=flint' },
