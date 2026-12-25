@@ -230,6 +230,7 @@ export function ChoiceSheet(props: {
             key={label}
             {...look}
             text={label}
+            plain={props.choices.every(({ icon }) => icon === undefined)}
             onPress={() => {
               props.onClose();
               onPress();

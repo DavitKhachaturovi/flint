@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -173,6 +174,20 @@ class FlintSystemModule : Module() {
     return count
   }
 
+  private fun documents(vararg types: String): Intent =
+    Intent(Intent.ACTION_OPEN_DOCUMENT)
+      .addCategory(Intent.CATEGORY_OPENABLE)
+      .setType("*/*")
+      .putExtra(Intent.EXTRA_MIME_TYPES, types)
+      .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+
+  /** Android's photo picker, which needs no permission; Android 12 has only the file browser. */
+  private fun photos(): Intent =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+      Intent(MediaStore.ACTION_PICK_IMAGES)
+        .putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, minOf(20, MediaStore.getPickImagesMaxLimit()))
+    else documents("image/*", "video/*")
+
   private fun start(intent: Intent, code: Int, promise: Promise): Boolean {
     val activity = appContext.currentActivity
     if (activity == null) {
@@ -242,13 +257,7 @@ class FlintSystemModule : Module() {
           intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
           start(intent, CAMERA, promise)
         } else {
-          val intent =
-            Intent(Intent.ACTION_OPEN_DOCUMENT)
-              .addCategory(Intent.CATEGORY_OPENABLE)
-              .setType("*/*")
-              .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-          if (kind == "gallery") intent.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
-          start(intent, PICK, promise)
+          start(if (kind == "gallery") photos() else documents("*/*"), PICK, promise)
         }
       if (!started) picking = null
     }

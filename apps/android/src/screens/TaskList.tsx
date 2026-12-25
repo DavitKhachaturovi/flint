@@ -191,23 +191,29 @@ export function TaskList(props: {
               <Animated.View
                 entering={FadeIn.duration(duration.state)}
                 exiting={FadeOut.duration(duration.fast)}
-                style={[styles.card, first && styles.cardFirst, last && styles.cardLast]}
               >
-                {!first && <View style={styles.line} />}
-                {part.kind === 'task' ? (
-                  <ReorderRow
-                    reorder={reorder}
-                    id={part.task.key}
-                    movable={movable && isTask.has(part.task.key)}
-                    onMenu={() => props.actions.menu(part.task)}
-                  >
-                    {(hold) => <TaskRow task={part.task} actions={props.actions} hold={hold} />}
-                  </ReorderRow>
-                ) : (
-                  <Text style={part.kind === 'heading' ? styles.heading : styles.other}>
-                    {part.text}
-                  </Text>
-                )}
+                {/* The whole piece of the card moves aside, its edges too. */}
+                <ReorderRow
+                  reorder={reorder}
+                  id={item.id}
+                  movable={movable && isTask.has(item.id)}
+                  onMenu={() => {
+                    if (part.kind === 'task') props.actions.menu(part.task);
+                  }}
+                >
+                  {(hold) => (
+                    <View style={[styles.card, first && styles.cardFirst, last && styles.cardLast]}>
+                      {!first && <View style={styles.line} />}
+                      {part.kind === 'task' ? (
+                        <TaskRow task={part.task} actions={props.actions} hold={hold} />
+                      ) : (
+                        <Text style={part.kind === 'heading' ? styles.heading : styles.other}>
+                          {part.text}
+                        </Text>
+                      )}
+                    </View>
+                  )}
+                </ReorderRow>
               </Animated.View>
             );
           }}
