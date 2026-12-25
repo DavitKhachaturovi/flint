@@ -41,6 +41,17 @@ export class FakeDrive {
    */
   static like: 'google' | 'onedrive' = 'google';
   private readonly one = FakeDrive.like === 'onedrive';
+
+  /** One with OneDrive's rules, whatever others follow. */
+  static oneDrive(): FakeDrive {
+    const { like } = FakeDrive;
+    FakeDrive.like = 'onedrive';
+    try {
+      return new FakeDrive();
+    } finally {
+      FakeDrive.like = like;
+    }
+  }
   private readonly files = new Map<string, Stored>();
   private readonly folders = new Map<
     string,

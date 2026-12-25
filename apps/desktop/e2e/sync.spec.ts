@@ -507,7 +507,7 @@ test('SYNC-02: Settings → Sync lists the devices that sync with this folder', 
 });
 
 test('SYNC-02: a Drive folder that needs a newer Flint pauses sync with Update Flint', async () => {
-  await setMeta('compat.json', ['sync'], 2);
+  await setMeta('compat.json', ['sync'], 3);
   await setMeta('compat.json', ['raisedBy'], {
     device: 'PIXEL-9',
     app: 'Flint for Android',

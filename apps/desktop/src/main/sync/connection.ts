@@ -77,7 +77,7 @@ export function googleConnection(fetch: Fetch, open: (url: string) => void): Syn
       });
       return { result, cancel: () => pending.cancel() };
     },
-    drive: (refreshToken, signal) =>
+    drive: ({ refreshToken }, signal) =>
       googleDriveFor(signal ? (url, init) => fetch(url, { ...init, signal }) : fetch, refreshToken),
     open,
     folderUrl,

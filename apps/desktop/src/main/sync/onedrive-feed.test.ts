@@ -1,6 +1,9 @@
 /** S5: OneDrive's change feed, on a scripted Graph that answers as R-S4 measured (docs/06 §8). */
 import { describe, expect, it } from 'vitest';
-import { oneDriveFeed } from './onedrive-feed.js';
+import type { FeedSource } from './change-feed.js';
+import { Graph } from './graph.fake.js';
+import { oneDriveFiles } from './onedrive-files.js';
+import { bothFeeds, oneDriveFeed, oneDriveFolderFeed } from './onedrive-feed.js';
 import { OneDrive, packRef } from './onedrive.js';
 
 const BASE = 'https://graph.microsoft.com/v1.0';
@@ -172,5 +175,54 @@ describe('OneDrive’s change feed', () => {
     g.state.expired = false;
     g.state.link = 'https://graph.microsoft.com.example/v1.0';
     await expect(feed.changesStart()).rejects.toThrow('no link');
+  });
+});
+
+describe('your own lists’ folder (SYNC-01, D-197)', () => {
+  it('names what changed in it, with the narrow access; another folder starts afresh', async () => {
+    const scripted = new Graph();
+    scripted.narrow = true;
+    const drive = scripted.drive('alex@example.com');
+    const files = oneDriveFiles(drive);
+    const { id } = await files.folder(null, 'Flint');
+    let folder: string | null = null;
+    const feed = oneDriveFolderFeed(drive, () => folder);
+    let token = await feed.changesStart();
+    const next = async (): Promise<readonly string[]> => {
+      const answer = await feed.changes(token);
+      token = answer.token;
+      expect(answer.spaces).toBe(false);
+      return answer.fileIds;
+    };
+    expect(await next()).toEqual([]);
+    // Your lists are here from now on.
+    folder = id;
+    expect(await next()).toEqual([]);
+    const list = await files.create(id, 'list', 'Trip', 'l-1', new Uint8Array([1]), 'LAPTOP');
+    expect(await next()).toContain(list.id);
+    expect(await next()).toEqual([]);
+    await files.trash(list);
+    expect(await next()).toEqual([list.id]);
+    folder = 'another';
+    await expect(next()).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('beside the spaces of the same account: both are asked, each with its own place', async () => {
+    const source = (name: string, spaces?: boolean): FeedSource => ({
+      changesStart: () => Promise.resolve(`${name}0`),
+      changes: (token) =>
+        Promise.resolve({
+          fileIds: [token],
+          token: `${name}${Number(token.slice(1)) + 1}`,
+          ...(spaces !== undefined && { spaces }),
+        }),
+    });
+    const quiet = bothFeeds(source('a', false), source('b', false));
+    const first = await quiet.changes(await quiet.changesStart());
+    expect(first).toMatchObject({ fileIds: ['a0', 'b0'], spaces: false });
+    expect((await quiet.changes(first.token)).fileIds).toEqual(['a1', 'b1']);
+    // One that doesn't say may have a space among them.
+    const told = bothFeeds(source('a'), source('b', false));
+    expect((await told.changes(await told.changesStart())).spaces).toBe(true);
   });
 });

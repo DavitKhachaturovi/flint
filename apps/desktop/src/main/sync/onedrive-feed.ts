@@ -123,3 +123,49 @@ export function oneDriveFeed(
     },
   };
 }
+
+/**
+ * The changes in the folder your own lists are in (SYNC-01, D-197): asked about the folder, as the
+ * whole drive's changes don't show it to an account that gave Flint only that (measured). `folder`:
+ * its ID, null while they aren't in this account.
+ */
+export function oneDriveFolderFeed(drive: OneDrive, folder: () => string | null): FeedSource {
+  const start = async (): Promise<string> => {
+    const id = folder();
+    const link = id === null ? null : await drive.startChanges(await drive.ownFile(id));
+    return JSON.stringify({ id, link });
+  };
+  return {
+    changesStart: start,
+    changes: async (token) => {
+      const known = JSON.parse(token) as { id: string | null; link: string | null };
+      // Another folder, or one at last: the sync that found it has seen what is there.
+      if (known.id !== folder() || known.link === null)
+        return { fileIds: [], token: await start(), spaces: false };
+      const { items, next } = await drive.changesSince(known.link);
+      return {
+        fileIds: items.map((item) => item.id),
+        token: JSON.stringify({ id: known.id, link: next }),
+        spaces: false,
+      };
+    },
+  };
+}
+
+/** Two sources of one account as one. */
+export function bothFeeds(one: FeedSource, other: FeedSource): FeedSource {
+  return {
+    changesStart: async () =>
+      JSON.stringify(await Promise.all([one.changesStart(), other.changesStart()])),
+    changes: async (token) => {
+      const [mine = '', theirs = ''] = JSON.parse(token) as string[];
+      const answers = await Promise.all([one.changes(mine), other.changes(theirs)]);
+      return {
+        fileIds: answers.flatMap((answer) => [...answer.fileIds]),
+        token: JSON.stringify(answers.map((answer) => answer.token)),
+        // (Not said means it may be.)
+        spaces: answers.some((answer) => answer.spaces !== false && answer.fileIds.length > 0),
+      };
+    },
+  };
+}

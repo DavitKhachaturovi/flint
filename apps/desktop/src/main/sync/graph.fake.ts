@@ -38,6 +38,8 @@ export class Graph {
   ]);
   readonly items = new Map<string, Item>();
   readonly calls: string[] = [];
+  /** Every item written, renamed, deleted or put back, in order (the changes Graph tells). */
+  readonly changed: Item[] = [];
   private counter = 0;
   clock = Date.UTC(2026, 2, 10, 9, 0);
   /** Runs once, when a write has passed its check: another write lands under it (R-S4). */
@@ -71,6 +73,7 @@ export class Graph {
   push(item: Item, content: Uint8Array): void {
     this.clock += 1000;
     item.versions.push({ content, time: this.clock });
+    this.changed.push(item);
   }
 
   eTag(item: Item): string {
@@ -124,6 +127,7 @@ export class Graph {
   rename(item: Item, name: string): void {
     item.name = name;
     item.moves++;
+    this.changed.push(item);
   }
 
   private view(item: Item): object {
@@ -211,8 +215,20 @@ export class Graph {
       }
       if (item.gone) return error(404, 'itemNotFound');
       if (rest === '' && method === 'GET') return json(this.view(item));
+      if (rest === '/delta') {
+        const token = new URLSearchParams(query).get('token') ?? '';
+        const from = token === 'latest' ? this.changed.length : Number(token);
+        return json({
+          value: this.changed
+            .slice(from)
+            .filter((each) => this.within(each, item))
+            .map((each) => ({ ...this.view(each), ...(each.gone && { deleted: {} }) })),
+          '@odata.deltaLink': `https://graph.microsoft.com/v1.0${where}?token=${this.changed.length}`,
+        });
+      }
       if (rest === '' && method === 'DELETE') {
         item.gone = true;
+        this.changed.push(item);
         return json(null, 204);
       }
       if (rest === '' && method === 'PATCH') {

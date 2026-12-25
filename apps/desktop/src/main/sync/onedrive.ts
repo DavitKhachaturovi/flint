@@ -146,6 +146,7 @@ interface GraphPermission {
 
 const FACTS =
   'id,name,eTag,cTag,size,description,createdDateTime,lastModifiedDateTime,parentReference';
+const ONEDRIVE_PAGE = /^https:\/\/(?:onedrive\.live\.com|1drv\.ms|[a-z0-9-]+\.sharepoint\.com)\//i;
 /** The app's own folder (`Apps/Flint`), made by the first request for it. */
 const APP_FOLDER = '/me/drive/special/approot';
 /** Requests tried again when Graph is busy, and how long each wait may be. */
@@ -483,6 +484,14 @@ export class OneDrive {
 
   async folderAt(ref: DriveRef): Promise<PlacedFolder> {
     return this.placed(await this.json<GraphItem>(`${this.path(ref)}?$select=${FACTS}`), ref.drive);
+  }
+
+  /** A file's or folder's page on OneDrive's site. */
+  async webUrl(ref: DriveRef): Promise<string> {
+    const { webUrl } = await this.json<{ webUrl?: string }>(`${this.path(ref)}?$select=webUrl`);
+    // Opened in the browser: nothing but Microsoft's own sites.
+    if (!webUrl || !ONEDRIVE_PAGE.test(webUrl)) throw new DriveError('other', 'no page for it');
+    return webUrl;
   }
 
   /** A folder in a folder, made when there is none. */

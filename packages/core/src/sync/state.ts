@@ -82,6 +82,8 @@ export interface Moving {
   copied: Record<string, Copied>;
   /** The old place says that they moved: from here on it is only finished, never undone. */
   marked: boolean;
+  /** Given up (cancelled, or it failed): what was copied is still to be taken away. */
+  dropped?: boolean;
 }
 
 export interface SyncState {
@@ -173,6 +175,7 @@ function readMoving(value: unknown): Moving | null {
       ),
     ),
     marked: moving.marked === true,
+    ...(moving.dropped === true && { dropped: true }),
   };
 }
 

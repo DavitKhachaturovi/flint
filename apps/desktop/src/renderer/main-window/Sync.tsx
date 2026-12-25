@@ -27,6 +27,10 @@ import { CloudIcon, type CloudMark } from './icons.js';
 
 export const SYNC_OFF: SyncStatusView = {
   phase: 'unavailable',
+  provider: 'google',
+  moving: null,
+  moved: null,
+  switchError: null,
   email: null,
   lastSync: null,
   folderId: null,

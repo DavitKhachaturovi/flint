@@ -109,7 +109,7 @@ async function pc(cipher: Cipher = plain, started = true) {
         cancel: () => void next.cancelled++,
       };
     },
-    drive: (token) => {
+    drive: ({ refreshToken: token }) => {
       const real = driveOf(token.replace(/-\d+$/, '')).as();
       return {
         ...real,
