@@ -16,6 +16,7 @@
  * kept (a first meeting): a line twice at worst, never one taken for deleted.
  */
 import { sha256 } from '../spaces/sha256.js';
+import { atOnce } from './at-once.js';
 import {
   LEFT_AFTER_MS,
   readMoved,
@@ -48,6 +49,9 @@ const CLAIM_RENEW_MS = 10 * 60_000;
 /** Moves remembered in a place, for devices that were away meanwhile. */
 const MOVES_MAX = 12;
 const TRIES = 5;
+/** D-198: files copied side by side; one above that size goes alone (it is in memory as a whole). */
+const COPIES_AT_ONCE = 4;
+const LARGE_FILE = 5 * 1024 * 1024;
 
 /** What was copied of a list: its revision in the old place, and its content's hash. */
 interface CopiedList {
@@ -399,6 +403,8 @@ async function leftOver(
 /** When this device last saw that the new place is still its own to fill. */
 interface Held {
   looked: number;
+  /** A look under way: copies made side by side share it. */
+  looking?: Promise<void> | null;
 }
 
 /** Whether any device may use a place as it is: neither left nor being filled. */
@@ -543,16 +549,30 @@ async function noteMarked(to: Place, { device }: MoveOptions, { id, mine }: Movi
 async function stillHeld(
   from: Place,
   to: Place,
+  options: MoveOptions,
+  moving: Moving,
+  held: Held,
+  now = false,
+): Promise<void> {
+  held.looking ??= lookAtHold(from, to, options, moving, held, now).finally(
+    () => (held.looking = null),
+  );
+  await held.looking;
+}
+
+async function lookAtHold(
+  from: Place,
+  to: Place,
   { device, now }: MoveOptions,
   { id, mine, marked }: Moving,
   held: Held,
-  atOnce = false,
+  always: boolean,
 ): Promise<void> {
   // (In a place in use nothing is done before the mark, and no claim is on it: the mark tells.)
   if (!mine && !marked) return;
   // (A clock set back counts as time gone by.)
   const since = Math.abs(now() - held.looked);
-  if (!atOnce && since < CLAIM_LOOK_MS) return;
+  if (!always && since < CLAIM_LOOK_MS) return;
   const old = (at: number): boolean => Math.abs(now() - at) >= CLAIM_RENEW_MS;
   if (!mine) {
     const mark = readMoved(await compatOf(from));
@@ -793,7 +813,13 @@ async function copyAll(
     }
     let done = 0;
     let copies = 0;
-    for (const file of newest.values()) {
+    // (Notes of copies made side by side go down one after the other, the latest last.)
+    let saving: Promise<void> = Promise.resolve();
+    const note = (): Promise<void> => {
+      saving = saving.catch(() => undefined).then(save);
+      return saving;
+    };
+    const one = async (file: RemoteFile): Promise<void> => {
       if (stop()) throw new MoveError('cancelled');
       await stillHeld(from, to, options, moving, held);
       const known = moving.copied[file.id];
@@ -802,7 +828,7 @@ async function copyAll(
       // devices have it. What differs is merged by each device's sync.
       if (!moving.mine && taken.has(`${file.kind} ${file.flintId}`)) {
         progress?.(++done, newest.size);
-        continue;
+        return;
       }
       if (known && copy && known.revision === file.revision) {
         // Written there since by nobody but this move.
@@ -848,7 +874,7 @@ async function copyAll(
           await to.drive.trash(written);
           delete moving.copied[file.id];
           if (attempt >= TRIES) throw new MoveError('mismatch', `a ${file.kind} doesn't match`);
-          continue;
+          return;
         }
         moving.copied[file.id] = {
           kind: file.kind,
@@ -859,9 +885,22 @@ async function copyAll(
           to: written.id,
         };
       }
-      await save();
+      await note();
       progress?.(++done, newest.size);
-    }
+    };
+    const wantedFiles = [...newest.values()];
+    // D-198: files the new place lacks are copied side by side, each checked and noted by itself.
+    // One written over a copy, or a large one, goes alone.
+    const alone = (file: RemoteFile): boolean =>
+      file.size > LARGE_FILE ||
+      moving.copied[file.id] !== undefined ||
+      taken.has(`${file.kind} ${file.flintId}`);
+    const [single, several] = [
+      wantedFiles.filter(alone),
+      wantedFiles.filter((file) => !alone(file)),
+    ];
+    await atOnce(several, COPIES_AT_ONCE, one);
+    for (const file of single) await one(file);
     // Once more, as long as something was copied: the old place may have changed meanwhile, and a
     // copy is only counted when the place lists it.
     if (copies === 0) return;

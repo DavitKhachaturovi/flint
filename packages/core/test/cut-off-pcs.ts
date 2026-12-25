@@ -43,6 +43,8 @@ export class CutPc {
   /** Called before each step: another PC may do something there. */
   before: ((step: string) => Promise<void>) | null = null;
   readonly busy = new Set<string>();
+  /** D-198: how long each step takes, so that those side by side end in any order. */
+  turns: (() => number) | null = null;
   /** How far this PC's clock is off (ms). */
   skew = 0;
   /** Lists sent to Drive. */
@@ -70,6 +72,8 @@ export class CutPc {
     if (this.closed) throw new Error('closed');
     this.steps++;
     await this.before?.(name);
+    for (let left = this.turns?.() ?? 0; left > 0; left--) await Promise.resolve();
+    if (this.closed) throw new Error('closed');
     const { stop } = this;
     if (stop?.how === 'locked') {
       if (name === `write ${stop.list}`) throw new Error('EBUSY');
@@ -320,6 +324,8 @@ export interface Scene {
   /** Lists are also deleted or moved to a space, and come back as they were. */
   readonly leaving?: boolean;
   readonly prepare?: (pc: CutPc, index: number) => void;
+  /** D-198: requests side by side are answered in any order. */
+  readonly uneven?: boolean;
   /** After a stop, before the next edit. */
   readonly stopped?: (pc: CutPc) => void;
 }
@@ -327,12 +333,16 @@ export interface Scene {
 /** People edit on every PC while syncs are cut off; what became of it once all is synced. */
 export async function cutOffPcs(
   seed: number,
-  { count = 2, races = false, leaving = false, prepare, stopped }: Scene = {},
+  { count = 2, races = false, leaving = false, uneven = false, prepare, stopped }: Scene = {},
 ): Promise<Outcome & { readonly agree: boolean; readonly quiet: boolean }> {
   const next = numbers(seed);
   const people = new People(next);
   const pcs = await synced(START, count, prepare);
   const [first] = pcs as [CutPc];
+  if (uneven) {
+    const draw = numbers(seed + 1);
+    for (const pc of pcs) pc.turns = () => Math.floor(draw() * 6);
+  }
   const lists = (pc: CutPc) => ({
     get: (id: string) => pc.lists.get(id)?.text,
     set: (id: string, text: string) => pc.set(id, text),

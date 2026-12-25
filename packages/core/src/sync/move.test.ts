@@ -371,6 +371,9 @@ it(`any order of typing, syncing, moving and following, cut off anywhere: nothin
     const next = numbers(SEED * 100_003 + run);
     const below = (count: number): number => Math.floor(next() * count);
     const { pcs } = await start(below(3) === 0 ? ['A', 'B', 'C'] : ['A', 'B']);
+    // D-198: copies side by side, answered in any order.
+    const draw = numbers(run);
+    if (run % 2 === 1) for (const pc of pcs) pc.turns = () => Math.floor(draw() * 6);
     const typed: { id: string; word: string }[] = [];
     const stop = (): Stop | null => {
       if (below(3) > 0) return null;

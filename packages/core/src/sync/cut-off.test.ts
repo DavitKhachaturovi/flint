@@ -973,6 +973,17 @@ for (const leaving of [false, true])
     );
   }, 300_000);
 
+it('the same with requests side by side answered in any order (D-198)', async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.nat(), fc.boolean(), async (seed, leaving) => {
+      const outcome = await cutOffPcs(seed, { leaving, uneven: true });
+      expectKept(outcome);
+      expect([outcome.agree, outcome.quiet]).toEqual([true, true]);
+    }),
+    { numRuns: Math.ceil(RUNS / 2), ...SAME_RUNS },
+  );
+}, 300_000);
+
 it('a list deleted and brought back around a stop, or a task moved in it: words the random runs once lost', async () => {
   for (const [seed, count] of [
     // A delete that was cut off, undone, and the list put up by another PC meanwhile.
