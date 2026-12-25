@@ -45,8 +45,9 @@ function readDraft(value: unknown): CaptureDraft {
     const body = rest.join('\n').trim();
     return { title, blocks: body === '' ? [] : [{ kind: 'text', text: body }] };
   }
-  const { title, blocks, inert } = (value ?? {}) as {
+  const { title, blocks, inert, note } = (value ?? {}) as {
     title?: unknown;
+    note?: unknown;
     blocks?: unknown;
     inert?: unknown;
   };
@@ -64,6 +65,7 @@ function readDraft(value: unknown): CaptureDraft {
   return {
     title: text,
     ...(ranges.length > 0 ? { inert: ranges } : {}),
+    ...(typeof note === 'string' ? { note } : {}),
     blocks: Array.isArray(blocks)
       ? blocks.filter(
           (block): block is CaptureBlock =>

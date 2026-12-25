@@ -16,6 +16,7 @@ import {
   ImageIcon,
   PinIcon,
   ReminderBellIcon,
+  SubtasksIcon,
 } from '../main-window/icons.js';
 import type { Ghost } from './ghosts.js';
 import { parseCapture, type ListInfo } from '@flint/core/shorthand';
@@ -90,6 +91,9 @@ export interface RowHandlers {
   /** TASK-05, D-53: bodies shown inline, and the body indicator (inline or the task's page). */
   readonly expanded: ReadonlySet<string>;
   readonly onBody: (task: TaskRow) => void;
+  /** TASK-04, D-198: the tasks whose subtasks are folded away, and the button that does it. */
+  readonly folded?: ReadonlySet<string>;
+  readonly onFold?: (task: TaskRow) => void;
   /** D-79: the image indicator opens the lightbox on the task's images. */
   readonly onImages: (task: TaskRow) => void;
   /** D-93: Today's list chip opens the task's own list, the task selected there. */
@@ -176,6 +180,7 @@ export function Row(
   } = props;
   const isEditing = !ghost && editing?.kind === 'task' && editing.key === task.key;
   const compact = props.variant === 'compact';
+  const folded = props.folded?.has(task.key) === true;
   // D-111: the shorthand typed while editing, shown on the row as it is typed.
   const [typed, setTyped] = useState('');
   useEffect(() => {
@@ -418,6 +423,27 @@ export function Row(
           </span>
         )}
         {task.done && task.completed && <span>{task.completed}</span>}
+        {!compact && !subtask && !task.done && props.onFold && task.subtasks.length > 0 && (
+          // D-198: folds the subtasks away and back; folded, it says how many are done.
+          <button
+            type="button"
+            className={folded ? 'body-toggle subtasks-toggle' : 'body-toggle subtasks-toggle open'}
+            title={folded ? 'Show the subtasks' : 'Hide the subtasks'}
+            aria-label={folded ? 'Show the subtasks' : 'Hide the subtasks'}
+            aria-expanded={!folded}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onFold?.(task);
+            }}
+          >
+            <SubtasksIcon />
+            {folded && (
+              <span className="subtasks-count">
+                {task.subtasks.filter((each) => each.done).length}/{task.subtasks.length}
+              </span>
+            )}
+          </button>
+        )}
         {!compact && !task.code && hasImages && (
           <button
             type="button"

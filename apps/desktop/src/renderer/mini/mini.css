@@ -500,8 +500,17 @@ body {
   transition: color var(--fl-dur-fast) ease;
 }
 
+.mini-tabs .trash-tab.mini-tab-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-right: 8px;
+}
+
 .mini-tab-list:hover .mini-tab-pick,
-.mini-tab-list.on .mini-tab-pick {
+.mini-tab-list.on .mini-tab-pick,
+.mini-tab-note:hover .mini-tab-pick,
+.mini-tab-note.on .mini-tab-pick {
   color: var(--fl-text-muted);
 }
 

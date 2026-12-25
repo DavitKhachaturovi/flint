@@ -1448,3 +1448,20 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 5 | The screens, the palette commands, the motion; the place named everywhere | SYNC-01, SPACE-10 · Built (on `next`) | 02, mockup 19 |
 | 6 | On real accounts: a switch there and back, two PCs, a list deleted and edited | SYNC-01 · To try (Davit) | handoff §0 |
 | 7 | The privacy page says OneDrive for your own lists too | WEB-01 · Waits for Davit's OK on the wording | D-197 |
+
+## After 1.11.0: Davit’s round (D-198)
+
+| # | Item | Where | Notes |
+|---|---|---|---|
+| 1 | Leaving a field in any way saves it; only Esc discards; a dialog with text stays on a click outside | UX · Built | 03, `leave-field.ts`, `feedback.spec.ts` |
+| 2 | Completed open or folded, kept for the next start | TASK-06 · Built | 02, `feedback.spec.ts` |
+| 3 | Subtasks fold with their button, the menu and Ctrl+K; "1/3" while folded | TASK-04 · Built (Proposed details) | 02, `feedback.spec.ts` |
+| 4 | `##` in the popup: arrows go through the lists | CAP-05 · Built | 02, `smoke.spec.ts` |
+| 5 | Note mode in the popup (button, Ctrl+J), its target and picker; the dead `+` gone | CAP-12 · Built | 02, `feedback.spec.ts`, `workspace.test.ts` |
+| 6 | The popup appears once | CAP-01 · Built | D-198 |
+| 7 | Reminders from before this PC could show them don’t ring | REM-07 · Built | 02, `reminders.test.ts`, `feedback.spec.ts` |
+| 8 | Mini: today’s passed reminders stay; the Note tab opens any note | MINI-01 · Built | 02, `feedback.spec.ts` |
+| 9 | Pictures never cropped | MEDIA-01 · Built | 02, `feedback.spec.ts` |
+| 10 | Export as PDF… | DATA-05 · Built (Proposed look) | 02, `note-pdf.test.ts`, `feedback.spec.ts` |
+| 11 | Copy ID; `find` takes an ID | AGENT-01 · Built | 02, `agents.test.ts`, `feedback.spec.ts` |
+| 12 | The space card fits the window, long names end in "…", Add beside an address, scroll bars clear of rounded corners | SPACE-05, SPACE-08 · Built | 02, 09, `feedback.spec.ts` |

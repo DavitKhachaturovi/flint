@@ -248,6 +248,8 @@ Details of the Navigate/Edit model and the composer, built in M4 (**Proposed**, 
 
 ---
 
+**Nothing typed is lost by going somewhere else (D-198, Davit):** a field edited in place saves when it is left, however it is left: a click on another task, list, tab or empty space, a shortcut, another window. **Only Esc (or Cancel) discards**, where a field has something to put back. The press that leaves a field saves it first and then does its own work (`ui/leave-field.ts`; a new inline field is added there). A dialog with something typed in it doesn’t close on a click outside (it nudges); Esc and Cancel close it. A link pattern left half-typed is there again when Settings is opened next.
+
 ## 5. Motion
 
 - **Spring animations** on drag-and-drop and reorder: snappy, physical, quick to settle.

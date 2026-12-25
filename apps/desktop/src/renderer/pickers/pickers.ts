@@ -492,12 +492,13 @@ export function openNotePicker(
   host: PickerHost,
   notes: readonly NotePick[],
   onPick: (id: string) => void,
+  options: { readonly placeholder?: string } = {},
 ): void {
-  const opened = openPanel(host, 'Open a note');
+  const opened = openPanel(host, options.placeholder ?? 'Open a note');
   if (!opened) return;
   const { panel, close, show } = opened;
   const search = element('input', 'fl-picker-search');
-  search.placeholder = 'Open a note…';
+  search.placeholder = options.placeholder ?? 'Open a note…';
   search.spellcheck = false;
   const box = element('div', 'fl-picker-rows five');
   panel.append(search, box);

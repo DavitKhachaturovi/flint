@@ -51,23 +51,24 @@
         <div class="tool-group">
           <button
             type="button"
-            class="tool"
-            data-insert="attach"
-            aria-label="Attach"
-            title="Paste a screenshot with Ctrl+V"
-            disabled
+            class="tool note-mode"
+            aria-label="Quick note"
+            aria-pressed="false"
+            title="Write a quick note instead (Ctrl+J)"
           >
             <svg
-              width="16"
-              height="16"
+              width="15"
+              height="15"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
               stroke-width="1.9"
               stroke-linecap="round"
+              stroke-linejoin="round"
               aria-hidden="true"
             >
-              <path d="M12 5v14M5 12h14"></path>
+              <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"></path>
+              <path d="M14 3v6h6M8 13h8M8 17h5"></path>
             </svg>
           </button>
           <button type="button" class="tool" data-picker="priority" aria-label="Set priority">
@@ -118,9 +119,9 @@
         </div>
         <span class="hint">Enter saves · Esc keeps draft · Shift+Esc discards</span>
         <div class="tool-group">
-          <span class="target"
-            ><img class="target-icon" alt="" /><span class="target-name">Inbox</span></span
-          >
+          <button type="button" class="target" disabled>
+            <img class="target-icon" alt="" /><span class="target-name">Inbox</span>
+          </button>
           <button type="button" class="send" aria-label="Save task">
             <svg
               width="16"

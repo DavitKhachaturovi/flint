@@ -1404,6 +1404,20 @@ function sampleOf(pattern: LinkPattern): { short: string; url: string } {
   };
 }
 
+/** D-198: link patterns half-typed when Settings was left, for the session (as the composer keeps drafts). */
+const linkDrafts = new Map<
+  string,
+  {
+    readonly url: string;
+    readonly short: string;
+    readonly typed: boolean;
+    readonly url2: string;
+    readonly short2: string;
+  }
+>();
+const draftKey = (pattern: LinkPattern | undefined): string =>
+  pattern ? `${pattern.short} ${pattern.url}` : 'new';
+
 /**
  * NOTE-07, D-84, D-104, D-105: the user's link patterns, each as its short form and where it links,
  * with Edit (the same editor, as it was left) and Delete (asked inline); the editor that makes one
@@ -1421,7 +1435,13 @@ function LinkPatternList(props: {
   const [deleting, setDeleting] = useState<number | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
   useEffect(() => {
-    void window.flintMain.linkPatterns().then(setPatterns);
+    void window.flintMain.linkPatterns().then((found) => {
+      setPatterns(found);
+      // D-198: one left half-typed is open again, as it was.
+      const at = found.findIndex((pattern) => linkDrafts.has(draftKey(pattern)));
+      if (at >= 0) setEditing(at);
+      else if (linkDrafts.has('new')) onAdding(true);
+    });
     void window.flintMain.builtInLinksOff().then(setOff);
   }, []);
   const save = (next: readonly LinkPattern[]): void => {
@@ -1442,6 +1462,7 @@ function LinkPatternList(props: {
     patterns ? (
       <LinkPatternEditor
         key={index ?? 'new'}
+        draft={index === null ? 'new' : draftKey(patterns[index])}
         initial={index === null ? null : (patterns[index] ?? null)}
         existing={patterns.filter((_, at) => at !== index)}
         onSave={(pattern) => {
@@ -1627,25 +1648,42 @@ const MANY_MATCHES = 20;
  * lists and notes it would link now. Advanced shows the pattern made.
  */
 function LinkPatternEditor(props: {
+  /** Where what is typed waits when Settings is left (D-198): the pattern's own, or `new`. */
+  readonly draft: string;
   /** Edit: the pattern as it was left (its examples, or one made from it). */
   readonly initial: LinkPattern | null;
   readonly existing: readonly LinkPattern[];
   readonly onSave: (pattern: LinkPattern) => void;
   readonly onCancel: () => void;
 }): ReactElement {
-  const { initial, existing, onSave, onCancel } = props;
+  const { initial, existing } = props;
+  const kept = linkDrafts.get(props.draft);
+  const onSave = (pattern: LinkPattern): void => {
+    linkDrafts.delete(props.draft);
+    props.onSave(pattern);
+  };
+  const onCancel = (): void => {
+    linkDrafts.delete(props.draft);
+    props.onCancel();
+  };
   const start = initial
     ? (initial.examples ?? [
         { url: `https://${sampleOf(initial).url}`, short: sampleOf(initial).short },
       ])
     : [];
-  const [url, setUrl] = useState(start[0]?.url ?? '');
-  const [short, setShort] = useState(start[0]?.short ?? '');
-  const [typed, setTyped] = useState(initial !== null);
-  const [url2, setUrl2] = useState(start[1]?.url ?? '');
-  const [short2, setShort2] = useState(start[1]?.short ?? '');
+  const [url, setUrl] = useState(kept?.url ?? start[0]?.url ?? '');
+  const [short, setShort] = useState(kept?.short ?? start[0]?.short ?? '');
+  const [typed, setTyped] = useState(kept?.typed ?? initial !== null);
+  const [url2, setUrl2] = useState(kept?.url2 ?? start[1]?.url ?? '');
+  const [short2, setShort2] = useState(kept?.short2 ?? start[1]?.short ?? '');
   // Once asked for, the second example stays while it is typed (it vanished mid-word: D-105).
-  const [second, setSecond] = useState(start.length > 1);
+  const [second, setSecond] = useState(start.length > 1 || (kept?.url2 ?? '') !== '');
+  /** What it opened with: only something typed is kept. */
+  const opened = useRef(`${start[0]?.url ?? ''}\n${start[0]?.short ?? ''}\n${start[1]?.url ?? ''}`);
+  useEffect(() => {
+    if (`${url}\n${short}\n${url2}` === opened.current) linkDrafts.delete(props.draft);
+    else linkDrafts.set(props.draft, { url, short, typed, url2, short2 });
+  }, [props.draft, url, short, typed, url2, short2]);
   const [advanced, setAdvanced] = useState(false);
   const [matches, setMatches] = useState<number | null>(null);
   const first = useRef<HTMLInputElement>(null);

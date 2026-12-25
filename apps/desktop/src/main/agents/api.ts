@@ -573,6 +573,30 @@ export class AgentApi {
       }
     }
     const hits = [...named, ...inside];
+    // D-198: a pasted ID (Copy ID) finds its item, first, done or not.
+    if (query !== '' && !scope && !taskFilters) {
+      const task = type === 'any' || type === 'task' ? view.task(query) : undefined;
+      const list = view.lists.find((each) => each.id === query);
+      const group = view.groups.find((each) => each.id === query);
+      const exact: FindHit | null = task
+        ? hitOf(task, now)
+        : list && (type === 'any' || type === list.kind)
+          ? {
+              kind: list.kind,
+              id: list.id,
+              name: list.name,
+              ...(list.groupRef && { group: list.groupRef }),
+              ...(list.spaceRef && { space: list.spaceRef }),
+              ...(list.kind === 'list' && { open: list.open }),
+            }
+          : group && (type === 'any' || type === 'group')
+            ? { kind: 'group', id: group.id, name: group.name }
+            : null;
+      if (exact) {
+        const others = hits.filter((hit) => hit.id !== exact.id);
+        hits.splice(0, hits.length, exact, ...others);
+      }
+    }
     return { hits: hits.slice(0, limit), more: hits.length > limit };
   }
 

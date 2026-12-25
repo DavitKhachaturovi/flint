@@ -463,6 +463,48 @@ button:focus-visible {
   color: var(--fl-text-muted);
 }
 
+.target-name {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* CAP-12, D-198: in Note mode the note's name opens the picker; the task tools fade away. */
+.target:not(:disabled) {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--fl-radius-tile);
+  transition:
+    background-color var(--fl-dur-fast),
+    color var(--fl-dur-fast);
+}
+
+.target:not(:disabled):hover {
+  background: var(--fl-ground-tile);
+  color: var(--fl-text-primary);
+}
+
+.note-mode[aria-pressed='true'] {
+  background: var(--fl-ground-tile);
+  box-shadow: inset 0 0 0 1px var(--fl-edge-chip);
+  color: var(--fl-text-highlight);
+}
+
+.tool[data-picker] {
+  transition:
+    background-color var(--fl-dur-fast),
+    color var(--fl-dur-fast),
+    opacity var(--fl-dur-base) ease,
+    transform var(--fl-dur-base) ease;
+}
+
+.card.noting .tool[data-picker] {
+  opacity: 0;
+  transform: translateX(-6px);
+  pointer-events: none;
+}
+
 .target-icon {
   width: 16px;
   height: 16px;

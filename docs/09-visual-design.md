@@ -229,6 +229,8 @@ Three levels, all opaque:
 
 ---
 
+- **Scroll bars in rounded boxes (D-198):** a box that scrolls to its own edge keeps the bar clear of its corners: the track ends one corner radius from each rounded end (`app.css`, beside the scroll bar’s style; the context panel since D-96).
+
 ## 9. Motion
 
 - **Spring:** `cubic-bezier(.2, .9, .3, 1.15)` for movement (drag settle, row leaving, chevron, menus, toasts).

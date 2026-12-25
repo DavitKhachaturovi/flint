@@ -486,6 +486,7 @@
 /* Images inline (MEDIA-01): from the Flint folder only; a click opens the lightbox. */
 .cm-fl-image {
   display: inline-block;
+  max-width: 100%;
   vertical-align: top;
 }
 
@@ -498,7 +499,7 @@
   margin: 4px 0 6px;
   border-radius: var(--fl-radius-tile);
   box-shadow: 0 0 0 1px var(--fl-edge-card);
-  object-fit: cover;
+  object-fit: contain;
   cursor: zoom-in;
 }
 

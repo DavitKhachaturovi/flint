@@ -3,9 +3,9 @@ import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
-import { dirname, extname, isAbsolute, join } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import {
   app,
   BrowserWindow,
@@ -144,7 +144,14 @@ import {
 import { prepareFlintFolder } from './storage/flint-folder.js';
 import { checkFolder, clashes, copyFlintFolder } from './storage/folder-change.js';
 import { searchLists, searchTrash } from './search.js';
-import { compileLinkPatterns, findShortForms, readLinkPatterns } from '../shared/link-patterns.js';
+import {
+  compileLinkPatterns,
+  findShortForms,
+  readLinkPatterns,
+  setBuiltInLinksOff,
+  setLinkPatterns,
+} from '../shared/link-patterns.js';
+import { pdfName, pdfPage, printNote } from './note-pdf.js';
 import { ReminderService } from './reminder-service.js';
 import type { ToastPlan } from './reminders.js';
 import { watchListFolder, watchSpaces } from './storage/watcher.js';
@@ -352,6 +359,11 @@ process.on('uncaughtException', (error) => {
   );
 });
 
+// CAP-01, D-111, D-198: Chromium fades a window in by itself when it is shown (200 ms from nothing),
+// but only after the window's last picture has been on the screen for a frame or two: the capture
+// popup seemed to appear, vanish and appear again. Flint's windows have their own way in and out.
+app.commandLine.appendSwitch('wm-window-animations-disabled');
+
 // D-156: in end-to-end tests the windows sit off-screen, never focused. Chromium can then take a
 // window for occluded or in the background and stop drawing frames and slow its timers to one a
 // second, now and then, on a busy runner: a click waiting for a frame hung, short timers took
@@ -412,6 +424,9 @@ function mediaFile(url: string): string | null {
 function serveRenderer(): void {
   const root = join(import.meta.dirname, '../renderer');
   schemes.handle(APP_SCHEME, async (request) => {
+    // DATA-05, D-198: a note being printed to a PDF.
+    const page = pdfPage(request.url);
+    if (page) return new Response(page, { headers: { 'Content-Type': contentType('page.html') } });
     const file =
       resolveRendererFile(request.url, root) ??
       mediaFile(request.url) ??
@@ -1601,6 +1616,15 @@ async function start(): Promise<void> {
       tourEvent('made');
     return outcome;
   });
+  // AGENT-01, D-198: Copy ID: only an ID (a short word), never text from a page.
+  ipcMain.handle(Channels.mainCopyId, async (event, id: unknown) => {
+    if (!owns(event.sender) || typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) return false;
+    // D-93: tests never touch the real clipboard.
+    const testing = e2eHooks();
+    if (testing) (testing.copied ??= []).push(id);
+    else await clipboard.writeText(id);
+    return true;
+  });
   ipcMain.handle(Channels.mainReserveId, (event) =>
     owns(event.sender) ? workspace.reserveId() : null,
   );
@@ -2053,6 +2077,38 @@ async function start(): Promise<void> {
       dialog.showErrorBox('Flint', `The Flint folder couldn't be exported: ${String(error)}`);
     }
   };
+  /** DATA-05, D-198: Export as PDF…: one note, as it is saved now, where the user chooses. */
+  ipcMain.handle(Channels.mainExportPdf, async (event, id: unknown) => {
+    if (!owns(event.sender) || typeof id !== 'string') return null;
+    await workspace.settled();
+    const note = workspace.view(id, new Date());
+    if (!note || note.mode !== 'note') return null;
+    const picked = testHooks
+      ? { canceled: false, filePath: testHooks.savePdfTo }
+      : await dialog.showSaveDialog(mainWindow, {
+          title: 'Export as PDF',
+          defaultPath: join(app.getPath('documents'), pdfName(note.name)),
+          filters: [{ name: 'PDF', extensions: ['pdf'] }],
+        });
+    if (picked.canceled || !picked.filePath) return null;
+    try {
+      setLinkPatterns(settingsFile.current.linkPatterns);
+      setBuiltInLinksOff(settingsFile.current.builtInLinksOff);
+      await writeFile(picked.filePath, await printNote(note.name, note.noteText ?? ''));
+      log('a note exported as a PDF');
+      if (!testHooks) shell.showItemInFolder(picked.filePath);
+      return { ok: true, message: `Saved ${basename(picked.filePath)}` };
+    } catch (error) {
+      log(`PDF export failed: ${String(error)}`);
+      const busy = ['EBUSY', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '');
+      return {
+        ok: false,
+        message: busy
+          ? 'That PDF is open in another app: close it there, or choose another name'
+          : 'The PDF couldn’t be saved; see Flint’s log',
+      };
+    }
+  });
   // DATA-02, TASK-06, D-97: the Trash view and what it does.
   ipcMain.handle(Channels.mainTrash, (event) =>
     owns(event.sender) ? workspace.trashView() : { deleted: [], archived: [] },
@@ -2123,10 +2179,30 @@ async function start(): Promise<void> {
   await drafts.load();
   /** The follow-up message for the next popup open (D-26), and what its Undo reverts. */
   let notice: { readonly popup: PopupNotice; readonly undo: CreatedList | null } | null = null;
+  /** D-198: set once the reminders run; called when your own lists start syncing on this PC. */
+  let remindersJoined = (): void => undefined;
+  let syncWasOn: boolean | null = null;
   /** What the popup's renderer last reported: does it hold anything (D-41)? */
   let popupHasContent = drafts.hasContent;
 
   /** What the popup shows when it opens (CAP-08, D-26, D-38, D-39). */
+  /** CAP-12, D-198: the notes Note mode can add to, newest first, and today's latest quick one. */
+  const popupNotes = (): Pick<PopupShown, 'notes' | 'latestNote'> => {
+    const now = new Date();
+    const all = workspace.summaries(now);
+    return {
+      notes: all
+        .filter((list) => list.mode === 'note')
+        .sort((a, b) => (b.made ?? 0) - (a.made ?? 0))
+        .map((list) => ({
+          id: list.id,
+          label: list.quick?.label ?? list.name,
+          quick: list.quick !== undefined,
+          ...(list.made !== undefined && { made: list.made }),
+        })),
+      latestNote: workspace.latestQuickNote(now, all),
+    };
+  };
   const popupState = (): Omit<PopupShown, 'hotkeyAt'> => ({
     draft: drafts.draft,
     previousDraft: drafts.hasPrevious,
@@ -2137,6 +2213,7 @@ async function start(): Promise<void> {
     })),
     notice: notice?.popup ?? null,
     lists: workspace.listInfos(),
+    ...popupNotes(),
     linkPatterns: settingsFile.current.linkPatterns,
     builtInLinksOff: settingsFile.current.builtInLinksOff,
   });
@@ -2420,6 +2497,23 @@ async function start(): Promise<void> {
     // exactly this that is cleared once saved.
     await drafts.set(capture.draft).catch(() => undefined);
     try {
+      // CAP-12, D-198: Note mode: into a note instead.
+      if (capture.draft.note !== undefined) {
+        const { note } = capture.draft;
+        const saved = await workspace.captureToNote(
+          { text: capture.text, note, attachments },
+          new Date(),
+        );
+        if (saved.kind === 'saved') {
+          log(
+            `capture saved to a note; Enter → durably on disk ${(epochNow() - capture.keyAt).toFixed(1)} ms`,
+          );
+          notice = null;
+        }
+        await drafts.clearIf(capture.draft, attachments);
+        e2eHooks()?.captured.push(capture.text);
+        return;
+      }
       const outcome = await workspace.capture({ ...capture, attachments }, new Date());
       if (outcome.kind === 'saved') {
         const diskMs = epochNow() - capture.keyAt;
@@ -2809,6 +2903,11 @@ async function start(): Promise<void> {
           groups: () => Promise.resolve(workspace.syncGroups()),
           log,
           onStatus: (view) => {
+            // D-198: connected just now (not at a start): the reminders already passed in the lists
+            // about to arrive don't all ring here.
+            const on = !['unavailable', 'disconnected', 'signing-in'].includes(view.phase);
+            if (on && syncWasOn === false) remindersJoined();
+            if (view.phase !== 'unavailable') syncWasOn = on;
             if (!mainWindow.isDestroyed())
               mainWindow.webContents.send(Channels.mainSyncChanged, view);
           },
@@ -3517,9 +3616,11 @@ async function start(): Promise<void> {
     const reminders = await ReminderService.start({
       statePath: join(app.getPath('userData'), 'reminders-state.json'),
       tasks: () => workspace.reminderTasks(),
+      lists: () => workspace.listInfos().map((info) => info.id),
       show: showReminders,
       log,
     });
+    remindersJoined = () => reminders.joined();
     if (hooks)
       hooks.screenLock = (locked) => {
         if (locked) reminders.lock();
