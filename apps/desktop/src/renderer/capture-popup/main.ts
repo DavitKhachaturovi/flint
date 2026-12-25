@@ -410,14 +410,17 @@ function apply(state: Omit<PopupShown, 'hotkeyAt'>, replace: boolean): void {
     state.draft.title.trim() !== '' || state.draft.blocks.some((block) => block.text !== '');
   // The saved draft only fills an empty popup (after a restart, a failed save, D-27) unless told
   // to replace it: what is in the popup is newer than the copy the main process keeps.
-  if (replace || (input.value === '' && blocks.length === 0 && draftHas)) {
+  const empty = input.value === '' && blocks.length === 0;
+  if (replace || (empty && draftHas)) {
     input.value = state.draft.title;
     inert = [...(state.draft.inert ?? [])];
     lastTitle = input.value;
     blocks = [...state.draft.blocks];
     expanded.clear();
-    setNoteTarget(state.draft.note ?? null);
   }
+  // CAP-12: the draft's mode comes back with it, a picture alone too; with nothing kept, a task.
+  if (replace || empty)
+    setNoteTarget(draftHas || attachments.length > 0 ? (state.draft.note ?? null) : null);
   previousBox.hidden = !state.previousDraft;
 }
 

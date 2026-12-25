@@ -252,7 +252,7 @@ test('mini: Inbox then Focus first in the picker; Focus shows the compact timer 
   await mini.keyboard.press('Escape');
   await expect(picker).toHaveCount(0);
   // From another list, Inbox and Focus come first.
-  await mini.locator('.mini-tabs .mini-tab-pick').click();
+  await mini.locator('.mini-tab-list .mini-tab-pick').click();
   await picker.locator('.fl-picker-row', { hasText: 'Backend' }).click();
   await expect(tab).toContainText('Backend');
   await tab.click();

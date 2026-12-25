@@ -523,11 +523,13 @@ export function SyncDialog(props: {
   const holdsText = (): boolean =>
     typed.current &&
     card.current !== null &&
-    (
-      [...card.current.querySelectorAll('input, textarea')] as (
-        HTMLInputElement | HTMLTextAreaElement
-      )[]
-    ).some((field) => field.value.trim() !== '');
+    // The addresses already added are chips; their field is empty again.
+    (card.current.querySelector('.space-chip') !== null ||
+      (
+        [...card.current.querySelectorAll('input, textarea')] as (
+          HTMLInputElement | HTMLTextAreaElement
+        )[]
+      ).some((field) => field.value.trim() !== ''));
   useGiveBack(card, props.giveBack === true);
   useLayoutEffect(() => card.current?.focus(), []);
   const close = (): void => {

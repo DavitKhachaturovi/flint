@@ -228,6 +228,20 @@ export interface CaptureRequest {
   readonly listId?: string;
 }
 
+/** `text` as the note's last paragraph, in the note's own line endings (CAP-12). */
+function withParagraph(note: string, text: string): string {
+  if (note.trim() === '') return text;
+  const more = paragraphAfter(note, text);
+  return note + (note.includes('\r\n') ? more.replace(/\r?\n/g, '\r\n') : more);
+}
+
+/** D-198: an editor's `text`, with what was added at the end of the note since `base`. */
+function keepAdded(text: string, current: string, base: string | undefined): string {
+  if (base === undefined || current === base || !current.startsWith(base)) return text;
+  const added = current.slice(base.length).replace(/^\s*\n/, '');
+  return added.trim() === '' || text.endsWith(added) ? text : withParagraph(text, added);
+}
+
 /** A list created by a capture, so `Created list <name> · Undo` can undo it (CAP-05). */
 export interface CreatedList {
   readonly path: string;
@@ -2026,8 +2040,15 @@ export class Workspace {
    * D-64: a note's text, edited as plain text until the note editor (M5). A file without Flint's
    * header gets one now (D-23), so its ID may change: the outcome says which it is.
    */
-  saveNote(id: string, text: string, now: Date): Promise<ListOutcome> {
-    return this.serial(() => this.writeNote(id, () => text, 'Edited note', now));
+  /**
+   * `base` (D-198): the text the editor last showed of the file. What was added at the note's end
+   * since then (a capture, CAP-12) and isn't in the editor yet stays, below what was typed; any
+   * other change made meanwhile gives way to the typing, as before.
+   */
+  saveNote(id: string, text: string, now: Date, base?: string): Promise<ListOutcome> {
+    return this.serial(() =>
+      this.writeNote(id, (current) => keepAdded(text, current, base), 'Edited note', now),
+    );
   }
 
   /**
@@ -2048,22 +2069,36 @@ export class Workspace {
     if (typed === '' && attachments.length === 0) return { kind: 'empty' };
     const add = (id: string): Promise<ListOutcome> =>
       this.serial(async () => {
+        const before = this.find(id);
+        if (!before) return { ok: false, problem: 'gone' };
+        // The note as it is on disk: a note is written whole, so what another program saved a
+        // moment ago (the watcher hasn't told yet) must be in it.
+        await this.refresh(before.entry.path);
         const list = this.find(id);
-        if (!list || list.entry.mode !== 'note' || list.file.readOnly)
-          return { ok: false, problem: 'gone' };
-        const links = await this.placePictures(attachments, list.entry.space, id, now);
-        const text = [typed, ...links].filter((part) => part !== '').join('\n\n');
-        return this.writeNote(
-          id,
-          (note) => {
-            const more = paragraphAfter(note, text);
-            return note.trim() === '' && note !== ''
-              ? more
-              : note + (note.includes('\r\n') ? more.replace(/\n/g, '\r\n') : more);
-          },
-          'Added to the note',
+        if (!list || list.entry.mode !== 'note') return { ok: false, problem: 'gone' };
+        // Held or being written by another program just now: not saved, Retry has it (D-27).
+        if (/^(unreadable|being written)/.test(list.file.readOnly ?? ''))
+          throw new Error(`the note can't be read just now (${list.file.readOnly ?? ''})`);
+        if (list.file.readOnly) return { ok: false, problem: 'read-only' };
+        const links = await this.placePictures(
+          attachments,
+          list.entry.space,
+          generateId(this.isTaken),
           now,
         );
+        const text = [typed, ...links].filter((part) => part !== '').join('\n\n');
+        const mark = list.file.waiting;
+        try {
+          return await this.writeNote(
+            id,
+            (note) => withParagraph(note, text),
+            'Added to the note',
+            now,
+          );
+        } catch (error) {
+          list.file.takeBack(mark);
+          throw error;
+        }
       });
     const wanted = request.note === '' ? this.latestQuickNote(now) : request.note;
     if (wanted !== null && wanted !== '+') {
@@ -4154,7 +4189,13 @@ export class Workspace {
       priority: parsed.priority,
       reminder: parsed.reminder,
     });
-    await this.applyAndSave(target, op, now);
+    const mark = target.file.waiting;
+    try {
+      await this.applyAndSave(target, op, now);
+    } catch (error) {
+      target.file.takeBack(mark);
+      throw error;
+    }
     // D-85: for the panel's Recently captured.
     this.meta.captured(id, now);
     if (target.entry.id !== INBOX_ID) await this.markRecent(this.listId(target.entry));

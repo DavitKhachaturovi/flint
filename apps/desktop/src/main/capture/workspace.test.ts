@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -1079,6 +1079,64 @@ describe('quick notes (NOTE-08, D-99)', () => {
     const count = workspace.summaries(now).length;
     expect(await put('  \n', '+')).toBe('empty');
     expect(workspace.summaries(now)).toHaveLength(count);
+  });
+
+  it('CAP-12: another program’s change to the note, not read yet, stays beside the capture', async () => {
+    const file = join(folder, 'Log.md');
+    const header = '---\nflint: 1\nid: log1\nmode: note\n---\n';
+    await writeFile(file, `${header}Monday\n`);
+    const workspace = await open();
+    await writeFile(file, `${header}Monday\nwritten elsewhere\n`);
+    await workspace.captureToNote({ text: 'Tuesday', note: 'log1' }, now);
+    expect(await readFile(file, 'utf8')).toBe(`${header}Monday\nwritten elsewhere\n\nTuesday`);
+  });
+
+  it('CAP-12: a capture stays when an editor that hadn’t seen it yet saves its own typing', async () => {
+    await writeFile(join(folder, 'Log.md'), '---\nflint: 1\nid: log1\nmode: note\n---\nMonday');
+    const workspace = await open();
+    const text = (): string | null | undefined => workspace.view('log1', now)?.noteText;
+    await workspace.captureToNote({ text: 'captured', note: 'log1' }, now);
+    // The editor started from "Monday" and typed on.
+    await workspace.saveNote('log1', 'Monday, late', now, 'Monday');
+    expect(text()).toBe('Monday, late\n\ncaptured');
+    // Its next save too, until it shows the capture; then it may delete it.
+    await workspace.saveNote('log1', 'Monday, late again', now, 'Monday, late');
+    expect(text()).toBe('Monday, late again\n\ncaptured');
+    await workspace.saveNote('log1', 'Monday', now, 'Monday, late again\n\ncaptured');
+    expect(text()).toBe('Monday');
+    // An ordinary save, nothing added meanwhile, is as typed.
+    await workspace.saveNote('log1', 'Mon', now, 'Monday');
+    expect(text()).toBe('Mon');
+  });
+
+  it('CAP-12: a picture goes into a note without Flint’s header, too', async () => {
+    await writeFile(join(folder, 'Plain.md'), 'by hand');
+    await writeFile(join(folder, 'shot.tmp'), 'x');
+    const workspace = await open();
+    const picture = { file: join(folder, 'shot.tmp'), extension: 'png' };
+    await workspace.captureToNote({ text: '', note: 'file:Plain', attachments: [picture] }, now);
+    expect(await readFile(join(folder, 'Plain.md'), 'utf8')).toMatch(
+      /by hand\n\n!\[\]\(attachments\/[\w-]+\.png\)$/,
+    );
+  });
+
+  it('D-27: a capture that couldn’t be written is there once after Retry, in a note and in a list', async () => {
+    const file = join(folder, 'Log.md');
+    await writeFile(file, '---\nflint: 1\nid: log1\nmode: note\n---\nMonday');
+    const workspace = await open();
+    const failing = async (path: string, run: () => Promise<unknown>): Promise<void> => {
+      // Windows refuses to replace a read-only file.
+      await chmod(path, 0o444);
+      await expect(run()).rejects.toThrow();
+      await chmod(path, 0o666);
+      await run();
+    };
+    await failing(file, () => workspace.captureToNote({ text: 'once', note: 'log1' }, now));
+    expect((await readFile(file, 'utf8')).match(/once/g)).toHaveLength(1);
+    await failing(join(folder, 'Inbox.md'), () =>
+      workspace.capture({ text: 'one task', chooseNewList: false }, now),
+    );
+    expect((await inbox()).match(/one task/g)).toHaveLength(1);
   });
 
   it('CAP-12: a Windows line ending stays, and pictures go along as links', async () => {

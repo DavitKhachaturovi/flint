@@ -48,6 +48,8 @@ export function MarkdownEditor(props: {
   readonly handlers?: PreviewHandlers;
   /** Every change, as it is typed. */
   readonly onChange?: (text: string) => void;
+  /** D-198: a text from outside (`text`) is in the editor now. */
+  readonly onOutside?: (text: string) => void;
   /** Leaving the editor (focus elsewhere). */
   readonly onBlur?: (text: string) => void;
   /** D-107: the editor took the focus (a caret asked for has arrived). */
@@ -198,10 +200,19 @@ export function MarkdownEditor(props: {
     const next = toEditor(text);
     if (current === next) {
       pending.current = false;
+      latest.current.onOutside?.(text);
       return;
     }
-    if (pending.current && editor.hasFocus && !latest.current.locked) return;
+    // D-198: something only added at the end (a capture) shows while the note is typed in, too.
+    if (
+      pending.current &&
+      editor.hasFocus &&
+      !latest.current.locked &&
+      !(current !== '' && next.startsWith(current))
+    )
+      return;
     pending.current = false;
+    latest.current.onOutside?.(text);
     editor.dispatch({
       changes: difference(current, next),
       annotations: [fromOutside.of(true), Transaction.addToHistory.of(false)],

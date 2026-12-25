@@ -62,6 +62,8 @@ export function NoteEditor(props: {
   const me = props.window ?? 'main';
   const latest = useRef({ id, value: text, dirty: false });
   const timer = useRef<number | undefined>(undefined);
+  /** D-198: the file's text as this editor last had it. */
+  const shown = useRef(text);
   const creating = useRef<Promise<string | null> | null>(null);
   // What the editor shows: the note's text, or the other window's live text (also what it handed
   // over, kept until a newer read).
@@ -90,7 +92,10 @@ export function NoteEditor(props: {
     }
     const { id: noteId, value: noteText } = latest.current;
     latest.current.dirty = false;
-    const outcome = await window.flintMain.saveNote(noteId, noteText);
+    // D-198: from now on the file has this text, and perhaps what was added at its end meanwhile.
+    const before = shown.current;
+    shown.current = noteText;
+    const outcome = await window.flintMain.saveNote(noteId, noteText, before);
     if (outcome?.ok && outcome.listId !== noteId) {
       latest.current.id = outcome.listId;
       onId(outcome.listId, noteId);
@@ -182,6 +187,10 @@ export function NoteEditor(props: {
         handlers={{
           openLink: (href) => window.flintMain.openLink(href),
           openImage: (images, index) => onImage(images, index),
+        }}
+        onOutside={(value) => {
+          shown.current = value;
+          if (!latest.current.dirty) latest.current.value = value;
         }}
         onChange={(value) => {
           props.onText?.(value);

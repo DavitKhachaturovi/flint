@@ -637,8 +637,9 @@ export const main = {
     return invoke(Channels.mainListAction, action) as Promise<ListActionOutcome | null>;
   },
   /** D-64: a note's text; resolves to its list ID, which changes when Flint adds its header. */
-  saveNote(id: string, text: string): Promise<ListActionOutcome | null> {
-    return invoke(Channels.mainSaveNote, id, text) as Promise<ListActionOutcome | null>;
+  /** `base`: the text the editor last showed of the file (D-198: what was added since stays). */
+  saveNote(id: string, text: string, base?: string): Promise<ListActionOutcome | null> {
+    return invoke(Channels.mainSaveNote, id, text, base) as Promise<ListActionOutcome | null>;
   },
   /** A text field's menu (UI-08): Cut / Copy / Paste / Select all. */
   edit(command: EditCommand): void {
