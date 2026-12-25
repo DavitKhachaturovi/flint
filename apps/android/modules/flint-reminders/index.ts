@@ -34,6 +34,8 @@ interface FlintReminders {
   schedule(id: string, at: number, title: string, text: string, list: string): void;
   cancel(id: string): void;
   scheduled(): ScheduledReminder[];
+  shown(): string[];
+  clear(id: string): void;
   takeActions(): ReminderAction[];
   takeOpened(): OpenedReminder | null;
 }
@@ -50,6 +52,10 @@ export function scheduleReminder({ id, at, title, text, list }: ScheduledReminde
 }
 
 export const cancelReminder = (id: string): void => native.cancel(id);
+/** The reminders whose notifications are showing. */
+export const shownReminders = (): string[] => native.shown();
+/** Takes a notification away; its alarm, if it has one, stays. */
+export const clearReminder = (id: string): void => native.clear(id);
 export const scheduledReminders = (): ScheduledReminder[] => native.scheduled();
 /** The reminder whose notification opened Flint, or null; each is given once. */
 export const takeOpenedReminder = (): OpenedReminder | null => native.takeOpened();

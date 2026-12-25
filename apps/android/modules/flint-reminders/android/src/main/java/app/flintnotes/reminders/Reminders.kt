@@ -147,6 +147,15 @@ object Reminders {
     for (reminder in reminders.values) arm(context, reminder)
   }
 
+  fun clear(context: Context, id: String) =
+    context.getSystemService(NotificationManager::class.java).cancel(id, NOTIFICATION)
+
+  /** The reminders whose notifications are showing. */
+  fun shown(context: Context): List<String> =
+    context.getSystemService(NotificationManager::class.java).activeNotifications
+      .filter { it.id == NOTIFICATION }
+      .mapNotNull { it.tag }
+
   /** It rang: no longer scheduled (a snooze schedules it again). */
   fun fired(context: Context, id: String): Reminder? {
     val reminders = all(context)

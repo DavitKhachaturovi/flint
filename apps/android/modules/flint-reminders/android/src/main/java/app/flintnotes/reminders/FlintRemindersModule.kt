@@ -15,6 +15,8 @@ class FlintRemindersModule : Module() {
   private fun remember(intent: Intent?) {
     val id = intent?.getStringExtra("flintReminder") ?: return
     opened = mapOf("id" to id, "later" to intent.getBooleanExtra("flintLater", false))
+    // A notification's button, unlike a tap on it, leaves it showing.
+    Reminders.clear(context, id)
     // Once only: the activity keeps its intent when it is created again.
     intent.removeExtra("flintReminder")
   }
@@ -56,6 +58,12 @@ class FlintRemindersModule : Module() {
         )
       }
     }
+
+    /** The reminders whose notifications are showing. */
+    Function("shown") { Reminders.shown(context) }
+
+    /** Takes a notification away; its alarm stays. */
+    Function("clear") { id: String -> Reminders.clear(context, id) }
 
     Function("takeActions") { Reminders.takeActions(context) }
 

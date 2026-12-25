@@ -8,6 +8,7 @@
 import '../../../../docs/design/tokens.css';
 import '@flint/editor/editor.css';
 import { indentLess, indentMore, redo, undo } from '@codemirror/commands';
+import { forceParsing } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { EDITOR_COMMANDS, editorExtensions } from '@flint/editor';
@@ -33,12 +34,15 @@ export default function NoteEditorDom(props: {
   readonly ref: Ref<NoteEditorHandle>;
   readonly text: string;
   readonly onChange: (text: string, moment: SaveMoment) => Promise<void>;
+  /** The text is on screen, formatted: the native preview over it can go. */
+  readonly onReady: () => Promise<void>;
   readonly dom?: DOMProps;
 }): ReactElement {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const onChange = useRef(props.onChange);
   onChange.current = props.onChange;
+  const onReady = useRef(props.onReady);
 
   useEffect(() => {
     if (!host.current) return undefined;
@@ -61,6 +65,9 @@ export default function NoteEditorDom(props: {
       }),
     });
     view.current = editor;
+    // Parsed as far as it shows, so the first picture has its checkboxes and not their markdown.
+    forceParsing(editor, editor.viewport.to, 500);
+    requestAnimationFrame(() => requestAnimationFrame(() => void onReady.current()));
     return () => {
       clearTimeout(timer);
       editor.destroy();

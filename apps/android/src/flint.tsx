@@ -89,11 +89,13 @@ export function FlintProvider(props: {
     const state = AppState.addEventListener('change', (next) => {
       if (next === 'active') wake();
     });
+    // The notification shade closing: Done or Snooze may have been pressed over Flint.
+    const focus = AppState.addEventListener('focus', wake);
     let timer: ReturnType<typeof setTimeout>;
     const minute = (): void => {
       timer = setTimeout(
         () => {
-          setNow(new Date());
+          wake();
           minute();
         },
         60_050 - (Date.now() % 60_000),
@@ -103,6 +105,7 @@ export function FlintProvider(props: {
     return () => {
       unsubscribe();
       state.remove();
+      focus.remove();
       clearTimeout(timer);
     };
   }, [workspace, say]);

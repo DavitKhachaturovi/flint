@@ -33,11 +33,15 @@ const KEYS = {
 const adbRaw = (args, options = {}) =>
   run(ADB, args, { windowsHide: true, timeout: 15_000, maxBuffer: 64 * 1024 * 1024, ...options });
 
-/** The running emulator's serial; a phone on USB is never used. */
+let found = { serial: '', at: 0 };
+
+/** The running emulator's serial, looked up now and then; a phone on USB is never used. */
 async function emulator() {
+  if (Date.now() - found.at < 10_000) return found.serial;
   const { stdout } = await adbRaw(['devices']);
   const serial = /^(emulator-\d+)\s+device\s*$/m.exec(stdout)?.[1];
   if (!serial) throw new Error('No emulator is running');
+  found = { serial, at: Date.now() };
   return serial;
 }
 

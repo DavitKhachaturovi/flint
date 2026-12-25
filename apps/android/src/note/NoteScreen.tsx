@@ -15,7 +15,10 @@ import {
   Text,
   View,
 } from 'react-native';
-import { color, font } from '../theme';
+import Animated, { FadeOut } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { color, duration, font } from '../theme';
+import { NotesPreview } from '../ui/NotesPreview';
 import { IconButton } from '../ui/parts';
 import NoteEditorDom, { type NoteEditorHandle } from './NoteEditorDom';
 
@@ -50,6 +53,8 @@ export function NoteScreen(props: {
   // The editor has the text from here on: what it saves must not come back into it.
   const [text] = useState(props.text);
   const [keyboard, setKeyboard] = useState(false);
+  const [ready, setReady] = useState(false);
+  const insets = useSafeAreaInsets();
   const leaving = useRef(false);
 
   const left = useRef(false);
@@ -88,7 +93,12 @@ export function NoteScreen(props: {
   };
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior="padding">
+    <KeyboardAvoidingView
+      style={styles.screen}
+      behavior="padding"
+      // The screen starts under the status bar; the keyboard is measured from the top.
+      keyboardVerticalOffset={insets.top}
+    >
       <View style={styles.header}>
         <IconButton icon="back" label="Back" size={22} onPress={leave} />
         <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
@@ -100,8 +110,19 @@ export function NoteScreen(props: {
           ref={editor}
           text={text}
           onChange={save}
+          onReady={() => Promise.resolve(setReady(true))}
           dom={{ style: { flex: 1, backgroundColor: color.groundWindow } }}
         />
+        {/* The text at once, until the web view has it (MOB-07: a note opens with its screen). */}
+        {!ready && (
+          <Animated.View
+            exiting={FadeOut.duration(duration.fast)}
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, styles.preview]}
+          >
+            <NotesPreview text={text} />
+          </Animated.View>
+        )}
       </View>
       {keyboard && (
         <ScrollView
@@ -145,7 +166,8 @@ const styles = StyleSheet.create({
     fontSize: 17,
     color: color.textHighlight,
   },
-  editor: { flex: 1 },
+  editor: { flex: 1, overflow: 'hidden' },
+  preview: { backgroundColor: color.groundWindow, paddingHorizontal: 20, paddingTop: 8 },
   bar: {
     flexGrow: 0,
     height: 58,
