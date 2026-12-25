@@ -47,6 +47,8 @@ export interface SpaceStatus {
   /** What needs doing or what went wrong, in plain words (S3's card shows it). */
   readonly problem: string | null;
   readonly lastSync: number | null;
+  /** D-198: a drive is full: the one the space's files are in, or your own (your pins, reminders). */
+  readonly full?: 'space' | 'yours';
 }
 
 /** What a space's sync keeps on this PC (app data, `SpaceData`). */
@@ -417,8 +419,14 @@ export class SpaceSyncService {
     await this.idle();
   }
 
-  private set(runner: Runner, phase: SpacePhase, problem: string | null): void {
-    runner.status = { ...runner.status, phase, problem };
+  private set(
+    runner: Runner,
+    phase: SpacePhase,
+    problem: string | null,
+    full?: SpaceStatus['full'],
+  ): void {
+    const { space, lastSync } = runner.status;
+    runner.status = { space, phase, problem, lastSync, ...(full && { full }) };
     this.emit();
   }
 
@@ -431,7 +439,9 @@ export class SpaceSyncService {
       this.set(runner, 'attention', 'Sign in again');
       return;
     }
-    this.set(runner, 'syncing', runner.status.problem);
+    this.set(runner, 'syncing', runner.status.problem, runner.status.full);
+    /** Your own drive, where your `.flintmine` is, has no room: the space itself goes on (D-198). */
+    let yours: unknown = null;
     const local = this.options.local(space);
     const data = this.options.data(space);
     try {
@@ -457,28 +467,35 @@ export class SpaceSyncService {
         return;
       }
       runner.fullNext = false;
-      const mineFile = await store.mine(space, `${name}.flintmine`, runner.link.mineId);
-      if (mineFile.id !== runner.link.mineId) {
-        // Another file than the last one applied (the first round, or two made at once): your
-        // fields here are recorded afresh, so none is lost to the other file's history.
-        await data.writeMine(emptyMine(space));
-        runner.link = { ...runner.link, mineId: mineFile.id };
-        await data.writeLink(runner.link);
-      }
-      const mine = await mineRound({
-        store,
-        fileId: mineFile.id,
-        space,
-        local,
-        state: data,
-        now: () => new Date(this.now()),
-        journal: data.mineJournal,
-        // D-190 Q23: your other devices find the space through this file.
-        about: {
-          name: sharedName(runner.link) ?? name,
-          fileId: runner.link.fileId,
-          ...(runner.link.filesId !== undefined && { filesId: runner.link.filesId }),
-        },
+      const syncMine = async (): ReturnType<typeof mineRound> => {
+        const mineFile = await store.mine(space, `${name}.flintmine`, runner.link.mineId);
+        if (mineFile.id !== runner.link.mineId) {
+          // Another file than the last one applied (the first round, or two made at once): your
+          // fields here are recorded afresh, so none is lost to the other file's history.
+          await data.writeMine(emptyMine(space));
+          runner.link = { ...runner.link, mineId: mineFile.id };
+          await data.writeLink(runner.link);
+        }
+        return mineRound({
+          store,
+          fileId: mineFile.id,
+          space,
+          local,
+          state: data,
+          now: () => new Date(this.now()),
+          journal: data.mineJournal,
+          // D-190 Q23: your other devices find the space through this file.
+          about: {
+            name: sharedName(runner.link) ?? name,
+            fileId: runner.link.fileId,
+            ...(runner.link.filesId !== undefined && { filesId: runner.link.filesId }),
+          },
+        });
+      };
+      const mine = await syncMine().catch((error: unknown) => {
+        if (!(error instanceof SpaceStoreError) || error.problem !== 'quota') throw error;
+        yours = error;
+        return null;
       });
       const files = runner.link.filesId
         ? await filesRound({
@@ -492,6 +509,7 @@ export class SpaceSyncService {
             member: runner.link.account,
           })
         : null;
+      if (yours !== null) return await this.failed(runner, store, yours, name, 'yours');
       runner.fullAt = this.now();
       runner.beside = text.beside;
       this.finished(runner, text, mine, files);
@@ -534,6 +552,7 @@ export class SpaceSyncService {
     store: SpaceStore,
     error: unknown,
     name: string,
+    drive: SpaceStatus['full'] = 'space',
   ): Promise<void> {
     const { space } = runner.link;
     // Recorded before the round ends, so the space reads as ended at once; only when the space's
@@ -561,7 +580,13 @@ export class SpaceSyncService {
       error.problem !== 'waiting'
     )
       this.set(runner, 'attention', `${name}: ${error.message}`);
-    else this.set(runner, result.phase, result.problem);
+    else
+      this.set(
+        runner,
+        result.phase,
+        result.problem,
+        error instanceof SpaceStoreError && error.problem === 'quota' ? drive : undefined,
+      );
     if (result.phase === 'attention' || !(error instanceof SpaceStoreError))
       this.options.log(`space ${space}: ${String(error)}`);
     if (result.retry) this.retry(runner);

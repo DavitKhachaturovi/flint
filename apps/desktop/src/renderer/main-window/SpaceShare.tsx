@@ -34,7 +34,7 @@ import {
   PinIcon,
 } from './icons.js';
 import { SpaceTile } from './Spaces.js';
-import { SyncDialog, useDismiss } from './Sync.js';
+import { act, SyncDialog, useDismiss } from './Sync.js';
 
 /** "Sam", "Sam and Nino", "Alex, Sam and Nino". */
 export function names(list: readonly string[]): string {
@@ -690,6 +690,15 @@ function stateText(space: SpaceView): string {
   return 'Synced';
 }
 
+/** D-198: what a full drive means for the space. */
+function fullText(space: SpaceView, full: { yours: boolean; by: string | null }): string {
+  if (!full.yours)
+    return `${space.name} is stored there. Your changes are safe on this PC and will sync once ${full.by ?? 'they'} ${full.by === null ? 'make' : 'makes'} room.`;
+  if (space.owned === true)
+    return 'Your changes are safe on this PC and will sync by themselves once there’s room.';
+  return `Your pins and reminders in ${space.name} reach your other devices once there’s room. Its lists go on syncing.`;
+}
+
 /** The people line under a shared space's name (SPACE-02): its discs and "With Sam". */
 export function PeopleLine(props: {
   readonly space: SpaceView;
@@ -768,6 +777,20 @@ export function SpaceCard(props: {
         <CloudIcon size={15} mark={mark} />
         {stateText(space)}
       </div>
+      {space.sync?.full && !space.ended && (
+        <div className="space-card-full">
+          <span>{fullText(space, space.sync.full)}</span>
+          {space.sync.full.yours && (
+            <button
+              type="button"
+              className="secondary-button small"
+              onClick={() => void act({ kind: 'free-space', provider: space.provider ?? 'google' })}
+            >
+              Free up space
+            </button>
+          )}
+        </div>
+      )}
       {(space.people ?? []).length > 0 && (
         <>
           <div className="space-card-sep" />

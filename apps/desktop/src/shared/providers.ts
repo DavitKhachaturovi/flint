@@ -14,6 +14,8 @@ export const PROVIDERS: Readonly<
       readonly account: string;
       /** Where a deleted file goes there. */
       readonly trash: string;
+      /** Where its storage is managed (Free up space, D-198). */
+      readonly storage: string;
     }
   >
 > = {
@@ -23,6 +25,7 @@ export const PROVIDERS: Readonly<
     short: 'Drive',
     account: 'Google',
     trash: 'Drive’s trash',
+    storage: 'https://one.google.com/storage',
   },
   microsoft: {
     cloud: 'OneDrive',
@@ -30,6 +33,7 @@ export const PROVIDERS: Readonly<
     short: 'OneDrive',
     account: 'Microsoft',
     trash: 'OneDrive’s recycle bin',
+    storage: 'https://onedrive.live.com/?v=managestorage',
   },
 };
 

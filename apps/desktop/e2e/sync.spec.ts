@@ -485,6 +485,50 @@ test('offline: the cloud says so, changes wait, and go up once back', async () =
   await main.keyboard.press('Escape');
 });
 
+test('a full Drive: said once, what waits is named, the rest goes on, and it goes on by itself (D-198)', async () => {
+  const toast = main.locator('.toast');
+  await setDrive({ quota: 0 });
+  await nav('Groceries').click();
+  await main.keyboard.press('n');
+  await main.keyboard.type('Rye bread');
+  await main.keyboard.press('Enter');
+  await main.keyboard.press('Escape');
+  await expect.poll(() => file('Groceries.md')).toContain('Rye bread');
+  await syncNow();
+  await expect(statusButton()).toHaveAttribute('aria-label', 'Sync needs attention');
+  await expect(toast).toContainText('Google Drive is full · 1 list isn’t syncing');
+  await toast.getByRole('button', { name: 'Show' }).click();
+  const popover = main.locator('.sync-popover');
+  await expect(popover).toContainText(
+    'Google Drive is full. Not syncing: Groceries. They’re safe on this PC and will sync by themselves once there’s room.',
+  );
+  await picture('drive-full');
+  await popover.getByRole('button', { name: 'Free up space' }).click();
+  expect((await hooks()).opened.at(-1)).toBe('https://one.google.com/storage');
+  await main.keyboard.press('Escape');
+  await expect(nav('Groceries').locator('.nav-cloud')).toHaveAttribute(
+    'title',
+    'Not syncing: Google Drive is full',
+  );
+  await typeInPalette(main, 'free up space');
+  await expect(
+    main.locator('.palette-item', { hasText: 'Free up space in Google Drive' }),
+  ).toBeVisible();
+  await main.keyboard.press('Escape');
+  await main.keyboard.press('Escape');
+  // Still full: not said again.
+  await expect(toast).toHaveCount(0, { timeout: 15_000 });
+  await syncNow();
+  await expect(statusButton()).toHaveAttribute('aria-label', 'Sync needs attention');
+  await expect(toast).toHaveCount(0);
+  expect((await drive())['Groceries']).not.toContain('Rye bread');
+  await setDrive({ quota: 1e9 });
+  await syncNow();
+  await expect(statusButton()).toHaveAttribute('aria-label', 'Synced with Google Drive');
+  await expect(nav('Groceries').locator('.nav-cloud')).toHaveCount(0);
+  expect((await drive())['Groceries']).toContain('Rye bread');
+});
+
 test('the palette has Sync now and Choose what syncs…; the sort menu has Synced only', async () => {
   await typeInPalette(main, 'sync now');
   await expect(main.locator('.palette-item', { hasText: 'Sync now' }).first()).toBeVisible();

@@ -76,6 +76,8 @@ export interface SpaceDetails {
   readonly owned: boolean;
   readonly people: readonly SpacePerson[];
   readonly status: SpaceStatus | null;
+  /** D-198: a drive is full: yours, or that of `by` (null: their name isn't known). */
+  readonly full?: { readonly yours: boolean; readonly by: string | null };
   /** D-190 Q15: its lists another member took out, kept here (who, by name, and when, ISO). */
   readonly detached?: readonly {
     readonly listId: string;
@@ -179,6 +181,10 @@ const problemText = (error: unknown, account: string): string => {
       }[error.problem]
     : 'Something went wrong';
 };
+
+/** "Alex’s", or "The owner’s" when their name isn't known. */
+const possessive = (name: string | undefined): string =>
+  name === undefined || name === '' ? 'The owner’s' : `${name}’s`;
 
 /** OneDrive's answers to an account that can never open the file. */
 const refusedAccount = (error: unknown): boolean =>
@@ -346,16 +352,26 @@ export class SpaceHub {
         });
         continue;
       }
+      const status = statuses.get(space.id) ?? null;
+      const isYours = owner
+        ? owner.address === link.account.toLowerCase()
+        : link.extra?.['owned'] === true;
+      // D-198: whose drive is full. A space's files count for whoever made it.
+      const theirs = status?.full === 'space' && !isYours;
       out.push({
         ...this.base(space),
         kind: others.length > 0 ? 'people' : 'devices',
         account: link.account,
         provider: readAccountKey(keyOf(link)).provider,
-        owned: owner
-          ? owner.address === link.account.toLowerCase()
-          : link.extra?.['owned'] === true,
+        owned: isYours,
         people,
-        status: statuses.get(space.id) ?? null,
+        status:
+          status && theirs
+            ? { ...status, problem: `${possessive(owner?.name)} ${status.problem ?? ''}` }
+            : status,
+        ...(status?.full && {
+          full: { yours: !theirs, by: theirs ? (owner?.name ?? null) : null },
+        }),
         ...(detached.length > 0 && { detached }),
       });
     }

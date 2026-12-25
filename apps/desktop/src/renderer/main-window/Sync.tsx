@@ -16,6 +16,7 @@ import {
 import {
   syncCounts,
   syncedAgo,
+  waitingText,
   type SyncAction,
   type SyncEverythingPreview,
   type SyncMode,
@@ -207,9 +208,19 @@ export function SyncButton(props: {
   readonly lists: readonly ListSummary[];
   readonly onSettings: () => void;
   readonly onOpen: (listId: string) => void;
+  /** Opens the card from elsewhere (a toast's Show); null while the button isn't there. */
+  readonly show?: React.RefObject<(() => void) | null>;
 }): ReactElement {
-  const { status, lists, onSettings, onOpen } = props;
+  const { status, lists, onSettings, onOpen, show } = props;
   const [open, setOpen] = useState<DOMRect | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!show) return;
+    show.current = () => setOpen(button.current?.getBoundingClientRect() ?? null);
+    return () => {
+      show.current = null;
+    };
+  }, [show]);
   const { cloud } = providerOf(status);
   const label =
     status.phase === 'synced'
@@ -228,6 +239,7 @@ export function SyncButton(props: {
   return (
     <>
       <button
+        ref={button}
         type="button"
         className={
           open ? `sync-button on phase-${status.phase}` : `sync-button phase-${status.phase}`
@@ -432,13 +444,23 @@ export function ProblemRow(props: {
     );
   }
   if (problem.kind === 'quota') {
-    const files = problem.files ?? [];
+    // D-198: what waits, that nothing is lost, and that it goes on by itself.
+    const waits = waitingText(problem);
     return (
       <div className="sync-problem">
         <span>
-          {place.cloud} is full
-          {files.length > 0 &&
-            ` · didn't fit: ${files.map((file) => `${file.name}, ${sizeText(file.size)}`).join('; ')}`}
+          {place.cloud} is full.{waits !== '' && ` Not syncing: ${waits}.`}
+          {waits === '' ? ' Your changes are' : ' They’re'} safe on this PC and will sync by
+          themselves once there’s room.
+        </span>
+        <span className="sync-problem-actions">
+          <button
+            type="button"
+            className="secondary-button small"
+            onClick={() => void act({ kind: 'free-space', provider: props.provider })}
+          >
+            Free up space
+          </button>
         </span>
       </div>
     );
@@ -448,17 +470,6 @@ export function ProblemRow(props: {
       <span>{problem.message}</span>
     </div>
   );
-}
-
-function sizeText(bytes: number): string {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return `${unit === 0 ? value : value >= 10 ? Math.round(value) : Math.round(value * 10) / 10} ${units[unit]}`;
 }
 
 /**

@@ -31,8 +31,9 @@ export interface SyncProblem {
   /** `filling` (D-197): another device is copying your lists here; sync goes on when it is done. */
   readonly kind: 'auth' | 'quota' | 'folder-gone' | 'error' | 'update' | 'filling';
   readonly message: string;
-  /** Drive full: what didn't fit. */
+  /** Drive full: what didn't fit, and the lists and notes that wait for room (D-198). */
   readonly files?: readonly { readonly name: string; readonly size: number }[];
+  readonly waiting?: readonly { readonly listId: string; readonly name: string }[];
   /** `update`: who updated Drive's folder, when known: "Flint for Android 1.4.0 on PIXEL-9". */
   readonly raisedBy?: string | null;
 }
@@ -192,6 +193,8 @@ export type SyncAction =
   /** Open in Drive: the Flint folder, or (`id`) a synced list's or note's file. */
   | { readonly kind: 'open-drive'; readonly id?: string }
   | { readonly kind: 'restore-in-drive' }
+  /** D-198, Free up space: the provider's storage page. */
+  | { readonly kind: 'free-space'; readonly provider: SyncProvider }
   | { readonly kind: 'new-folder' }
   /** SYNC-02: Update Flint (checks for an update, APP-06). */
   | { readonly kind: 'update-flint' };
@@ -220,6 +223,33 @@ export function syncCounts(lists: number, notes: number, groups: number, and = t
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
+/**
+ * D-198: what a full drive keeps from syncing: "Groceries, Trip and 2 attachments"; '' when that
+ * isn't known (only bookkeeping didn't fit). At most three names, then a count.
+ */
+export function waitingText(problem: Pick<SyncProblem, 'waiting' | 'files'>): string {
+  const lists = problem.waiting ?? [];
+  const files = problem.files ?? [];
+  const parts = lists.slice(0, lists.length === 4 ? 4 : 3).map((each) => each.name);
+  const more = lists.length - parts.length;
+  if (more > 0) parts.push(`${more} more`);
+  const [only] = files;
+  if (files.length === 1 && only) parts.push(`${only.name} (${fileSize(only.size)})`);
+  else if (files.length > 1) parts.push(`${files.length} attachments`);
+  if (parts.length < 2) return parts[0] ?? '';
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+/** "2 lists aren’t syncing" for the short message. */
+export function waitingCount(problem: Pick<SyncProblem, 'waiting' | 'files'>): string {
+  const lists = problem.waiting?.length ?? 0;
+  const files = problem.files?.length ?? 0;
+  const [count, one, many] =
+    lists > 0 ? [lists, 'list', 'lists'] : [files, 'attachment', 'attachments'];
+  if (count === 0) return 'your changes stay on this PC';
+  return count === 1 ? `1 ${one} isn’t syncing` : `${count} ${many} aren’t syncing`;
+}
+
 /** "1.8 GB" for a linked file's chip. */
 export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -245,6 +275,7 @@ const ACTIONS = new Set([
   'dismiss-notice',
   'open-drive',
   'restore-in-drive',
+  'free-space',
   'new-folder',
   'update-flint',
   'switch',
@@ -267,6 +298,8 @@ export function isSyncAction(value: unknown): value is SyncAction {
         isProvider(action['to']) &&
         (action['account'] === undefined || typeof action['account'] === 'string')
       );
+    case 'free-space':
+      return isProvider(action['provider']);
     case 'follow':
       return action['other'] === undefined || typeof action['other'] === 'boolean';
     case 'connect':

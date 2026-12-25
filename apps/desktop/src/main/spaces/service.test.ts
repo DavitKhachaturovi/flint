@@ -196,6 +196,39 @@ describe('spaces’ sync in the app (SPACE-02)', () => {
     expect(EVERY_MS).toBe(180_000);
   });
 
+  it('a full drive: whose it is, nothing lost, and on by itself once there is room (D-198)', async () => {
+    const { cloud, pc } = await members();
+    const alex = await pc('ALEX-PC', 'alex@example.com');
+    const sam = await pc('SAM-PC', 'sam@example.com');
+    await sam.edit('Groceries', list('gro1', '- [ ] Eggs [id:: eg01]\n'));
+    // The space's files are in Alex's.
+    cloud.full.add('alex@example.com');
+    await sam.sync();
+    expect(sam.status()).toMatchObject({ phase: 'attention', full: 'space' });
+    expect(await sam.file('Groceries')).toContain('Eggs');
+    cloud.full.clear();
+    // Sam's own holds only their pins and reminders: the space goes on without it.
+    cloud.full.add('sam@example.com');
+    await sam.edit('Groceries', list('gro1', '- [ ] Eggs [pinned:: true] [id:: eg01]\n'));
+    await mkdir(join(sam.space, 'attachments'), { recursive: true });
+    await writeFile(join(sam.space, 'attachments', '20260310-ab12.png'), 'png bytes');
+    await sam.edit(
+      'Flat',
+      '---\nflint: 1\nid: fla1\nmode: note\n---\n![](attachments/20260310-ab12.png)\n',
+    );
+    await sam.sync();
+    expect(sam.status()).toMatchObject({ phase: 'attention', full: 'yours' });
+    await alex.sync();
+    expect(await alex.file('Groceries')).toBe(list('gro1', '- [ ] Eggs [id:: eg01]\n'));
+    expect(await readFile(join(alex.space, 'attachments', '20260310-ab12.png'), 'utf8')).toBe(
+      'png bytes',
+    );
+    cloud.full.clear();
+    await sam.sync();
+    expect(sam.status()).toMatchObject({ phase: 'synced', problem: null });
+    expect(sam.status()).not.toHaveProperty('full');
+  });
+
   it('a picture in a note reaches Sam’s PC, marked as from the internet', async () => {
     const { pc } = await members();
     const alex = await pc('ALEX-PC', 'alex@example.com');

@@ -3306,6 +3306,7 @@ async function start(): Promise<void> {
         sync: {
           phase: found.status.phase,
           problem: found.status.problem,
+          ...(found.full && { full: found.full }),
           lastSync: found.status.lastSync,
         },
       }),

@@ -35,6 +35,7 @@ import type {
   SyncProvider,
   SyncStatusView,
 } from '../../shared/sync.js';
+import { PROVIDERS } from '../../shared/providers.js';
 import { PROVIDER_NAMES, accountKey } from '../spaces/accounts.js';
 import { signInProblem } from './oauth.js';
 import type { FileContent } from './change-feed.js';
@@ -400,6 +401,7 @@ export class SyncService {
           kind: 'quota',
           message: `${this.driveName()} is full`,
           files: report.didNotFit,
+          waiting: report.waiting,
         };
         break;
       case 'folder-gone':
@@ -729,6 +731,9 @@ export class SyncService {
         return;
       case 'restore-in-drive':
         this.place().open(this.place().trashUrl);
+        return;
+      case 'free-space':
+        this.place(action.provider).open(PROVIDERS[action.provider].storage);
         return;
       case 'update-flint':
         this.options.checkForUpdates?.();
