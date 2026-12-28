@@ -111,6 +111,8 @@ const config: ExpoConfig = {
   },
   extra: {
     driveFolder: release ? 'Flint' : 'Flint (development)',
+    // A development build's stand-in for Drive (scripts/test-drive.mjs); a release never reads it.
+    ...(process.env['FLINT_TEST_DRIVE'] && { testDrive: process.env['FLINT_TEST_DRIVE'] }),
   },
 };
 

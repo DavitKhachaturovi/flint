@@ -1175,9 +1175,12 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - **Updates:** an APK from GitHub Releases at first; About checks GitHub's release listing (only that host, APP-09) and says "Flint for Android 1.1.0 is available" with **Download**, which opens the release page (Proposed). It asks at most once a day, and only when Settings is opened. The Play Store later.
 
 ### MOB-13 — Sync on the phone (SYNC-01, SYNC-02)
+- **Google Drive first (Davit, 28 Dec 2026)**; OneDrive on the phone is a later step. When a PC moved your lists to OneDrive, the phone pauses, says where they went, and keeps what is changed here.
 - The same engine and rules as the PC (04 §7): What should sync? on connecting, chosen items, conflicts as cards, deletes to Trash everywhere, stop syncing per device. Device name: the phone's name from Android's settings (upper case, as on the PC).
-- **When:** on opening the app, 5 s after a change while open, and in the background every 15 minutes or more as Android allows (WorkManager), on the network returning.
-- **Sign-in:** Google's Android authorization (Flint's own Android client in the same Cloud project, `drive.file` only); no browser round trip, no refresh token or secret on the phone (05 §8).
+- **When:** on opening the app, a second after a change, within seconds of a change on another device while Flint is in front (Drive is asked every 5 s), on leaving the app when something waits, and in the background every 15 minutes or more as Android allows (WorkManager, only with a network). Offline or failed, again by itself, waiting longer each time, up to 3 minutes.
+- **Sign-in:** Android's own list of the phone's Google accounts, then Google's consent the first time (Flint's own Android client in the same Cloud project, `drive.file` only); no browser round trip, no refresh token or secret on the phone (05 §8).
+- **Where it shows (Proposed):** the cloud on Lists and "Synced 2 min ago" on Today open a sheet with the state, what syncs, unresolved conflicts, what to do about a problem and Sync now. In Lists only what doesn't sync says so ("on this phone", "no longer synced"); a list with an unresolved conflict has the cloud with "!", and a task with one says "conflict". A list's, note's or group's menu has Sync with Google Drive or Stop syncing (on this phone, or everywhere). Settings → Sync has the account, What syncs, Chosen items, the other devices and Disconnect.
+- **A note open on the phone** takes another device's change where it differs, the cursor staying put. What is typed is saved over the text the editor started from: if another device's change came in between, both are kept, by the rules for two devices.
 
 ---
 

@@ -317,7 +317,7 @@ My Drive/Flint/                 ← found by its Drive ID, so renaming or moving
 
 - **The Flint folder** is in the app's private storage (`<files dir>/Flint/`), with the layout of §2: the same list and note files, `attachments/`, `.flint/` (meta, today, sidebar, trash). The same core writes them, so the format, IDs, Trash (30 days) and quick notes are identical.
 - **Atomic writes (DATA-01):** a temp file in the same folder, flushed, then renamed over the old one, as on the PC; a file the parser doesn't understand is never rewritten.
-- **App state** (the last tab, drafts, sync's `state.json`, `base/` and the account) lives beside it in the app's private storage, never in the Flint folder; the account in Android's encrypted storage (Keystore).
+- **App state** (the last tab, drafts, sync's `state.json`, `base/` and the account) lives beside it in the app's private storage, never in the Flint folder. **As built (28 Dec 2026):** `sync/` holds `state.json` and `base/` as on a PC (§7), and `account.json` with the account's address only. There is no sign-in to encrypt: Google Play services keeps it, and Flint asks it for a short-lived token.
 - **Android's automatic backup is off** (`allowBackup="false"`, no backup rules): nothing reaches Google unless the user syncs it.
 - **Uninstalling deletes all of it** (Android's rule for private storage). First use and Settings say so; Export and sync are the ways to keep a copy.
 - **Export (MOB-12):** copies the Flint folder (without temp files) into a folder the user picks with Android's picker, as plain files; a one-off copy, so Android's slower document access doesn't matter.

@@ -14,6 +14,7 @@ import { EditorState, Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { setBuiltInLinksOff, setLinkPatterns, type LinkPattern } from '@flint/core/links';
 import {
+  conflictView,
   EDITOR_COMMANDS,
   editorExtensions,
   fromEditor,
@@ -233,6 +234,7 @@ function NoteEditorDom(props: {
           readOnly: note.readOnly,
           handlers: { openLink: (href) => void latest.current.onOpenLink(href) },
         }),
+        conflictView,
         EditorView.updateListener.of((update) => {
           if (update.docChanged && update.state.doc.toString() !== open.current?.saved) {
             if (timer.current === undefined) void latest.current.onTyping(note.turn);
@@ -339,6 +341,18 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 }
 .fl-phone-note .check.on { background: var(--fl-accent); border-color: var(--fl-accent); }
 .fl-phone-note .check svg { width: 12px; height: 12px; }
+/* SYNC-01: two devices changed the same lines: the other version, and what to keep (app.css). */
+.fl-phone-note .cm-fl-conflict {
+  margin: 6px 0; padding: 12px 14px; border-radius: var(--fl-radius-tile); line-height: 1.5;
+  background: var(--fl-ground-well); box-shadow: inset 0 0 0 1px var(--fl-edge-float);
+}
+.fl-phone-note .cm-fl-conflict-head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fl-text-muted); }
+.fl-phone-note .cm-fl-conflict-text { margin: 8px 0 12px; white-space: pre-wrap; color: var(--fl-text-body); }
+.fl-phone-note .cm-fl-conflict-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.fl-phone-note .cm-fl-conflict-buttons button {
+  min-height: 40px; padding: 0 14px; border-radius: 10px; font-size: 14px; color: var(--fl-text-primary);
+  box-shadow: inset 0 0 0 1px var(--fl-edge-chip);
+}
 /* MOB-09: other files and videos as a chip; what this phone doesn't have, dashed. */
 .fl-phone-media.file, .fl-phone-media.away {
   display: inline-block; margin: 4px 0; padding: 8px 12px; border-radius: var(--fl-radius-tile);

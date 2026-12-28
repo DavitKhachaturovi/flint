@@ -1,10 +1,15 @@
 import { GoogleDrive, type HttpFetch } from '@flint/core/google';
 import { DriveError } from '@flint/core/sync';
+import Constants from 'expo-constants';
 import { fetch } from 'expo/fetch';
 import { authorizeDrive, chooseAccount, clearToken } from '../../modules/flint-google-auth';
 
 /** The hosts sync may reach (APP-09, docs/05 §5): Google's Drive, and nothing else. */
 const HOST = 'https://www.googleapis.com/';
+/** Only in a development build, when it was asked for: Drive's stand-in (scripts/test-drive.mjs). */
+const TEST: string | null = __DEV__
+  ? ((Constants.expoConfig?.extra?.['testDrive'] as string | undefined) ?? null)
+  : null;
 /** Google Play services keeps the token; it is asked for again this often. */
 const TOKEN_FOR_MS = 5 * 60_000;
 
@@ -36,11 +41,12 @@ export function googleDrive(email: string, signal: AbortSignal): GoogleDrive {
   };
   const guarded: HttpFetch = (url, init) => {
     if (!url.startsWith(HOST)) return Promise.reject(new Error(`not Google Drive: ${url}`));
-    return fetch(url, { ...init, signal });
+    return fetch(TEST === null ? url : url.replace(HOST, TEST), { ...init, signal });
   };
   return new GoogleDrive({
     fetch: guarded,
     token: (fresh) => {
+      if (TEST !== null) return Promise.resolve('test');
       if (!fresh && current && Math.abs(Date.now() - current.at) < TOKEN_FOR_MS)
         return Promise.resolve(current.token);
       asking ??= ask(fresh).finally(() => (asking = null));
@@ -54,6 +60,7 @@ export function googleDrive(email: string, signal: AbortSignal): GoogleDrive {
  * consent, the first time. The account's address, or null when either was closed.
  */
 export async function signInToGoogle(current: string | null): Promise<string | null> {
+  if (TEST !== null) return 'alex@example.com';
   const email = await chooseAccount(current);
   if (email === null) return null;
   try {
