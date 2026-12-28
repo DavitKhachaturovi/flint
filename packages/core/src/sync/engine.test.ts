@@ -1330,6 +1330,113 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       expect(phone.readable('ssss')).toBe(true);
     });
 
+    it('devices join, choose, are cut off anywhere and move hidden lists: none can be read, ever', async () => {
+      const act = fc.record({
+        who: fc.nat({ max: 5 }),
+        kind: fc.nat({ max: 11 }),
+        one: fc.nat({ max: 30 }),
+        two: fc.nat({ max: 30 }),
+      });
+      await fc.assert(
+        fc.asyncProperty(fc.array(act, { minLength: 1, maxLength: 16 }), async (acts) => {
+          const all = devices('PC', 'LAPTOP');
+          const [pc] = all as [Marked];
+          const { drive } = pc;
+          const secret = new Set(['hhhh', 'gggg']);
+          for (const id of ['aaaa', 'bbbb', 'hhhh', 'gggg']) pc.add(id, id, head(id));
+          pc.groupList = [
+            { id: 'open', name: 'Open', lists: ['aaaa'] },
+            { id: 'work', name: 'Work', lists: ['gggg'] },
+            { id: 'home', name: 'Home', lists: [] },
+          ];
+          for (const id of ['hhhh', 'work', 'home']) pc.hide(id);
+          const read: string[] = [];
+          const looked = (each: Marked, when: string): void => {
+            for (const id of secret)
+              if (each.readable(id)) read.push(`${id} on ${each.device}, ${when}`);
+          };
+          const watch = (each: Marked): Marked => {
+            const write = each.write.bind(each);
+            each.write = async (id, text, name) => {
+              const used = await write(id, text, name);
+              looked(each, `${id} written`);
+              return used;
+            };
+            return each;
+          };
+          all.forEach(watch);
+          /** A sync, its requests failing from the `stop`th on. */
+          const sync = async (each: Marked, stop = Infinity): Promise<void> => {
+            const real = { ...each.view };
+            let left = stop;
+            for (const [name, call] of Object.entries(real) as [
+              string,
+              (...args: never[]) => unknown,
+            ][])
+              if (name !== 'holds')
+                Object.assign(each.view, {
+                  [name]: (...args: never[]) =>
+                    --left < 0 ? Promise.reject(new DriveError('offline')) : call(...args),
+                });
+            await each.sync();
+            Object.assign(each.view, real);
+            looked(each, `after a sync${stop < Infinity ? ` stopped at ${stop}` : ''}`);
+          };
+          let made = 0;
+          for (const { who, kind, one, two } of acts) {
+            const each = all[who % all.length] ?? pc;
+            const { state } = each.engine;
+            const wanted = (id: string): boolean => each.engine.wanted(id, () => []);
+            if (kind === 0 && all.length < 5)
+              all.push(watch(new Marked(`NEW${all.length}`, drive)));
+            else if (kind === 1 && each !== pc) {
+              const ids = [...drive.contents('list').keys(), 'open', 'work', 'home'];
+              state.mode = 'chosen';
+              state.chosen = ids.filter((_, index) => ((one * 31 + two) >> (index % 10)) % 2 === 1);
+            } else if (kind === 2)
+              Object.assign(state, { mode: 'everything', chosen: [], stopped: [] });
+            else if (kind === 3 || kind === 4) {
+              // A new list, hidden by itself or in a hidden group that is here.
+              const id = `n${String(++made).padStart(3, '0')}`;
+              const group = each.groupList.find(({ id: of }) => of === (one % 2 ? 'work' : 'home'));
+              each.add(id, id, head(id));
+              secret.add(id);
+              if (kind === 3 || !group || !each.marks[group.id]?.hidden) each.hide(id);
+              else
+                each.groupList = each.groupList.map((old) =>
+                  old === group ? { ...old, lists: [...old.lists, id] } : old,
+                );
+            } else if (kind === 5) {
+              // From one hidden group to the other, both here; synced before a group stops syncing here
+              // (one that doesn’t sync hides its lists only on its own device).
+              const [from, to] = one % 2 ? ['work', 'home'] : ['home', 'work'];
+              const source = each.groupList.find(({ id }) => id === from);
+              const id = source?.lists[two % Math.max(1, source.lists.length)];
+              if (
+                id &&
+                each.groupList.some(({ id: of }) => of === to) &&
+                wanted('work') &&
+                wanted('home')
+              )
+                each.groupList = each.groupList.map((old) =>
+                  old.id === from
+                    ? { ...old, lists: old.lists.filter((list) => list !== id) }
+                    : old.id === to
+                      ? { ...old, lists: [...old.lists, id] }
+                      : old,
+                );
+              await sync(each);
+            } else await sync(each, kind > 8 ? 1 + ((one * 31 + two) % 40) : undefined);
+            drive.clock += 200_000;
+            looked(each, 'after a step');
+          }
+          for (let round = 0; round < 4; round++) for (const each of all) await sync(each);
+          expect(read).toEqual([]);
+        }),
+        { numRuns: Number(process.env['FLINT_FUZZ_RUNS'] ?? 300), ...SAME_RUNS },
+      );
+    }, 120_000);
+
     it('marks go with their list or group, and are never cleared for one not there yet', async () => {
       const [pc, other] = devices('PC', 'OTHER') as [Marked, Marked];
       for (const id of ['aaaa', 'ssss']) pc.add(id, id, head(id));

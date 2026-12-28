@@ -1939,3 +1939,11 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Why:** someone pressed Ctrl+Shift+E by accident and their pictures turned into `![](…)`. Nothing on screen said why, and the note stayed so, as the mode is remembered.
 - **Decision:** a quiet line over the note's text while the mode is on, **Source mode · Turn off**, looking like the temporary sort's line. *Not selected:* a toast only (gone when the note is opened later), dropping the shortcut.
 - **Proposed details:** it stays at the top while the note scrolls (the key may be pressed far down) and the caret keeps clear of it; also in mini mode; it eases in and out, and is simply there when a note already in Source mode opens; Turn off leaves the caret where it was.
+
+### D-204 — Hidden from agents has no gaps while syncing (AGENT-06, SYNC-01)
+- **Date:** 28 Dec 2026 · **Status:** Built for the version after 1.12.1; reviewed. Three gaps the review of 1.12.1 left (D-202), all older, all in ordinary order of syncing:
+- **The mark came after what it hides.** A new hidden list, or a new list in a hidden group, was in the cloud a few seconds before its mark or its group's members; a device that synced in between could show it to its agents, for as long as the first one stayed off. Marks go up first now (04 §7).
+- **A hidden group came after its lists.** They are hidden on a device from the moment they arrive, also where the group doesn't sync at all. *Not selected:* agents waiting until a first sync is through (it would also stop them for lists that were there before), and groups before lists (a group can't hold what isn't there).
+- **The marks' own file.** A mark whose write failed counted as kept and was gone after a restart; a damaged file was written over, and agents let in again. It is written like Flint's other files (D-201), a damaged one is left alone and read again when it is asked for, and Settings says why agents wait.
+- **Known:** hiding a list that is in the cloud already reaches the others with their next sync, as before.
+- **Tests:** a new device joins before every single request of the one that hides something, on both providers' rules; and random sequences in which devices join, choose, are cut off at any request and move hidden lists, looked at after every list written.
