@@ -1,6 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { writeFileAtomic } from './storage/atomic.js';
+import { LateWrite } from './storage/late-write.js';
 
 /**
  * Per-task bookkeeping in `.flint/meta.json` (docs/04 §3): when Flint first saw each task
@@ -263,20 +264,22 @@ export class TaskMetaFile {
 
   /** D-138: what is waiting to be written, written now; resolves once nothing is in flight. */
   settled(): Promise<void> {
-    return this.timer === undefined ? this.writing : this.flush();
+    return this.timer === undefined ? this.writing.then(() => this.late.settled()) : this.flush();
   }
+
+  private readonly late = new LateWrite(() => this.write());
 
   private writing: Promise<void> = Promise.resolve();
 
   async flush(): Promise<void> {
-    const write = this.write();
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    const write = this.writing.then(() => this.late.now());
     this.writing = write;
     return write;
   }
 
   private async write(): Promise<void> {
-    clearTimeout(this.timer);
-    this.timer = undefined;
     const tasks = Object.fromEntries([...this.tasks].sort(([a], [b]) => a.localeCompare(b)));
     // Never the folder `.flint` is in: a space's that is gone would be there again, empty.
     const there = await mkdir(dirname(this.path)).then(
@@ -290,7 +293,7 @@ export class TaskMetaFile {
       {
         tempDirectory: join(dirname(this.path), '..', '.flint', 'tmp'),
       },
-    ).catch(() => undefined);
+    );
   }
 }
 

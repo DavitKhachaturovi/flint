@@ -66,6 +66,7 @@ import { titleHtml, titlePlain } from '../../shared/inline-markdown.js';
 import { isTextField, openMenu, textFieldMenu, type MenuEntry } from '../menu/menu.js';
 
 import { NoteEditor } from './NoteEditor.js';
+import { UnsavedLine, UnsavedToast, useUnsaved } from '../ui/Unsaved.js';
 import { NoteTitle } from './NoteTitle.js';
 import {
   ChooseDialog,
@@ -811,6 +812,7 @@ export function App(): ReactElement {
   // SYNC-01, D-161: Google Drive sync's status, its dialogs, and the sidebar's Show filter (this
   // machine's, like the sort).
   const sync = useSync();
+  const unsaved = useUnsaved();
   const minute = useMinute();
   const [syncDialog, setSyncDialog] = useState<SyncDialogState | null>(null);
   const [syncFilter, setSyncFilterState] = useState<SyncFilter>(() => {
@@ -5884,6 +5886,26 @@ export function App(): ReactElement {
         keywords: 'clipboard history hide contents private screen sharing',
         run: () => showClipboardContents(false),
       },
+      // D-201: what couldn't be saved yet.
+      ...(unsaved.items.length > 0
+        ? [
+            {
+              id: 'unsaved:retry',
+              label: 'Try saving again',
+              keywords: 'save not saved unsaved retry write failed',
+              run: () => void window.flintMain.unsavedAct({ kind: 'retry' }),
+            },
+            ...unsaved.items.map((item) => ({
+              id: `unsaved:copy:${item.listId}`,
+              label: `Copy the text of “${item.name}”`,
+              keywords: 'not saved unsaved copy text',
+              run: () =>
+                void window.flintMain
+                  .unsavedAct({ kind: 'copy', id: item.listId })
+                  .then((done) => done === true && showToast('Copied', false)),
+            })),
+          ]
+        : []),
       // SYNC-01, D-161: Google Drive sync (D-106: every action has its command).
       ...(sync.phase === 'unavailable'
         ? []
@@ -7280,6 +7302,7 @@ export function App(): ReactElement {
                           </span>
                         )}
                         {headerStatus(view, 'list')}
+                        <UnsavedLine id={view.id} />
                       </header>
                     )}
 
@@ -7844,6 +7867,12 @@ export function App(): ReactElement {
               onUndo={() => void undo().then(hideToast)}
             />
           )}
+          <UnsavedToast
+            current={view?.id ?? null}
+            quiet={toast !== null}
+            className={marked.size > 1 ? 'above-bar' : ''}
+            onOpen={openList}
+          />
           {/* SPACE-03, SPACE-05: the space menu under the switcher, and New space. */}
           {spaceMenu &&
             createPortal(

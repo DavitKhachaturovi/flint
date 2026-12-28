@@ -177,7 +177,7 @@ function renameTask(node: TaskNode, renamed: ReadonlyMap<string, string>): TaskN
   };
 }
 
-function renameOp(op: Op, renamed: ReadonlyMap<string, string>): Op {
+export function renameOp(op: Op, renamed: ReadonlyMap<string, string>): Op {
   switch (op.type) {
     case 'update': {
       const id = renamed.get(op.key);

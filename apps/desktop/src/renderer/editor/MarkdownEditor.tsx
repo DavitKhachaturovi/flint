@@ -192,6 +192,12 @@ export function MarkdownEditor(props: {
         latest.current.ledger.left();
       }, 10);
     };
+    // D-201: a press into a note another window has asks for it, also when the keyboard was here all
+    // along (then nothing says it came).
+    const onPress = (): void => {
+      if (latest.current.locked) latest.current.onFocus?.();
+    };
+    editor.contentDOM.addEventListener('mousedown', onPress, true);
     editor.contentDOM.addEventListener('focusin', onIn);
     editor.contentDOM.addEventListener('focusout', onOut);
     return () => {
@@ -256,7 +262,8 @@ export function MarkdownEditor(props: {
     const gone = covered(row) || covered(cell) || (missing && !inMissingCell(editor.state));
     if (gone && keysIn(editor)) (document.activeElement as HTMLElement | null)?.blur();
   };
-  useEffect(() => takeRef.current(), [text]);
+  // In the same step, before the editor unlocks (below): a note handed over is typed in as it is.
+  useLayoutEffect(() => takeRef.current(), [text]);
 
   // NOTE-09, D-141: Source mode switched: the live preview off or on, the text fading over (Q12).
   const sourceOn = props.source?.on === true;

@@ -78,6 +78,9 @@ import {
   saveClipboard,
   type Selection,
 } from './capture/selection.js';
+import { UnwrittenFile } from './storage/unwritten.js';
+import { beforeLosing, UnsavedNotice } from './unsaved.js';
+import type { UnsavedState } from '../shared/ipc.js';
 import { SnapshotStore } from './storage/snapshots.js';
 import { zipFolder } from './storage/zip.js';
 import { displayAccelerator } from '../shared/accelerator.js';
@@ -641,6 +644,28 @@ async function start(): Promise<void> {
     folder.folder,
     join(app.getPath('userData'), 'ui-state.json'),
   );
+  // D-201: what a file couldn't take is kept in app data too, tried again by the workspace, on
+  // waking up and at the next start.
+  const unwrittenFile = new UnwrittenFile(join(app.getPath('userData'), 'unwritten.json'), log);
+  const unwrittenBefore = await unwrittenFile.load();
+  /** Told to the windows once they exist. */
+  let tellUnsaved: (state: UnsavedState) => void = () => undefined;
+  const unsaved = new UnsavedNotice((state) => tellUnsaved(state));
+  let unwrittenCount = 0;
+  workspace.onUnwritten((entries) => {
+    // Never what is in it: only how many.
+    if (entries.length !== unwrittenCount)
+      log(`lists and notes not written yet: ${entries.length}`);
+    unwrittenCount = entries.length;
+    unwrittenFile.set(entries);
+    unsaved.update(workspace.unwrittenLists());
+  });
+  workspace.onOtherVersion((made) => unsaved.other(made));
+  if (unwrittenBefore.length > 0)
+    void workspace
+      .restoreUnwritten(unwrittenBefore)
+      .catch((error: unknown) => log(`unwritten changes not restored: ${String(error)}`));
+  powerMonitor.on('resume', () => void workspace.retryUnwritten());
   watchListFolder(folder.folder, (path) => {
     workspace.fileChanged(path).catch((error: unknown) => log(`reload failed: ${String(error)}`));
   });
@@ -1620,6 +1645,26 @@ async function start(): Promise<void> {
       return outcome;
     },
   );
+  // D-201: what couldn't be saved: said to both windows; tried now, its text copied.
+  tellUnsaved = (state) => toWindows(Channels.mainUnsavedChanged, state);
+  const copyText = async (text: string): Promise<void> => {
+    // D-93: tests never touch the real clipboard.
+    const testing = e2eHooks();
+    if (testing) (testing.copied ??= []).push(text);
+    else await clipboard.writeText(text);
+  };
+  ipcMain.handle(Channels.mainUnsaved, (event) => (owns(event.sender) ? unsaved.state : null));
+  ipcMain.handle(Channels.mainUnsavedAct, async (event, action: unknown) => {
+    if (!owns(event.sender) || typeof action !== 'object' || action === null) return null;
+    const { kind, id } = action as { kind?: unknown; id?: unknown };
+    if (kind === 'retry') return workspace.retryUnwritten();
+    if (typeof id !== 'string') return null;
+    if (kind === 'seen') unsaved.seen(id);
+    if (kind !== 'copy') return null;
+    const text = unsaved.text(id);
+    if (text !== null) await copyText(text);
+    return text !== null;
+  });
   // AGENT-01, D-198: Copy ID: only an ID (a short word), never text from a page.
   ipcMain.handle(Channels.mainCopyId, async (event, id: unknown) => {
     if (!owns(event.sender) || typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) return false;
@@ -2467,22 +2512,41 @@ async function start(): Promise<void> {
     });
   });
 
+  const askBeforeLosing = async (names: string): Promise<'again' | 'copy' | 'quit'> => {
+    // Tests never show a dialog.
+    if (e2eHooks()) return 'quit';
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      message: `${names} ${names.includes(' and ') ? 'aren’t' : 'isn’t'} saved`,
+      detail:
+        'Flint couldn’t write the changes, nor keep a copy of them: the disk may be full. Make some room and try again, or copy the text first. If you quit now, the changes are lost.',
+      buttons: ['Try again', 'Copy text', 'Quit without saving'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    return response === 1 ? 'copy' : response === 2 ? 'quit' : 'again';
+  };
+
   // D-138: a quit waits (at most 3 s) for what is still being written: a capture handed over a
   // moment ago, the draft Esc just sent, a list change, the pins and Today's order.
   const capturesInFlight = new Set<Promise<void>>();
   /** FOCUS-01: the Focus timer's last change written (set once the timer has started). */
   let focusSaved = (): Promise<void> => Promise.resolve();
-  let savedForQuit = false;
+  let quitSaves: 'no' | 'saving' | 'saved' = 'no';
   app.on('before-quit', (event) => {
-    if (savedForQuit) return;
-    savedForQuit = true;
+    if (quitSaves === 'saved') return;
     event.preventDefault();
+    // D-201: another Quit doesn't cut short what is being saved, or asked.
+    if (quitSaves === 'saving') return;
+    quitSaves = 'saving';
     log('quitting: saving what is still being written');
     const saved = Promise.allSettled([
       drafts.settled(),
       // AGENT-01: the pipe closes and no token is left behind.
       agents.stop(),
-      workspace.settled(),
+      // D-201: its last try to write what couldn't be, then that is kept for the next start.
+      workspace.settled().then(() => unwrittenFile.settled()),
       focusSaved(),
       // SPACE-10: an account being disconnected is gone before Flint is.
       sync?.accountsSettled(),
@@ -2491,7 +2555,34 @@ async function start(): Promise<void> {
       ...capturesInFlight,
     ]);
     const cap = new Promise((resolve) => setTimeout(resolve, 3000));
-    void Promise.race([saved, cap]).then(() => app.quit());
+    void Promise.race([saved, cap])
+      // D-201: a full disk may have refused both the file and Flint's own copy.
+      .then(() =>
+        beforeLosing({
+          lost: async () => {
+            if (workspace.unwrittenLists().length === 0) return [];
+            await unwrittenFile.settled();
+            if (unwrittenFile.safe) return [];
+            await workspace.retryUnwritten();
+            unwrittenFile.set(workspace.unwrittenAll());
+            await unwrittenFile.settled();
+            return unwrittenFile.safe ? [] : workspace.unwrittenLists().map((each) => each.name);
+          },
+          ask: askBeforeLosing,
+          copy: () =>
+            copyText(
+              workspace
+                .unwrittenLists()
+                .map((each) => unsaved.text(each.listId) ?? '')
+                .join('\n\n'),
+            ),
+        }),
+      )
+      .catch((error: unknown) => log(`quitting: ${String(error)}`))
+      .then(() => {
+        quitSaves = 'saved';
+        app.quit();
+      });
   });
 
   const saveCapture = async (capture: PopupSubmit): Promise<void> => {

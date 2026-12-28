@@ -706,6 +706,12 @@ Without sync, the local disk is the only copy, so this matters more.
 
 ### DATA-01 — Atomic writes (v1)
 - Every save writes to a temporary file, then renames it over the original. A crash or power loss mid-save can never corrupt a list.
+- **D-201 (Davit): a file that can’t be written** (another program holds it, it is write-protected, the disk is full): Flint keeps the change and tries again by itself (after 2, 4 and 8 s, then every 15 s, on waking up, at a quit and at the next start), for notes, task lists, the sidebar and Flint’s own files. Nothing shows for the first 10 s; then:
+  - a message in the main window that stays until it is saved: “Trip” isn’t saved yet: another program is using its file · **Open note** (or list) · **Copy text**; ordinary toasts go before it;
+  - on the list or note itself, also in mini mode, a quiet line instead: Not saved yet: …. Flint keeps trying. · **Try now** · **Copy text**;
+  - in Ctrl+K: **Try saving again**, **Copy the text of “Trip”**.
+- What another program wrote into a note meanwhile is kept as a note of its own, “Trip (other version)”, with a message; a task list’s changes go on top of what it wrote. A list isn’t renamed, deleted or moved while its file lacks something. The last letters typed in a note as it is deleted are in its Trash copy.
+- A capture is never kept this way: it comes back as the draft (D-27). If Flint’s own copy can’t be written either, quitting asks first: **Try again**, **Copy text**, **Quit without saving**.
 
 ### DATA-02 — Trash, kept 30 days (v1)
 - Deleted tasks and deleted lists go to Trash and can be restored for 30 days, after which they are permanently removed (and MEDIA-04 runs).

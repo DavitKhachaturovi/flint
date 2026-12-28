@@ -87,6 +87,10 @@ export const Channels = {
   mainReserveId: 'main:reserve-id',
   /** AGENT-01, D-198: Copy ID: a task's, list's or note's ID on the clipboard, for an agent. */
   mainCopyId: 'main:copy-id',
+  /** D-201: what couldn't be saved yet; what to do about it; main → windows: it changed. */
+  mainUnsaved: 'main:unsaved',
+  mainUnsavedAct: 'main:unsaved-act',
+  mainUnsavedChanged: 'main:unsaved-changed',
   /** DATA-05, D-198: Export as PDF…: a note, where the user chooses. */
   mainExportPdf: 'main:export-pdf',
   mainChanged: 'main:changed',
@@ -1067,6 +1071,33 @@ export type ListChange =
       readonly key: string;
       readonly to: { readonly list: string } | { readonly newList: string };
     };
+
+/** D-201: a list or note whose file couldn't be written for a while: Flint has it, and keeps trying. */
+export interface UnsavedItem {
+  readonly listId: string;
+  readonly name: string;
+  readonly kind: 'list' | 'note';
+  readonly reason: 'held' | 'protected' | 'full' | 'other';
+}
+
+export interface UnsavedState {
+  readonly items: readonly UnsavedItem[];
+  /**
+   * Lists and notes made so that nothing is lost: of what another program wrote into the note `of`
+   * while it couldn't be saved, or (`typed`) of what was typed, `of` being a newer Flint's now.
+   */
+  readonly others: readonly {
+    readonly listId: string;
+    readonly name: string;
+    readonly of: string;
+    readonly typed?: true;
+  }[];
+}
+
+export type UnsavedAction =
+  | { readonly kind: 'retry' }
+  | { readonly kind: 'copy'; readonly id: string }
+  | { readonly kind: 'seen'; readonly id: string };
 
 export interface ChangeOutcome {
   /** For the toast and undo: `Added`, `Added to Infra`, `Priority high`. */

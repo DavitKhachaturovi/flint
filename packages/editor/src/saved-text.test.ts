@@ -225,6 +225,39 @@ describe('what was typed and what the file has (D-200)', () => {
     expect(d.ledger.value).toBe('Call Unicorn');
   });
 
+  it('a text handed over is as one just sent: an older one read before it doesn’t replace it (D-201)', () => {
+    let now = 0;
+    const ledger = new SavedText('Hello', { now: () => now });
+    ledger.handOver('Hello you');
+    expect(ledger.judge('Hello you', calm)).toBe('take');
+    ledger.took('Hello you');
+    now = 700;
+    expect(ledger.judge('Hello', calm)).toBe('wait');
+    // Handed over and typed in: still not.
+    ledger.typed('Hello you!');
+    expect(ledger.judge('Hello', calm)).toBe('wait');
+    // Once it is surely over, a change from elsewhere shows.
+    ledger.typed('Hello you');
+    now = ECHO_MS + 1;
+    expect(ledger.judge('Elsewhere', calm)).toBe('take');
+  });
+
+  it('a save from before a hand-over ends after it: it says nothing about the text handed over (D-201)', () => {
+    const ledger = new SavedText('Hello', { now: () => 0 });
+    ledger.typed('Hello A');
+    expect(ledger.save()).toBe('Hello');
+    // Given away and got back, longer, while that save still runs.
+    ledger.handOver('Hello A and B');
+    expect(ledger.judge('Hello A and B', calm)).toBe('take');
+    ledger.took('Hello A and B');
+    ledger.saved('Hello A', true);
+    expect(ledger.unsaved).toBe(false);
+    ledger.typed('Hello A and B!');
+    expect(ledger.save()).toBe('Hello A and B');
+    ledger.saved('Hello A and B!', true);
+    expect(ledger.unsaved).toBe(false);
+  });
+
   it('another window’s text shows at once; nothing goes in under a letter being composed', () => {
     const ledger = new SavedText('a', { now: () => 0 });
     ledger.typed('ab');

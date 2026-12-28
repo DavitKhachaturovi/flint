@@ -2,6 +2,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { EMPTY_SPRINT, parseSprint, serializeSprint, type Sprint } from '@flint/core/focus';
 import { writeFileAtomic } from './storage/atomic.js';
+import { LateWrite } from './storage/late-write.js';
 
 /**
  * FOCUS-02, FOCUS-03 (D-170): Focus's sprint in `.flint/focus.json` (docs/04): the tasks sent to
@@ -42,19 +43,20 @@ export class FocusFile {
 
   /** D-138: what waits to be written, written now; resolves once nothing is in flight. */
   settled(): Promise<void> {
-    return this.timer === undefined ? this.writing : this.flush();
+    return this.timer === undefined ? this.writing.then(() => this.late.settled()) : this.flush();
   }
+
+  private readonly late = new LateWrite(async () => {
+    await mkdir(dirname(this.path), { recursive: true });
+    await writeFileAtomic(this.path, serializeSprint(this.value), {
+      tempDirectory: join(dirname(this.path), 'tmp'),
+    });
+  });
 
   flush(): Promise<void> {
     clearTimeout(this.timer);
     this.timer = undefined;
-    const text = serializeSprint(this.value);
-    const write = this.writing.then(async () => {
-      await mkdir(dirname(this.path), { recursive: true });
-      await writeFileAtomic(this.path, text, {
-        tempDirectory: join(dirname(this.path), 'tmp'),
-      }).catch(() => undefined);
-    });
+    const write = this.writing.then(() => this.late.now());
     this.writing = write;
     return write;
   }

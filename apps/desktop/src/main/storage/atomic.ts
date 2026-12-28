@@ -19,6 +19,8 @@ export interface AtomicWriteOptions {
   /** Replaceable for tests. */
   readonly renameFile?: (from: string, to: string) => Promise<void>;
   readonly wait?: (ms: number) => Promise<void>;
+  /** D-201: one try only (a held file is tried again later, without holding anything up). */
+  readonly once?: boolean;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -44,24 +46,25 @@ export async function writeFileAtomic(
   );
   const handle = await open(temp, 'w');
   try {
-    await (typeof text === 'string' ? handle.writeFile(text, 'utf8') : handle.writeFile(text));
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
+    try {
+      await (typeof text === 'string' ? handle.writeFile(text, 'utf8') : handle.writeFile(text));
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     for (let attempt = 0; ; attempt++) {
       try {
         await renameFile(temp, path);
         return;
       } catch (error) {
-        const delay = RETRY_DELAYS_MS[attempt];
+        const delay = options.once ? undefined : RETRY_DELAYS_MS[attempt];
         if (delay === undefined || !TRANSIENT.has(code(error) ?? '')) throw error;
         await wait(delay);
       }
     }
   } catch (error) {
-    await rm(temp, { force: true });
+    // Also when the disk is full: tried again and again, they would keep it full.
+    await rm(temp, { force: true }).catch(() => undefined);
     throw error;
   }
 }

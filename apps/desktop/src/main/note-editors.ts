@@ -1,14 +1,16 @@
 /**
  * MINI-01, NOTE-08, D-109: one window edits a note at a time. The window where Davit types owns the
  * note; the other shows it updating live, read-only ("Editing in mini mode"). Clicking into the
- * other window's note moves the editing there: the owner saves first, hands over its text, and only
- * then may the other window type, so two windows' unsaved edits can never overwrite each other.
+ * other window's note moves the editing there: the owner takes no more keys, sends its save, hands over
+ * its text, and only then may the other window type, so two windows' unsaved edits can never
+ * overwrite each other. Main writes the saves in the order they were sent (D-201: nobody waits for
+ * the disk).
  */
 
 export type EditorWindow = 'main' | 'mini';
 
 export interface NoteEditorEvents {
-  /** Ask `to` to save `noteId` and hand it over (it answers with `released`). */
+  /** Ask `to` to let go of `noteId`: it locks, saves and hands over its text (`released`). */
   readonly release: (to: EditorWindow, noteId: string) => void;
   /** The owner's text, for the window that only shows it. */
   readonly live: (to: EditorWindow, noteId: string, text: string) => void;
@@ -18,7 +20,7 @@ export interface NoteEditorEvents {
 
 const other = (window: EditorWindow): EditorWindow => (window === 'main' ? 'mini' : 'main');
 
-/** How long a hand-over waits for the owner's save (a window that doesn't answer is passed by). */
+/** How long a hand-over waits for the owner's answer (a window that doesn't answer is passed by). */
 export const RELEASE_TIMEOUT_MS = 1500;
 
 export class NoteEditors {
@@ -26,6 +28,8 @@ export class NoteEditors {
   /** SYNC-01: when each note was last typed in. */
   private readonly typedAt = new Map<string, number>();
   private readonly waiting = new Map<string, (text: string | null) => void>();
+  /** The claims of a note, one after another: the last one asked has it in the end. */
+  private readonly claims = new Map<string, Promise<unknown>>();
 
   private readonly events: NoteEditorEvents;
   private readonly timeout: number;
@@ -40,7 +44,19 @@ export class NoteEditors {
   }
 
   /** `by` wants to type in the note: once this resolves it may. */
-  async claim(noteId: string, by: EditorWindow): Promise<boolean> {
+  claim(noteId: string, by: EditorWindow): Promise<boolean> {
+    // D-201: to the other window and straight back: each hand-over ends before the next begins, so
+    // no window keeps typing in a note that is the other's by then.
+    const before = this.claims.get(noteId);
+    const claimed = before ? before.then(() => this.take(noteId, by)) : this.take(noteId, by);
+    this.claims.set(noteId, claimed);
+    void claimed.finally(() => {
+      if (this.claims.get(noteId) === claimed) this.claims.delete(noteId);
+    });
+    return claimed;
+  }
+
+  private async take(noteId: string, by: EditorWindow): Promise<boolean> {
     const owner = this.owners.get(noteId);
     if (owner === by) return true;
     if (owner) {
@@ -61,7 +77,7 @@ export class NoteEditors {
     return true;
   }
 
-  /** The owner saved and lets go (its answer to `release`). */
+  /** The owner has locked and lets go (its answer to `release`); its save is on its way. */
   released(noteId: string, from: EditorWindow, text: string): void {
     if (this.owners.get(noteId) === from) this.owners.delete(noteId);
     this.waiting.get(noteId)?.(text);

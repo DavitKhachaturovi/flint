@@ -59,6 +59,23 @@ describe('one window edits a note at a time (MINI-01, D-109)', () => {
     expect(log.slice(-2)).toEqual(['editor n1 null', 'editor n2 null']);
   });
 
+  it('asked for by both at once, the last one asked has it, and each hands over its text first (D-201)', async () => {
+    const { editors, log } = setup();
+    await editors.claim('n1', 'main');
+    // To mini and straight back, before mini has it.
+    await Promise.all([editors.claim('n1', 'mini'), editors.claim('n1', 'main')]);
+    expect(editors.owner('n1')).toBe('main');
+    expect(log).toEqual([
+      'editor n1 main',
+      'release main n1',
+      'live mini n1 main text',
+      'editor n1 mini',
+      'release mini n1',
+      'live main n1 mini text',
+      'editor n1 main',
+    ]);
+  });
+
   it("a window that doesn't answer is passed by after the timeout", async () => {
     const { editors } = setup('silent');
     await editors.claim('n1', 'main');
