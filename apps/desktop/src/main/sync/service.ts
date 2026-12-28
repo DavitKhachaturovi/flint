@@ -88,6 +88,8 @@ export interface SyncServiceOptions {
   readonly folderName: string;
   /** SYNC-02: this app and its version, for Drive's device list. */
   readonly app: SyncApp;
+  /** For tests: how long the first look at the start may take. */
+  readonly lookMs?: number;
   /** SYNC-02, Update Flint: checks for an update (APP-06). */
   readonly checkForUpdates?: () => void;
   /** Lists, notes and groups on this PC, for counts and group membership. */
@@ -131,6 +133,9 @@ const providerOf = (account: Pick<Account, 'provider'> | null): SyncProvider =>
 
 /** This PC's own files couldn't be written. */
 class CantSave extends Error {}
+
+/** How long the first look at the start may take: local files take a few milliseconds. */
+const LOOK_MS = 10_000;
 
 /** How often a move that waits for something small is tried before it is given up. */
 const MOVE_TRIES = 5;
@@ -192,6 +197,8 @@ export class SyncService {
   /** Why the last sign-in failed, for Settings → Sync (cleared by the next try). */
   private connectError: string | null = null;
   private running: Promise<void> | null = null;
+  /** The first look at the start (D-202): no sync or move begins before it has ended. */
+  private looking: Promise<void> | null = null;
   /** Starting, connecting, stopping, disconnecting, signing in again: one at a time, in order. */
   private turn: Promise<unknown> = Promise.resolve();
   /** Which engine is in charge: what an earlier one still does comes to nothing. */
@@ -231,16 +238,38 @@ export class SyncService {
         return;
       }
       this.makeEngine();
-      // Before anything can be typed, and before a move that is left asks the network (D-202).
-      await this.engine
-        ?.look()
-        .catch((error: unknown) => this.options.log(`look: ${String(error)}`));
       this.phase = this.state.mode === null ? 'setup' : 'synced';
       this.emit();
+      // Before anything can be typed, and before a move that is left asks the network (D-202).
+      this.looking = this.lookFirst();
+      await this.looking;
+      if (this.stopped) return;
       this.schedule();
       if (this.state.moving && !this.state.moving.dropped) this.resumeMove();
       else if (this.state.mode !== null) void this.request();
     });
+  }
+
+  /**
+   * The first look at the lists written before a stop. One that can't be read for a long time (a
+   * folder on a network drive that is offline) doesn't hold up the start: its late answer is not used.
+   */
+  private async lookFirst(): Promise<void> {
+    const limit = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<void>((done) => {
+      timer = setTimeout(() => {
+        limit.abort();
+        this.options.log('look: given up, a list takes too long to read');
+        done();
+      }, this.options.lookMs ?? LOOK_MS);
+    });
+    const look = this.engine?.look(limit.signal).catch((error: unknown) => {
+      this.options.log(`look: ${String(error)}`);
+    });
+    await Promise.race([look, late]);
+    clearTimeout(timer);
+    this.looking = null;
   }
 
   /** Whether sync's session may reach Google now (docs/05 §5): connected with it, or signing in. */
@@ -341,6 +370,7 @@ export class SyncService {
   /** Asks for a run; one runs at a time, and one more queues behind it. */
   request(): Promise<void> {
     if (!this.engine || this.state.mode === null || this.stopped) return Promise.resolve();
+    if (this.looking) return this.looking.then(() => this.request());
     // A move syncs by itself what it needs to; one that stopped goes on before anything else.
     if (this.move) return Promise.resolve();
     if (this.state.moving && !this.state.moving.dropped) {
@@ -1037,6 +1067,7 @@ export class SyncService {
     /** Still this move's to go on with: not stopped, disconnected, or signed in again. */
     const goesOn = (): boolean => this.engine === engine && !this.stopped;
     // A sync under way finishes first; nothing starts another one while `move` is set.
+    await this.looking;
     await this.running?.catch(() => undefined);
     for (let delay = 2_000; goesOn(); delay = Math.min(delay * 2, EVERY_MS)) {
       try {
@@ -1186,6 +1217,7 @@ export class SyncService {
     this.move = { done: 0, total: 0, waits: null, tries: 0 };
     this.emit();
     const goesOn = (): boolean => this.engine === engine && !this.stopped;
+    await this.looking;
     await this.running?.catch(() => undefined);
     for (let tries = 1, delay = 1_000; goesOn(); tries++, delay *= 2) {
       try {

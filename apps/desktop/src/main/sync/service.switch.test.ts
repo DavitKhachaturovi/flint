@@ -57,7 +57,13 @@ beforeEach(() => listsOf.clear());
 async function pc(
   device: string,
   first: Record<string, string> = {},
-  before: ((what: string) => Promise<void>) | null = null,
+  /** Before a request to OneDrive; how a list is read here; whether to wait until it has started. */
+  how: {
+    readonly before?: (what: string) => Promise<void>;
+    readonly read?: (real: () => string | null) => Promise<string | null>;
+    readonly lookMs?: number;
+    readonly started?: boolean;
+  } = {},
 ) {
   const lists =
     listsOf.get(device) ??
@@ -70,7 +76,10 @@ async function pc(
       Promise.resolve(
         [...lists].map(([listId, { name }]) => ({ listId, name, group: null, skip: false })),
       ),
-    read: (id) => Promise.resolve(lists.get(id)?.text ?? null),
+    read: (id) => {
+      const real = (): string | null => lists.get(id)?.text ?? null;
+      return how.read?.(real) ?? Promise.resolve(real());
+    },
     write: (id, text, name) => {
       lists.set(id, { name: lists.get(id)?.name ?? name, text });
       return Promise.resolve(lists.get(id)?.name ?? name);
@@ -91,7 +100,7 @@ async function pc(
   /** Who signs in with Microsoft, and what stands in the way of a request to OneDrive. */
   const next = {
     account: MICROSOFT as Account | Error,
-    before,
+    before: how.before ?? null,
     /** Lists begun to be copied there (they go side by side, D-199): from the second on it is half-way. */
     lists: 0,
   };
@@ -165,6 +174,7 @@ async function pc(
     },
     folderName: 'Flint',
     app: { name: 'Flint', version: '1.11.0' },
+    ...(how.lookMs !== undefined && { lookMs: how.lookMs }),
     items: () =>
       Promise.resolve(
         [...lists].map(([id, { name }]) => ({ id, name, mode: 'note' as const, group: null })),
@@ -174,9 +184,11 @@ async function pc(
     onStatus: (view) => void seen.push(view),
   });
   services.push(service);
-  await service.start();
+  const started = service.start();
+  if (how.started !== false) await started;
   return {
     service,
+    started,
     accounts,
     store,
     lists,
@@ -451,15 +463,11 @@ describe('a switch and what comes in between (its review, D-197)', () => {
     expect(over).toBe(true);
   });
 
-  it('started with a cancelled move to clear away: it looks at its lists before it asks OneDrive (D-202)', async () => {
+  /** DESKTOP, closed right after it had written a list, before it could note that. */
+  const closedWhileWriting = async (moving: object | null = null) => {
     const { a } = await two();
     await a.accounts.keep(MICROSOFT);
     await a.service.close();
-    // Flint was closed right after it had written a list, before it could note that.
-    const state = await a.store.readState();
-    const to = { provider: 'microsoft', account: 'you@example.com' } as const;
-    const { id: folderId } = onedrive.folder(null, 'Flint');
-    const moving = { id: 'm1', to, folderId, mine: true, copied: {}, marked: false };
     const [name, before] = ['List n1', NOTE.replace('one', 'older')];
     const landing = {
       listId: 'n1',
@@ -470,20 +478,73 @@ describe('a switch and what comes in between (its review, D-197)', () => {
       item: null,
       base: null,
     };
-    await a.store.writeState({
-      ...state,
-      landing: [landing],
-      moving: { ...moving, dropped: true },
-    });
+    const state = { ...(await a.store.readState()), landing: [landing] };
+    await a.store.writeState(moving ? { ...state, moving: moving as typeof state.moving } : state);
+    return a.store;
+  };
+
+  it('started with a cancelled move to clear away: it looks at its lists before it asks OneDrive (D-202)', async () => {
+    const to = { provider: 'microsoft', account: 'you@example.com' };
+    const { id: folderId } = onedrive.folder(null, 'Flint');
+    const moving = { id: 'm1', to, folderId, mine: true, copied: {}, marked: false, dropped: true };
+    const store = await closedWhileWriting(moving);
     let asked = false;
     const noted: (boolean | undefined)[] = [];
-    const again = await pc('DESKTOP', {}, async () => {
-      if (!asked) noted.push((await a.store.readState()).landing[0]?.written);
+    const before = async (): Promise<void> => {
+      if (!asked) noted.push((await store.readState()).landing[0]?.written);
       asked = true;
-    });
+    };
+    const again = await pc('DESKTOP', {}, { before });
     await until(() => asked);
     await synced(again);
     expect(noted).toEqual([true]);
+  });
+
+  it('a change elsewhere while it still looks at its lists: no sync until it has (D-202)', async () => {
+    const store = await closedWhileWriting();
+    let reads = 0;
+    let release = (): void => undefined;
+    const gate = new Promise<void>((done) => (release = done));
+    const read = async (real: () => string | null): Promise<string | null> => {
+      if (++reads === 1) await gate;
+      return real();
+    };
+    const again = await pc('DESKTOP', {}, { read, started: false });
+    await until(() => reads === 1);
+    // Said already, not "not connected".
+    expect(again.service.status().phase).toBe('synced');
+    const asked = again.service.request();
+    again.service.remoteChanged();
+    // (Longer than a whole sync takes here: the other PC does one meanwhile.)
+    const other = await pc('TABLET');
+    await other.service.act({ kind: 'connect', mode: 'everything' });
+    await synced(other);
+    expect(reads).toBe(1);
+    expect(again.seen.map(({ phase }) => phase)).not.toContain('syncing');
+    release();
+    await Promise.all([again.started, asked]);
+    await synced(again);
+    expect(again.seen.map(({ phase }) => phase)).toContain('syncing');
+    expect((await store.readState()).landing).toEqual([]);
+    expect(again.text()).toBe(NOTE);
+  });
+
+  it('a list that can’t be read for a long time holds up neither the start nor disconnecting (D-202)', async () => {
+    const store = await closedWhileWriting();
+    let reads = 0;
+    let late: (text: string | null) => void = () => undefined;
+    const read = (real: () => string | null): Promise<string | null> =>
+      ++reads === 1 ? new Promise((done) => (late = done)) : Promise.resolve(real());
+    const again = await pc('DESKTOP', {}, { read, lookMs: 20 });
+    await synced(again);
+    expect((await store.readState()).landing).toEqual([]);
+    // Its answer comes after all: what it says is of no use any more.
+    late(NOTE);
+    await synced(again);
+    expect((await store.readState()).landing).toEqual([]);
+    expect(again.text()).toBe(NOTE);
+    await again.service.act({ kind: 'stop-syncing' });
+    expect(again.service.status().phase).toBe('disconnected');
   });
 
   it('the account signed in again (Add account) while a move waits: sync goes on', async () => {

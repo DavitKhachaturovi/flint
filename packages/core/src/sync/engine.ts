@@ -815,8 +815,9 @@ export class SyncEngine {
    * After a stop: which of the lists noted in `state.landing` were written, by their exact texts.
    * Kept, so that it is still known when one of them is changed before all of it is finished. Every
    * run begins with it, as the first one does when Flint starts, before anything can be typed.
+   * `late`: once aborted, what it finds counts for nothing (a list took too long to read).
    */
-  async look(): Promise<void> {
+  async look(late?: AbortSignal): Promise<void> {
     const { local, state } = this;
     let more = false;
     const looked: Landing[] = [];
@@ -833,7 +834,7 @@ export class SyncEngine {
       if (written !== null && written !== each.written) more = true;
       looked.push(written === null ? each : { ...each, written });
     }
-    if (!more) return;
+    if (!more || late?.aborted) return;
     state.landing = looked;
     await this.save().catch(() => undefined);
   }
