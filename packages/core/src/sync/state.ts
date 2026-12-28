@@ -115,7 +115,8 @@ export interface SyncState {
   /** Attachments known in Drive, by name: the file's ID and revision. */
   attachments: Record<string, { readonly fileId: string; readonly revision: string }>;
   /** groups.json as last synced (the base of the group merge). */
-  groups: SyncedGroup[];
+  /** `stopped`: it was stopped here since: missing here now, it wasn't deleted (D-202). */
+  groups: (SyncedGroup & { readonly stopped?: true })[];
   /** Linked files of synced lists: list ID → `file:///` target → where it is. */
   linked: Record<string, Record<string, LinkedFile>>;
   /** "No longer synced: removed from Drive on another device" (D-161), by list ID. */

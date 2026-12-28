@@ -286,6 +286,12 @@ export function sameMembers(a: readonly string[], b: readonly string[]): boolean
   return a.length === b.length && a.every((entry, index) => entry === b[index]);
 }
 
+/** The same, in whatever order: that of a group's lists is each PC's own (D-161 Q3, D-202). */
+function sameLists(a: readonly string[], b: readonly string[]): boolean {
+  const all = new Set(a);
+  return all.size === new Set(b).size && b.every((entry) => all.has(entry));
+}
+
 /** Three-way merge of group membership: what either side added, minus what either removed. */
 export function mergeMembers(
   base: readonly string[],
@@ -1156,8 +1162,12 @@ export class SyncEngine {
       this.state.notices = this.state.notices.filter((entry) => entry !== id);
       if (everywhere && !this.state.removals.includes(id)) this.state.removals.push(id);
     }
-    // Not known here any more: deleted here from now on, one isn't deleted for the others (D-202).
-    if (!everywhere) this.state.groups = this.state.groups.filter(({ id }) => !all.has(id));
+    // Deleted here from now on, one isn't deleted for the others, even when it is synced again before
+    // the next run (D-202).
+    if (!everywhere)
+      this.state.groups = this.state.groups.map((group) =>
+        all.has(group.id) ? { ...group, stopped: true } : group,
+      );
   }
 
   /** Starts syncing lists or groups on this PC (right-click, Choose…, a move into a synced group). */
@@ -2313,8 +2323,8 @@ export class SyncEngine {
     const changed = (group: LocalGroup | SyncedGroup, base: SyncedGroup): boolean =>
       group.name !== base.name ||
       !(
-        sameMembers(group.lists, base.lists) ||
-        sameMembers(named(group.id, group.lists), named(group.id, base.lists))
+        sameLists(group.lists, base.lists) ||
+        sameLists(named(group.id, group.lists), named(group.id, base.lists))
       );
     // In Drive's order: a PC that shows them in another one never rewrites the file for it.
     for (const id of new Set([...theirGroups.keys(), ...hereGroups.keys()])) {
@@ -2326,7 +2336,7 @@ export class SyncEngine {
         if (here) {
           // Stopped or not chosen here: Drive keeps it as it is.
           toWrite.push(t);
-        } else if (b && syncedHere(id) && !changed(t, b)) {
+        } else if (b && !b.stopped && syncedHere(id) && !changed(t, b)) {
           // Deleted here: deleted in Drive too (its lists stay where they are). Never one that this PC
           // doesn't sync: it isn't missing here (D-202).
         } else {
@@ -2351,12 +2361,14 @@ export class SyncEngine {
           remote.has(list) &&
           local.elsewhere?.(list) !== true,
       );
-      const lists = mergeMembers(b?.lists ?? [], [...m.lists, ...absent], t.lists);
+      const members = new Set(mergeMembers(b?.lists ?? [], [...m.lists, ...absent], t.lists));
+      // Those there first, as each side has them: Drive's order is never written over, nor this PC's.
+      const led = (first: readonly string[], second: readonly string[]): string[] =>
+        [...new Set([...first, ...second])].filter((list) => members.has(list));
       const merged: SyncedGroup = {
         id,
         name,
-        // (The same ones: in Drive's order.)
-        lists: sameMembers(lists, t.lists) ? t.lists : lists,
+        lists: led(t.lists, m.lists),
       };
       // SYNC-02: fields a newer Flint added to Drive's group stay in Drive.
       toWrite.push({ ...t, ...merged });
@@ -2366,7 +2378,8 @@ export class SyncEngine {
       const mergedHere = merged.lists.filter(
         (list) => m.lists.includes(list) || listsHere.has(list),
       );
-      if (merged.name !== m.name || !sameMembers(mergedHere, m.lists)) toApply.push(merged);
+      if (merged.name !== m.name || !sameLists(mergedHere, m.lists))
+        toApply.push({ ...merged, lists: led(m.lists, t.lists) });
     }
     if (toApply.length > 0 || toRemove.length > 0) await local.applyGroups(toApply, toRemove);
     groupsFile.groups = toWrite.map((group) => ({ ...group, lists: named(group.id, group.lists) }));

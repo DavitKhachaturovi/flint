@@ -963,6 +963,8 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
             } else if (kind === 5 && group && two % 3 === 0) {
               touched.add(`group ${group.id}`);
               each.groupList = each.groupList.filter(({ id }) => id !== group.id);
+            } else if (kind === 6 && group) {
+              change(group.id, (old) => ({ ...old, lists: [...old.lists].reverse() }));
             } else await each.sync();
             drive.clock += 200_000;
           }
@@ -976,8 +978,10 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
               .join();
           await settle();
           const before = files();
-          for (const each of all) await each.sync();
-          expect(files()).toBe(before);
+          for (const each of all) {
+            await each.sync();
+            expect(files()).toBe(before);
+          }
           expect([...pc.lists.keys()].sort()).toEqual(LISTS);
           for (const { id, name, lists } of first) {
             if (touched.has(`group ${id}`)) continue;
@@ -1002,6 +1006,24 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       );
     }, 120_000);
 
+    it('one stopped and synced again before the next sync: what changed elsewhere comes', async () => {
+      for (const what of ['renamed', 'a list taken out', 'deleted'] as const) {
+        const { pc, phone } = await start();
+        phone.engine.state.mode = 'everything';
+        await inTurn(phone, pc);
+        phone.engine.stop(['work'], false, () => ['aaaa']);
+        phone.engine.start(['work', 'aaaa']);
+        const now =
+          what === 'deleted'
+            ? []
+            : [what === 'renamed' ? { ...work, name: 'Office' } : { ...work, lists: [] }];
+        pc.groupList = [...now, { ...home }];
+        await inTurn(pc, phone, pc);
+        for (const each of [pc, phone])
+          expect([what, each.groupList]).toEqual([what, [...now, home]]);
+      }
+    });
+
     it('one stopped, deleted here and synced again before the next sync: it comes back', async () => {
       const { pc, phone } = await start();
       phone.engine.state.chosen = ['work'];
@@ -1011,6 +1033,35 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       Object.assign(phone.engine.state, { mode: 'everything', chosen: [], stopped: [] });
       await inTurn(phone, pc, phone);
       for (const each of [pc, phone]) expect(each.groupList).toEqual([work, home]);
+    });
+
+    it('the order of the lists in a group is each PC’s own (D-161 Q3), and never written for itself', async () => {
+      const { pc, phone } = await start();
+      phone.engine.state.mode = 'everything';
+      pc.groupList = [{ ...work, lists: ['aaaa', 'bbbb'] }];
+      await inTurn(pc, phone, pc, phone);
+      pc.groupList = [{ ...work, lists: ['bbbb', 'aaaa'] }];
+      const file = (): string =>
+        pc.drive
+          .list(pc.engine.state.folderId ?? '')
+          .filter(({ flintId }) => flintId === 'groups.json')
+          .map(({ version, revision }) => `${version} ${revision}`)
+          .join();
+      const before = file();
+      for (const each of [pc, phone, pc, phone]) {
+        await each.sync();
+        expect(file()).toBe(before);
+      }
+      expect(pc.groupList).toEqual([{ ...work, lists: ['bbbb', 'aaaa'] }]);
+      expect(phone.groupList).toEqual([{ ...work, lists: ['aaaa', 'bbbb'] }]);
+      // One added there comes here, the order as it is; and deleted there, the group goes here too.
+      phone.add('cccc', 'Gamma', head('cccc'));
+      phone.groupList = [{ ...work, lists: ['cccc', 'aaaa', 'bbbb'] }];
+      await inTurn(phone, pc);
+      expect(pc.groupList).toEqual([{ ...work, lists: ['bbbb', 'aaaa', 'cccc'] }]);
+      phone.groupList = [];
+      await inTurn(phone, pc);
+      expect(pc.groupList).toEqual([]);
     });
 
     it('a state from before, that knows them all: nothing is deleted', async () => {
