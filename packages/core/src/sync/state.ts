@@ -231,8 +231,10 @@ export function readState(text: string | null): SyncState {
     state.attachments = record(value.attachments);
     // Only those that sync here: Flint 1.12.0 and older noted every one there (D-202).
     state.groups = (Array.isArray(value.groups) ? value.groups : []).filter(
-      ({ id }) =>
-        !state.stopped.includes(id) && (state.mode !== 'chosen' || state.chosen.includes(id)),
+      (group: SyncedGroup | null) =>
+        typeof group?.id === 'string' &&
+        !state.stopped.includes(group.id) &&
+        (state.mode !== 'chosen' || state.chosen.includes(group.id)),
     );
     state.linked = record(value.linked);
     state.notices = list(value.notices);

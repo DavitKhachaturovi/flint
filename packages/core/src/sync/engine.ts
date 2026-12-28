@@ -1513,6 +1513,14 @@ export class SyncEngine {
     const items = await local.items();
     const localById = new Map(items.map((item) => [item.listId, item]));
     const localGroups = await local.groups();
+    // Which of them sync here, as it is now: what is chosen while this run goes on counts from the next
+    // one, or a group would be known here without its lists, and they would read as taken out of it.
+    const ownGroups = new Set(
+      [...groupsFile.groups, ...localGroups]
+        .map(({ id }) => id)
+        .filter((id) => this.wanted(id, () => [])),
+    );
+    const syncedHere = (id: string): boolean => ownGroups.has(id);
     const groupOf = (listId: string): string[] => [
       ...localGroups.filter((group) => group.lists.includes(listId)).map((group) => group.id),
       ...groupsFile.groups.filter((group) => group.lists.includes(listId)).map((group) => group.id),
@@ -2287,11 +2295,6 @@ export class SyncEngine {
     const baseGroups = new Map(state.groups.map((group) => [group.id, group]));
     const theirGroups = new Map(groupsFile.groups.map((group) => [group.id, group]));
     const hereGroups = new Map(localGroups.map((group) => [group.id, group]));
-    // (As it is now: chosen while the rest of this run goes on, one counts from the next run.)
-    const ownGroups = new Set(
-      [...theirGroups.keys(), ...hereGroups.keys()].filter((id) => this.wanted(id, () => [])),
-    );
-    const syncedHere = (id: string): boolean => ownGroups.has(id);
     // (With those that arrived in this run: left out, they would read as taken out here by the next.)
     const listsHere = new Set([...localById.keys(), ...out.downloaded]);
     const toWrite: SyncedGroup[] = [];

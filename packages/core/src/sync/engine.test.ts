@@ -763,6 +763,36 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       }
     });
 
+    it('chosen while its lists are still looked at: it comes here with them', async () => {
+      for (const everything of [false, true])
+        for (let step = 1; step <= 12; step++) {
+          const { pc, phone } = await start();
+          await phone.sync();
+          phone.add('nnnn', 'Notes', head('nnnn'));
+          phone.engine.state.chosen = ['nnnn'];
+          let steps = 0;
+          const items = phone.items.bind(phone);
+          const read = phone.read.bind(phone);
+          const choose = (): void => {
+            if (++steps !== step) return;
+            if (everything) phone.engine.state.mode = 'everything';
+            else phone.engine.state.chosen = ['nnnn', 'work'];
+          };
+          phone.items = () => (choose(), items());
+          phone.read = (id) => (choose(), read(id));
+          await phone.sync();
+          [phone.items, phone.read] = [items, read];
+          await inTurn(phone, pc, phone, pc);
+          for (const group of [work, ...(everything ? [home] : [])])
+            if (steps >= step)
+              expect([step, phone.groupList.find(({ id }) => id === group.id)]).toEqual([
+                step,
+                group,
+              ]);
+          expect([step, pc.groupList]).toEqual([step, [work, home]]);
+        }
+    });
+
     it('stopped, changed elsewhere, and synced again: what was added there stays', async () => {
       const { pc, phone } = await start();
       phone.engine.state.chosen = ['work'];
@@ -790,6 +820,11 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       expect(groups({ stopped: ['work'] })).toEqual([]);
       expect(groups({ mode: 'everything', chosen: [] })).toEqual(['work', 'home']);
       expect(groups({ mode: 'everything', chosen: [], stopped: ['home'] })).toEqual(['work']);
+      // A damaged entry costs nothing else.
+      const damaged = readState(
+        JSON.stringify({ ...saved, provider: 'microsoft', groups: [null, 1, work] }),
+      );
+      expect([damaged.groups, damaged.provider]).toEqual([[work], 'microsoft']);
     });
 
     it('a state from before, that knows them all: nothing is deleted', async () => {
