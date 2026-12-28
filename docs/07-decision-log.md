@@ -1958,3 +1958,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 ### D-206 — The order of a space's groups is each device's own (SPACE-02, LIST-05)
 - **Date:** 28 Dec 2026 · **Status:** Built for the version after 1.12.1. **Proposed**, as in personal sync (D-161 Q3).
 - **Found:** as in personal sync until 1.12.1 (D-202), every round wrote this device's order of the groups and of their lists into the space, and the next device's wrote its own: after one member reordered a group, two wrote the space again and again, and the order arrived nowhere. The space keeps the order it has, new members at the end; each device keeps its own, and what comes from the others is put into that. Members are compared whatever their order. *Not selected:* one order for everyone (every member's reordering would move the others' lists under their hands).
+
+### D-207 — New IDs have six characters, as decided (D-161)
+- **Date:** 28 Dec 2026 · **Status:** Built for the version after 1.12.1.
+- 04 §3 and §7 have said so since 1.5.0, but Flint went on writing four (found by the phone's session): 1.7 million, too few for several PCs and a phone that make tasks offline. Two tasks that got one ID were told apart by the merge, which gives the incoming one a new ID. Now 2.2 billion. Existing IDs stay, and any of 1 to 32 characters is read as ever. The phone's come from the same function.
