@@ -1865,7 +1865,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Two PCs that sync the same lists for the first time at once (25 Dec 2026; in every version since 1.5.0):** each made a file per list, the newer one counted, and the other PC read what that one lacked as deleted, so its own lines were lost. With two files for one list there, what this PC synced is no merge base for the other file: both texts stay. (The older file stays beside it; the one that counts is the newer.)
 
 ### D-198 — Davit’s round after 1.10.0: eleven fixes and five requests
-- **Date:** 25 Dec 2026 · **Status:** Built on `next`; to be tried by Davit. Details in 02 (TASK-04, TASK-06, CAP-12, REM-07, MINI-01, DATA-05, AGENT-01, MEDIA-01, SPACE-05, SPACE-08), 03 and 09.
+- **Date:** 25 Dec 2026 · **Status:** Built; tried and accepted by Davit on 28 Dec 2026 (what was left is D-200). Details in 02 (TASK-04, TASK-06, CAP-12, REM-07, MINI-01, DATA-05, AGENT-01, MEDIA-01, SPACE-05, SPACE-08), 03 and 09.
 - **Edits lost by clicking elsewhere:** a press on another task changed the side panel before its title field was told it was left. Every field edited in place is now left first (`leave-field.ts`); only Esc discards. A quick note’s title did the opposite, too: Esc saved it.
 - **`##` in the popup:** ↓ wrote the list’s name into the title, which left it as the only match and closed the menu. Arrows only move the highlight, as in the composer.
 - **The popup drawn twice:** Chromium fades a window in by itself when it is shown (from nothing, 200 ms), but only after the window’s last picture has been on the screen for about 30 ms: there, gone, there again. Off for all of Flint’s windows (`wm-window-animations-disabled`), which have their own motion (D-111). Found by filming the popup frame by frame; the popup is also fully there about 200 ms sooner.
@@ -1897,7 +1897,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Checked:** every engine, cut-off and switching test on both providers' rules; new random tests in which requests side by side are answered in any order and cut off anywhere; the full-drive story end to end, for your own lists and in a space of someone else's.
 
 ### D-200 — Davit’s second round after 1.10.0: five small things
-- **Date:** 28 Dec 2026 · **Status:** Built on `next`; to be tried by Davit (D-198 is tried and accepted, but for these).
+- **Date:** 28 Dec 2026 · **Status:** Built; tried and accepted by Davit on 28 Dec 2026, with D-198.
 - **Table cells a row hasn’t got (NOTE-10):** they had no place in the text, so the caret landed in the row’s last cell. The editor now remembers which one is meant (`missingCell`) while the note’s caret stands at the row’s end.
 - **Found on the way, older (NOTE-10): letters typed in a table cell could be lost** when a change came in from outside at that moment (sync, another window, another program): the cell has its own small editor, so the note took itself for idle. It counts the cells as its own now.
 - **What two reviews of that fix found, all fixed.** One rule now says when a text from outside goes into an editor (`packages/editor/src/saved-text.ts`, tested with saves, their echoes, failures and changes elsewhere in any order): never while something typed isn’t in the file or its save is under way, never this editor’s own older text; once nothing waits, always, so no change is left out for good. It goes in as small changes, so the caret keeps its place and its cell. Notes and the notes of tasks share it.
