@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { countConflicts, findConflicts, resolveConflict } from './conflict.js';
 import { diffLines } from './diff.js';
@@ -419,4 +420,246 @@ describe('a callout naming the person (SPACE-02, docs/04 §9)', () => {
     expect(plain).toMatchObject({ person: null, theirs: 'WORK-PC', mineCount: 1 });
     expect(resolveConflict(lines.join('\n'), 0, 'theirs')).toContain('Leave at 10.');
   });
+});
+
+describe('the Completed heading of a list (SYNC-01, D-202)', () => {
+  const open = (word: string): string => `- [ ] ${word} [id:: ${word}01]`;
+  const done = (word: string): string => `- [x] ${word} [completion:: 2026-03-10] [id:: ${word}01]`;
+  const heading = '## Completed';
+  const list = (lines: readonly string[]): string =>
+    `---\nflint: 1\nid: aaaa\nmode: tasks\n---\n${lines.map((line) => `${line}\n`).join('')}`;
+  type Lines = readonly string[];
+  // What both had, one PC's, the other's, and both together.
+  const cases: [string, Lines, Lines, Lines, Lines][] = [
+    [
+      'the only task completed there, one added above it here',
+      [open('milk')],
+      [heading, done('milk')],
+      [open('call'), open('milk')],
+      [open('call'), heading, done('milk')],
+    ],
+    [
+      'the only task completed there, one added at the end here',
+      [open('milk')],
+      [heading, done('milk')],
+      [open('milk'), open('call')],
+      [open('call'), heading, done('milk')],
+    ],
+    [
+      'several added, in their order, after what is open',
+      [open('eggs'), open('milk')],
+      [open('eggs'), heading, done('milk')],
+      [open('eggs'), open('call'), open('milk'), open('mail')],
+      [open('eggs'), open('call'), open('mail'), heading, done('milk')],
+    ],
+    [
+      'a heading that was there',
+      [open('milk'), heading, done('eggs')],
+      [heading, done('milk'), done('eggs')],
+      [open('milk'), open('call'), heading, done('eggs')],
+      [open('call'), heading, done('milk'), done('eggs')],
+    ],
+    [
+      'a blank line above the heading stays there',
+      [open('eggs'), open('milk')],
+      [open('eggs'), '', heading, done('milk')],
+      [open('eggs'), open('milk'), open('call')],
+      [open('eggs'), open('call'), '', heading, done('milk')],
+    ],
+    [
+      'completed there, moved up here',
+      [open('eggs'), open('milk')],
+      [open('eggs'), heading, done('milk')],
+      [open('milk'), open('eggs')],
+      [open('eggs'), heading, done('milk')],
+    ],
+    // A capture goes to the top, and stays there: the one under the task completed didn't move.
+    [
+      'the top task completed there, one added at the top here',
+      [open('milk'), open('plants')],
+      [open('plants'), heading, done('milk')],
+      [open('call'), open('milk'), open('plants')],
+      [open('call'), open('plants'), heading, done('milk')],
+    ],
+    [
+      'so too with a heading that was there',
+      [open('milk'), open('plants'), heading, done('eggs')],
+      [open('plants'), heading, done('milk'), done('eggs')],
+      [open('call'), open('milk'), open('plants'), heading, done('eggs')],
+      [open('call'), open('plants'), heading, done('milk'), done('eggs')],
+    ],
+    [
+      'one added right under the task completed',
+      [open('milk'), open('plants')],
+      [open('plants'), heading, done('milk')],
+      [open('milk'), open('call'), open('plants')],
+      [open('call'), open('plants'), heading, done('milk')],
+    ],
+    [
+      'both completed one, one added between',
+      [open('milk'), open('plants'), open('eggs')],
+      [open('plants'), open('eggs'), heading, done('milk')],
+      [open('milk'), open('plants'), open('call'), heading, done('eggs')],
+      [open('plants'), open('call'), heading, done('milk'), done('eggs')],
+    ],
+    [
+      'opened again there, one added here',
+      [heading, done('milk'), done('eggs')],
+      [open('milk'), heading, done('eggs')],
+      [open('call'), heading, done('milk'), done('eggs')],
+      [open('call'), open('milk'), heading, done('eggs')],
+    ],
+    [
+      'an open task someone put under it stays there',
+      [heading, open('milk'), done('eggs')],
+      [open('call'), heading, open('milk'), done('eggs')],
+      [heading, open('milk'), done('eggs'), done('mail')],
+      [open('call'), heading, open('milk'), done('eggs'), done('mail')],
+    ],
+  ];
+  it.each(cases)('%s', (_what, base, there, here, wanted) => {
+    for (const [mine, theirs] of [
+      [here, there],
+      [there, here],
+    ] as const) {
+      const { texts } = mergeLists(
+        [{ listId: 'aaaa', base: list(base), mine: list(mine), theirs: list(theirs) }],
+        {
+          mineDevice: 'A',
+          theirsDevice: () => 'B',
+          when: () => '10 Mar 09:00',
+          touched: () => null,
+          isTaken: () => false,
+        },
+      );
+      const lines = (texts.get('aaaa') ?? '').split('\n').slice(5, -1);
+      // (Of two added at one place, either may come first.)
+      const at = lines.indexOf(heading);
+      const sorted = (all: Lines): string[] => {
+        const cut = all.indexOf(heading);
+        return [...all.slice(0, cut)].sort().concat(heading, [...all.slice(cut + 1)].sort());
+      };
+      expect(at).toBeGreaterThanOrEqual(0);
+      if (/^(opened again|both completed)/.test(_what))
+        expect(sorted(lines)).toEqual(sorted(wanted));
+      else expect(lines).toEqual(wanted);
+    }
+  });
+
+  it('a task moved to another list and completed there: it moves, with its subtask, completed', () => {
+    const sub = '    - [ ] oat [id:: oat01]';
+    const other = (lines: readonly string[]): string => list(lines).replace('id: aaaa', 'id: bbbb');
+    const milk = { base: [open('milk'), sub], done: [heading, done('milk'), sub] };
+    for (const moverIsMine of [true, false])
+      for (const later of ['mine', 'theirs'] as const) {
+        const sides = [
+          { aaaa: list([]), bbbb: other([open('eggs'), open('milk'), sub]) },
+          { aaaa: list(milk.done), bbbb: other([open('eggs')]) },
+        ];
+        const [mine, theirs] = moverIsMine ? sides : [...sides].reverse();
+        const { texts } = mergeLists(
+          (['aaaa', 'bbbb'] as const).map((listId) => ({
+            listId,
+            base: listId === 'aaaa' ? list(milk.base) : other([open('eggs')]),
+            mine: mine?.[listId] ?? null,
+            theirs: theirs?.[listId] ?? null,
+          })),
+          {
+            mineDevice: 'A',
+            theirsDevice: () => 'B',
+            when: () => '10 Mar 09:00',
+            touched: (side) => (side === later ? 2 : 1),
+            isTaken: () => false,
+          },
+        );
+        expect(texts.get('aaaa')).not.toContain('milk');
+        expect(texts.get('aaaa')).not.toContain('oat');
+        expect(texts.get('bbbb')).toContain(`${done('milk')}\n${sub}`);
+      }
+  });
+
+  it('whatever two PCs complete, open again, add and move: each task is on its side of it', () => {
+    interface Task {
+      readonly word: string;
+      readonly done: boolean;
+    }
+    const act = fc.record({
+      kind: fc.nat({ max: 4 }),
+      at: fc.nat({ max: 20 }),
+      to: fc.nat({ max: 20 }),
+    });
+    type Act = typeof act extends fc.Arbitrary<infer T> ? T : never;
+    const written = (tasks: readonly Task[]): string => {
+      const under = tasks.filter(({ done: ticked }) => ticked);
+      return list([
+        ...tasks.filter(({ done: ticked }) => !ticked).map(({ word }) => open(word)),
+        ...(under.length > 0 ? [heading, ...under.map(({ word }) => done(word))] : []),
+      ]);
+    };
+    /** As Flint does it: a task ticked goes first under the heading, one opened again last above it. */
+    const play = (start: readonly Task[], acts: readonly Act[], who: string): Task[] => {
+      let above = start.filter(({ done: ticked }) => !ticked);
+      let under = start.filter(({ done: ticked }) => ticked);
+      acts.forEach(({ kind, at, to }, n) => {
+        const one = above[at % Math.max(1, above.length)];
+        const ticked = under[at % Math.max(1, under.length)];
+        if (kind === 0) above = [{ word: `${who}${n}`, done: false }, ...above];
+        else if (kind === 1 && one) {
+          above = above.filter((task) => task !== one);
+          under = [{ ...one, done: true }, ...under];
+        } else if (kind === 2 && ticked) {
+          under = under.filter((task) => task !== ticked);
+          above = [...above, { ...ticked, done: false }];
+        } else if (kind === 3 && one) {
+          above = above.filter((task) => task !== one);
+          above.splice(to % (above.length + 1), 0, one);
+        } else if (kind === 4) above = [...above, { word: `${who}${n}`, done: false }];
+      });
+      return [...above, ...under];
+    };
+    fc.assert(
+      fc.property(
+        fc.array(fc.boolean(), { maxLength: 6 }),
+        fc.array(act, { maxLength: 5 }),
+        fc.array(act, { maxLength: 5 }),
+        (start, here, there) => {
+          const base = start.map((ticked, n): Task => ({ word: `s${n}`, done: ticked }));
+          const [a, b] = [play(base, here, 'a'), play(base, there, 'b')];
+          for (const [mine, theirs] of [
+            [a, b],
+            [b, a],
+          ] as const) {
+            const { texts } = mergeLists(
+              [
+                {
+                  listId: 'aaaa',
+                  base: written(base),
+                  mine: written(mine),
+                  theirs: written(theirs),
+                },
+              ],
+              {
+                mineDevice: 'A',
+                theirsDevice: () => 'B',
+                when: () => '10 Mar 09:00',
+                touched: () => null,
+                isTaken: () => false,
+              },
+            );
+            const lines = (texts.get('aaaa') ?? '').split('\n').slice(5, -1);
+            const at = lines.indexOf(heading) < 0 ? lines.length : lines.indexOf(heading);
+            expect(lines.slice(0, at).filter((line) => line.startsWith('- [x]'))).toEqual([]);
+            expect(lines.slice(at).filter((line) => line.startsWith('- [ ]'))).toEqual([]);
+            const words = [...new Set([...mine, ...theirs].map(({ word }) => word))];
+            for (const word of words)
+              expect([word, lines.filter((line) => line.includes(` ${word} [`)).length]).toEqual([
+                word,
+                1,
+              ]);
+          }
+        },
+      ),
+      { numRuns: Number(process.env['FLINT_FUZZ_RUNS'] ?? 1000) },
+    );
+  }, 60_000);
 });

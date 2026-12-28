@@ -286,6 +286,15 @@ export function sameMembers(a: readonly string[], b: readonly string[]): boolean
   return a.length === b.length && a.every((entry, index) => entry === b[index]);
 }
 
+/** The same, in whatever order: that of a group's lists is each PC's own (D-161 Q3, D-202). */
+function sameLists(a: readonly string[], b: readonly string[]): boolean {
+  const all = new Set(a);
+  // (One there twice isn't the same as once.)
+  return (
+    a.length === b.length && all.size === new Set(b).size && b.every((entry) => all.has(entry))
+  );
+}
+
 /** Three-way merge of group membership: what either side added, minus what either removed. */
 export function mergeMembers(
   base: readonly string[],
@@ -1156,6 +1165,12 @@ export class SyncEngine {
       this.state.notices = this.state.notices.filter((entry) => entry !== id);
       if (everywhere && !this.state.removals.includes(id)) this.state.removals.push(id);
     }
+    // Deleted here from now on, one isn't deleted for the others, even when it is synced again before
+    // the next run (D-202).
+    if (!everywhere)
+      this.state.groups = this.state.groups.map((group) =>
+        all.has(group.id) ? { ...group, stopped: true } : group,
+      );
   }
 
   /** Starts syncing lists or groups on this PC (right-click, Choose…, a move into a synced group). */
@@ -1513,6 +1528,14 @@ export class SyncEngine {
     const items = await local.items();
     const localById = new Map(items.map((item) => [item.listId, item]));
     const localGroups = await local.groups();
+    // Which of them sync here, as it is now: what is chosen while this run goes on counts from the next
+    // one, or a group would be known here without its lists, and they would read as taken out of it.
+    const ownGroups = new Set(
+      [...groupsFile.groups, ...localGroups]
+        .map(({ id }) => id)
+        .filter((id) => this.wanted(id, () => [])),
+    );
+    const syncedHere = (id: string): boolean => ownGroups.has(id);
     const groupOf = (listId: string): string[] => [
       ...localGroups.filter((group) => group.lists.includes(listId)).map((group) => group.id),
       ...groupsFile.groups.filter((group) => group.lists.includes(listId)).map((group) => group.id),
@@ -1997,6 +2020,26 @@ export class SyncEngine {
         base: baseMark(await bases.get(listId)),
       });
     }
+    /** The marks in Drive (Hidden from agents). D-185 security review L3: only well-formed ones. */
+    const marksThere = (): Record<string, AgentFlag> => {
+      const out: Record<string, AgentFlag> = {};
+      if (!itemsFile.agents || typeof itemsFile.agents !== 'object') return out;
+      for (const [id, flag] of Object.entries(itemsFile.agents as Record<string, unknown>)) {
+        const { hidden, at } = (flag ?? {}) as Record<string, unknown>;
+        if (typeof hidden === 'boolean' && typeof at === 'string' && !Number.isNaN(Date.parse(at)))
+          out[id] = { hidden, at };
+      }
+      return out;
+    };
+    // A list hidden from agents is so before it is here, not only at the end of the run (D-202).
+    if (local.agentFlags && local.applyAgentFlags) {
+      const [mine, there] = [await local.agentFlags(), marksThere()];
+      const hidden = landing.flatMap(({ listId }): [string, AgentFlag][] => {
+        const [here, mark] = [mine[listId], there[listId]];
+        return mark?.hidden && (!here || mark.at > here.at) ? [[listId, mark]] : [];
+      });
+      if (hidden.length > 0) await local.applyAgentFlags(Object.fromEntries(hidden));
+    }
     state.landing = landing;
     if (!(await this.land(out.downloaded, setAgain, 'arrival'))) return report('synced');
     /** Lists that wait for room in Drive, with their text here. */
@@ -2287,7 +2330,6 @@ export class SyncEngine {
     const baseGroups = new Map(state.groups.map((group) => [group.id, group]));
     const theirGroups = new Map(groupsFile.groups.map((group) => [group.id, group]));
     const hereGroups = new Map(localGroups.map((group) => [group.id, group]));
-    const syncedHere = (id: string): boolean => this.wanted(id, () => []);
     // (With those that arrived in this run: left out, they would read as taken out here by the next.)
     const listsHere = new Set([...localById.keys(), ...out.downloaded]);
     const toWrite: SyncedGroup[] = [];
@@ -2304,8 +2346,8 @@ export class SyncEngine {
     const changed = (group: LocalGroup | SyncedGroup, base: SyncedGroup): boolean =>
       group.name !== base.name ||
       !(
-        sameMembers(group.lists, base.lists) ||
-        sameMembers(named(group.id, group.lists), named(group.id, base.lists))
+        sameLists(group.lists, base.lists) ||
+        sameLists(named(group.id, group.lists), named(group.id, base.lists))
       );
     // In Drive's order: a PC that shows them in another one never rewrites the file for it.
     for (const id of new Set([...theirGroups.keys(), ...hereGroups.keys()])) {
@@ -2317,8 +2359,9 @@ export class SyncEngine {
         if (here) {
           // Stopped or not chosen here: Drive keeps it as it is.
           toWrite.push(t);
-        } else if (b && !changed(t, b)) {
-          // Deleted here: deleted in Drive too (its lists stay where they are).
+        } else if (b && !b.stopped && syncedHere(id) && !changed(t, b)) {
+          // Deleted here: deleted in Drive too (its lists stay where they are). Never one that this PC
+          // doesn't sync: it isn't missing here (D-202).
         } else {
           toWrite.push(t);
           if (syncedHere(id)) toApply.push(t);
@@ -2332,10 +2375,23 @@ export class SyncEngine {
       }
       if (!m || !t) continue;
       const name = b && m.name === b.name ? t.name : m.name;
+      // One that is in Drive but wasn't on this PC when this run began (stopped, not to be read here,
+      // or only arriving now) wasn't taken out of the group here: it couldn't be in it.
+      const absent = t.lists.filter(
+        (list) =>
+          !localById.has(list) &&
+          !deleting.has(list) &&
+          remote.has(list) &&
+          local.elsewhere?.(list) !== true,
+      );
+      const members = new Set(mergeMembers(b?.lists ?? [], [...m.lists, ...absent], t.lists));
+      // Those there first, as each side has them: Drive's order is never written over, nor this PC's.
+      const led = (first: readonly string[], second: readonly string[]): string[] =>
+        [...new Set([...first, ...second])].filter((list) => members.has(list));
       const merged: SyncedGroup = {
         id,
         name,
-        lists: mergeMembers(b?.lists ?? [], m.lists, t.lists),
+        lists: led(t.lists, m.lists),
       };
       // SYNC-02: fields a newer Flint added to Drive's group stay in Drive.
       toWrite.push({ ...t, ...merged });
@@ -2345,7 +2401,8 @@ export class SyncEngine {
       const mergedHere = merged.lists.filter(
         (list) => m.lists.includes(list) || listsHere.has(list),
       );
-      if (merged.name !== m.name || !sameMembers(mergedHere, m.lists)) toApply.push(merged);
+      if (merged.name !== m.name || !sameLists(mergedHere, m.lists))
+        toApply.push({ ...merged, lists: led(m.lists, t.lists) });
     }
     if (toApply.length > 0 || toRemove.length > 0) await local.applyGroups(toApply, toRemove);
     groupsFile.groups = toWrite.map((group) => ({ ...group, lists: named(group.id, group.lists) }));
@@ -2421,18 +2478,7 @@ export class SyncEngine {
         ...groupsFile.groups.map((group) => group.id),
       ]);
       const mine = await local.agentFlags();
-      const theirs: Record<string, AgentFlag> = {};
-      // D-185 security review L3: only well-formed flags from Drive.
-      if (itemsFile.agents && typeof itemsFile.agents === 'object')
-        for (const [id, flag] of Object.entries(itemsFile.agents as Record<string, unknown>)) {
-          const { hidden, at } = (flag ?? {}) as Record<string, unknown>;
-          if (
-            typeof hidden === 'boolean' &&
-            typeof at === 'string' &&
-            !Number.isNaN(Date.parse(at))
-          )
-            theirs[id] = { hidden, at };
-        }
+      const theirs = marksThere();
       const adopt: Record<string, AgentFlag> = {};
       for (const id of synced) {
         const here = mine[id];
@@ -2440,14 +2486,19 @@ export class SyncEngine {
         if (here && (!there || here.at > there.at)) theirs[id] = here;
         else if (there && (!here || there.at > here.at)) adopt[id] = there;
       }
-      for (const id of Object.keys(theirs)) if (!synced.has(id)) delete theirs[id];
+      // (Of a list that doesn't sync here it stays: only one that is gone from Drive has none.)
+      for (const id of Object.keys(theirs))
+        if (!synced.has(id) && !remote.has(id)) delete theirs[id];
       if (Object.keys(theirs).length > 0 || itemsFile.agents) itemsFile.agents = theirs;
       if (Object.keys(adopt).length > 0) await local.applyAgentFlags(adopt);
     }
     // The base of the next group merge only once Drive has it: a group made here whose write was
     // refused would read as deleted there.
     if (await writeMeta('groups.json', groupsBefore, groupsFile, groupsFileRemote)) {
-      state.groups = groupsFile.groups.map((group) => ({ ...group, lists: [...group.lists] }));
+      // Only those of this PC: any other, chosen here later, would read as deleted here (D-202).
+      state.groups = groupsFile.groups
+        .filter(({ id }) => syncedHere(id))
+        .map((group) => ({ ...group, lists: [...group.lists] }));
       for (const file of moreGroups) await drive.trash(file);
     }
     await writeMeta('items.json', itemsBefore, itemsFile, itemsFileRemote);
