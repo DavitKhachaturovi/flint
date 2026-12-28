@@ -2,11 +2,13 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0. 1.12.0: released (28 Dec 2026)
+## 0. 1.12.1: released (28 Dec 2026)
 
-`main` and `v1.12.0` are at `b198ed1`: faster sync and full-drive messages (D-199), Davit's two feedback rounds (D-198, D-200).
+`main` and `v1.12.1` are at `0641dcc`: urgent sync faults only (groups deleted by a device on Only what I choose, new tasks under Completed, syncing without end, Hidden from agents; D-202). It came from the branch `release-1.12.1` with a pull request for its CI, as 1.9.1 did, and is merged into `next`. 1.12.0 (`b198ed1`) came the same day.
 
-**Under way, each in its own session:** (1) sync: the rare lost words of 06 §0, two `compat.json` with one listed late, then a small edit sent with fewer waits, only if every check stays; reviewed before a release. (2) How notes are saved (D-201): a save that fails is really tried again and said when it is given up, no letter lost between two windows with slow saves. (3) Flint for Android: the check on Davit's phone (06, "Everything that needs Davit's phone"), then its own sync (A3).
+**On `next` for the version after it:** saves that fail (D-201), Source mode says it is on (D-203). Davit gets both in one preview.
+
+**Under way, each in its own session:** (1) sync: the three gaps left in Hidden from agents, then the rest of D-202 (rare lost words; reviewed before it goes to `next`), reordering in a space's groups, new task IDs of six characters (04 §7). (2) Flint bugs: what Davit reports. (3) Flint for Android: the check on Davit's phone passed, reminders included; its own sync (A3), Google Drive first.
 
 ## 0b. 1.11.0: released (25 Dec 2026)
 
