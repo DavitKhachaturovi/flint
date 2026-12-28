@@ -95,6 +95,8 @@ interface Target {
 }
 
 const OTHER = 'o:';
+/** The "## Completed" heading's key. */
+const COMPLETED = `${OTHER}completed`;
 /** The body line that keeps the title that lost (`Other version (WORK-PC): Milk`). */
 const OTHER_VERSION = /^[ \t>]*Other version \([^)]*\): (.*)$/;
 
@@ -103,7 +105,7 @@ function blockKeys(blocks: readonly Block[]): string[] {
   const seen = new Map<string, number>();
   return blocks.map((block) => {
     if (block.kind === 'task') return block.key;
-    if (block.completedHeading) return `${OTHER}completed`;
+    if (block.completedHeading) return COMPLETED;
     const content = block.lines.map((line) => line.text).join('\n');
     const occurrence = seen.get(content) ?? 0;
     seen.set(content, occurrence + 1);
@@ -205,6 +207,44 @@ function moved(index: Index, base: Index, key: string): boolean {
   const inHere = new Set(here);
   const shared = new Set(there.filter((candidate) => inHere.has(candidate)));
   return stablePredecessor(here, key, shared) !== stablePredecessor(there, key, shared);
+}
+
+/**
+ * A merged list's top level with its tasks on the right side of the Completed heading, which one PC
+ * may have made while the other added tasks beside the one completed: under it goes what a PC has
+ * there, above it anything else. Where the PCs differ, the one that changed it counts.
+ */
+function besideHeading(
+  merged: readonly string[],
+  mine: readonly string[],
+  theirs: readonly string[],
+  base: readonly string[],
+): string[] {
+  const heading = merged.indexOf(COMPLETED);
+  if (heading < 0) return [...merged];
+  /** Whether that side has the task under the heading; null when it doesn't say. */
+  const under = (side: readonly string[], key: string): boolean | null => {
+    const [at, of] = [side.indexOf(key), side.indexOf(COMPLETED)];
+    return at < 0 || of < 0 ? null : at > of;
+  };
+  const wanted = (key: string, now: boolean): boolean => {
+    const [here, there] = [under(mine, key), under(theirs, key)];
+    if (here === null || there === null || here === there) return here ?? there ?? false;
+    const was = under(base, key);
+    return was === null ? now : !was;
+  };
+  const [above, below]: [string[], string[]] = [[], []];
+  const [up, down]: [string[], string[]] = [[], []];
+  merged.forEach((key, at) => {
+    if (at === heading) return;
+    const now = at > heading;
+    const right = key.startsWith(OTHER) ? now : wanted(key, now);
+    (right === now ? (now ? below : above) : right ? down : up).push(key);
+  });
+  // (Blank lines right above the heading stay there.)
+  let end = above.length;
+  while (end > 0 && /^o:\s*#\d+$/.test(above[end - 1] as string)) end--;
+  return [...above.slice(0, end), ...up, ...above.slice(end), COMPLETED, ...down, ...below];
 }
 
 /** Picks between two sides by the base: the side that changed, or `conflict` when both did. */
@@ -632,12 +672,10 @@ export function mergeTaskLists(
     collect(mineDoc);
     collect(theirDoc);
 
-    const top = order(
-      mineDoc ? blockKeys(mineDoc.blocks) : [],
-      theirDoc ? blockKeys(theirDoc.blocks) : [],
-      baseDoc ? blockKeys(baseDoc.blocks) : [],
-      null,
-    );
+    const [mineTop, theirTop, baseTop] = [mineDoc, theirDoc, baseDoc].map((document) =>
+      document ? blockKeys(document.blocks) : [],
+    ) as [string[], string[], string[]];
+    const top = besideHeading(order(mineTop, theirTop, baseTop, null), mineTop, theirTop, baseTop);
     const subtaskSeq = (index: Index, key: string): string[] => {
       const found = index.tasks.get(key);
       return found && found.list === list ? subtaskKeys(found.node) : [];

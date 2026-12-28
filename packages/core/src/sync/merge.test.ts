@@ -420,3 +420,98 @@ describe('a callout naming the person (SPACE-02, docs/04 §9)', () => {
     expect(resolveConflict(lines.join('\n'), 0, 'theirs')).toContain('Leave at 10.');
   });
 });
+
+describe('the Completed heading of a list (SYNC-01, D-202)', () => {
+  const open = (word: string): string => `- [ ] ${word} [id:: ${word}01]`;
+  const done = (word: string): string => `- [x] ${word} [completion:: 2026-03-10] [id:: ${word}01]`;
+  const heading = '## Completed';
+  const list = (lines: readonly string[]): string =>
+    `---\nflint: 1\nid: aaaa\nmode: tasks\n---\n${lines.map((line) => `${line}\n`).join('')}`;
+  type Lines = readonly string[];
+  // What both had, one PC's, the other's, and both together.
+  const cases: [string, Lines, Lines, Lines, Lines][] = [
+    [
+      'the only task completed there, one added above it here',
+      [open('milk')],
+      [heading, done('milk')],
+      [open('call'), open('milk')],
+      [open('call'), heading, done('milk')],
+    ],
+    [
+      'the only task completed there, one added at the end here',
+      [open('milk')],
+      [heading, done('milk')],
+      [open('milk'), open('call')],
+      [open('call'), heading, done('milk')],
+    ],
+    [
+      'several added, in their order, after what is open',
+      [open('eggs'), open('milk')],
+      [open('eggs'), heading, done('milk')],
+      [open('eggs'), open('call'), open('milk'), open('mail')],
+      [open('eggs'), open('call'), open('mail'), heading, done('milk')],
+    ],
+    [
+      'a heading that was there',
+      [open('milk'), heading, done('eggs')],
+      [heading, done('milk'), done('eggs')],
+      [open('milk'), open('call'), heading, done('eggs')],
+      [open('call'), heading, done('milk'), done('eggs')],
+    ],
+    [
+      'a blank line above the heading stays there',
+      [open('eggs'), open('milk')],
+      [open('eggs'), '', heading, done('milk')],
+      [open('eggs'), open('milk'), open('call')],
+      [open('eggs'), open('call'), '', heading, done('milk')],
+    ],
+    [
+      'completed there, moved up here',
+      [open('eggs'), open('milk')],
+      [open('eggs'), heading, done('milk')],
+      [open('milk'), open('eggs')],
+      [open('eggs'), heading, done('milk')],
+    ],
+    [
+      'opened again there, one added here',
+      [heading, done('milk'), done('eggs')],
+      [open('milk'), heading, done('eggs')],
+      [open('call'), heading, done('milk'), done('eggs')],
+      [open('call'), open('milk'), heading, done('eggs')],
+    ],
+    [
+      'an open task someone put under it stays there',
+      [heading, open('milk'), done('eggs')],
+      [open('call'), heading, open('milk'), done('eggs')],
+      [heading, open('milk'), done('eggs'), done('mail')],
+      [open('call'), heading, open('milk'), done('eggs'), done('mail')],
+    ],
+  ];
+  it.each(cases)('%s', (_what, base, there, here, wanted) => {
+    for (const [mine, theirs] of [
+      [here, there],
+      [there, here],
+    ] as const) {
+      const { texts } = mergeLists(
+        [{ listId: 'aaaa', base: list(base), mine: list(mine), theirs: list(theirs) }],
+        {
+          mineDevice: 'A',
+          theirsDevice: () => 'B',
+          when: () => '10 Mar 09:00',
+          touched: () => null,
+          isTaken: () => false,
+        },
+      );
+      const lines = (texts.get('aaaa') ?? '').split('\n').slice(5, -1);
+      // (Of two added at one place, either may come first.)
+      const at = lines.indexOf(heading);
+      const sorted = (all: Lines): string[] => {
+        const cut = all.indexOf(heading);
+        return [...all.slice(0, cut)].sort().concat(all.slice(cut));
+      };
+      expect(at).toBeGreaterThanOrEqual(0);
+      if (_what.startsWith('opened again')) expect(sorted(lines)).toEqual(sorted(wanted));
+      else expect(lines).toEqual(wanted);
+    }
+  });
+});
