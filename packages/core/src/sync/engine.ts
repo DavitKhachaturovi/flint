@@ -2317,8 +2317,9 @@ export class SyncEngine {
         if (here) {
           // Stopped or not chosen here: Drive keeps it as it is.
           toWrite.push(t);
-        } else if (b && !changed(t, b)) {
-          // Deleted here: deleted in Drive too (its lists stay where they are).
+        } else if (b && syncedHere(id) && !changed(t, b)) {
+          // Deleted here: deleted in Drive too (its lists stay where they are). Never one that this PC
+          // doesn't sync: it isn't missing here (D-202).
         } else {
           toWrite.push(t);
           if (syncedHere(id)) toApply.push(t);
@@ -2447,7 +2448,10 @@ export class SyncEngine {
     // The base of the next group merge only once Drive has it: a group made here whose write was
     // refused would read as deleted there.
     if (await writeMeta('groups.json', groupsBefore, groupsFile, groupsFileRemote)) {
-      state.groups = groupsFile.groups.map((group) => ({ ...group, lists: [...group.lists] }));
+      // Only those of this PC: any other, chosen here later, would read as deleted here (D-202).
+      state.groups = groupsFile.groups
+        .filter(({ id }) => syncedHere(id) || hereGroups.has(id))
+        .map((group) => ({ ...group, lists: [...group.lists] }));
       for (const file of moreGroups) await drive.trash(file);
     }
     await writeMeta('items.json', itemsBefore, itemsFile, itemsFileRemote);

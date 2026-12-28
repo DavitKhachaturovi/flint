@@ -695,6 +695,68 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     expect(most).toBe(8);
   }, 300_000);
 
+  describe('groups on a device that syncs only what was chosen (D-202)', () => {
+    const work = { id: 'work', name: 'Work', lists: ['aaaa'] };
+    const home = { id: 'home', name: 'Home', lists: ['bbbb'] };
+    const start = async () => {
+      const drive = new FakeDrive();
+      const [pc, phone] = [new Pc('PC', drive), new Pc('PHONE', drive, 'chosen')];
+      pc.add('aaaa', 'Alpha', head('aaaa'));
+      pc.add('bbbb', 'Beta', head('bbbb'));
+      pc.groupList = [{ ...work }, { ...home }];
+      await pc.sync();
+      return { pc, phone };
+    };
+    const inTurn = async (...all: Pc[]): Promise<void> => {
+      for (const each of all) await each.sync();
+    };
+
+    it('nothing chosen: the others keep theirs', async () => {
+      const { pc, phone } = await start();
+      await inTurn(phone, phone, phone, pc);
+      expect(pc.groupList).toEqual([work, home]);
+      expect(phone.groupList).toEqual([]);
+    });
+
+    it('one chosen later comes here, and stays there', async () => {
+      const { pc, phone } = await start();
+      await inTurn(phone, phone);
+      phone.engine.state.chosen = ['work'];
+      await inTurn(phone, phone, pc, phone);
+      expect(pc.groupList).toEqual([work, home]);
+      expect(phone.groupList).toEqual([work]);
+    });
+
+    it('everything chosen later: all of them come here', async () => {
+      const { pc, phone } = await start();
+      await inTurn(phone, phone);
+      phone.engine.state.mode = 'everything';
+      await inTurn(phone, phone, pc, phone);
+      for (const each of [pc, phone]) expect(each.groupList).toEqual([work, home]);
+    });
+
+    it('one chosen and deleted here is deleted for all, and only that one', async () => {
+      const { pc, phone } = await start();
+      phone.engine.state.chosen = ['work'];
+      await inTurn(phone, pc, phone);
+      phone.groupList = [];
+      await inTurn(phone, pc, phone, pc);
+      expect(pc.groupList).toEqual([home]);
+      expect(phone.groupList).toEqual([]);
+    });
+
+    it('a state from before, that knows them all: nothing is deleted', async () => {
+      for (const chosen of [[], ['work']]) {
+        const { pc, phone } = await start();
+        phone.engine.state.groups = [{ ...work }, { ...home }];
+        await phone.sync();
+        phone.engine.state.chosen = chosen;
+        await inTurn(phone, phone, pc);
+        expect(pc.groupList).toEqual([work, home]);
+      }
+    });
+  });
+
   describe('the review of D-199', () => {
     const line = (word: string, id: string): string => `- [ ] ${word} [id:: ${id}]\n`;
     /** Two lists on both PCs, and room for only a little more. */
