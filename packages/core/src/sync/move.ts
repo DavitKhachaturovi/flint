@@ -31,6 +31,7 @@ import { conflictTime } from './conflict.js';
 import {
   DriveError,
   metaOf,
+  type AgentFlag,
   type BaseStore,
   type Drive,
   type RemoteFile,
@@ -38,7 +39,14 @@ import {
 } from './drive.js';
 import { mergeLists } from './merge.js';
 import { SIDE_BY_SIDE_MS } from './replaced.js';
-import { JUST_MOVED, type Moving, type SyncedItem, type SyncState, timed } from './state.js';
+import {
+  JUST_MOVED,
+  type Moving,
+  type SyncedGroup,
+  type SyncedItem,
+  type SyncState,
+  timed,
+} from './state.js';
 import { decodeUtf8, encodeUtf8 } from './utf8.js';
 
 const COMPAT = 'compat.json';
@@ -790,6 +798,67 @@ async function stillThere({ drive, folder }: Place, { id, copied }: Moving): Pro
   }
 }
 
+/** What `items.json` says of Hidden from agents (AGENT-06). */
+interface Marks {
+  agents?: Record<string, AgentFlag>;
+  hiddenWith?: Record<
+    string,
+    { readonly group: string; readonly device: string; readonly moved?: true }
+  >;
+}
+
+/**
+ * Into a place other devices use: what is hidden from agents is so there before its lists are
+ * (D-204). Lists of a hidden group say so by themselves until `groups.json` there names them, which
+ * comes with the syncs of the devices that go along.
+ */
+async function marksFirst(
+  from: Place,
+  to: Place,
+  files: readonly RemoteFile[],
+  device: string,
+): Promise<void> {
+  const items = await readMeta<Marks>(from.drive, files, 'items.json');
+  const hidden = Object.entries(items?.agents ?? {}).filter(([, flag]) => flag?.hidden === true);
+  if (hidden.length === 0) return;
+  const groups = await readMeta<{ groups?: readonly SyncedGroup[] }>(
+    from.drive,
+    files,
+    'groups.json',
+  );
+  const ids = new Set(hidden.map(([id]) => id));
+  const lists = (groups?.groups ?? []).flatMap(({ id, lists: members }) =>
+    ids.has(id) ? members.map((list): [string, string] => [list, id]) : [],
+  );
+  await rewrite<Marks & { items?: object }>(to, 'items.json', device, (known) => {
+    const agents = { ...known?.agents };
+    const hiddenWith = { ...known?.hiddenWith };
+    let more = false;
+    for (const [id, flag] of hidden) {
+      const there = agents[id];
+      if (there && there.at >= flag.at) continue;
+      agents[id] = flag;
+      more = true;
+    }
+    for (const [list, group] of [...lists, ...withGroups(items)]) {
+      if (hiddenWith[list]) continue;
+      hiddenWith[list] = { group, device, moved: true };
+      more = true;
+    }
+    if (!more) return null;
+    return {
+      flint: 1,
+      items: {},
+      ...known,
+      agents,
+      ...(Object.keys(hiddenWith).length > 0 && { hiddenWith }),
+    };
+  });
+}
+
+const withGroups = (items: Marks | null): [string, string][] =>
+  Object.entries(items?.hiddenWith ?? {}).map(([list, { group }]) => [list, group]);
+
 /** Copies what isn't there yet, or is another by now; every copy is looked at once. */
 async function copyAll(
   from: Place,
@@ -808,6 +877,7 @@ async function copyAll(
       (file) =>
         file.kind !== 'meta' || (moving.mine === true && ![COMPAT, MOVES].includes(file.flintId)),
     );
+    if (moving.mine !== true) await marksFirst(from, to, all, device);
     const there = await to.drive.list(to.folder ?? '');
     const byId = new Map(there.map((file) => [file.id, file]));
     const taken = new Map(there.map((file) => [`${file.kind} ${file.flintId}`, file]));

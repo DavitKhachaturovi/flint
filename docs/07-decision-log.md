@@ -1939,3 +1939,26 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Why:** someone pressed Ctrl+Shift+E by accident and their pictures turned into `![](…)`. Nothing on screen said why, and the note stayed so, as the mode is remembered.
 - **Decision:** a quiet line over the note's text while the mode is on, **Source mode · Turn off**, looking like the temporary sort's line. *Not selected:* a toast only (gone when the note is opened later), dropping the shortcut.
 - **Proposed details:** it stays at the top while the note scrolls (the key may be pressed far down) and the caret keeps clear of it; also in mini mode; it eases in and out, and is simply there when a note already in Source mode opens; Turn off leaves the caret where it was.
+
+### D-204 — Hidden from agents has no gaps while syncing (AGENT-06, SYNC-01)
+- **Date:** 28 Dec 2026 · **Status:** Built for the version after 1.12.1; reviewed. Three gaps the review of 1.12.1 left (D-202), all older, all in ordinary order of syncing:
+- **The mark came after what it hides.** A new hidden list, or a new list in a hidden group, was in the cloud a few seconds before its mark or its group's members; a device that synced in between could show it to its agents, for as long as the first one stayed off. Marks go up first now (04 §7).
+- **A hidden group came after its lists.** They are hidden on a device from the moment they arrive, also where the group doesn't sync at all. *Not selected:* agents waiting until a first sync is through (it would also stop them for lists that were there before), and groups before lists (a group can't hold what isn't there).
+- **The marks' own file.** A mark whose write failed counted as kept and was gone after a restart; a damaged file was written over, and agents let in again. It is written like Flint's other files (D-201), a damaged one is left alone and read again when it is asked for, and Settings says why agents wait.
+- **The review found more, all fixed:** a list held back for its marks could stop syncing, or a task that moved into it be missing elsewhere for a moment (both new here); a list hidden while the sync that sends it runs; one shown by itself in a hidden group; marks that can't be read or kept; a move to a place in use.
+- **Known:** a device still on 1.12.1 doesn't know `hiddenWith`: a new list in a hidden group is readable there until the group names it. Hiding a list that is in the cloud already reaches the others with their next sync, as before.
+- **Tests:** a new device joins before every single request of the one that hides something, on both providers' rules; and random sequences in which devices join, choose, are cut off at any request and move hidden lists, looked at after every list written.
+
+### D-205 — Pictures in mini mode open large
+- **Date:** 28 Dec 2026 · **Status:** Built; to be tried by Davit.
+- **Davit:** the zoom cursor over a picture in mini’s Note tab promised something a click didn’t do. It opens the main window’s viewer on that note (02, MINI-01). *Not selected:* a viewer in mini itself (too small), or no zoom cursor there.
+- Looking never takes the editing over (D-109): a press on a picture in a locked note doesn’t ask for the note either. Main passes on only Flint’s own addresses.
+- **The zoom cursor is Flint’s own (seen and chosen by Davit; its look in 09).** Checked with what Electron reports as the cursor really shown, at 100, 125, 150 and 200 %: the picture for that scaling, the hot spot in the lens. Windows never enlarges a program’s own cursor, so with a cursor size set in Windows (read once at the start) or high contrast the system’s stays; a different cursor scheme of normal size can’t be told apart. The viewer has no zoom-out state, so no twin.
+
+### D-206 — The order of a space's groups is each device's own (SPACE-02, LIST-05)
+- **Date:** 28 Dec 2026 · **Status:** Built for the version after 1.12.1. **Proposed**, as in personal sync (D-161 Q3).
+- **Found:** as in personal sync until 1.12.1 (D-202), every round wrote this device's order of the groups and of their lists into the space, and the next device's wrote its own: after one member reordered a group, two wrote the space again and again, and the order arrived nowhere. The space keeps the order it has, new members at the end; each device keeps its own, and what comes from the others is put into that. Members are compared whatever their order. *Not selected:* one order for everyone (every member's reordering would move the others' lists under their hands).
+
+### D-207 — New IDs have six characters, as decided (D-161)
+- **Date:** 28 Dec 2026 · **Status:** Built for the version after 1.12.1.
+- 04 §3 and §7 have said so since 1.5.0, but Flint went on writing four (found by the phone's session): 1.7 million, too few for several PCs and a phone that make tasks offline. Two tasks that got one ID were told apart by the merge, which gives the incoming one a new ID. Now 2.2 billion. Existing IDs stay, and any of 1 to 32 characters is read as ever. The phone's come from the same function.

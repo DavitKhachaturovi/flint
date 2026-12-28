@@ -423,7 +423,11 @@ const pictureCaret: Extension = [
 
 /** MEDIA-02: the note's pictures in the viewer, at this one. */
 function openInViewer(view: EditorView, image: HTMLImageElement): void {
-  const all = [...view.contentDOM.querySelectorAll<HTMLImageElement>('.cm-fl-image img')];
+  // D-205: still loading, or not a picture after all: nothing to see large.
+  if (image.naturalWidth === 0) return;
+  const all = [...view.contentDOM.querySelectorAll<HTMLImageElement>('.cm-fl-image img')].filter(
+    (each) => each.naturalWidth > 0,
+  );
   view.state.facet(handlersFacet).openImage?.(
     all.map((each) => each.dataset['src'] ?? ''),
     all.indexOf(image),

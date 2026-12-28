@@ -21,6 +21,7 @@ import {
   safeStorage,
   session,
   shell,
+  webContents,
 } from 'electron';
 import {
   Channels,
@@ -78,9 +79,10 @@ import {
   saveClipboard,
   type Selection,
 } from './capture/selection.js';
+import { keepLargeCursor } from './cursor-size.js';
 import { UnwrittenFile } from './storage/unwritten.js';
-import { beforeLosing, UnsavedNotice, type QuitAnswer } from './unsaved.js';
-import type { RestartState, UnsavedState } from '../shared/ipc.js';
+import { beforeLosing, named, UnsavedNotice, type QuitAnswer } from './unsaved.js';
+import type { PictureView, RestartState, UnsavedState } from '../shared/ipc.js';
 import { SnapshotStore } from './storage/snapshots.js';
 import { zipFolder } from './storage/zip.js';
 import { displayAccelerator } from '../shared/accelerator.js';
@@ -343,6 +345,18 @@ schemes.registerSchemesAsPrivileged([
  * recorded, never shown as a box on the screen (the tests fail on it); otherwise the box Electron
  * would show, as before.
  */
+/** D-205: pictures a page asks to see large: only Flint's own addresses. */
+function pictureView(value: unknown): PictureView | null {
+  const { images, index } = (value ?? {}) as { images?: unknown; index?: unknown };
+  if (!Array.isArray(images) || images.length > 5000 || typeof index !== 'number') return null;
+  const own = images.filter(
+    (each): each is string => typeof each === 'string' && each.startsWith(`${APP_SCHEME}://`),
+  );
+  return own.length === images.length && Number.isInteger(index) && index in own
+    ? { images: own, index }
+    : null;
+}
+
 let quittingApp = false;
 app.on('before-quit', () => {
   quittingApp = true;
@@ -2043,9 +2057,20 @@ async function start(): Promise<void> {
       return { ok: false, problem: 'That folder has no Flint lists.' };
     if (how !== 'open' && check.state === 'flint')
       return { ok: false, problem: 'That folder already has Flint lists: open them instead.' };
+    // D-201: a move copies the files as they are: what one of them hasn't got would stay behind.
+    const leftBehind = async (): Promise<string | null> => {
+      if (how !== 'move' || (await workspace.retryUnwritten())) return null;
+      const names = workspace.unwrittenLists().map((each) => each.name);
+      return `${named(names)} ${names.length > 1 ? 'aren’t' : 'isn’t'} saved yet, so the folder wasn’t moved. Try again in a moment.`;
+    };
+    const waiting = await leftBehind();
+    if (waiting) return { ok: false, problem: waiting };
     // D-201: Flint restarts on the other folder: not with text that is nowhere on disk.
     if (!(await leaveForAnotherFolder()))
       return { ok: false, problem: 'Something isn’t saved yet, so the folder wasn’t changed.' };
+    // A save still under way before is over now, and may have been refused.
+    const refused = await leftBehind();
+    if (refused) return { ok: false, problem: refused };
     if (how === 'move') {
       const clash = await clashes(folder.folder, path);
       if (clash)
@@ -2306,6 +2331,8 @@ async function start(): Promise<void> {
     },
     log,
   });
+  // D-205: a larger Windows cursor stays as its user set it.
+  void keepLargeCursor(app, () => webContents.getAllWebContents());
   void agents.start().catch((error: unknown) => log(`agents: start failed: ${String(error)}`));
   // AGENT-04: where Claude Code's skills are; a test run has its own home, never the user's.
   const testHome = testDataDirectory();
@@ -4033,10 +4060,19 @@ async function start(): Promise<void> {
   // Open, double-click or Enter in mini: the main window at that place; mini stays.
   ipcMain.on(Channels.miniOpen, (event, place: unknown) => {
     if (!mini.owns(event.sender) || typeof place !== 'object' || place === null) return;
-    const { listId, key } = place as { listId?: unknown; key?: unknown };
+    const { listId, key, picture } = place as {
+      listId?: unknown;
+      key?: unknown;
+      picture?: unknown;
+    };
     if (typeof listId !== 'string') return;
     showMain();
-    const target = { listId, key: typeof key === 'string' ? key : '' };
+    const shown = pictureView(picture);
+    const target = {
+      listId,
+      key: typeof key === 'string' ? key : '',
+      ...(shown && { picture: shown }),
+    };
     const send = (): void => mainWindow.webContents.send(Channels.mainReveal, target);
     if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send);
     else send();

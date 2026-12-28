@@ -1074,6 +1074,12 @@ export type ListChange =
       readonly to: { readonly list: string } | { readonly newList: string };
     };
 
+/** MINI-01, D-205: a note's pictures (Flint's own addresses) and the one to show large. */
+export interface PictureView {
+  readonly images: readonly string[];
+  readonly index: number;
+}
+
 /**
  * D-201: Restart to update: `waiting` for what is being saved; `busy`: that took too long, so Flint
  * didn't restart; `over`: no longer waiting (it restarts, or the user chose to stay).

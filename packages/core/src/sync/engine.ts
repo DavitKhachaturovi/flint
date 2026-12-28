@@ -126,6 +126,14 @@ interface ItemsFile {
   items: Record<string, { tasks?: Record<string, TaskTimes>; linked?: Record<string, LinkedFile> }>;
   /** AGENT-06 (D-185): Hidden from agents for synced lists, notes and groups; the later change wins. */
   agents?: Record<string, AgentFlag>;
+  /**
+   * AGENT-06 (D-204): lists on their way into a hidden group, until `groups.json` names them: the
+   * group's ID and the device they come from, by list ID.
+   */
+  hiddenWith?: Record<
+    string,
+    { readonly group: string; readonly device: string; readonly moved?: true }
+  >;
 }
 interface RemovedFile {
   flint: 1;
@@ -1427,7 +1435,7 @@ export class SyncEngine {
       }
       groupsFile.groups = [...all.values()];
     }
-    const itemsBefore = JSON.stringify(itemsFile);
+    let itemsBefore = JSON.stringify(itemsFile);
     const removedBefore = JSON.stringify(removedFile);
     const removedAtFirst = { ...removedFile.removed };
     /** D-199: Drive is full: what can't be written waits, everything else goes on. */
@@ -1999,6 +2007,54 @@ export class SyncEngine {
       isTaken: (id) => taken.has(id),
       ...(this.random ? { random: this.random } : {}),
     });
+    /** The marks in Drive (Hidden from agents). D-185 security review L3: only well-formed ones. */
+    const marksThere = (): Record<string, AgentFlag> => {
+      const out: Record<string, AgentFlag> = {};
+      if (!itemsFile.agents || typeof itemsFile.agents !== 'object') return out;
+      for (const [id, flag] of Object.entries(itemsFile.agents as Record<string, unknown>)) {
+        const { hidden, at } = (flag ?? {}) as Record<string, unknown>;
+        if (typeof hidden === 'boolean' && typeof at === 'string' && !Number.isNaN(Date.parse(at)))
+          out[id] = { hidden, at };
+      }
+      return out;
+    };
+    // What is hidden from agents is so before it is here, not only at the end of the run (D-202): a
+    // list by its own mark, or by that of its group, which comes later (D-204).
+    let marksHere = local.agentFlags ? await local.agentFlags() : {};
+    /** The later of this PC's mark and Drive's. */
+    const markOf = (id: string): AgentFlag | undefined => {
+      const [here, there] = [marksHere?.[id], marksThere()[id]];
+      return here && there ? (there.at > here.at ? there : here) : (here ?? there);
+    };
+    /** Whether a list is in a hidden group in Drive, and not in a group here. */
+    const hiddenThere = (listId: string, groupsHere: readonly LocalGroup[]): boolean => {
+      if (groupsHere.some(({ lists }) => lists.includes(listId))) return false;
+      const groups = groupsFile.groups.filter(({ lists }) => lists.includes(listId));
+      return [...groups.map(({ id }) => id), itemsFile.hiddenWith?.[listId]?.group ?? ''].some(
+        (id) => markOf(id)?.hidden === true,
+      );
+    };
+    if (marksHere && local.applyAgentFlags) {
+      const there = marksThere();
+      const arriving = [...versions, ...copied].map(({ listId }) => listId);
+      const hidden: Record<string, AgentFlag> = {};
+      for (const id of [...arriving, ...ownGroups]) {
+        const [here, mark] = [marksHere[id], there[id]];
+        if (mark?.hidden && (!here || mark.at > here.at)) hidden[id] = mark;
+      }
+      // (Asked with none as well: one that came before may still not be kept.)
+      const marksKept = (await local.applyAgentFlags(hidden)) !== false;
+      const withGroup = arriving.filter((id) => hiddenThere(id, localGroups));
+      const kept = (await local.hideWithGroup?.(withGroup, arriving)) !== false && marksKept;
+      // Nothing hidden comes while its mark can't be kept: after a restart it would be open.
+      if (
+        !kept &&
+        arriving.some((id) => !localById.has(id) && (markOf(id)?.hidden || withGroup.includes(id)))
+      ) {
+        setAgain('what is hidden from agents can’t be written here');
+        return report('synced');
+      }
+    }
     if (merged.reIded.size > 0) await local.renamedTasks(merged.reIded);
     for (const entry of merged.trashed) await local.trashTask(entry.listId, blockText(entry.node));
 
@@ -2019,26 +2075,6 @@ export class SyncEngine {
           : (revived.get(listId) ?? null),
         base: baseMark(await bases.get(listId)),
       });
-    }
-    /** The marks in Drive (Hidden from agents). D-185 security review L3: only well-formed ones. */
-    const marksThere = (): Record<string, AgentFlag> => {
-      const out: Record<string, AgentFlag> = {};
-      if (!itemsFile.agents || typeof itemsFile.agents !== 'object') return out;
-      for (const [id, flag] of Object.entries(itemsFile.agents as Record<string, unknown>)) {
-        const { hidden, at } = (flag ?? {}) as Record<string, unknown>;
-        if (typeof hidden === 'boolean' && typeof at === 'string' && !Number.isNaN(Date.parse(at)))
-          out[id] = { hidden, at };
-      }
-      return out;
-    };
-    // A list hidden from agents is so before it is here, not only at the end of the run (D-202).
-    if (local.agentFlags && local.applyAgentFlags) {
-      const [mine, there] = [await local.agentFlags(), marksThere()];
-      const hidden = landing.flatMap(({ listId }): [string, AgentFlag][] => {
-        const [here, mark] = [mine[listId], there[listId]];
-        return mark?.hidden && (!here || mark.at > here.at) ? [[listId, mark]] : [];
-      });
-      if (hidden.length > 0) await local.applyAgentFlags(Object.fromEntries(hidden));
     }
     state.landing = landing;
     if (!(await this.land(out.downloaded, setAgain, 'arrival'))) return report('synced');
@@ -2138,6 +2174,128 @@ export class SyncEngine {
     });
     const theirsOf = (id: string): Set<string> => taskIds(texts.get(id)?.theirs ?? null);
     const isNew = (id: string): boolean => (texts.get(id)?.file ?? null) === null;
+    /** The bookkeeping files as this run wrote them. */
+    const metaWritten = new Map<string, RemoteFile>();
+    const writeMeta = async (
+      name: string,
+      before: string,
+      value: unknown,
+      file: RemoteFile | undefined,
+    ): Promise<boolean> => {
+      const text = JSON.stringify(value);
+      const key = `meta:${name}`;
+      /** What was merged back is in the file now; what this very write replaced waits on. */
+      const waiting = (state.replaced[key]?.versions ?? []).filter((each) => !unread.has(each.id));
+      const mergedBack = (): void => {
+        for (const version of waiting) this.taken(key, version.id);
+      };
+      if (text === before && file) {
+        mergedBack();
+        return true;
+      }
+      const pretty = JSON.stringify(value, null, 2);
+      const content = encoder.encode(pretty);
+      if (file) {
+        try {
+          const written =
+            name === 'compat.json'
+              ? await drive.update(file, content, { device, expect: file.revision })
+              : await this.write(key, file, content);
+          this.metaCache.set(name, { id: written.id, revision: written.revision, text: pretty });
+          metaWritten.set(name, written);
+          mergedBack();
+        } catch (error) {
+          if (error instanceof DriveError && error.problem === 'changed') {
+            setAgain(`${name}: changed in Drive (${error.message})`);
+            return false;
+          }
+          if (!isFull(error)) throw error;
+          full = true;
+          return false;
+        }
+      } else {
+        try {
+          const written = await drive.create(folder.id, 'meta', name, name, content, device);
+          this.metaCache.set(name, { id: written.id, revision: written.revision, text: pretty });
+          metaWritten.set(name, written);
+        } catch (error) {
+          if (!isFull(error)) throw error;
+          full = true;
+          return false;
+        }
+      }
+      return true;
+    };
+    // Hidden from agents (AGENT-06, D-204): the marks of what is new there go up first, or a device
+    // that syncs in between would have it without. Of a list in a hidden group the group comes later.
+    // (As they are now: hidden since the run began counts as well.)
+    marksHere = local.agentFlags ? await local.agentFlags() : {};
+    const groupsNow = await local.groups();
+    /** The hidden group a list is in here, if that syncs. */
+    const hiddenGroupOf = (listId: string): string | undefined =>
+      groupsNow.find(
+        ({ id, lists }) => lists.includes(listId) && ownGroups.has(id) && markOf(id)?.hidden,
+      )?.id;
+    const hiding = going.filter(
+      ({ id }) => isNew(id) && (!marksHere || markOf(id)?.hidden || hiddenGroupOf(id)),
+    );
+    const knownGroups = new Set(groupsFile.groups.map(({ id }) => id));
+    const newGroups = groupsNow.filter(
+      ({ id }) => ownGroups.has(id) && !knownGroups.has(id) && markOf(id)?.hidden,
+    );
+    // (Marks that can't be read: whether what is new is hidden isn't known, and it waits.)
+    let marked = marksHere !== null;
+    if (local.agentFlags && marked && hiding.length + newGroups.length > 0) {
+      const marks: Record<string, AgentFlag> = { ...marksThere() };
+      const mark = (id: string): void => {
+        const flag = markOf(id);
+        if (flag) marks[id] = flag;
+      };
+      const hiddenWith = { ...itemsFile.hiddenWith };
+      for (const { id } of newGroups) mark(id);
+      for (const { id } of hiding) {
+        mark(id);
+        const group = hiddenGroupOf(id);
+        if (group === undefined) continue;
+        mark(group);
+        hiddenWith[id] = { group, device };
+      }
+      itemsFile.agents = marks;
+      if (Object.keys(hiddenWith).length > 0) itemsFile.hiddenWith = hiddenWith;
+      marked = await writeMeta('items.json', itemsBefore, itemsFile, itemsFileRemote);
+      // Made by two at once: the older one counts, and it hasn't got them.
+      const own = metaWritten.get('items.json');
+      if (marked && !itemsFileRemote && own) {
+        const first = metaOf(await drive.list(folder.id), 'items.json');
+        if (first && first.id !== own.id) {
+          await drive.trash(own);
+          this.metaCache.delete('items.json');
+          marked = false;
+          setAgain('items.json: another device made one at the same moment');
+        }
+      }
+      if (marked) itemsBefore = JSON.stringify(itemsFile);
+    }
+    if (!marked) {
+      // They wait for it (another PC wrote the file meanwhile, or Drive is full), and with them a list
+      // that gives one of them a task: the others would have it nowhere.
+      const held = [...hiding];
+      for (const one of held) {
+        going.splice(going.indexOf(one), 1);
+        const gets = taskIds(one.text);
+        for (const other of full ? [] : [...going]) {
+          const stays = taskIds(other.text);
+          if ([...theirsOf(other.id)].some((task) => gets.has(task) && !stays.has(task)))
+            if (!held.includes(other)) held.push(other);
+        }
+        // Not back there after all: the record of its delete stays.
+        const record = removedAtFirst[one.id];
+        if (record && isNew(one.id)) removedFile.removed[one.id] = record;
+        if (!full || !isNew(one.id)) continue;
+        wait(one.id, one.text);
+        notThere.add(one.id);
+      }
+    }
     // D-199: new files go first, side by side, as nothing there depends on them: not one that gets a
     // task from a list there. The others go one after the other, each checked in its versions before
     // the next (D-190 Q9).
@@ -2168,54 +2326,6 @@ export class SyncEngine {
     for (const [key, entry] of Object.entries(removedFile.removed)) {
       if (now - entry.at > KEEP_REMOVED_MS) delete removedFile.removed[key];
     }
-    const writeMeta = async (
-      name: string,
-      before: string,
-      value: unknown,
-      file: RemoteFile | undefined,
-    ): Promise<boolean> => {
-      const text = JSON.stringify(value);
-      const key = `meta:${name}`;
-      /** What was merged back is in the file now; what this very write replaced waits on. */
-      const waiting = (state.replaced[key]?.versions ?? []).filter((each) => !unread.has(each.id));
-      const mergedBack = (): void => {
-        for (const version of waiting) this.taken(key, version.id);
-      };
-      if (text === before && file) {
-        mergedBack();
-        return true;
-      }
-      const pretty = JSON.stringify(value, null, 2);
-      const content = encoder.encode(pretty);
-      if (file) {
-        try {
-          const written =
-            name === 'compat.json'
-              ? await drive.update(file, content, { device, expect: file.revision })
-              : await this.write(key, file, content);
-          this.metaCache.set(name, { id: written.id, revision: written.revision, text: pretty });
-          mergedBack();
-        } catch (error) {
-          if (error instanceof DriveError && error.problem === 'changed') {
-            setAgain(`${name}: changed in Drive (${error.message})`);
-            return false;
-          }
-          if (!isFull(error)) throw error;
-          full = true;
-          return false;
-        }
-      } else {
-        try {
-          const written = await drive.create(folder.id, 'meta', name, name, content, device);
-          this.metaCache.set(name, { id: written.id, revision: written.revision, text: pretty });
-        } catch (error) {
-          if (!isFull(error)) throw error;
-          full = true;
-          return false;
-        }
-      }
-      return true;
-    };
     // D-199: lists deleted here. First what they had is in Drive elsewhere: one that has a task on its
     // way to a list Drive hasn't got it in yet waits. Then it is recorded, and only then the file
     // goes: a missing file with no record reads as taken out of sync on another PC. It may have
@@ -2406,6 +2516,14 @@ export class SyncEngine {
     }
     if (toApply.length > 0 || toRemove.length > 0) await local.applyGroups(toApply, toRemove);
     groupsFile.groups = toWrite.map((group) => ({ ...group, lists: named(group.id, group.lists) }));
+    if (local.hideWithGroup) {
+      const groupsAfter = await local.groups();
+      const all = Object.keys(state.items);
+      await local.hideWithGroup(
+        all.filter((id) => hiddenThere(id, groupsAfter)),
+        all,
+      );
+    }
 
     // Attachments inside the Flint folder (Q3): text first, then the smallest first; never deleted.
     const attachmentFiles = new Map(
@@ -2472,12 +2590,13 @@ export class SyncEngine {
 
     // AGENT-06 (D-185 Q15): Hidden from agents travels with synced lists, notes and groups; per
     // item, the later change wins, on every PC.
-    if (local.agentFlags && local.applyAgentFlags) {
+    const marksNow = local.agentFlags ? await local.agentFlags() : null;
+    if (marksNow && local.applyAgentFlags) {
       const synced = new Set([
         ...Object.keys(state.items),
         ...groupsFile.groups.map((group) => group.id),
       ]);
-      const mine = await local.agentFlags();
+      const mine = marksNow;
       const theirs = marksThere();
       const adopt: Record<string, AgentFlag> = {};
       for (const id of synced) {
@@ -2486,22 +2605,55 @@ export class SyncEngine {
         if (here && (!there || here.at > there.at)) theirs[id] = here;
         else if (there && (!here || there.at > here.at)) adopt[id] = there;
       }
-      // (Of a list that doesn't sync here it stays: only one that is gone from Drive has none.)
-      for (const id of Object.keys(theirs))
-        if (!synced.has(id) && !remote.has(id)) delete theirs[id];
+      // One goes with its list or group, by the PC that deleted that. Any other stays: its list may not
+      // sync here, or not be there yet (D-204).
+      for (const id of Object.keys(theirs)) {
+        if (synced.has(id) || remote.has(id) || localById.has(id)) continue;
+        if (removedFile.removed[id]?.device === device || baseGroups.has(id)) delete theirs[id];
+      }
       if (Object.keys(theirs).length > 0 || itemsFile.agents) itemsFile.agents = theirs;
       if (Object.keys(adopt).length > 0) await local.applyAgentFlags(adopt);
     }
     // The base of the next group merge only once Drive has it: a group made here whose write was
     // refused would read as deleted there.
-    if (await writeMeta('groups.json', groupsBefore, groupsFile, groupsFileRemote)) {
+    // (Not a hidden group whose mark isn't there: with the next run.)
+    const groupsWritten =
+      (marked || newGroups.length === 0) &&
+      (await writeMeta('groups.json', groupsBefore, groupsFile, groupsFileRemote));
+    if (groupsWritten) {
       // Only those of this PC: any other, chosen here later, would read as deleted here (D-202).
       state.groups = groupsFile.groups
         .filter(({ id }) => syncedHere(id))
         .map((group) => ({ ...group, lists: [...group.lists] }));
       for (const file of moreGroups) await drive.trash(file);
     }
-    await writeMeta('items.json', itemsBefore, itemsFile, itemsFileRemote);
+    // Lists on their way into a hidden group: until it names them; the device they come from knows
+    // when they left it again, or were deleted.
+    type Waiting = NonNullable<ItemsFile['hiddenWith']>[string];
+    const stillWaits = (list: string, entry: Waiting): boolean => {
+      if (entry.device !== device) return true;
+      if (!localById.has(list)) return removedFile.removed[list]?.device !== device;
+      // (Of a move: this device may never have had the group.)
+      if (entry.moved && !groupsNow.some(({ id }) => id === entry.group)) return true;
+      return groupsNow.some(({ id, lists }) => lists.includes(list) && markOf(id)?.hidden);
+    };
+    if (itemsFile.hiddenWith && marksNow) {
+      const waits = Object.entries(itemsFile.hiddenWith).filter(
+        ([list, entry]) =>
+          typeof entry?.group === 'string' &&
+          stillWaits(list, entry) &&
+          !(groupsWritten && groupsFile.groups.some(({ lists }) => lists.includes(list))),
+      );
+      if (waits.length > 0) itemsFile.hiddenWith = Object.fromEntries(waits);
+      else delete itemsFile.hiddenWith;
+    }
+    if (marked)
+      await writeMeta(
+        'items.json',
+        itemsBefore,
+        itemsFile,
+        metaWritten.get('items.json') ?? itemsFileRemote,
+      );
     await writeMeta('compat.json', compatBefore, compat, compatFileRemote);
 
     state.lastSync = now;
