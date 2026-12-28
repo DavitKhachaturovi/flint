@@ -4,7 +4,7 @@ What the app shows in its **What's new** card after an update (APP-15, D-117). N
 
 ## 1.12.1 (28 Dec 2026)
 
-- **Groups stay:** a PC set to **Only what I choose** could delete your groups on all your PCs. It no longer does. Your lists were never affected.
+- **Groups stay:** a PC set to **Only what I choose** could delete your groups on all your PCs. It no longer does. Your lists were never affected, but groups that are already gone have to be made again.
 - **New tasks stay in sight:** a task you added on one PC, while another PC completed the one next to it, could end up under **Completed**. Now it stays where you put it.
 
 Please update every PC that syncs with you, first of all one set to **Only what I choose**.
