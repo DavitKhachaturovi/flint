@@ -1291,7 +1291,7 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 9 | Sharing to Flint: New task or Add to a note, Inbox by default | MOB-03 · Built (A4, 25 Dec 2026) | 02, D-165 Q1 |
 | 10 | Task details lead with the notes: chips for priority, list and reminder; "Tap to edit" opens the full editor | MOB-06 · Built (A1) | 02, 09 §12, D-165 (Davit's correction) |
 | 11 | Swipes (right completes, left Move and Delete), long-press menu and drag | MOB-05 · Built (A1), dragging too (25 Dec 2026) | 02, 03 §8 |
-| 12 | Reminders as local notifications with exact alarms, Done / Snooze / Later…; both devices ring, the other cancelled once synced | MOB-08 · Built (A1); R-A3 passed on the emulator, waiting for Davit's phone | 02, 05 §8, D-165 |
+| 12 | Reminders as local notifications with exact alarms, Done / Snooze / Later…; both devices ring, the other cancelled once synced | MOB-08 · Built (A1); R-A3 passed on Davit's phone (28 Dec 2026) | 02, 05 §8, D-165 |
 | 13 | Search: names, task titles and bodies, note text, grouped; no commands (D-106's phone exception) | MOB-11 · Built (A4, 25 Dec 2026) | 02, D-165 Q8 |
 | 14 | Sync on the phone: the same engine, Android sign-in with its own client in the same project, background runs; the phone chooses what syncs | MOB-13 · Planned (A3; R-A1 in A0) | 02, 05 §8, D-165 |
 | 15 | First use, Settings (sync and devices, storage and Export, reminders, link patterns, About with the update line) | MOB-12 · Built (A4, 25 Dec 2026) but for the sync part (A3) | 02, mockup 14 |

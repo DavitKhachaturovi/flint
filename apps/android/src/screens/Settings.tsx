@@ -178,8 +178,8 @@ export function Settings(props: {
           title="On time"
           detail={
             exact
-              ? 'They ring at their minute, also with Flint closed'
-              : 'Android needs your OK before Flint may ring at an exact minute'
+              ? 'Notifications come at their minute, also with Flint closed'
+              : 'Android needs your OK (it says “alarms”) for notifications at the exact minute'
           }
           {...(!exact && { onPress: openExactAlarmSettings })}
         />

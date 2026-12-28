@@ -955,11 +955,11 @@ function Sheets(props: {
       };
       return (
         <Sheet label="Reminders on time" onClose={answered}>
-          <Text style={styles.sheetTitle}>Let reminders ring on time</Text>
+          <Text style={styles.sheetTitle}>Let reminders arrive on time</Text>
           <Text style={styles.sheetText}>
-            Android asks two things before Flint may ring at the exact minute: to show
-            notifications, and to use alarms. On the page that opens, turn on “Allow setting alarms
-            and reminders”, then come back.
+            A reminder is a notification at its exact minute, never a ringing alarm. Android asks
+            two things for it: to show notifications, and to be on time, which it calls alarms. On
+            the page that opens, turn on “Allow setting alarms and reminders”, then come back.
           </Text>
           <Button
             label="Continue"
