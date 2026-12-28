@@ -32,6 +32,8 @@ export class SavedText {
   private written: string;
   private saving = 0;
   private savedAt = -Infinity;
+  /** The last save's own text has come back: whatever comes after it is newer. */
+  private echoed = false;
   /** Texts this editor had: one of them coming back is its own. */
   private readonly mine = new Set<string>();
   private readonly same: (a: string, b: string) => boolean;
@@ -61,9 +63,13 @@ export class SavedText {
     return !this.same(this.value, this.file);
   }
 
+  private key(text: string): string {
+    return keyOf(this.trims ? text.trim() : text);
+  }
+
   /** Typed (or pasted, undone…) here. */
   typed(text: string): void {
-    this.mine.add(keyOf(this.value));
+    this.mine.add(this.key(this.value));
     if (this.mine.size > 3000)
       for (const key of [...this.mine].slice(0, 1000)) this.mine.delete(key);
     this.value = text;
@@ -80,6 +86,7 @@ export class SavedText {
     const before = this.file;
     this.file = this.value;
     this.saving++;
+    this.echoed = false;
     return before;
   }
 
@@ -112,8 +119,13 @@ export class SavedText {
     text: string,
     state: { composing: boolean; locked: boolean; keys: boolean },
   ): 'same' | 'take' | 'wait' {
-    // Nothing is learnt about the file: it may be an older echo that only looks like this text.
-    if (this.same(text, this.value)) return 'same';
+    if (this.same(text, this.value)) {
+      // The last save's echo, unless this editor had that very text before (an older echo then
+      // looks the same). Nothing else is learnt about the file from it.
+      if (this.saving === 0 && this.same(text, this.written) && !this.mine.has(this.key(text)))
+        this.echoed = true;
+      return 'same';
+    }
     if (state.locked) return 'take';
     if (state.composing || this.saving > 0) return 'wait';
     // A task's body comes back written its own way (trimmed, a `- [ ]` line made a subtask): not
@@ -125,9 +137,10 @@ export class SavedText {
       this.value !== '' &&
       text.startsWith(this.value) &&
       /^\r?\n/.test(text.slice(this.value.length)) &&
-      !this.mine.has(keyOf(text))
+      !this.mine.has(this.key(text))
     )
       return 'take';
-    return this.unsaved || this.now() - this.savedAt < ECHO_MS ? 'wait' : 'take';
+    if (this.unsaved) return 'wait';
+    return this.echoed || this.now() - this.savedAt >= ECHO_MS ? 'take' : 'wait';
   }
 }

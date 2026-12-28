@@ -79,6 +79,35 @@ function desk(text: string, trims = false) {
 }
 
 describe('what was typed and what the file has (D-200)', () => {
+  it('changes elsewhere between: what is shown is what the file has, once all is quiet', () => {
+    const step = fc.record({
+      what: fc.constantFrom('type', 'back', 'outside', 'undo'),
+      pause: fc.integer({ min: 0, max: 3000 }),
+      saveMs: fc.integer({ min: 0, max: 2000 }),
+      echoMs: fc.integer({ min: 0, max: 900 }),
+    });
+    fc.assert(
+      fc.property(fc.array(step, { maxLength: 25 }), (steps) => {
+        const d = desk('Hello');
+        let count = 0;
+        for (const each of steps) {
+          Object.assign(d, { saveMs: each.saveMs, echoMs: each.echoMs });
+          if (each.what === 'type') d.type(`${d.ledger.value}a`);
+          else if (each.what === 'back') d.type(d.ledger.value.slice(0, -1));
+          else d.write(each.what === 'undo' ? 'Hello' : `Elsewhere ${++count}`);
+          // Not typed over within the same moment: what was typed is there.
+          const typed = d.ledger.value;
+          d.wait(0);
+          if (d.ledger.unsaved) expect(d.ledger.value).toBe(typed);
+          d.wait(each.pause);
+        }
+        d.wait(30_000);
+        expect(d.ledger.value).toBe(d.file);
+      }),
+      { numRuns: 1000 },
+    );
+  });
+
   it('typed text is never taken back, doubled or lost, whatever the saves and echoes take', () => {
     const step = fc.record({
       back: fc.boolean(),
@@ -142,6 +171,15 @@ describe('what was typed and what the file has (D-200)', () => {
     d.write('From elsewhere');
     d.wait(ECHO_MS + 1000);
     expect([d.ledger.value, d.file]).toEqual(['From elsewhere', 'From elsewhere']);
+  });
+
+  it('an undo from outside the editor shows at once when the save’s own text has come back', () => {
+    const d = desk('Hello');
+    d.type('Hello you');
+    d.wait(1000);
+    d.write('Hello');
+    d.wait(40);
+    expect(d.ledger.value).toBe('Hello');
   });
 
   it('something added under it shows at once, also right after a save (D-198)', () => {

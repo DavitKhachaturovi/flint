@@ -95,8 +95,16 @@ export function NoteEditor(props: {
       creating.current ??= props.create();
       const made = await creating.current;
       if (!made) return ledger.value;
-      latest.current.id = made;
-      onId(made, '');
+      if (!latest.current.id) {
+        latest.current.id = made;
+        onId(made, '');
+      }
+      // Another key that waited for the note too has sent it all: sent again, it would count as
+      // written even if that save fails (D-200).
+      if (!ledger.unsaved) {
+        await saving.current;
+        return ledger.value;
+      }
     }
     const { id: noteId } = latest.current;
     const sent = ledger.value;
