@@ -153,7 +153,7 @@ import {
 } from './attachments.js';
 import { prepareFlintFolder } from './storage/flint-folder.js';
 import { checkFolder, clashes, isWithin } from './storage/folder-change.js';
-import { copyForMove, finishMove } from './storage/folder-move.js';
+import { copyForMove, finishMove, MOVE_FOLDER } from './storage/folder-move.js';
 import { searchLists, searchTrash } from './search.js';
 import {
   compileLinkPatterns,
@@ -606,9 +606,11 @@ async function start(): Promise<void> {
   let moveProblem =
     move && !move.moved
       ? `The Flint folder wasn’t moved: ${move.problem}. Flint still uses ${flintFolder}`
-      : move?.moved && move.links
-        ? `The Flint folder was moved, but not the links in it: ${move.links.join(', ')}`
-        : null;
+      : move?.moved && move.left
+        ? `The Flint folder was moved, but not ${move.left.join(', ')}: still in ${join(move.to, MOVE_FOLDER, 'copy')}`
+        : move?.moved && move.links
+          ? `The Flint folder was moved, but not the links in it: ${move.links.join(', ')}`
+          : null;
   if (move?.moved) flintFolder = move.to;
   const folder = await prepareFlintFolder(flintFolder);
   log(

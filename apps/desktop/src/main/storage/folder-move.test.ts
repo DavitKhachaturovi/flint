@@ -6,6 +6,7 @@ import {
   readFile,
   rename,
   rm,
+  open,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -13,7 +14,13 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkFolder } from './folder-change.js';
-import { copyForMove, finishMove, MOVE_FOLDER, type MoveOutcome } from './folder-move.js';
+import {
+  copyForMove,
+  finishMove,
+  KEPT_COPY,
+  MOVE_FOLDER,
+  type MoveOutcome,
+} from './folder-move.js';
 
 /** DATA-07, D-209: a move of the Flint folder, stopped at every step it takes on disk. */
 let base = '';
@@ -369,18 +376,103 @@ describe('what the review found (D-209)', { timeout: 60_000 }, () => {
     await goOn();
     expect(await finish()).toEqual({ moved: true, from, to });
     expect(await all(to)).toEqual(await all(from));
+  });
 
-    // Flint made a new, nearly empty folder there: the copy may be all that is left.
-    used = from;
-    await rm(to, { recursive: true });
+  it('A: the old folder emptied, or made anew under its name: the copy is never thrown away', async () => {
+    for (const how of ['emptied', 'made anew', 'made anew while away', 'cut off while placing']) {
+      await rm(base, { recursive: true, force: true, maxRetries: 5 });
+      used = from;
+      await fill();
+      const whole = await all(from);
+      expect((await copyForMove(from, to, { record })).ok).toBe(true);
+      if (how === 'cut off while placing') await stopBefore('use the new folder');
+      if (how === 'made anew while away') {
+        await rename(from, join(base, 'Away'));
+        expect(await finish(), how).toMatchObject({ moved: false });
+      } else await rm(from, { recursive: true });
+      // At once: Windows gives a folder made again soon its old creation time.
+      await mkdir(join(from, '.flint'), { recursive: true });
+      if (how !== 'emptied') {
+        await writeFile(join(from, 'Inbox.md'), LIST('inbox', 'New'));
+        await writeFile(join(from, '.flint', 'meta.json'), '{"new":1}');
+      }
+      const kept = join(to, KEPT_COPY);
+      expect(await finish(), how).toEqual({
+        moved: false,
+        to,
+        problem: `the old folder isn’t the same any more. A copy of it as it was is in ${kept}`,
+      });
+      expect(used, how).toBe(from);
+      expect(await all(kept), how).toEqual(whole);
+      expect(await readdir(to), how).toEqual([KEPT_COPY]);
+      expect(await finish(), how).toBeNull();
+      // Nor by another move to the same place.
+      expect((await copyForMove(from, to, { record })).ok, how).toBe(true);
+      expect(await finish(), how).toMatchObject({ moved: true });
+      expect(await all(kept), how).toEqual(whole);
+    }
+  });
+
+  it('A: a small folder in which everything changed meanwhile is still the same one', async () => {
+    for (const name of ['Work.md', 'attachments', 'Spaces', '.flint'])
+      await rm(join(from, name), { recursive: true });
     expect((await copyForMove(from, to, { record })).ok).toBe(true);
-    const whole = await all(copyOf());
-    await rename(from, join(base, 'Away'));
-    await new Promise((resolve) => setTimeout(resolve, 2100));
-    await mkdir(from);
-    await writeFile(join(from, 'Inbox.md'), LIST('inbox', 'New'));
+    await writeFile(join(from, 'Inbox.md'), LIST('inbox', 'One, and typed on'));
+    expect(await finish()).toEqual({ moved: true, from, to });
+    expect(await all(to)).toEqual(await all(from));
+  });
+
+  it('A: the old drive goes away while the next start is at work: nothing is thrown away', async () => {
+    expect((await copyForMove(from, to, { record })).ok).toBe(true);
+    await writeFile(join(from, 'New.md'), LIST('new', 'Meanwhile'));
+    const gone = await finish(async (step) => {
+      if (step === 'catch up New.md') await rename(from, join(base, 'Away'));
+    });
+    expect(gone).toMatchObject({ moved: false });
+    expect(Object.keys(await all(copyOf()))).toContain('Work.md');
+    await rename(join(base, 'Away'), from);
+    expect(await finish()).toEqual({ moved: true, from, to });
+    expect(await all(to)).toEqual(await all(from));
+  });
+
+  it('C: after a power cut a file held there: the old folder is used, and the move goes on later', async () => {
+    expect((await copyForMove(from, to, { record })).ok).toBe(true);
+    await stopBefore('use the new folder');
+    used = to;
+    await mkdir(copyOf(), { recursive: true });
+    await rename(join(to, 'attachments'), copyOf('attachments'));
+    const held = await open(copyOf('attachments', 'shot.png'));
+    try {
+      expect(await finish()).toMatchObject({ moved: false });
+      expect(used).toBe(from);
+    } finally {
+      await held.close();
+    }
+    await writeFile(join(from, 'Work.md'), LIST('work', 'Typed in the old one'));
+    expect(await finish()).toEqual({ moved: true, from, to });
+    expect(used).toBe(to);
+    expect(await all(to)).toEqual(await all(from));
+  });
+
+  it('C: a name taken in the new folder by then: said, and the file is kept', async () => {
+    expect((await copyForMove(from, to, { record })).ok).toBe(true);
+    await stopBefore('use the new folder');
+    used = to;
+    await mkdir(copyOf(), { recursive: true });
+    await rename(join(to, 'Work.md'), copyOf('Work.md'));
+    await writeFile(join(to, 'Work.md'), 'another');
+    expect(await finish()).toEqual({ moved: true, from, to, left: ['Work.md'] });
+    expect(await readFile(join(to, 'Work.md'), 'utf8')).toBe('another');
+    expect(await readFile(copyOf('Work.md'), 'utf8')).toBe(LIST('work', 'Two'));
+  });
+
+  it('the setting changed by hand to a third folder while names are in place: no half folder stays', async () => {
+    expect((await copyForMove(from, to, { record })).ok).toBe(true);
+    await stopBefore('place Work.md');
+    used = join(base, 'Third');
     expect(await finish()).toMatchObject({ moved: false });
-    expect(await all(copyOf())).toEqual(whole);
+    expect(await readdir(to).catch(() => [])).toEqual([]);
+    expect(Object.keys(await all(from))).toContain('Work.md');
   });
 
   it('5: links are said, not followed', async () => {

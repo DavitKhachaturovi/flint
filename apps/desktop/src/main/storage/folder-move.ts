@@ -32,6 +32,8 @@ import { renameRetrying, writeFileAtomic } from './atomic.js';
 
 /** The copy until it is whole, inside the new folder (the same drive, so it is put in place at once). */
 export const MOVE_FOLDER = '.flint-move';
+/** A copy that may be all that is left of the old folder, under a name of its own. */
+export const KEPT_COPY = 'Copy of the Flint folder';
 const MARKER = 'flint-move.json';
 const INSIDE = 'copy';
 
@@ -48,8 +50,8 @@ interface MoveRecord {
   readonly began: number;
   /** What was copied and checked: the old folder's files as they were then. */
   readonly files: Readonly<Record<string, Seen>>;
-  /** When the old folder was made: another one under its name by now isn't it. */
-  readonly born: number;
+  /** Windows' number for the old folder: one made anew under its name has another. */
+  readonly id: string;
   /** Links in it (to folders and files elsewhere): not copied, and said. */
   readonly links: readonly string[];
   /** Folders made for it (`to` and those above it), to go again if it is taken back. */
@@ -77,6 +79,8 @@ export type MoveOutcome =
       readonly to: string;
       /** Links that stayed behind, if any. */
       readonly links?: readonly string[];
+      /** Names that wait in the copy still: something else has their place. */
+      readonly left?: readonly string[];
     }
   | { readonly moved: false; readonly to: string; readonly problem: string };
 
@@ -220,7 +224,7 @@ async function readRecord(path: string): Promise<MoveRecord | null> {
       ? {
           ...(value as MoveRecord),
           began: value.began ?? 0,
-          born: value.born ?? 0,
+          id: value.id ?? '',
           links: value.links ?? [],
           made: value.made ?? [],
         }
@@ -293,7 +297,7 @@ export async function copyForMove(
     to,
     phase: 'copying',
     began: Date.now(),
-    born: 0,
+    id: '',
     links: [],
     files: {},
     made: [],
@@ -301,8 +305,7 @@ export async function copyForMove(
   try {
     const links: string[] = [];
     const files = await filesIn(from, links);
-    const born = (await stat(from)).birthtimeMs;
-    record = { ...record, born, links, made: await missingFolders(to) };
+    record = { ...record, id: await idOf(from), links, made: await missingFolders(to) };
     // One left by a move that was cut off is taken away first; another's is not touched.
     const old = await moveFolderIn(to);
     if (old === 'other') return { ok: false, problem: `“${MOVE_FOLDER}” is already there` };
@@ -338,6 +341,35 @@ export async function copyForMove(
     await takeBack(record, options).catch(() => undefined);
     return { ok: false, problem };
   }
+}
+
+const idOf = async (folder: string): Promise<string> =>
+  String((await stat(folder, { bigint: true })).ino);
+
+/**
+ * Whether the old folder is still the one that was copied. Emptied, or made anew under its name (by
+ * Flint itself, when a drive was away), it must not be caught up with: the copy may be all there is.
+ */
+async function stillTheSame(record: MoveRecord): Promise<boolean> {
+  const copy = join(record.to, MOVE_FOLDER, INSIDE);
+  if (!(await there(copy))) return true;
+  const known = await filesIn(copy);
+  if (known.size === 0) return true;
+  const now = new Map(
+    [...(await filesIn(record.from))].map(([file, seen]) => [file.toLowerCase(), seen]),
+  );
+  let missing = 0;
+  let unchanged = 0;
+  for (const [file, seen] of known) {
+    const today = now.get(file.toLowerCase());
+    if (!today) missing++;
+    // (Some drives keep times to 2 s only.)
+    else if (today.size === seen.size && Math.abs(today.mtimeMs - seen.mtimeMs) <= 2000)
+      unchanged++;
+  }
+  if (missing * 2 > known.size) return false;
+  // A small folder may have changed in every file: then Windows' number tells.
+  return unchanged > 0 || (await idOf(record.from)) === record.id;
 }
 
 /** The copy as the old folder is now; how many files had to be looked at again. */
@@ -436,6 +468,20 @@ async function putBack(record: MoveRecord, options: MoveOptions): Promise<void> 
   }
 }
 
+/** The copy becomes an ordinary folder, which no move ever touches again; where it is. */
+async function keepCopy(record: MoveRecord, options: MoveOptions): Promise<string | null> {
+  let kept: string | null = null;
+  if ((await waiting(record.to)).length > 0) {
+    kept = join(record.to, KEPT_COPY);
+    for (let n = 2; await there(kept); n++) kept = join(record.to, `${KEPT_COPY} ${n}`);
+    await options.step?.('keep the copy');
+    await renameRetrying(join(record.to, MOVE_FOLDER, INSIDE), kept);
+  }
+  await tidy(record.to);
+  await rm(options.record, { force: true });
+  return kept;
+}
+
 /** What is in the copy still, or nothing. */
 const waiting = (folder: string): Promise<string[]> =>
   readdir(join(folder, MOVE_FOLDER, INSIDE)).catch(() => []);
@@ -456,12 +502,13 @@ export async function finishMove(
   options: MoveOptions,
 ): Promise<MoveOutcome | null> {
   const { step } = options;
-  let record = await readRecord(options.record);
-  if (!record) {
+  const read = await readRecord(options.record);
+  if (!read) {
     if (await there(options.record)) await rm(options.record, { force: true });
     await tidy(current);
     return null;
   }
+  let record: MoveRecord = read;
   const { from, to } = record;
   const same = (a: string, b: string): boolean =>
     resolve(a).toLowerCase() === resolve(b).toLowerCase();
@@ -469,50 +516,71 @@ export async function finishMove(
     moved: true,
     from,
     to,
-    ...(record && record.links.length > 0 && { links: record.links }),
+    ...(record.links.length > 0 && { links: record.links }),
   });
   const not = (problem: string): MoveOutcome => ({ moved: false, to, problem });
+  const changed = 'something was changed in the new folder meanwhile';
+  const away = 'the old folder can’t be read';
+  const readable = (): Promise<boolean> =>
+    readdir(from).then(
+      () => true,
+      () => false,
+    );
   // Cut off after the setting. A power cut may have kept the setting and not the last of the
   // names put in place: they still wait in the copy.
   if (same(current, to) && record.phase === 'placing') {
-    for (const name of await waiting(to)) {
-      if (await there(join(to, name))) continue;
-      await step?.(`place ${name}`);
-      await renameRetrying(join(to, MOVE_FOLDER, INSIDE, name), join(to, name));
+    try {
+      for (const name of await waiting(to)) {
+        if (await there(join(to, name))) continue;
+        await step?.(`place ${name}`);
+        await renameRetrying(join(to, MOVE_FOLDER, INSIDE, name), join(to, name));
+      }
+    } catch (error) {
+      // Not whole: the old folder is used again, and the move goes on at the next start.
+      if ((await readable()) && (await asPlaced(record)) && (await stillTheSame(record))) {
+        await step?.('use the old folder');
+        await commit(from);
+        return not(said(error));
+      }
     }
+    const left = await waiting(to);
     await step?.('forget the move');
     await tidy(to);
     await rm(options.record, { force: true });
-    return done();
+    return { ...done(), ...(left.length > 0 && { left }) };
   }
-  if (!same(current, from) && !same(current, to)) {
-    await takeBack(record, options);
-    return not('Flint uses another folder by now');
-  }
+  const elsewhere = !same(current, from) && !same(current, to);
   // Without the old folder there is nothing to compare with. The copy is left alone, and the move
   // goes on once it is there again (a drive that isn't connected).
-  const old = await stat(from).catch(() => null);
-  if (!old || (await readdir(from).catch(() => [])).length === 0)
-    return not('the old folder can’t be read');
-  // A new folder under its name: the copy may be all that is left of the old one.
-  if (Math.abs(old.birthtimeMs - record.born) > 2000) {
-    await rm(options.record, { force: true });
-    return not('the old folder is another one by now');
-  }
-  if (record.phase === 'copying') {
+  if (!elsewhere && !(await readable())) return not(away);
+  if ((await moveFolderIn(to)) !== 'flint') {
     await takeBack(record, options);
-    return not('Flint was closed during the copy');
+    return not('the new folder isn’t there');
   }
+  /** Until the old folder is known to be whole, nothing of the copy is taken away. */
+  let whole = false;
   try {
-    if ((await moveFolderIn(to)) !== 'flint') throw new MoveProblem('the new folder isn’t there');
     if (record.phase === 'placing') {
       if (!(await asPlaced(record))) {
         // Its marker stays: the folder is known as unfinished.
         await rm(options.record, { force: true });
-        return not('something was changed in the new folder meanwhile');
+        return not(changed);
       }
       await putBack(record, options);
       record = { ...record, phase: 'copied' };
+    }
+    if (!(await readable()) || !(await stillTheSame(record))) {
+      const kept = await keepCopy(record, options);
+      return not(
+        `the old folder isn’t the same any more${kept ? `. A copy of it as it was is in ${kept}` : ''}`,
+      );
+    }
+    whole = true;
+    if (elsewhere || record.phase === 'copying') {
+      await takeBack(record, options);
+      return not(
+        elsewhere ? 'Flint uses another folder by now' : 'Flint was closed during the copy',
+      );
     }
     record = await catchUp(record, options);
     const copy = join(to, MOVE_FOLDER, INSIDE);
@@ -537,6 +605,8 @@ export async function finishMove(
   } catch (error) {
     const problem = said(error);
     await putBack(record, options).catch(() => undefined);
+    // The old folder went away meanwhile, or wasn't looked at yet: the next start goes on.
+    if (!whole || !(await readable())) return not(whole ? away : problem);
     // A name that couldn't go back: the marker stays, so the folder is still known as unfinished.
     const left = await Promise.all((record.names ?? []).map((name) => there(join(to, name))));
     if (left.some(Boolean)) await rm(options.record, { force: true });
