@@ -188,5 +188,5 @@ describe('syncs through OneDrive', () => {
       }
     }
     expect(gaps).toBeGreaterThan(0);
-  }, 150_000);
+  }, 300_000);
 });

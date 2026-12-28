@@ -257,11 +257,20 @@ export async function cutOffMembers(
   const texts = (lists: ReadonlyMap<string, string>): string[] =>
     Object.keys(START).map((id) => lists.get(id) ?? '');
   const wanted = texts(first.shared()).join('\n');
+  const trash = all.flatMap((each) => each.trash);
+  const outcome = people.outcome(texts(first.files), trash);
+  // Closed right after its delete was sent, with another member writing within two minutes: the list
+  // its Undo brought back goes to Trash, for everyone (D-208, Known). It has to be there, whole.
+  const inTrash =
+    races && leaving && Object.keys(START).some((id) => all.every((each) => !each.files.has(id)));
+  const ticked = (lost: string): boolean =>
+    lost.startsWith('tick ') &&
+    trash.some((text) =>
+      text.split('\n').some((line) => line.startsWith(`- [x] ${lost.slice(5)}`)),
+    );
   return {
-    ...people.outcome(
-      texts(first.files),
-      all.flatMap((each) => each.trash),
-    ),
+    ...outcome,
+    ...(inTrash && { trashed: [], lost: outcome.lost.filter((each) => !ticked(each)) }),
     agree: all.every((each) => texts(each.files).join('\n') === wanted),
     quiet: uploads() === before,
   };
