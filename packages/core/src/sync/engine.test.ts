@@ -781,7 +781,8 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
           phone.items = () => (choose(), items());
           phone.read = (id) => (choose(), read(id));
           await phone.sync();
-          [phone.items, phone.read] = [items, read];
+          phone.items = items;
+          phone.read = read;
           await inTurn(phone, pc, phone, pc);
           for (const group of [work, ...(everything ? [home] : [])])
             if (steps >= step)
