@@ -19,6 +19,7 @@ import {
   finishMove,
   KEPT_COPY,
   MOVE_FOLDER,
+  moveMessage,
   type MoveOutcome,
 } from './folder-move.js';
 
@@ -435,6 +436,90 @@ describe('what the review found (D-209)', { timeout: 60_000 }, () => {
     expect(await all(to)).toEqual(await all(from));
   });
 
+  it('third look 1: the old folder lost, then moved to the same place (or another) again: the copy is kept', async () => {
+    for (const again of ['the same', 'another']) {
+      await rm(base, { recursive: true, force: true, maxRetries: 5 });
+      used = from;
+      await fill();
+      const whole = await all(from);
+      expect((await copyForMove(from, to, { record })).ok).toBe(true);
+      await rm(from, { recursive: true });
+      expect(await finish()).toMatchObject({ moved: false });
+      await mkdir(from);
+      await writeFile(join(from, 'Inbox.md'), '---\nflint: 1\nid: inbox\nmode: tasks\n---\n');
+      const target = again === 'the same' ? to : join(base, 'Other');
+      expect((await copyForMove(from, target, { record })).ok).toBe(true);
+      expect(await finish()).toMatchObject({ moved: true });
+      expect(await all(join(to, KEPT_COPY)), again).toEqual(whole);
+    }
+  });
+
+  it('third look 3: a small folder made anew with files of the same names is another one', async () => {
+    await rm(join(from, 'attachments'), { recursive: true });
+    await rm(join(from, 'Spaces'), { recursive: true });
+    for (const name of ['a.json', 'b.json']) await writeFile(join(from, '.flint', name), '{}');
+    const whole = await all(from);
+    expect((await copyForMove(from, to, { record })).ok).toBe(true);
+    await rm(join(from, 'Work.md'));
+    await writeFile(join(from, 'Inbox.md'), '---\nflint: 1\nid: inbox\nmode: tasks\n---\n');
+    expect(await finish()).toMatchObject({ moved: false });
+    expect(await all(join(to, KEPT_COPY))).toEqual(whole);
+  });
+
+  it('third look 3: a new folder with an empty Inbox, and its first task: the same one', async () => {
+    for (const name of ['Work.md', 'attachments', 'Spaces'])
+      await rm(join(from, name), { recursive: true });
+    await writeFile(join(from, 'Inbox.md'), '---\nflint: 1\nid: inbox\nmode: tasks\n---\n');
+    expect((await copyForMove(from, to, { record })).ok).toBe(true);
+    await writeFile(join(from, 'Inbox.md'), LIST('inbox', 'First'));
+    expect(await finish()).toEqual({ moved: true, from, to });
+    expect(await all(to)).toEqual(await all(from));
+  });
+
+  it('third look 4: cut off as the copy is kept: said at the next start, and the old folder stays in use', async () => {
+    for (const stop of ['keep the copy', 'the copy is kept']) {
+      await rm(base, { recursive: true, force: true, maxRetries: 5 });
+      used = from;
+      await fill();
+      const whole = await all(from);
+      expect((await copyForMove(from, to, { record })).ok).toBe(true);
+      await rm(from, { recursive: true });
+      await mkdir(from);
+      await writeFile(join(from, 'Inbox.md'), LIST('inbox', 'New'));
+      await stopBefore(stop);
+      const kept = join(to, KEPT_COPY);
+      expect(await finish(), stop).toEqual({
+        moved: false,
+        to,
+        problem: `the old folder isn’t the same any more. A copy of it as it was is in ${kept}`,
+      });
+      expect(await all(kept), stop).toEqual(whole);
+      expect(used, stop).toBe(from);
+      expect(await finish(), stop).toBeNull();
+    }
+  });
+
+  it('third look: a copy cut off in the middle is said to be unfinished', async () => {
+    await new Promise<void>((resolve) => {
+      void copyForMove(from, to, {
+        record,
+        sideBySide: 1,
+        step: (step) => {
+          if (step !== 'copy Work.md') return Promise.resolve();
+          resolve();
+          return new Promise(() => undefined);
+        },
+      });
+    });
+    await rm(from, { recursive: true });
+    await mkdir(from);
+    expect(await finish()).toEqual({
+      moved: false,
+      to,
+      problem: `the old folder isn’t the same any more. An unfinished copy of it is in ${join(to, KEPT_COPY)}`,
+    });
+  });
+
   it('C: after a power cut a file held there: the old folder is used, and the move goes on later', async () => {
     expect((await copyForMove(from, to, { record })).ok).toBe(true);
     await stopBefore('use the new folder');
@@ -464,6 +549,40 @@ describe('what the review found (D-209)', { timeout: 60_000 }, () => {
     expect(await finish()).toEqual({ moved: true, from, to, left: ['Work.md'] });
     expect(await readFile(join(to, 'Work.md'), 'utf8')).toBe('another');
     expect(await readFile(copyOf('Work.md'), 'utf8')).toBe(LIST('work', 'Two'));
+    // The folder is a whole one, and later starts and moves leave the kept file alone.
+    expect((await checkFolder(to, from, {})).refused ?? null).toBeNull();
+    expect(await finish()).toBeNull();
+    expect(await finish()).toBeNull();
+    expect(await readFile(copyOf('Work.md'), 'utf8')).toBe(LIST('work', 'Two'));
+    const third = join(base, 'Third');
+    expect((await copyForMove(to, third, { record })).ok).toBe(true);
+    expect(await finish()).toMatchObject({ moved: true });
+    expect(await readFile(copyOf('Work.md'), 'utf8')).toBe(LIST('work', 'Two'));
+    // Emptied by the user but for that, and moved to once more.
+    for (const name of await readdir(to))
+      if (name !== MOVE_FOLDER) await rm(join(to, name), { recursive: true });
+    expect((await copyForMove(third, to, { record })).ok).toBe(true);
+    expect(await finish()).toMatchObject({ moved: true });
+    expect(await readFile(join(to, KEPT_COPY, 'Work.md'), 'utf8')).toBe(LIST('work', 'Two'));
+  });
+
+  it('C: held after a power cut with the old folder gone: never said to be taken, placed at a later start', async () => {
+    expect((await copyForMove(from, to, { record })).ok).toBe(true);
+    const whole = await all(from);
+    await stopBefore('use the new folder');
+    used = to;
+    await mkdir(copyOf(), { recursive: true });
+    await rename(join(to, 'attachments'), copyOf('attachments'));
+    await rm(from, { recursive: true });
+    const held = await open(copyOf('attachments', 'shot.png'));
+    try {
+      expect(await finish()).toEqual({ moved: true, from, to });
+      expect(await readdir(copyOf())).toEqual(['attachments']);
+    } finally {
+      await held.close();
+    }
+    expect(await finish()).toEqual({ moved: true, from, to });
+    expect(await all(to)).toEqual(whole);
   });
 
   it('the setting changed by hand to a third folder while names are in place: no half folder stays', async () => {
@@ -480,7 +599,12 @@ describe('what the review found (D-209)', { timeout: 60_000 }, () => {
     await writeFile(join(base, 'Elsewhere', 'far.txt'), 'far');
     await symlink(join(base, 'Elsewhere'), join(from, 'Projects'), 'junction');
     expect((await copyForMove(from, to, { record })).ok).toBe(true);
-    expect(await finish()).toEqual({ moved: true, from, to, links: ['Projects'] });
+    expect(await finish()).toEqual({
+      moved: true,
+      from,
+      to,
+      links: [{ path: 'Projects', file: false }],
+    });
     expect(await readdir(to)).not.toContain('Projects');
   });
 
@@ -491,6 +615,45 @@ describe('what the review found (D-209)', { timeout: 60_000 }, () => {
     expect(await finish()).toEqual({ moved: true, from, to });
     expect(await all(to)).toEqual(await all(from));
   });
+});
+
+it('what is said after a move (D-209; the wording is Davit’s)', () => {
+  const links = (...paths: string[]): string | null =>
+    moveMessage(
+      {
+        moved: true,
+        from: 'C:/A',
+        to: 'D:/B',
+        links: paths.map((path) => ({ path, file: path.endsWith('.md') })),
+      },
+      'D:/B',
+    );
+  const start = 'The Flint folder was moved, but not';
+  expect(moveMessage({ moved: true, from: 'C:/A', to: 'D:/B' }, 'D:/B')).toBeNull();
+  expect(links('Projects')).toBe(
+    `${start} a folder it only links to: Projects. It’s still where it was.`,
+  );
+  expect(links('Projects', 'Photos')).toBe(
+    `${start} the folders it only links to: Projects, Photos. They’re still where they were.`,
+  );
+  expect(links('Plan.md')).toBe(
+    `${start} a file it only links to: Plan.md. It’s still where it was.`,
+  );
+  expect(links('Projects', 'Plan.md')).toBe(
+    `${start} the files and folders it only links to: Projects, Plan.md. They’re still where they were.`,
+  );
+  const left = (...names: string[]): string | null =>
+    moveMessage({ moved: true, from: 'C:/A', to: 'D:/B', left: names }, 'D:/B');
+  const kept = join('D:/B', MOVE_FOLDER, 'copy');
+  expect(left('Work.md')).toBe(
+    `The Flint folder was moved, but the new one already had another Work.md. Yours is kept in ${kept}.`,
+  );
+  expect(left('Work.md', 'Plan.md')).toBe(
+    `The Flint folder was moved, but the new one already had others named Work.md, Plan.md. Yours are kept in ${kept}.`,
+  );
+  expect(
+    moveMessage({ moved: false, to: 'D:/B', problem: 'Flint was closed during the copy' }, 'C:/A'),
+  ).toBe('The Flint folder wasn’t moved: Flint was closed during the copy. Flint still uses C:/A');
 });
 
 /** Without what is left of the move itself. */

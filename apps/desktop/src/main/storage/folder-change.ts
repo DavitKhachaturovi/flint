@@ -50,7 +50,9 @@ async function stateOf(path: string): Promise<Holds> {
   try {
     // A copy that isn't whole yet is in a folder of its own: what is beside it counts.
     names = (await readdir(path)).filter(
-      (name) => !IGNORED.has(name.toLowerCase()) && !(move === 'flint' && name === MOVE_FOLDER),
+      (name) =>
+        !IGNORED.has(name.toLowerCase()) &&
+        !((move === 'flint' || move === 'kept') && name === MOVE_FOLDER),
     );
   } catch {
     return { state: 'missing', lists: 0 };

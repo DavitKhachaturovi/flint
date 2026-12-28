@@ -1,5 +1,15 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -575,6 +585,53 @@ test('Flint killed in the middle of moving its folder: the next start uses the o
   const last = await launch();
   await expect(last.main.locator('.nav', { hasText: 'Trip' })).toBeVisible();
   expect(await readdir(join(elsewhere, 'attachments'))).toHaveLength(1500);
+  expect(await readdir(elsewhere)).not.toContain('.flint-move');
+  trayQuit(last.app);
+  await exits(15_000);
+});
+
+test('after a power cut a file held in the new folder: Flint opens the old one, and the move goes on at the next start (DATA-07, D-209)', async () => {
+  await writeFile(tripFile(), `${TRIP}Tickets`);
+  const old = join(dataDirectory, 'Flint');
+  await mkdir(join(old, 'attachments'));
+  await writeFile(join(old, 'attachments', 'shot.bin'), 'shot');
+  const { app: running, main } = await launch();
+  const elsewhere = join(dataDirectory, 'Elsewhere');
+  expect(
+    await main.evaluate((path) => window.flintMain.changeFolder(path, 'move'), elsewhere),
+  ).toEqual({ ok: true });
+  trayQuit(running);
+  await exits(15_000);
+  // As the power cut left it: the setting names the new folder, one name still waits in the copy.
+  const appData = join(dataDirectory, 'appdata');
+  const copy = join(elsewhere, '.flint-move', 'copy');
+  const names = await readdir(copy);
+  for (const name of names)
+    if (name !== 'attachments') await rename(join(copy, name), join(elsewhere, name));
+  const change = async (file: string, by: object): Promise<void> => {
+    const now = JSON.parse(await readFile(join(appData, file), 'utf8').catch(() => '{}')) as object;
+    await writeFile(join(appData, file), JSON.stringify({ ...now, ...by }));
+  };
+  await change('folder-move.json', { phase: 'placing', names });
+  await change('settings.json', { flintFolder: elsewhere });
+  const held = await open(join(copy, 'attachments', 'shot.bin'));
+  try {
+    const next = await launch();
+    await expect(next.main.locator('.toast')).toContainText(`Flint still uses ${old}`);
+    await next.main.locator('.nav', { hasText: 'Inbox' }).click();
+    await next.main.locator('.main .composer-input').click();
+    await next.main.keyboard.type('Pack');
+    await next.main.keyboard.press('Enter');
+    await expect.poll(() => readFile(join(old, 'Inbox.md'), 'utf8')).toContain('Pack');
+    trayQuit(next.app);
+    await exits(15_000);
+  } finally {
+    await held.close();
+  }
+  const last = await launch();
+  await expect(last.main.locator('.nav', { hasText: 'Trip' })).toBeVisible();
+  expect(await readFile(join(elsewhere, 'Inbox.md'), 'utf8')).toContain('Pack');
+  expect(await readFile(join(elsewhere, 'attachments', 'shot.bin'), 'utf8')).toBe('shot');
   expect(await readdir(elsewhere)).not.toContain('.flint-move');
   trayQuit(last.app);
   await exits(15_000);

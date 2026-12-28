@@ -153,7 +153,7 @@ import {
 } from './attachments.js';
 import { prepareFlintFolder } from './storage/flint-folder.js';
 import { checkFolder, clashes, isWithin } from './storage/folder-change.js';
-import { copyForMove, finishMove, MOVE_FOLDER } from './storage/folder-move.js';
+import { copyForMove, finishMove, moveMessage } from './storage/folder-move.js';
 import { searchLists, searchTrash } from './search.js';
 import {
   compileLinkPatterns,
@@ -595,23 +595,21 @@ async function start(): Promise<void> {
   };
   // DATA-07, D-209: a move is finished here, before anything of Flint can write to either folder.
   const moveRecord = join(app.getPath('userData'), 'folder-move.json');
-  const move = await finishMove(flintFolder, useFolder, { record: moveRecord }).catch(
-    (error: unknown) => {
-      log(`Flint folder: the move wasn't finished: ${String(error)}`);
-      return null;
+  const move = await finishMove(
+    flintFolder,
+    async (path) => {
+      await useFolder(path);
+      // Forward, or back to the old one after a power cut: what this start opens.
+      flintFolder = path;
     },
-  );
+    { record: moveRecord, log },
+  ).catch((error: unknown) => {
+    log(`Flint folder: the move wasn't finished: ${String(error)}`);
+    return null;
+  });
   if (move) log(`Flint folder ${move.moved ? 'moved' : `not moved (${move.problem})`}: ${move.to}`);
   /** Said once in the main window. */
-  let moveProblem =
-    move && !move.moved
-      ? `The Flint folder wasn’t moved: ${move.problem}. Flint still uses ${flintFolder}`
-      : move?.moved && move.left
-        ? `The Flint folder was moved, but not ${move.left.join(', ')}: still in ${join(move.to, MOVE_FOLDER, 'copy')}`
-        : move?.moved && move.links
-          ? `The Flint folder was moved, but not the links in it: ${move.links.join(', ')}`
-          : null;
-  if (move?.moved) flintFolder = move.to;
+  let moveProblem = move && moveMessage(move, flintFolder);
   const folder = await prepareFlintFolder(flintFolder);
   log(
     `Flint folder ${folder.folder}: ${folder.lists.length} lists, Inbox ${folder.inbox}${folder.inboxCreated ? ' (created)' : ''}`,
