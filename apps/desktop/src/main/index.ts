@@ -2520,7 +2520,12 @@ async function start(): Promise<void> {
   });
 
   /** D-201: the question before text that is nowhere on disk is lost; `staying`: still possible. */
-  const askBeforeLosing = async (names: string, staying: boolean): Promise<QuitAnswer> => {
+  let asking = false;
+  const askBeforeLosing = async (
+    names: string,
+    copyFailed: boolean,
+    staying: boolean,
+  ): Promise<QuitAnswer> => {
     const message = `${names} ${names.includes(' and ') ? 'aren’t' : 'isn’t'} saved`;
     const answers: readonly QuitAnswer[] = [staying ? 'stay' : 'again', 'copy', 'quit'];
     const testing = e2eHooks();
@@ -2533,46 +2538,55 @@ async function start(): Promise<void> {
       const box: Electron.MessageBoxOptions = {
         type: 'warning',
         message,
-        detail: staying
-          ? 'Flint couldn’t write the changes, nor keep a copy of them: the disk may be full. If you quit now, they are lost. Flint keeps trying while it is open.'
-          : 'Flint couldn’t write the changes, nor keep a copy of them: the disk may be full. Make some room and try again, or copy the text first. If you quit now, they are lost.',
+        detail:
+          (copyFailed
+            ? 'The text couldn’t be copied: another program is using the clipboard.\n\n'
+            : '') +
+          (staying
+            ? 'Flint couldn’t write the changes, nor keep a copy of them: the disk may be full. If you quit now, they are lost. Flint keeps trying while it is open.'
+            : 'Flint couldn’t write the changes, nor keep a copy of them: the disk may be full. Make some room and try again, or copy the text first. If you quit now, they are lost.'),
         buttons: [staying ? 'Keep Flint open' : 'Try again', 'Copy text', 'Quit without saving'],
         defaultId: 0,
         cancelId: 0,
         noLink: true,
       };
-      const { response } =
-        !mainWindow.isDestroyed() && mainWindow.isVisible()
-          ? await dialog.showMessageBox(mainWindow, box)
-          : await dialog.showMessageBox(box);
-      answer = answers[response] ?? 'stay';
+      // In front of the main window: on its own it could open behind other programs.
+      asking = true;
+      if (!mainWindow.isDestroyed()) showMain();
+      const { response } = await (
+        mainWindow.isDestroyed()
+          ? dialog.showMessageBox(box)
+          : dialog.showMessageBox(mainWindow, box)
+      ).finally(() => {
+        asking = false;
+      });
+      answer = answers[response] ?? answers[0] ?? 'stay';
     }
     log(`asked before quitting: something isn’t saved anywhere; answer: ${answer}`);
     if (answer === 'open') return new Promise(() => undefined);
     return answer;
   };
-  /** The lists whose changes may be lost: said to the question, and not asked about again. */
-  let givenUp: ReadonlySet<string> = new Set();
+  /** The changes that may be lost, by list: said to the question; newer ones are asked about. */
+  let givenUp: ReadonlyMap<string, string> = new Map();
+  const stillWanted = (): ReturnType<typeof workspace.unwrittenLists> =>
+    workspace.unwrittenLists().filter((each) => givenUp.get(each.path) !== each.result);
   const askIfLost = (staying: boolean): Promise<boolean> =>
     beforeLosing({
       lost: async () => {
         // None, or all of them given up already.
-        if (workspace.unwrittenLists().every((each) => givenUp.has(each.path))) return [];
+        if (stillWanted().length === 0) return [];
         await unwrittenFile.settled();
         if (unwrittenFile.safe) return [];
         await workspace.retryUnwritten();
         unwrittenFile.set(workspace.unwrittenAll());
         await unwrittenFile.settled();
         if (unwrittenFile.safe) return [];
-        return workspace
-          .unwrittenLists()
-          .filter((each) => !givenUp.has(each.path))
-          .map((each) => each.name);
+        return stillWanted().map((each) => each.name);
       },
-      ask: async (names) => {
-        const answer = await askBeforeLosing(names, staying);
+      ask: async (names, copyFailed) => {
+        const answer = await askBeforeLosing(names, copyFailed, staying);
         if (answer === 'quit')
-          givenUp = new Set(workspace.unwrittenLists().map((each) => each.path));
+          givenUp = new Map(workspace.unwrittenLists().map((each) => [each.path, each.result]));
         return answer;
       },
       copy: () =>
@@ -2586,14 +2600,26 @@ async function start(): Promise<void> {
   let leaving: Promise<boolean> | null = null;
   /**
    * D-201: every way out of Flint asks this first, while all of it still runs: whether it may quit.
-   * What is being written is waited for (at most 3 s), as text just typed may be refused only now.
+   * What is being written is waited for, as text just typed may be refused only now: at most 3 s for
+   * a quit, which waits and asks once more; `last`: the only chance to ask (an update's installer
+   * starts, another folder is used), so not without knowing.
    */
-  const mayLeave = (): Promise<boolean> => {
+  const mayLeave = (last = false): Promise<boolean> => {
+    // The question is open: to it.
+    if (asking && !mainWindow.isDestroyed()) showMain();
     leaving ??= Promise.race([
-      workspace.settled(),
-      new Promise((resolve) => setTimeout(resolve, 3000)),
+      workspace.settled().then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), last ? 20_000 : 3000)),
     ])
-      .then(() => askIfLost(true))
+      .then((settled) => {
+        // An earlier "Quit without saving" that came to nothing (the folder wasn't changed) is over.
+        givenUp = new Map();
+        if (!settled && last) {
+          log('not leaving: what is being written takes too long');
+          return false;
+        }
+        return askIfLost(true);
+      })
       .catch((error: unknown) => {
         log(`before quitting: ${String(error)}`);
         return true;
@@ -2604,8 +2630,8 @@ async function start(): Promise<void> {
     return leaving;
   };
   quitFlint = () => void mayLeave().then((may) => may && app.quit());
-  restartToUpdate = () => void mayLeave().then((may) => may && updates?.restart());
-  leaveForAnotherFolder = mayLeave;
+  restartToUpdate = () => void mayLeave(true).then((may) => may && updates?.restart());
+  leaveForAnotherFolder = () => mayLeave(true);
   const quitHooks = e2eHooks();
   if (quitHooks) quitHooks.quit = quitFlint;
 

@@ -94,15 +94,21 @@ export type QuitAnswer = 'stay' | 'again' | 'copy' | 'quit';
 export async function beforeLosing(options: {
   /** The lists whose text is nowhere on disk; tries to write them first. */
   readonly lost: () => Promise<readonly string[]>;
-  readonly ask: (names: string) => Promise<QuitAnswer>;
+  /** `copyFailed`: Copy text was chosen, and another program had the clipboard. */
+  readonly ask: (names: string, copyFailed: boolean) => Promise<QuitAnswer>;
   readonly copy: () => Promise<void>;
 }): Promise<boolean> {
+  let copyFailed = false;
   for (;;) {
     const names = await options.lost();
     if (names.length === 0) return true;
-    const answer = await options.ask(named(names));
+    const answer = await options.ask(named(names), copyFailed);
+    copyFailed = false;
     if (answer === 'quit') return true;
     if (answer === 'stay') return false;
-    if (answer === 'copy') await options.copy();
+    if (answer === 'copy')
+      await options.copy().catch(() => {
+        copyFailed = true;
+      });
   }
 }

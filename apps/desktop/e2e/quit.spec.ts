@@ -108,7 +108,8 @@ test.afterEach(async () => {
   if (child && child.exitCode === null) child.kill();
   child = undefined;
   await chmod(tripFile(), 0o666).catch(() => undefined);
-  await rm(dataDirectory, { recursive: true, force: true });
+  // An ended app's files stay held for a moment.
+  await rm(dataDirectory, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 });
 
 test('a quit while the popup fades out (opened from clipboard history, Esc keeps a draft) exits cleanly (CAP-08, NAV-08, D-138)', async () => {
@@ -348,6 +349,28 @@ test('Restart to update asks before the installer starts; staying starts none an
   await main.evaluate(() => window.flintMain.updatesRestart());
   await exits(15_000);
   expect(await flintLog()).toContain('restarting to install 9.9.9');
+});
+
+test('“Quit without saving” to another folder that then isn’t used: the next Quit asks again (DATA-07, D-201)', async () => {
+  const { app: running, main } = await nowhereToSave();
+  // Something of that name is there already: the folder isn't changed after all.
+  const elsewhere = join(dataDirectory, 'Elsewhere');
+  await mkdir(join(elsewhere, 'Trip.md'), { recursive: true });
+  await answer(running, ['stay', 'quit', 'stay']);
+  const move = (): Promise<unknown> =>
+    main.evaluate((path) => window.flintMain.changeFolder(path, 'move'), elsewhere);
+  expect(await move()).toMatchObject({
+    ok: false,
+    problem: 'Something isn’t saved yet, so the folder wasn’t changed.',
+  });
+  expect(await move()).toMatchObject({
+    ok: false,
+    problem: '“Trip.md” is already there. Use a Flint subfolder instead.',
+  });
+  trayQuit(running);
+  await expect.poll(async () => (await asked(running)).length, { timeout: 15_000 }).toBe(3);
+  expect(await exitsWithin(1500)).toBe(false);
+  expect(await flintLog()).not.toMatch(/Z quitting/);
 });
 
 test('a quit that didn’t ask first (app.quit) asks on its way out, and ends (D-201)', async () => {

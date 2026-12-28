@@ -67,7 +67,7 @@ describe('saying that something isn’t saved (D-201)', () => {
     const three = (): Promise<string[]> => Promise.resolve(['Trip', 'Work', 'Home']);
     expect(await beforeLosing({ lost: three, ask, copy })).toBe(true);
     expect(ask).toHaveBeenCalledTimes(3);
-    expect(ask).toHaveBeenCalledWith('“Trip” and 2 others');
+    expect(ask).toHaveBeenCalledWith('“Trip” and 2 others', false);
     expect(copy).toHaveBeenCalledTimes(1);
     // Room was made: the second look finds nothing.
     const lost = [['Trip'], []];
@@ -77,6 +77,21 @@ describe('saying that something isn’t saved (D-201)', () => {
       true,
     );
     expect(ask).toHaveBeenCalledTimes(1);
+    // The clipboard refused: said, and asked again; never taken for a yes.
+    const failing: [string, boolean][] = [];
+    const next: QuitAnswer[] = ['copy', 'copy', 'stay'];
+    const refused = [true, false];
+    expect(
+      await beforeLosing({
+        lost: three,
+        ask: (names, copyFailed) => {
+          failing.push([names, copyFailed]);
+          return Promise.resolve(next.shift() ?? 'quit');
+        },
+        copy: () => (refused.shift() ? Promise.reject(new Error('busy')) : Promise.resolve()),
+      }),
+    ).toBe(false);
+    expect(failing.map(([, copyFailed]) => copyFailed)).toEqual([false, true, false]);
     // Keep Flint open.
     expect(await beforeLosing({ lost: three, ask: () => Promise.resolve('stay'), copy })).toBe(
       false,
