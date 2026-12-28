@@ -8,9 +8,11 @@ import {
   editorExtensions,
   fromEditor,
   insertBlock,
+  activeCell,
   isCellsMarkdown,
   lineEndingOf,
   previewMode,
+  textChanges,
   replaceLink,
   sourceMode,
   toEditor,
@@ -50,7 +52,13 @@ export function MarkdownEditor(props: {
   readonly onChange?: (text: string) => void;
   /** D-198: a text from outside (`text`) is in the editor now. */
   readonly onOutside?: (text: string) => void;
-  /** Leaving the editor (focus elsewhere). */
+  /**
+   * D-200: when what was typed was last saved (ms), Infinity while it isn't yet. Until a moment
+   * after it, a text from outside may be older than the typing and waits. Without it: the autosave's
+   * time after the last key.
+   */
+  readonly savedAt?: () => number;
+  /** Leaving the editor (focus elsewhere; from a table's cell to another isn't leaving). */
   readonly onBlur?: (text: string) => void;
   /** D-107: the editor took the focus (a caret asked for has arrived). */
   readonly onFocus?: () => void;
@@ -88,6 +96,10 @@ export function MarkdownEditor(props: {
   const out = (editor: EditorView): string => fromEditor(editor.state.doc.toString(), eol.current);
   /** Typed and not yet handed over with `text` (it wins over `text`). */
   const pending = useRef(false);
+  const typedAt = useRef(0);
+  /** A text from outside that waits: looked at again until it can go in. */
+  const retry = useRef(0);
+  const takeRef = useRef(() => {});
 
   useLayoutEffect(() => {
     const parent = host.current;
@@ -137,9 +149,10 @@ export function MarkdownEditor(props: {
             const outside = update.transactions.some((tr) => tr.annotation(fromOutside));
             if (update.docChanged && !outside) {
               pending.current = true;
+              typedAt.current = Date.now();
               latest.current.onChange?.(out(update.view));
             }
-            if (update.focusChanged && !update.view.hasFocus)
+            if (update.focusChanged && !update.view.hasFocus && !keysIn(update.view))
               latest.current.onBlur?.(out(update.view));
             if (update.focusChanged && update.view.hasFocus) latest.current.onFocus?.();
           }),
@@ -165,7 +178,29 @@ export function MarkdownEditor(props: {
     view.current = editor;
     latest.current.onView?.(editor);
     if (autoFocus) editor.focus();
+    // D-200: a table's cell has an editor of its own, so the note's hears nothing of the keyboard
+    // coming to one or leaving from it: the same as for the note (it saves, it takes the editing).
+    const inCell = (target: EventTarget | null): boolean =>
+      target instanceof Element && target.closest('.cm-fl-cell-active') !== null;
+    let leaving = 0;
+    const onIn = (event: FocusEvent): void => {
+      window.clearTimeout(leaving);
+      if (inCell(event.target)) latest.current.onFocus?.();
+    };
+    const onOut = (event: FocusEvent): void => {
+      if (!inCell(event.target)) return;
+      window.clearTimeout(leaving);
+      // Once the keyboard is where it goes (the next cell, the note, or away).
+      leaving = window.setTimeout(() => {
+        if (view.current === editor && !editor.hasFocus && !keysIn(editor))
+          latest.current.onBlur?.(out(editor));
+      }, 10);
+    };
+    editor.contentDOM.addEventListener('focusin', onIn);
+    editor.contentDOM.addEventListener('focusout', onOut);
     return () => {
+      window.clearTimeout(leaving);
+      window.clearTimeout(retry.current);
       view.current = null;
       latest.current.onView?.(null);
       editor.destroy();
@@ -192,7 +227,10 @@ export function MarkdownEditor(props: {
   // A change from outside shows when nothing typed is waiting to be saved. D-143: not an undo step
   // (Ctrl+Z here undoes only what was done here, never the file changed elsewhere, nor another
   // note's text brought back into this one), so undo maps what was typed over it.
-  useEffect(() => {
+  // D-200: one that had to wait is looked at again, so it is never left out for good (a letter
+  // typed and taken back saves nothing, so no newer text would come and settle it).
+  takeRef.current = (): void => {
+    window.clearTimeout(retry.current);
     const editor = view.current;
     if (!editor) return;
     eol.current = lineEndingOf(text);
@@ -204,20 +242,34 @@ export function MarkdownEditor(props: {
       return;
     }
     // D-198: something only added at the end (a capture) shows while the note is typed in, too.
-    if (
+    const saved = latest.current.savedAt?.() ?? typedAt.current + SAVE_AFTER_MS;
+    const unsaved =
       pending.current &&
-      typingIn(editor) &&
-      !latest.current.locked &&
-      !(current !== '' && next.startsWith(current))
-    )
+      Date.now() - saved < ECHO_MS &&
+      !(current !== '' && next.startsWith(current));
+    // Nor under a letter still being composed (an accent, an IME).
+    const composing = editor.composing || EditorView.findFromDOM(cellOf(editor))?.composing;
+    if (keysIn(editor) && !latest.current.locked && (unsaved || composing)) {
+      retry.current = window.setTimeout(() => takeRef.current(), RETRY_MS);
       return;
+    }
     pending.current = false;
     latest.current.onOutside?.(text);
+    const changes = editor.state.changes(textChanges(current, next));
+    const here = editor.hasFocus ? null : activeCell(editor.state);
+    const row = here?.table.rows[here.row];
+    const cell = row?.cells[here?.column ?? 0];
+    const gone =
+      (row !== undefined && changes.touchesRange(row.from, row.to) === 'cover') ||
+      (cell !== undefined && changes.touchesRange(cell.from, cell.to) === 'cover');
     editor.dispatch({
-      changes: difference(current, next),
+      changes,
       annotations: [fromOutside.of(true), Transaction.addToHistory.of(false)],
     });
-  }, [text]);
+    // The cell being typed in went away: the keys go nowhere rather than into its neighbour.
+    if (gone && keysIn(editor)) (document.activeElement as HTMLElement | null)?.blur();
+  };
+  useEffect(() => takeRef.current(), [text]);
 
   // NOTE-09, D-141: Source mode switched: the live preview off or on, the text fading over (Q12).
   const sourceOn = props.source?.on === true;
@@ -244,29 +296,25 @@ export function MarkdownEditor(props: {
   return <div ref={host} className={`md-editor ${className}`} />;
 }
 
+/** As long as the notes' editors wait before they save what was typed. */
+const SAVE_AFTER_MS = 600;
+/** How long after a save an older text can still come from outside (the save's own comes too). */
+const ECHO_MS = 2500;
+const RETRY_MS = 500;
+
 /**
  * D-200: whether the keyboard is in the note, a table's cell included: a cell has an editor of its
  * own, so the note's has no focus then, and a change from outside took back what was being typed.
  */
-const typingIn = (editor: EditorView): boolean =>
-  editor.hasFocus || (document.hasFocus() && editor.dom.contains(document.activeElement));
+const keysIn = (editor: EditorView): boolean =>
+  editor.hasFocus || (document.hasFocus() && editor.contentDOM.contains(document.activeElement));
+
+/** The active cell's own editor element, or the note's. */
+const cellOf = (editor: EditorView): HTMLElement =>
+  editor.contentDOM.querySelector<HTMLElement>('.cm-fl-cell-active .cm-editor') ?? editor.dom;
 
 /** D-109: a change that came from outside (a save, another window's typing): not typing here. */
 const fromOutside = Annotation.define<boolean>();
-
-/** The smallest change from `from` to `to` (the same start and end kept), so the caret stays. */
-function difference(from: string, to: string): { from: number; to: number; insert: string } {
-  let start = 0;
-  while (start < from.length && start < to.length && from[start] === to[start]) start++;
-  let end = 0;
-  while (
-    end < from.length - start &&
-    end < to.length - start &&
-    from[from.length - 1 - end] === to[to.length - 1 - end]
-  )
-    end++;
-  return { from: start, to: from.length - end, insert: to.slice(start, to.length - end) };
-}
 
 /** Paste as plain text (NOTE-02): the next paste skips CAP-06's fencing. */
 let plainPaste = false;

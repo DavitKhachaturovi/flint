@@ -109,7 +109,9 @@ function openPanel(
   document.body.append(panel);
   let grown = false;
   const place = (): void => {
-    const { height } = panel.getBoundingClientRect();
+    // D-200: its own height, not what shows: it opens from a slightly smaller size, and a window
+    // grown for that (the capture popup's) cut off its end.
+    const height = panel.offsetHeight;
     // D-115: within the window's visible part (mini's window reaches past the screen's edge).
     const area = floatingArea();
     const x = Math.max(area.left + GAP, Math.min(host.anchor.left, area.right - width - GAP));

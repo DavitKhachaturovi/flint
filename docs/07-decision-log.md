@@ -1901,5 +1901,5 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Table cells a row hasn’t got (NOTE-10):** they had no place in the text, so the caret landed in the row’s last cell. The editor now remembers which one is meant (`missingCell`) while the note’s caret stands at the row’s end.
 - **Found on the way, older (NOTE-10): letters typed in a table cell could be lost** when a change came in from outside at that moment (sync, another window, another program): the cell has its own small editor, so the note took itself for idle. It counts the cells as its own now.
 - **Pictures (MEDIA-02):** Backspace and Delete take a picture whole; Delete image in its menu.
-- **The popup’s menus and pickers were cut off at the bottom** when the window was still taller than its page (its first height, or a line just gone): they get that much more room.
+- **The popup’s menus and pickers were cut off at the bottom** their height was measured while they were still growing into place, and the window could be taller than its page at that moment; both are counted now.
 - **The subtasks’ icon (TASK-04)** is redrawn in the style of the row’s other icons. Two small checkboxes with lines (*not selected:* a tree, a box under a line), and quiet like its neighbours: showing the subtasks is the usual state, not one to light up.

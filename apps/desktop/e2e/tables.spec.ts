@@ -62,6 +62,11 @@ const NEWER = `---\nflint: 2\nid: newer\nmode: note\n---\nIntro.\n\n| a | b |\n|
 const SPACES = `---\nflint: 1\nid: spaces\nmode: note\n---\nIntro.\n\n| a | b |\n| - | - |\n| c | d |\n    \nbelow\n`;
 /** D-144: a table with a short row (only its first cell). */
 const SHORT = `---\nflint: 1\nid: short\nmode: note\n---\nShort.\n\n| a | b | c |\n| - | - | - |\n| 1 |\n| 2 | 3 | 4 |\n\nEnd.\n`;
+/** D-200: a short row that is the table's last, at the note's very end. */
+const LAST = `---\nflint: 1\nid: last\nmode: note\n---\nLast.\n\n| a | b | c |\n| - | - | - |\n| 1 |`;
+/** D-200: a note another window edits, and a task with a table in its notes. */
+const SHARED = `---\nflint: 1\nid: shared\nmode: note\n---\nShared.\n\n${GRID}\n\nEnd.\n`;
+const CHORES = `---\nflint: 1\nid: chores\nmode: tasks\n---\n- [ ] With a table [id:: ch1]\n  | a | b |\n  | - | - |\n  | c | d |\n- [ ] Other [id:: ch2]\n`;
 const TWICE = `---\nflint: 1\nid: twice\nmode: note\n---\nIntro.\n\n${INSERTED}\n\nmiddle\n\n${INSERTED}\n\nabove\n`;
 
 let dataDirectory: string;
@@ -137,6 +142,9 @@ test.beforeAll(async () => {
   await writeFile(join(flint, 'Ending.md'), ENDING);
   await writeFile(join(flint, 'Tail.md'), TAIL);
   await writeFile(join(flint, 'Short.md'), SHORT);
+  await writeFile(join(flint, 'Last.md'), LAST);
+  await writeFile(join(flint, 'Shared.md'), SHARED);
+  await writeFile(join(flint, 'Chores.md'), CHORES);
   await writeFile(join(flint, 'Heading.md'), HEADING);
   await writeFile(join(flint, 'Newer.md'), NEWER);
   await writeFile(join(flint, 'Spaces.md'), SPACES);
@@ -1257,6 +1265,116 @@ test('typing in a cell isn’t undone by a change arriving from outside at that 
     .poll(() => readFile(path, 'utf8'))
     .toContain('| test | one two three four five six seven |');
   await main.keyboard.press('Escape');
+});
+
+test('a short last row at the note’s end: its missing cell is typed into, undone and typed into again (D-200)', async () => {
+  const read = (): Promise<string> => readFile(join(flint, 'Last.md'), 'utf8');
+  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Last' }).first().click();
+  await expect(cell(1, 0)).toHaveText('1');
+  await editCell(1, 2);
+  await main.keyboard.type('xy');
+  await expect.poll(read).toBe(LAST.replace('| 1 |', '| 1 |  | xy |'));
+  await main.keyboard.press('Control+z');
+  await expect(cell(1, 2)).toHaveText('');
+  await main.keyboard.type('z');
+  await expect(cell(1, 2)).toHaveText('z');
+  await expect.poll(read).toBe(LAST.replace('| 1 |', '| 1 |  | z |'));
+});
+
+test('a cell with the keyboard: a change from outside shows once nothing waits, the caret in its cell (D-200)', async () => {
+  const path = join(flint, 'Shared.md');
+  const read = (): Promise<string> => readFile(path, 'utf8');
+  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Shared' }).first().click();
+  await expect(cell(1, 1)).toHaveText('b1');
+  await editCell(1, 1);
+  // Typed and taken back: nothing to save, and the change made meanwhile isn't written over.
+  await main.keyboard.type('q');
+  await main.keyboard.press('Backspace');
+  const one = SHARED.replace('Shared.', 'Shared, changed.').replace('End.', 'The end.');
+  await writeFile(path, one);
+  await expect(editor()).toContainText('Shared, changed.', { timeout: 10_000 });
+  await expect(editor()).toContainText('The end.');
+  await expect(cell(1, 1).locator('.cm-content')).toBeFocused();
+  // Two cells around it, and a row above it: the next letters still go into b1.
+  const two = one
+    .replace('| A  |', '| AA |')
+    .replace('| c2 |', '| cc |')
+    .replace('| a1 |', '| n | n | n |\n| a1 |');
+  await writeFile(path, two);
+  await expect(cell(3, 2)).toHaveText('cc');
+  await expect(cell(2, 1)).toHaveClass(/cm-fl-cell-active/);
+  await main.keyboard.type('!');
+  await expect.poll(read).toBe(two.replace('| b1 |', '| b1! |'));
+  await main.keyboard.press('Escape');
+  await writeFile(path, SHARED);
+  await expect(cell(1, 1)).toHaveText('b1');
+});
+
+test('a cell takes the editing over from mini mode; one of a note that can’t be written takes no text (D-109, D-200)', async () => {
+  const read = (): Promise<string> => readFile(join(flint, 'Shared.md'), 'utf8');
+  const call = (name: string): Promise<unknown> =>
+    app.evaluate((_electron, which) => {
+      const hooks = (globalThis as { __flintE2E?: Record<string, () => void> }).__flintE2E;
+      return hooks?.[which]?.();
+    }, name);
+  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Shared' }).first().click();
+  await call('showMini');
+  await expect.poll(() => app.windows().some((page) => page.url().includes('mini'))).toBe(true);
+  const mini = app.windows().find((page) => page.url().includes('mini')) as Page;
+  await mini.locator('.mini-tab-note .mini-tab-pick').click();
+  await mini.locator('.fl-picker .fl-picker-row', { hasText: 'Shared' }).click();
+  await expect(mini.locator('.cm-content').first()).toContainText('Shared.');
+  await mini.locator('.cm-line', { hasText: 'Shared.' }).click();
+  await mini.keyboard.press('End');
+  await mini.keyboard.type(' From mini.');
+  await expect(main.locator('.note-elsewhere')).toHaveText('Editing in mini mode');
+  await expect(editor()).toContainText('From mini.');
+  // The first press takes the editing over (mini saves first); what is typed then stays.
+  await editCell(1, 1);
+  await expect(main.locator('.note-elsewhere')).toHaveCount(0);
+  await main.keyboard.type(' main', { delay: 40 });
+  await main.waitForTimeout(700);
+  await main.keyboard.type(' and on', { delay: 40 });
+  await expect(cell(1, 1)).toHaveText('b1 main and on');
+  await expect.poll(read).toContain('| b1 main and on |');
+  expect(await read()).toContain('Shared. From mini.');
+  await call('hideMini');
+  await main.keyboard.press('Escape');
+
+  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Newer' }).first().click();
+  await expect(cell(1, 1)).toHaveText('d');
+  await editCell(1, 1);
+  await main.keyboard.type('lost?');
+  await main.keyboard.press('Tab');
+  await expect(cell(1, 1)).toHaveText('d');
+  await expect(table().locator('tr')).toHaveCount(2);
+  expect(await readFile(join(flint, 'Newer.md'), 'utf8')).toBe(NEWER);
+});
+
+test('a table in a task’s notes: letters typed right before leaving the cell stay (D-200)', async () => {
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()
+      .find((each) => each.getTitle() === 'Flint')
+      ?.setBounds({ x: -6000, y: 0, width: 1700, height: 860 });
+  });
+  const read = (): Promise<string> => readFile(join(flint, 'Chores.md'), 'utf8');
+  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Chores' }).first().click();
+  await main.locator('.content .row', { hasText: 'With a table' }).click();
+  const notes = main.locator('.panel-state:not(.panel-ghost) .live-notes');
+  const inNotes = (row: number, column: number): Locator =>
+    notes.locator(`[data-row="${row}"][data-column="${column}"]`);
+  await inNotes(1, 1).click();
+  await main.keyboard.type(' one');
+  await expect.poll(read).toContain('| d one |');
+  await main.keyboard.type(' two');
+  // Out, and in again at once, before the save's 600 ms.
+  await main.locator('.composer-input').click();
+  await inNotes(1, 0).click();
+  await main.keyboard.type(' left');
+  await expect.poll(read).toContain('| c left | d one two |');
+  await expect(inNotes(1, 1)).toHaveText('d one two');
+  await main.locator('.composer-input').click();
+  await expect.poll(read).toContain('| c left | d one two |');
 });
 
 test('an edge drag in a note just opened from the sidebar: Ctrl+Z undoes it (D-144)', async () => {

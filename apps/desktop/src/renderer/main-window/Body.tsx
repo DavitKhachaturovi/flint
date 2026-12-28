@@ -330,7 +330,12 @@ const SAVE_AFTER_MS = 600;
 export function useAutosave(
   initial: string,
   save: ((text: string) => void) | undefined,
-): { readonly change: (text: string) => void; readonly settle: (text: string) => void } {
+): {
+  readonly change: (text: string) => void;
+  readonly settle: (text: string) => void;
+  /** Saves now what still waits; the text as it is. */
+  readonly flush: () => string;
+} {
   const state = useRef({ value: initial, saved: initial, timer: 0 });
   const saveRef = useRef(save);
   saveRef.current = save;
@@ -354,6 +359,10 @@ export function useAutosave(
       window.clearTimeout(state.current.timer);
       state.current.value = text;
       state.current.saved = text;
+    },
+    flush: () => {
+      flushRef.current();
+      return state.current.value;
     },
   };
 }
@@ -453,20 +462,58 @@ export function LiveNotes(props: {
   const [focused, setFocused] = useState(false);
   // The text the editor was made with: it follows the body only while nobody types in it.
   const [shown, setShown] = useState(body);
+  /** D-200: the text just left here, until the body has it: an older body never replaces it. */
+  const left = useRef<string | null>(null);
   useEffect(() => {
-    if (!focused) setShown(body);
+    if (focused) return;
+    if (left.current !== null && left.current.trim() !== body.trim()) return;
+    left.current = null;
+    setShown(body);
   }, [body, focused]);
   const autosave = useAutosave(shown, onSave);
+  // What it shows is saved, whoever changed it.
+  useEffect(() => autosave.settle(shown), [shown]);
   const save = (text: string): void => {
-    autosave.settle(text);
-    if (text.trim() !== body.trim()) onSave(text);
+    if (text.trim() === body.trim()) return autosave.settle(text);
+    autosave.change(text);
+    autosave.flush();
+  };
+  const box = useRef<HTMLDivElement>(null);
+  const latestBody = useRef(body);
+  latestBody.current = body;
+  const leave = (): void => {
+    // A cell's editor going as the next cell's comes isn't leaving; nor is another window in front
+    // (what was typed is saved all the same).
+    if (box.current?.contains(document.activeElement)) {
+      if (!document.hasFocus()) autosave.flush();
+      return;
+    }
+    const text = autosave.flush();
+    const before = latestBody.current;
+    if (text.trim() !== before.trim()) {
+      left.current = text;
+      setShown(text);
+      // Written another way than typed, it shows as it is written; not written at all (a full
+      // disk), what was typed stays in sight.
+      window.setTimeout(() => {
+        if (left.current !== text) return;
+        left.current = null;
+        if (latestBody.current !== before) setShown(latestBody.current);
+      }, 5000);
+    }
+    setFocused(false);
   };
   return (
     <div
+      ref={box}
       className="live-notes"
-      onFocus={() => setFocused(true)}
+      onFocus={() => {
+        left.current = null;
+        setFocused(true);
+      }}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+        // Once the keyboard is where it goes.
+        if (!event.currentTarget.contains(event.relatedTarget)) window.setTimeout(leave, 0);
       }}
     >
       <MarkdownEditor

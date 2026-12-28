@@ -64,6 +64,8 @@ export function NoteEditor(props: {
   const timer = useRef<number | undefined>(undefined);
   /** D-198: the file's text as this editor last had it. */
   const shown = useRef(text);
+  /** D-200: when the last save was over; Infinity while something typed waits or is being saved. */
+  const savedAt = useRef(0);
   const creating = useRef<Promise<string | null> | null>(null);
   // What the editor shows: the note's text, or the other window's live text (also what it handed
   // over, kept until a newer read).
@@ -92,10 +94,22 @@ export function NoteEditor(props: {
     }
     const { id: noteId, value: noteText } = latest.current;
     latest.current.dirty = false;
+    // D-200: typed and taken back: nothing to save, and what changed elsewhere meanwhile stays.
+    if (noteText === shown.current) {
+      savedAt.current = 0;
+      return noteText;
+    }
     // D-198: from now on the file has this text, and perhaps what was added at its end meanwhile.
     const before = shown.current;
     shown.current = noteText;
     const outcome = await window.flintMain.saveNote(noteId, noteText, before);
+    if (outcome?.ok) {
+      if (!latest.current.dirty) savedAt.current = Date.now();
+    } else {
+      // Not saved: it still waits (the next key, leaving), and nothing older may replace it.
+      if (shown.current === noteText) shown.current = before;
+      latest.current.dirty = true;
+    }
     if (outcome?.ok && outcome.listId !== noteId) {
       latest.current.id = outcome.listId;
       onId(outcome.listId, noteId);
@@ -192,10 +206,12 @@ export function NoteEditor(props: {
           shown.current = value;
           if (!latest.current.dirty) latest.current.value = value;
         }}
+        savedAt={() => savedAt.current}
         onChange={(value) => {
           props.onText?.(value);
           latest.current.value = value;
           latest.current.dirty = true;
+          savedAt.current = Number.POSITIVE_INFINITY;
           editing.typed(value);
           window.clearTimeout(timer.current);
           // The first keystroke of a note not made yet makes it at once.

@@ -1104,6 +1104,14 @@ describe('quick notes (NOTE-08, D-99)', () => {
     expect(text()).toBe('Monday, late again\n\ncaptured');
     await workspace.saveNote('log1', 'Monday', now, 'Monday, late again\n\ncaptured');
     expect(text()).toBe('Monday');
+    // Typed and taken back (nothing new since what it showed): what another program wrote stays.
+    await writeFile(
+      join(folder, 'Log.md'),
+      '---\nflint: 1\nid: log1\nmode: note\n---\nSunday, and Monday',
+    );
+    await workspace.saveNote('log1', 'Monday', now, 'Monday');
+    expect(await readFile(join(folder, 'Log.md'), 'utf8')).toContain('Sunday, and Monday');
+    await workspace.saveNote('log1', 'Monday', now);
     // An ordinary save, nothing added meanwhile, is as typed.
     await workspace.saveNote('log1', 'Mon', now, 'Monday');
     expect(text()).toBe('Mon');

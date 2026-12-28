@@ -1,4 +1,4 @@
-import { history, isolateHistory, redo, undo } from '@codemirror/commands';
+import { history, invertedEffects, isolateHistory, redo, undo } from '@codemirror/commands';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import {
   Annotation,
@@ -68,9 +68,10 @@ export interface CellAt {
 
 /** The cell around a position, if the position is in a table. */
 export function cellAt(state: EditorState, at: number): CellAt | null {
-  const table = tableAt(state, at);
-  if (!table || at < table.from || at > table.to) return null;
+  // From its line's start (D-200): at the table's very end, looking on from there is outside it.
   const lineFrom = state.doc.lineAt(at).from;
+  const table = tableAt(state, lineFrom);
+  if (!table || at < table.from || at > table.to) return null;
   let row = table.rows.findIndex((each) => each.from === lineFrom);
   // On the delimiter row: the first body row, else the header.
   if (row < 0) row = table.rows.length > 1 ? 1 : 0;
@@ -81,20 +82,37 @@ export function cellAt(state: EditorState, at: number): CellAt | null {
 }
 
 /** D-200: goes to a cell its row hasn't got (a row written with fewer cells than the header). */
-const toMissingCell = StateEffect.define<CellPlace & { readonly from: number }>();
+const toMissingCell = StateEffect.define<{ readonly column: number }>();
 
 /**
  * D-200: the active cell when its row hasn't got it: drawn, but with no place in the text. The
- * note's caret then stands at the row's end, which alone would mean the row's last cell. It lasts
- * until the caret goes elsewhere; typing makes the cell (`setCell`), a visit writes nothing.
+ * note's caret then stands at the row's end, which alone would mean the row's last cell; this is
+ * the column that is meant (the row is the caret's). It lasts until the caret goes elsewhere;
+ * typing makes the cell (`setCell`), a visit writes nothing. Changes around it (a row above, a
+ * column taken out, text before the table) leave it the same cell, by its header's place; undoing
+ * what was typed into it brings it back.
  */
-const missingCell = StateField.define<(CellPlace & { readonly from: number }) | null>({
+const missingCell = StateField.define<{ readonly column: number } | null>({
   create: () => null,
   update(value, tr) {
     for (const effect of tr.effects) if (effect.is(toMissingCell)) return effect.value;
     if (!value || tr.selection) return null;
-    return tr.docChanged ? { ...value, from: tr.changes.mapPos(value.from, -1) } : value;
+    if (!tr.docChanged) return value;
+    const header = cellAt(tr.startState, tr.startState.selection.main.head)?.table.rows[0];
+    const was = header?.cells[value.column];
+    const table = cellAt(tr.state, tr.state.selection.main.head)?.table;
+    if (!was || !table) return null;
+    const at = tr.changes.mapPos(was.to, -1);
+    const column = (table.rows[0]?.cells ?? []).findIndex(
+      (cell) => at >= cell.from && at <= cell.to,
+    );
+    return column < 0 ? null : { column };
   },
+  provide: (field) =>
+    invertedEffects.of((tr) => {
+      const missing = tr.docChanged ? tr.startState.field(field, false) : null;
+      return missing ? [toMissingCell.of(missing)] : [];
+    }),
 });
 
 /** The cell the note's caret is in, one its row hasn't got included. */
@@ -103,17 +121,12 @@ export function activeCell(state: EditorState): CellAt | null {
   const here = selection.empty ? cellAt(state, selection.head) : null;
   const missing = state.field(missingCell, false);
   if (!here || !missing) return here;
-  const { table, row } = here;
-  return missing.from === table.from &&
-    missing.row === row &&
-    missing.column < table.columns &&
-    !table.rows[row]?.cells[missing.column]
-    ? { ...here, column: missing.column }
-    : here;
+  // Filled in from outside meanwhile, it is that cell all the same.
+  return missing.column < here.table.columns ? { ...here, column: missing.column } : here;
 }
 
 /** The caret into a cell, at an offset in its text (one its row hasn't got: remembered). */
-function intoCell(
+export function goToCell(
   state: EditorState,
   table: ParsedTable,
   row: number,
@@ -123,7 +136,7 @@ function intoCell(
   const cell = table.rows[row]?.cells[column];
   return {
     selection: { anchor: cellPosition(state, cell, row, table, offset) },
-    ...(!cell && { effects: toMissingCell.of({ from: table.from, row, column }) }),
+    ...(!cell && { effects: toMissingCell.of({ column }) }),
   };
 }
 
@@ -526,7 +539,7 @@ class TableWidget extends WidgetType {
     focusNextCell = true;
     pendingClick = point;
     view.dispatch({
-      ...intoCell(view.state, live, row, column, 'end'),
+      ...goToCell(view.state, live, row, column, 'end'),
       userEvent: 'select.pointer',
     });
   }
@@ -1187,7 +1200,7 @@ function goTo(
 ): void {
   focusNextCell = true;
   view.dispatch({
-    ...intoCell(view.state, table, row, column, at === 'start' ? 0 : 'end'),
+    ...goToCell(view.state, table, row, column, at === 'start' ? 0 : 'end'),
     scrollIntoView: true,
     userEvent: 'select',
   });
@@ -1337,6 +1350,11 @@ function cellEditor(
       selection: { anchor: Math.min(caret, text.length) },
       extensions: [
         history(),
+        // D-200: a note that can't be written (a newer format, another window editing it) can't be
+        // typed into through its cells either: the letters would show here and never be saved.
+        EditorState.changeFilter.of(
+          (tr) => tr.annotation(fromNote) === true || !view.state.readOnly,
+        ),
         keymap.of([
           { key: 'Tab', run: keys((here) => next(here)), shift: keys((here) => previous(here)) },
           { key: 'Enter', run: keys((here) => below(here)) },
@@ -1782,7 +1800,7 @@ export function tableCommands(view: EditorView, here: CellAt): TableCommand[] {
     if (notice) offerUndo(view, notice);
   };
   const live = (): ParsedTable => tableAt(view.state, table.from) ?? table;
-  return [
+  const commands: TableCommand[] = [
     {
       id: 'table:row-above',
       label: 'Add row above',
@@ -1872,6 +1890,10 @@ export function tableCommands(view: EditorView, here: CellAt): TableCommand[] {
         ]
       : []),
   ];
+  // D-200: a note that can't be written: only a look at its markdown.
+  return view.state.readOnly
+    ? commands.map((each) => (each.id === 'table:markdown' ? each : { ...each, disabled: true }))
+    : commands;
 }
 
 /** The menu: the commands in groups (adding, deleting, the table as a whole). */
@@ -1937,6 +1959,10 @@ const trackCaret = EditorView.updateListener.of((update) => {
 /** Tables in the note editor: drawn, edited in place, kept whole by selections (NOTE-10). */
 export function tables(): Extension {
   return [
+    // D-200: what a cell or the table's handles would write into a note that can't be written.
+    EditorState.changeFilter.of(
+      (tr) => !(tr.startState.readOnly && (tr.isUserEvent('input') || tr.isUserEvent('delete'))),
+    ),
     rawTable,
     missingCell,
     cellRange,

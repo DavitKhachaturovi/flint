@@ -842,11 +842,22 @@ function editMarkdown(view: EditorView, element: HTMLElement): void {
   });
 }
 
-/** The markdown of a drawn picture, video or file. */
+/**
+ * The markdown of a drawn picture, video or file: right after where it is drawn, or before it (its
+ * markdown shown, the picture stands after that). Only one with its address, and none for a picture
+ * drawn anew since its menu opened (D-200: another picture could have been deleted).
+ */
 function imageNode(view: EditorView, element: HTMLElement): SyntaxNode | null {
-  let node = syntaxTree(view.state).resolveInner(view.posAtDOM(element), 1) as SyntaxNode | null;
-  while (node && node.name !== 'Image') node = node.parent;
-  return node;
+  if (!view.dom.contains(element)) return null;
+  const at = view.posAtDOM(element);
+  for (const side of [1, -1] as const) {
+    let node = syntaxTree(view.state).resolveInner(at, side) as SyntaxNode | null;
+    while (node && node.name !== 'Image') node = node.parent;
+    const url = node?.getChild('URL');
+    const address = url ? view.state.sliceDoc(url.from, url.to).replace(/^<|>$/g, '') : '';
+    if (node && address === (element.dataset['link'] ?? '').replace(/^<|>$/g, '')) return node;
+  }
+  return null;
 }
 
 /**

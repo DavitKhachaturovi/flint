@@ -228,6 +228,15 @@ test('Backspace after a picture takes it whole; Delete image in its menu too, wi
   await main.locator('.toast', { hasText: 'Deleted image' }).getByText('Undo').click();
   await expect(images).toHaveCount(1);
   await expect.poll(file).toBe(before);
+  // Also with its markdown shown (the picture then stands after it).
+  await images.click({ button: 'right' });
+  await main.locator('.fl-menu .fl-menu-item', { hasText: 'Edit markdown' }).click();
+  await expect(editor()).toContainText('![picture]');
+  await images.click({ button: 'right' });
+  await main.locator('.fl-menu .fl-menu-item', { hasText: 'Delete image' }).click();
+  await expect(images).toHaveCount(0);
+  await main.locator('.toast', { hasText: 'Deleted image' }).getByText('Undo').click();
+  await expect.poll(file).toBe(before);
 });
 
 test("a picture's Edit markdown reveals its raw link with the caret in the address (D-141 Q3)", async () => {

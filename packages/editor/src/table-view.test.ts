@@ -12,8 +12,15 @@ import { EditorSelection, EditorState, type Extension, type StateCommand } from 
 import { EditorView, type Command } from '@codemirror/view';
 import { describe, expect, it } from 'vitest';
 import { NOTE_SYNTAX } from './syntax.js';
-import { tablesIn } from './table.js';
-import { cellAt, keepTextOutOfTables, tables } from './table-view.js';
+import { addColumn, deleteColumn, tablesIn } from './table.js';
+import {
+  activeCell,
+  cellAt,
+  goToCell,
+  keepTextOutOfTables,
+  tableCommands,
+  tables,
+} from './table-view.js';
 
 /** NOTE-10, D-141 Q9: the cell a caret is in, and selections that take a table whole. */
 
@@ -53,6 +60,77 @@ describe('tables in the note editor (NOTE-10, D-141 Q9)', () => {
     expect(at('---- |')).toEqual([1, 0]);
     expect(at('Before')).toBeNull();
     expect(at('After')).toBeNull();
+  });
+
+  /** The active cell as [row, column]. */
+  const active = (s: EditorState): [number, number] | null => {
+    const here = activeCell(s);
+    return here ? [here.row, here.column] : null;
+  };
+  const SHORT = '| a | b | c |\n| - | - | - |\n| 1 |';
+
+  it('the last row’s end is in its last cell, whatever follows the table (D-200)', () => {
+    for (const [before, after] of [
+      ['', ''],
+      ['', '\n'],
+      ['Text\n\n', '\n\nText'],
+      ['', '\n# Heading'],
+    ] as const)
+      for (const row of ['| 1 | 2 | 3 |', '| 1 | 2 | 33', '| 1 | 2 | 3 |  ']) {
+        const doc = `${before}| a | b | c |\n| - | - | - |\n${row}${after}`;
+        const s = state(doc);
+        const here = cellAt(s, before.length + SHORT.length - 5 + row.length);
+        expect(here && [here.row, here.column]).toEqual([1, 2]);
+      }
+  });
+
+  it('a cell its row hasn’t got: reached in the last row too, undone back into, the same after changes around it (D-200)', () => {
+    for (const tail of ['', '\n| 2 | 3 | 4 |']) {
+      const missing = (s: EditorState): EditorState => {
+        const here = cellAt(s, s.doc.toString().indexOf('a'));
+        if (!here) throw new Error('no table');
+        return s.update(goToCell(s, here.table, 1, 2, 'end')).state;
+      };
+      const s = missing(state(SHORT + tail, [history()]));
+      expect(active(s)).toEqual([1, 2]);
+      const at = s.selection.main.head;
+      // Typed there, then undone: that cell again, not its neighbour.
+      const typed = s.update({
+        changes: { from: at, insert: '  | x |' },
+        selection: { anchor: at + 5 },
+        userEvent: 'input',
+      }).state;
+      expect(active(typed)).toEqual([1, 2]);
+      expect(active(run(undo, typed))).toEqual([1, 2]);
+      expect(active(run(redo, run(undo, typed)))).toEqual([1, 2]);
+      const changed = (from: number, insert: string, to = from): [number, number] | null =>
+        active(s.update({ changes: { from, to, insert } }).state);
+      // Text before the table, and a row above (from outside or by the menu).
+      expect(changed(0, 'New text.\n\n')).toEqual([1, 2]);
+      const body = s.doc.line(3).from;
+      expect(changed(body, '| 0 | 0 | 0 |\n')).toEqual([2, 2]);
+      // The column before it taken out: it moves up with its header.
+      const table = cellAt(s, 2)?.table;
+      if (!table) throw new Error('no table');
+      expect(active(s.update({ changes: deleteColumn(table, 1) }).state)).toEqual([1, 1]);
+      expect(active(s.update({ changes: addColumn(table, 1) }).state)).toEqual([1, 3]);
+      // Its row filled in from outside: the cell itself.
+      expect(changed(at, ' 2 | 3 |')).toEqual([1, 2]);
+    }
+  });
+
+  it('a note that can’t be written isn’t, through its tables either (D-200)', () => {
+    const s = state(SHORT, [EditorState.readOnly.of(true)]);
+    expect(s.update({ changes: { from: 2, insert: 'x' }, userEvent: 'input' }).docChanged).toBe(
+      false,
+    );
+    expect(s.update({ changes: { from: 2, insert: 'x' } }).docChanged).toBe(true);
+    const here = cellAt(s, 2);
+    if (!here) throw new Error('no table');
+    const view = { state: s } as unknown as EditorView;
+    expect(tableCommands(view, here).flatMap((each) => (each.disabled ? [] : [each.id]))).toEqual([
+      'table:markdown',
+    ]);
   });
 
   it('widens a selection that crosses a table to the whole table, and leaves others alone', () => {

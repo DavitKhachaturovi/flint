@@ -237,6 +237,8 @@ function withParagraph(note: string, text: string): string {
 
 /** D-198: an editor's `text`, with what was added at the end of the note since `base`. */
 function keepAdded(text: string, current: string, base: string | undefined): string {
+  // Nothing typed since: what the file has now stays (D-200).
+  if (text === base) return current;
   if (base === undefined || current === base || !current.startsWith(base)) return text;
   const added = current.slice(base.length).replace(/^\s*\n/, '');
   return added.trim() === '' || text.endsWith(added) ? text : withParagraph(text, added);
