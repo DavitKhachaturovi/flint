@@ -67,4 +67,18 @@ for (const used of [true, false])
     if (used) expect(open).toEqual([]);
     const items = JSON.parse(both.microsoft.contents('meta').get('items.json') ?? '{}') as Marks;
     expect(items.agents).toMatchObject({ ssss: mark, work: mark });
+    if (!used) return;
+    // The group comes there with the sync of a device that has it, but no longer the list: shown.
+    const microsoft = both.microsoft;
+    const folder = pc.state.folderId ?? '';
+    expect(items.hiddenWith?.['gggg']?.group).toBe('work');
+    const groups = { flint: 1, groups: [{ id: 'work', name: 'Work', lists: [] }] };
+    const file = microsoft.list(folder).find(({ flintId }) => flintId === 'groups.json');
+    const content = encodeUtf8(JSON.stringify(groups));
+    if (file) microsoft.update(file, content, { device: 'PC' });
+    else microsoft.create(folder, 'meta', 'groups.json', 'groups.json', content, 'PC');
+    other.marks = {};
+    other.restart();
+    await other.sync();
+    expect(microsoft.contents('meta').get('items.json')).not.toContain('hiddenWith');
   });

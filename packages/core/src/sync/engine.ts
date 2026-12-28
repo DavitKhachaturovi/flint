@@ -2039,14 +2039,14 @@ export class SyncEngine {
         const [here, mark] = [marksHere[id], there[id]];
         if (mark?.hidden && (!here || mark.at > here.at)) hidden[id] = mark;
       }
-      const marksKept =
-        Object.keys(hidden).length === 0 || (await local.applyAgentFlags(hidden)) !== false;
+      // (Asked with none as well: one that came before may still not be kept.)
+      const marksKept = (await local.applyAgentFlags(hidden)) !== false;
       const withGroup = arriving.filter((id) => hiddenThere(id, localGroups));
       const kept = (await local.hideWithGroup?.(withGroup, arriving)) !== false && marksKept;
       // Nothing hidden comes while its mark can't be kept: after a restart it would be open.
       if (
         !kept &&
-        arriving.some((id) => !localById.has(id) && (hidden[id] ?? withGroup.includes(id)))
+        arriving.some((id) => !localById.has(id) && (markOf(id)?.hidden || withGroup.includes(id)))
       ) {
         setAgain('what is hidden from agents can’t be written here');
         return report('synced');
@@ -2283,7 +2283,7 @@ export class SyncEngine {
         for (const other of full ? [] : [...going]) {
           const stays = taskIds(other.text);
           if ([...theirsOf(other.id)].some((task) => gets.has(task) && !stays.has(task)))
-            held.push(other);
+            if (!held.includes(other)) held.push(other);
         }
         // Not back there after all: the record of its delete stays.
         const record = removedAtFirst[one.id];
@@ -2626,11 +2626,18 @@ export class SyncEngine {
     }
     // Lists on their way into a hidden group: until it names them; the device they come from knows
     // when they left it again, or were deleted.
+    /** (Of a move, nobody's own: until its group is there, with the list or without.) */
+    const stillWaits = (list: string, entry: { group: string; device: string }): boolean => {
+      if (entry.device === '') return !groupsFile.groups.some(({ id }) => id === entry.group);
+      if (entry.device !== device) return true;
+      if (!localById.has(list)) return removedFile.removed[list]?.device !== device;
+      return groupsNow.some(({ id, lists }) => lists.includes(list) && markOf(id)?.hidden);
+    };
     if (itemsFile.hiddenWith && marksNow) {
       const waits = Object.entries(itemsFile.hiddenWith).filter(
         ([list, entry]) =>
           typeof entry?.group === 'string' &&
-          (entry.device !== device || (localById.has(list) && hiddenGroupOf(list) !== undefined)) &&
+          stillWaits(list, entry) &&
           !(groupsWritten && groupsFile.groups.some(({ lists }) => lists.includes(list))),
       );
       if (waits.length > 0) itemsFile.hiddenWith = Object.fromEntries(waits);

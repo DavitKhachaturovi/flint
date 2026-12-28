@@ -1495,6 +1495,54 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       expect(other.trashedTasks).toEqual([]);
     });
 
+    it('a list that gives tasks to two held back is held once, and no other with it', async () => {
+      const [pc, other] = devices('PC', 'OTHER') as [Marked, Marked];
+      const [milk, eggs, oat] = ['mil001', 'egg001', 'oat001'].map(
+        (id) => `- [ ] ${id.slice(0, 3)} [id:: ${id}]\n`,
+      ) as [string, string, string];
+      pc.add('aaaa', 'Alpha', head('aaaa') + milk + eggs);
+      pc.add('bbbb', 'Beta', head('bbbb') + oat);
+      await inTurn(pc, other, pc);
+      pc.add('aaaa', 'Alpha', head('aaaa'));
+      pc.add('bbbb', 'Beta', head('bbbb'));
+      for (const [id, text] of [
+        ['ssss', milk],
+        ['tttt', eggs],
+      ] as const) {
+        pc.add(id, id, head(id) + text);
+        pc.hide(id);
+      }
+      pc.add('zzzz', 'Plain', head('zzzz') + oat);
+      refuse(pc);
+      await inTurn(pc, other);
+      expect(other.trashedTasks).toEqual([]);
+      await inTurn(pc, other);
+      expect([other.trashedTasks, [...other.lists.keys()].sort()]).toEqual([
+        [],
+        ['aaaa', 'bbbb', 'ssss', 'tttt', 'zzzz'],
+      ]);
+    });
+
+    it('its group stops syncing here before it named the list: hidden still', async () => {
+      const [pc, other] = devices('PC', 'OTHER') as [Marked, Marked];
+      pc.add('aaaa', 'Alpha', head('aaaa'));
+      pc.groupList = [{ id: 'work', name: 'Work', lists: [] }];
+      pc.hide('work');
+      await inTurn(pc, other, pc);
+      pc.add('ssss', 'Secret', head('ssss'));
+      pc.groupList = [{ id: 'work', name: 'Work', lists: ['ssss'] }];
+      const { update } = pc.view;
+      pc.view.update = (...args) =>
+        args[0].flintId === 'groups.json'
+          ? Promise.reject(new DriveError('offline'))
+          : update(...args);
+      await inTurn(pc);
+      pc.view.update = update;
+      Object.assign(pc.engine.state, { mode: 'chosen', chosen: [] });
+      await inTurn(pc, other, pc, other);
+      expect([other.lists.has('ssss'), other.readable('ssss')]).toEqual([true, false]);
+    });
+
     it('taken out of the hidden group before that said so, it is shown everywhere', async () => {
       const [pc, other] = devices('PC', 'OTHER') as [Marked, Marked];
       pc.add('aaaa', 'Alpha', head('aaaa'));
@@ -1596,7 +1644,10 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       ]);
       pc.damaged = false;
       other.full = true;
-      await inTurn(pc, other);
+      // (In memory it has the mark by then; it isn’t kept all the same.)
+      await inTurn(pc, other, other);
+      Object.assign(other.marks, pc.marks);
+      await inTurn(other, other);
       expect(other.lists.has('ssss')).toBe(false);
       other.full = false;
       await inTurn(other);

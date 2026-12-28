@@ -196,8 +196,10 @@ export class AgentService {
       problem:
         this.problem ??
         (this.hidden().damaged
-          ? 'Flint can’t read which lists are hidden from agents (.flint/agents.json), so agents wait.'
-          : null),
+          ? 'Flint can’t read which lists are hidden from agents (.flint/agents.json), so agents wait, and new lists don’t sync yet.'
+          : this.hidden().unwritten
+            ? 'Flint can’t write which lists are hidden from agents (.flint/agents.json), so a hidden list that is new here doesn’t come yet.'
+            : null),
       changes: this.changes
         .list(now)
         .slice(0, 100)

@@ -28,7 +28,20 @@ export class HiddenFile {
   private reading: Promise<void> | null = null;
   /** What is here isn't in the file yet. */
   private unsaved = false;
-  private readonly late = new LateWrite(() => this.write());
+  /** Its last write failed: tried again by itself. */
+  unwritten = false;
+  private readonly late = new LateWrite(async () => {
+    const was = this.unwritten;
+    try {
+      await this.write();
+      this.unwritten = false;
+    } catch (error) {
+      this.unwritten = true;
+      throw error;
+    } finally {
+      if (was !== this.unwritten) for (const listener of this.listeners) listener();
+    }
+  });
   readonly path: string;
 
   constructor(folder: string) {
