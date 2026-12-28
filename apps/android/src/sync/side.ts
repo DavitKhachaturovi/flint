@@ -1,0 +1,98 @@
+import type { LocalGroup, LocalItem, LocalSide, TaskTimes } from '@flint/core/sync';
+import type { Workspace } from '../workspace/workspace';
+
+/**
+ * This phone's side of sync (SYNC-01, MOB-13, docs/05 §8): the Flint folder through the workspace,
+ * as the desktop's `WorkspaceSide`. A list is only written over the text the engine read last: what
+ * was changed here in between stays, and the engine takes it along the next time.
+ */
+export class PhoneSide implements LocalSide {
+  readonly device: string;
+  private readonly workspace: Workspace;
+  private readonly typing: (listId: string) => boolean;
+  private readonly seen = new Map<string, string | null>();
+
+  constructor(options: {
+    readonly workspace: Workspace;
+    readonly device: string;
+    /** Its text is in an open editor and may not be saved yet. */
+    readonly typing: (listId: string) => boolean;
+  }) {
+    this.workspace = options.workspace;
+    this.device = options.device;
+    this.typing = options.typing;
+  }
+
+  now(): number {
+    return Date.now();
+  }
+
+  busy(listId: string): boolean {
+    return this.typing(listId);
+  }
+
+  items(): Promise<LocalItem[]> {
+    return Promise.resolve(this.workspace.syncEntries());
+  }
+
+  async read(listId: string): Promise<string | null> {
+    const text = await this.workspace.syncText(listId);
+    this.seen.set(listId, text);
+    return text;
+  }
+
+  async write(listId: string, text: string, name: string): Promise<string> {
+    const used = await this.workspace.syncWrite(listId, text, name, this.seen.get(listId) ?? null);
+    this.seen.set(listId, text);
+    return used;
+  }
+
+  rename(listId: string, name: string): Promise<string> {
+    return this.workspace.syncRename(listId, name);
+  }
+
+  trashList(listId: string): Promise<void> {
+    return this.workspace.syncTrashList(listId, new Date(this.now()));
+  }
+
+  trashTask(listId: string, block: string): Promise<void> {
+    return this.workspace.syncTrashTask(listId, block, new Date(this.now()));
+  }
+
+  groups(): Promise<LocalGroup[]> {
+    return Promise.resolve(this.workspace.syncGroups());
+  }
+
+  applyGroups(groups: readonly LocalGroup[], removed: readonly string[]): Promise<void> {
+    return this.workspace.applySyncGroups(groups, removed);
+  }
+
+  taskTimes(listId: string): Promise<ReadonlyMap<string, TaskTimes>> {
+    return Promise.resolve(this.workspace.syncTimes(listId));
+  }
+
+  applyTaskTimes(_listId: string, times: ReadonlyMap<string, TaskTimes>): Promise<void> {
+    return times.size === 0 ? Promise.resolve() : this.workspace.adoptTimes(times);
+  }
+
+  renamedTasks(renamed: ReadonlyMap<string, string>): Promise<void> {
+    return this.workspace.syncRenamed(renamed);
+  }
+
+  readAttachment(name: string): Promise<Uint8Array | null> {
+    return this.workspace.readAttachment(name);
+  }
+
+  attachmentSize(name: string): Promise<number | null> {
+    return this.workspace.attachmentSize(name);
+  }
+
+  writeAttachment(name: string, content: Uint8Array): Promise<void> {
+    return this.workspace.writeAttachment(name, content);
+  }
+
+  /** A phone links no file outside its Flint folder (D-165 Q6). */
+  linkedFileSize(): Promise<number | null> {
+    return Promise.resolve(null);
+  }
+}

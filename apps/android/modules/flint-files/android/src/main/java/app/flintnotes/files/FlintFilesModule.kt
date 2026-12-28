@@ -13,19 +13,15 @@ import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 /**
- * The Flint folder on the phone (docs/04 §8): `Flint/` in the app's private storage. Paths are
- * relative to it and never lead out of it. Expo's own file API neither flushes a file to disk nor
+ * The Flint folder on the phone (docs/04 §8): `Flint/` in the app's private storage, and beside it
+ * `sync/`, what sync remembers (docs/04 §7). Paths are relative to one of them and never lead out. Expo's own file API neither flushes a file to disk nor
  * replaces one atomically, which DATA-01 needs.
  */
 class FlintFilesModule : Module() {
-  private val root: File
-    get() {
-      val context = requireNotNull(appContext.reactContext) { "Flint isn't running" }
-      return File(context.filesDir, "Flint")
-    }
-
-  private fun at(path: String): File {
-    val base = root.canonicalFile
+  private fun at(root: String, path: String): File {
+    if (root != "Flint" && root != "sync") throw IOException("no such folder")
+    val context = requireNotNull(appContext.reactContext) { "Flint isn't running" }
+    val base = File(context.filesDir, root).canonicalFile
     val file = File(base, path).canonicalFile
     if (file != base && !file.path.startsWith(base.path + File.separator)) {
       throw IOException("outside the Flint folder")
@@ -48,11 +44,35 @@ class FlintFilesModule : Module() {
     }
   }
 
+  /** DATA-01: a temporary file on the same volume, flushed to disk, then renamed over the old one. */
+  private fun replace(root: String, path: String, content: ByteArray) {
+    val target = at(root, path)
+    val folder = at(root, ".flint/tmp")
+    folder.mkdirs()
+    target.parentFile?.mkdirs()
+    val temporary = File(folder, UUID.randomUUID().toString() + ".tmp")
+    try {
+      FileOutputStream(temporary).use {
+        it.write(content)
+        it.flush()
+        it.fd.sync()
+      }
+      Files.move(
+        temporary.toPath(),
+        target.toPath(),
+        StandardCopyOption.ATOMIC_MOVE,
+        StandardCopyOption.REPLACE_EXISTING,
+      )
+    } finally {
+      temporary.delete()
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("FlintFiles")
 
-    AsyncFunction("list") { path: String ->
-      (at(path).listFiles() ?: emptyArray()).map {
+    AsyncFunction("list") { root: String, path: String ->
+      (at(root, path).listFiles() ?: emptyArray()).map {
         mapOf(
           "name" to it.name,
           "directory" to it.isDirectory,
@@ -61,37 +81,29 @@ class FlintFilesModule : Module() {
       }
     }
 
-    AsyncFunction("read") { path: String -> read(at(path)) }
+    AsyncFunction("read") { root: String, path: String -> read(at(root, path)) }
 
-    /** DATA-01: a temporary file on the same volume, flushed to disk, then renamed over the old one. */
-    AsyncFunction("write") { path: String, text: String ->
-      val target = at(path)
-      val folder = at(".flint/tmp")
-      folder.mkdirs()
-      target.parentFile?.mkdirs()
-      val temporary = File(folder, UUID.randomUUID().toString() + ".tmp")
-      try {
-        FileOutputStream(temporary).use {
-          it.write(text.toByteArray(Charsets.UTF_8))
-          it.flush()
-          it.fd.sync()
-        }
-        Files.move(
-          temporary.toPath(),
-          target.toPath(),
-          StandardCopyOption.ATOMIC_MOVE,
-          StandardCopyOption.REPLACE_EXISTING,
-        )
-      } finally {
-        temporary.delete()
-      }
-      Unit
+    AsyncFunction("write") { root: String, path: String, text: String ->
+      replace(root, path, text.toByteArray(Charsets.UTF_8))
+    }
+
+    /** Null when it isn't there. */
+    AsyncFunction("readBytes") { root: String, path: String ->
+      at(root, path).takeIf { it.isFile }?.readBytes()
+    }
+
+    AsyncFunction("writeBytes") { root: String, path: String, content: ByteArray ->
+      replace(root, path, content)
+    }
+
+    AsyncFunction("size") { root: String, path: String ->
+      at(root, path).takeIf { it.isFile }?.length()?.toDouble()
     }
 
     /** Never over another file: that one would be lost. */
-    AsyncFunction("rename") { from: String, to: String ->
-      val source = at(from)
-      val target = at(to)
+    AsyncFunction("rename") { root: String, from: String, to: String ->
+      val source = at(root, from)
+      val target = at(root, to)
       val sameFile = target.exists() && Files.isSameFile(source.toPath(), target.toPath())
       if (target.exists() && !sameFile) throw IOException("a file with that name exists")
       target.parentFile?.mkdirs()
@@ -99,8 +111,8 @@ class FlintFilesModule : Module() {
       Unit
     }
 
-    AsyncFunction("remove") { path: String ->
-      val file = at(path)
+    AsyncFunction("remove") { root: String, path: String ->
+      val file = at(root, path)
       if (file.isFile && !file.delete()) throw IOException("could not be deleted")
       Unit
     }

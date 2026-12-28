@@ -35,6 +35,14 @@ export class ListFile {
     return new ListFile(path, await files.read(path));
   }
 
+  /** Something else wrote the file (a sync): what is in it now. */
+  async reload(files: FlintFiles): Promise<void> {
+    const read = await files.read(this.path);
+    this.diskText = read.kind === 'text' ? read.text : null;
+    this.document = parseDocument(this.diskText ?? '', { keySeed: this.path });
+    this.readOnly = readOnlyReason(read, this.document);
+  }
+
   /**
    * Applies an operation and writes the file. When it can't be written, nothing has changed: the
    * document in memory is as it was, and the error goes to whoever asked.

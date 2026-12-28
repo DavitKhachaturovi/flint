@@ -1,3 +1,4 @@
+import type { TaskTimes } from '@flint/core/sync';
 import { formatLocalDateTime, fromDate } from '@flint/core/time';
 import { readText, type FlintFiles } from './files';
 
@@ -25,6 +26,25 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 export const minuteStamp = (now: Date): string => formatLocalDateTime(fromDate(now)).slice(0, 16);
 export const dayStamp = (now: Date): string => minuteStamp(now).slice(0, 10);
+
+/** A stamp's moment, by this phone's clock. */
+const at = (stamp: unknown): number | null => {
+  const [, year, month, day, hour, minute] =
+    typeof stamp === 'string' ? (/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(stamp) ?? []) : [];
+  return year === undefined
+    ? null
+    : new Date(+year, Number(month) - 1, Number(day), Number(hour), Number(minute)).getTime();
+};
+
+/** An agent's name from another device: a short plain text, or nothing. */
+const agentName = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const text = [...value]
+    .filter((char) => char >= ' ' && char !== '\u007f')
+    .join('')
+    .trim();
+  return text === '' ? undefined : text.slice(0, 32);
+};
 
 /** A bookkeeping file: read once, written when something in it changed. */
 abstract class SideFile {
@@ -83,6 +103,49 @@ export class MetaFile extends SideFile {
       ...this.tasks,
       ...Object.fromEntries(added.map((id) => [id, { created: at, lastTouched: at }])),
     });
+  }
+
+  /** What sync carries of a task (docs/04 §7), its times by the minute as the desktop's. */
+  times(id: string): TaskTimes | null {
+    const entry = this.entry(id);
+    if (!entry) return null;
+    const [c, t] = [at(entry['created']), at(entry['lastTouched'])];
+    const { createdBy, touchedBy } = entry;
+    return {
+      ...(c !== null && { c }),
+      ...(t !== null && { t }),
+      ...(typeof createdBy === 'string' && { cb: createdBy }),
+      ...(typeof touchedBy === 'string' && { tb: touchedBy }),
+    };
+  }
+
+  /** Another device's: the earlier `created` and the later `lastTouched` win (D-161 Q3). */
+  adopt(id: string, { c, t, cb, tb }: TaskTimes): void {
+    if (id.startsWith('~')) return;
+    const known = this.entry(id);
+    const stamp = (ms: number | undefined): string[] =>
+      ms === undefined ? [] : [minuteStamp(new Date(ms))];
+    const mine = (key: string): string[] => {
+      const value = known?.[key];
+      return typeof value === 'string' && STAMP.test(value) ? [value] : [];
+    };
+    const [created] = [...mine('created'), ...stamp(c)].sort();
+    if (created === undefined) return;
+    const lastTouched = [...mine('lastTouched'), ...stamp(t)].sort().at(-1) ?? created;
+    // AGENT-01: who made it stays; who changed it last is as the other device says (nobody: the user).
+    const { createdBy = agentName(cb), touchedBy: _before, ...rest } = known ?? {};
+    void _before;
+    const touchedBy = agentName(tb);
+    const next: Json = {
+      ...rest,
+      created,
+      lastTouched,
+      ...(createdBy !== undefined && { createdBy }),
+      ...(touchedBy !== undefined && { touchedBy }),
+    };
+    const same = (key: string): boolean => known?.[key] === next[key];
+    if (known && ['created', 'lastTouched', 'createdBy', 'touchedBy'].every(same)) return;
+    this.set('tasks', { ...this.tasks, [id]: next });
   }
 
   /** Changed by the user: whoever else changed it last (an agent, a person) no longer did. */

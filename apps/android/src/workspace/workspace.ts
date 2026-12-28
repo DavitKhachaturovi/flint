@@ -49,6 +49,7 @@ import {
 } from '@flint/core/time';
 import { readText, type FlintFiles } from './files';
 import { ListFile } from './list-file';
+import type { LocalGroup, LocalItem, TaskTimes } from '@flint/core/sync';
 import { search, type SearchResult } from './search';
 import {
   dayStamp,
@@ -151,6 +152,13 @@ const trashedAt = (file: string): Date | null => {
   return new Date(year, month - 1, day, hour, minute, second);
 };
 
+/** A list a sync wanted to write was changed here since the sync read it: the next one takes it. */
+export class ChangedHere extends Error {}
+
+/** An operation that puts a whole text back, whatever is there by then. */
+const wholeText = (op: Op): boolean =>
+  op.type === 'setText' || (op.type === 'batch' && op.ops.some(wholeText));
+
 export class Workspace {
   private readonly files: FlintFiles;
   private lists: Loaded[] = [];
@@ -161,10 +169,13 @@ export class Workspace {
   private readonly trashedIds = new Set<string>();
   private trashCount = 0;
   private lastUndo: Undo | null = null;
+  /** The file whose whole text the last undo puts back: over a sync's changes it must not. */
+  private undoText: ListFile | null = null;
   /** TASK-06: where a completed task was, for un-checking it in this session. */
   private readonly completedAfter = new Map<string, string | null>();
   private queue: Promise<unknown> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
+  private readonly ownListeners = new Set<() => void>();
   /** Goes up with every change, so screens know to look again. */
   version = 0;
 
@@ -206,6 +217,12 @@ export class Workspace {
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  };
+
+  /** Changes made on this phone, not those a sync brought. */
+  onOwnChange = (listener: () => void): (() => void) => {
+    this.ownListeners.add(listener);
+    return () => this.ownListeners.delete(listener);
   };
 
   // ── Finding things ──
@@ -438,11 +455,16 @@ export class Workspace {
   // ── Changing things ──
 
   /** One change after another; every one ends with the screens looking again. */
-  private run<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(work, work).finally(async () => {
+  private run<T>(work: () => Promise<T>, by: 'user' | 'sync' = 'user'): Promise<T> {
+    const start = (): Promise<T> => {
+      if (by === 'user') this.undoText = null;
+      return work();
+    };
+    const next = this.queue.then(start, start).finally(async () => {
       await this.saveSideFiles();
       this.version++;
       for (const listener of this.listeners) listener();
+      if (by === 'user') for (const listener of this.ownListeners) listener();
     });
     this.queue = next.catch(() => undefined);
     return next;
@@ -486,6 +508,7 @@ export class Workspace {
   private async change(list: Loaded, op: Op, label: string, key: string, now: Date): Promise<Done> {
     const { file } = list;
     const inverse = await this.apply(list, op, now);
+    if (wholeText(inverse)) this.undoText = file;
     this.lastUndo = async (later) => {
       await this.apply(this.at(file), inverse, later);
     };
@@ -904,6 +927,7 @@ export class Workspace {
           .filter((line) => !QUICK.test(line.trim()))
           .join('\n');
         await this.apply(list, { type: 'setText', list: list.file.path, text: kept }, new Date());
+        this.undoText = list.file;
         this.lastUndo = async (later) => {
           await this.apply(list, { type: 'setText', list: list.file.path, text }, later);
           await this.moveFile(list, before);
@@ -924,11 +948,7 @@ export class Workspace {
       if (id === INBOX) return null;
       const list = this.find(id);
       const { path } = list.file;
-      const trashed = `${TRASH}/${stamp(now)}-${path}`;
-      await this.files.rename(path, trashed);
-      this.lists = this.lists.filter((each) => each !== list);
-      this.trashCount++;
-      this.remember(serializeDocument(list.file.document));
+      const trashed = await this.trashFile(list, now);
       this.lastUndo = async () => {
         await this.files.rename(trashed, path);
         this.lists.push(list);
@@ -936,6 +956,16 @@ export class Workspace {
       };
       return { label: `Deleted ${list.name}`, listId: INBOX, key: null };
     });
+  }
+
+  private async trashFile(list: Loaded, now: Date): Promise<string> {
+    const { path } = list.file;
+    const trashed = `${TRASH}/${stamp(now)}-${path}`;
+    await this.files.rename(path, trashed);
+    this.lists = this.lists.filter((each) => each !== list);
+    this.trashCount++;
+    this.remember(serializeDocument(list.file.document));
+    return trashed;
   }
 
   /** LIST-04: a note becomes a task list or the other way; nothing in it is lost (D-22, D-77). */
@@ -1207,6 +1237,194 @@ export class Workspace {
       await this.apply(list, { type: 'setText', list: list.file.path, text: fresh + text }, now);
       return this.idOf(list);
     });
+  }
+
+  // ── Sync (SYNC-01, MOB-13): what `sync/side.ts` needs; its changes are the other devices' ──
+
+  /** What can sync: everything with an ID of its own (D-23); an empty quick note doesn't (D-161). */
+  syncEntries(): LocalItem[] {
+    const groups = this.syncGroups();
+    return this.lists.flatMap((list) => {
+      const listId = this.idOf(list);
+      if (listId.startsWith('file:') || !list.file.document.frontmatter?.id) return [];
+      const group = groups.find(({ lists }) => lists.includes(listId))?.id ?? null;
+      const empty = serializeDocument(list.file.document).replace(HEADER, '').trim() === '';
+      return [{ listId, name: this.nameOf(list), group, skip: this.isQuick(list) && empty }];
+    });
+  }
+
+  syncGroups(): LocalGroup[] {
+    return this.arranged().flatMap((item) =>
+      item.kind === 'group' ? [{ id: item.id, name: item.name, lists: item.lists }] : [],
+    );
+  }
+
+  private known(id: string): Loaded | undefined {
+    return this.lists.find((list) => this.idOf(list) === id);
+  }
+
+  /** The file as it is now. */
+  async syncText(id: string): Promise<string | null> {
+    const list = this.known(id);
+    return list ? readText(this.files, list.file.path) : null;
+  }
+
+  /** A free file name: another list has this one ("Groceries 2", D-161 Q2). */
+  private freeName(name: string, id: string): string {
+    const clean = [...name]
+      .map((char) => (char < ' ' || /[<>:"/\\|?*]/.test(char) ? ' ' : char))
+      .join('')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120)
+      .replace(/[. ]+$/, '');
+    const wanted = isValidListName(clean) ? clean : 'Synced list';
+    const taken = new Set(
+      this.lists.filter((list) => this.idOf(list) !== id).map((list) => list.name.toLowerCase()),
+    );
+    let free = wanted;
+    for (let count = 2; taken.has(free.toLowerCase()); count++) free = `${wanted} ${count}`;
+    return free;
+  }
+
+  /**
+   * A merged list or note. Only over what the sync read (`expected`): what was written here since
+   * then stays, and the next sync takes it along. Returns its name.
+   */
+  syncWrite(id: string, text: string, name: string, expected: string | null): Promise<string> {
+    return this.run(async () => {
+      const list = this.known(id);
+      const free = list?.name ?? this.freeName(name, id);
+      const path = list?.file.path ?? `${free}.md`;
+      const read = await this.files.read(path);
+      if ((read.kind === 'text' ? read.text : null) !== expected || read.kind === 'not-utf8')
+        throw new ChangedHere(`${free} was changed meanwhile`);
+      if (read.kind === 'unreadable') throw new Error(`${free} can't be read`);
+      await this.files.write(path, text);
+      if (!list) {
+        const file = await ListFile.open(this.files, path);
+        this.lists.push({ name: free, file, edited: Date.now() });
+        return free;
+      }
+      if (this.undoText === list.file) this.lastUndo = null;
+      await list.file.reload(this.files);
+      list.edited = Date.now();
+      return free;
+    }, 'sync');
+  }
+
+  syncRename(id: string, name: string): Promise<string> {
+    return this.run(async () => {
+      const list = this.known(id);
+      if (!list) return name;
+      const free = this.freeName(name, id);
+      if (free !== list.name) await this.moveFile(list, free);
+      return free;
+    }, 'sync');
+  }
+
+  /** Deleted on another device: to the Trash here. */
+  syncTrashList(id: string, now: Date): Promise<void> {
+    return this.run(async () => {
+      const list = this.known(id);
+      if (list && id !== INBOX) await this.trashFile(list, now);
+    }, 'sync');
+  }
+
+  /** A task deleted on another device: its lines into the Trash here. */
+  syncTrashTask(listId: string, block: string, now: Date): Promise<void> {
+    return this.run(async () => {
+      const task = parseDocument(`${block}\n`).blocks.find(
+        (each): each is TaskNode => each.kind === 'task',
+      );
+      const list = this.known(listId);
+      if (!task || !list) return;
+      const text = this.trashText(task, list, now);
+      const path = `${TRASH}/${stamp(now)}-task-${task.key.replace(/[^\w-]/g, '')}.md`;
+      const again = (await this.files.read(path)).kind !== 'missing';
+      await this.files.write(path, text);
+      if (!again) this.trashCount++;
+      this.remember(text);
+    }, 'sync');
+  }
+
+  /** Synced groups made so here (D-161 Q3): new ones last; a list that left one stays beside it. */
+  applySyncGroups(groups: readonly LocalGroup[], removed: readonly string[]): Promise<void> {
+    return this.run(() => {
+      const before = this.arranged();
+      const known = new Set(
+        before.flatMap((item) => (item.kind === 'group' ? item.lists : [item.id])),
+      );
+      let items = before.flatMap((item): SidebarItem[] =>
+        item.kind === 'group' && removed.includes(item.id)
+          ? item.lists.map((id) => ({ kind: 'list', id }))
+          : [item],
+      );
+      for (const { id, name, lists } of groups) {
+        const own = items.find((item) => item.kind === 'group' && item.id === id);
+        items = own
+          ? items.map((item) => (item === own ? { ...item, name } : item))
+          : [...items, { kind: 'group', id, name, lists: [] }];
+        for (const list of own?.kind === 'group' ? own.lists : [])
+          if (!lists.includes(list)) {
+            const at = items.findIndex((item) => item.id === id);
+            items = placeItem(items, list, { group: null, index: at + 1 });
+          }
+        lists
+          .filter((list) => known.has(list))
+          .forEach((list, index) => {
+            items = placeItem(items, list, { group: id, index });
+          });
+      }
+      if (JSON.stringify(items) !== JSON.stringify(before)) this.sidebar.setItems(items);
+      return Promise.resolve();
+    }, 'sync');
+  }
+
+  syncTimes(listId: string): ReadonlyMap<string, TaskTimes> {
+    const list = this.known(listId);
+    const keys = list ? [...allTasks(list.file.document)].map(({ task }) => task.key) : [];
+    return new Map(
+      keys.flatMap((key) => {
+        const times = this.meta.times(key);
+        return times ? [[key, times] as const] : [];
+      }),
+    );
+  }
+
+  adoptTimes(times: ReadonlyMap<string, TaskTimes>): Promise<void> {
+    return this.run(() => {
+      for (const [id, time] of times) this.meta.adopt(id, time);
+      return Promise.resolve();
+    }, 'sync');
+  }
+
+  /** Incoming tasks given new IDs: Today's order follows them (the pin is in the line). */
+  syncRenamed(renamed: ReadonlyMap<string, string>): Promise<void> {
+    return this.run(() => {
+      this.today.setOrder(this.today.order.map((id) => renamed.get(id) ?? id));
+      return Promise.resolve();
+    }, 'sync');
+  }
+
+  /** An attachment's file: a plain name in `attachments/`, never a way out of it. */
+  private attachment(name: string): string | null {
+    return name === '' || /[\\/]/.test(name) || name.startsWith('.') ? null : `attachments/${name}`;
+  }
+
+  async readAttachment(name: string): Promise<Uint8Array | null> {
+    const path = this.attachment(name);
+    return path === null ? null : this.files.readBytes(path);
+  }
+
+  async attachmentSize(name: string): Promise<number | null> {
+    const path = this.attachment(name);
+    return path === null ? null : this.files.size(path);
+  }
+
+  async writeAttachment(name: string, content: Uint8Array): Promise<void> {
+    const path = this.attachment(name);
+    if (path !== null) await this.files.writeBytes(path, content);
   }
 
   // ── Trash (DATA-02, MOB-10) ──

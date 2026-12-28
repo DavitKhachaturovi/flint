@@ -23,6 +23,11 @@ export interface FlintFiles {
   read(path: string): Promise<FileRead>;
   /** Atomic (DATA-01): the old file or the new one, never half of one. Folders are made. */
   write(path: string, text: string): Promise<void>;
+  /** An attachment's content as it is; null when it isn't there. */
+  readBytes(path: string): Promise<Uint8Array | null>;
+  /** As atomic as `write`. */
+  writeBytes(path: string, content: Uint8Array): Promise<void>;
+  size(path: string): Promise<number | null>;
   /** Fails when `to` is another file. */
   rename(from: string, to: string): Promise<void>;
   /** A file that isn't there is fine. */
