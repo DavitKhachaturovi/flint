@@ -1015,6 +1015,89 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       for (const each of [pc, phone]) expect(each.groupList).toEqual([work, home]);
     });
 
+    it('a list hidden from agents is hidden on every device, from the moment it is there', async () => {
+      const at = '2026-03-10T08:00:00.000Z';
+      const { pc, phone } = await start();
+      const { drive } = pc;
+      const own = new Map<Pc, Record<string, AgentFlag>>();
+      const open: string[] = [];
+      const marked = (each: Pc, flags: Record<string, AgentFlag> = {}): Pc => {
+        own.set(each, flags);
+        const write = each.write.bind(each);
+        Object.assign(each, {
+          agentFlags: () => Promise.resolve({ ...flags }),
+          applyAgentFlags: (more: Record<string, AgentFlag>) =>
+            Promise.resolve(void Object.assign(flags, more)),
+          write: async (id: string, text: string, name: string) => {
+            if (id === 'aaaa' && flags[id]?.hidden !== true) open.push(each.device);
+            return write(id, text, name);
+          },
+        });
+        return each;
+      };
+      marked(pc, { aaaa: { hidden: true, at } });
+      marked(phone);
+      phone.engine.state.chosen = ['bbbb'];
+      const all = [pc, phone];
+      // Another device joins after each sync of the one that doesn't have the list.
+      for (const name of ['LAPTOP', 'TABLET', 'DESK']) {
+        await inTurn(...all, phone);
+        const next = marked(new Pc(name, drive));
+        await next.sync();
+        expect([name, own.get(next)?.['aaaa']]).toEqual([name, { hidden: true, at }]);
+        all.push(next);
+      }
+      for (let round = 0; round < 3; round++) await inTurn(phone, ...all);
+      for (const each of all)
+        if (each !== phone) expect(own.get(each)?.['aaaa']).toEqual({ hidden: true, at });
+      expect(open).toEqual([]);
+      // Chosen there later, it comes hidden as well; shown again on one, it is on all.
+      phone.engine.state.chosen = ['aaaa', 'bbbb'];
+      await phone.sync();
+      expect([own.get(phone)?.['aaaa'], open]).toEqual([{ hidden: true, at }, []]);
+      const later = '2026-03-10T09:30:00.000Z';
+      Object.assign(own.get(pc) ?? {}, { aaaa: { hidden: false, at: later } });
+      await inTurn(...all, ...all);
+      for (const each of all) expect(own.get(each)?.['aaaa']).toEqual({ hidden: false, at: later });
+    });
+
+    it('a list of the group that can’t come here now stays in it', async () => {
+      const all = { ...work, lists: ['aaaa', 'cccc'] };
+      for (const why of ['refused', 'of a newer Flint', 'its name is taken'] as const) {
+        const { pc, phone } = await start();
+        const text = head('cccc');
+        pc.add(
+          'cccc',
+          'Gamma',
+          why === 'of a newer Flint' ? text.replace('flint: 1', 'flint: 99') : text,
+        );
+        pc.groupList = [{ ...all }];
+        await pc.sync();
+        phone.engine.state.chosen = ['work'];
+        const write = phone.write.bind(phone);
+        if (why === 'its name is taken')
+          phone.write = (id, body, name) =>
+            id === 'cccc' ? Promise.reject(new Error('EBUSY')) : write(id, body, name);
+        const read = pc.drive.read.bind(pc.drive);
+        if (why === 'refused')
+          pc.drive.read = (file) => {
+            const { id } = file;
+            if (
+              pc.drive
+                .list(pc.engine.state.folderId ?? '')
+                .some((each) => each.id === id && each.flintId === 'cccc')
+            )
+              throw new DriveError('other', 'Drive answered 403');
+            return read(file);
+          };
+        for (let round = 0; round < 3; round++) {
+          await phone.sync().catch(() => undefined);
+          await pc.sync().catch(() => undefined);
+          expect([why, pc.groupList]).toEqual([why, [all]]);
+        }
+      }
+    });
+
     it('one stopped and synced again before the next sync: what changed elsewhere comes', async () => {
       for (const what of ['renamed', 'a list taken out', 'deleted'] as const) {
         const { pc, phone } = await start();

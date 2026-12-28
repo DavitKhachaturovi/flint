@@ -2020,6 +2020,26 @@ export class SyncEngine {
         base: baseMark(await bases.get(listId)),
       });
     }
+    /** The marks in Drive (Hidden from agents). D-185 security review L3: only well-formed ones. */
+    const marksThere = (): Record<string, AgentFlag> => {
+      const out: Record<string, AgentFlag> = {};
+      if (!itemsFile.agents || typeof itemsFile.agents !== 'object') return out;
+      for (const [id, flag] of Object.entries(itemsFile.agents as Record<string, unknown>)) {
+        const { hidden, at } = (flag ?? {}) as Record<string, unknown>;
+        if (typeof hidden === 'boolean' && typeof at === 'string' && !Number.isNaN(Date.parse(at)))
+          out[id] = { hidden, at };
+      }
+      return out;
+    };
+    // A list hidden from agents is so before it is here, not only at the end of the run (D-202).
+    if (local.agentFlags && local.applyAgentFlags) {
+      const [mine, there] = [await local.agentFlags(), marksThere()];
+      const hidden = landing.flatMap(({ listId }): [string, AgentFlag][] => {
+        const [here, mark] = [mine[listId], there[listId]];
+        return mark?.hidden && (!here || mark.at > here.at) ? [[listId, mark]] : [];
+      });
+      if (hidden.length > 0) await local.applyAgentFlags(Object.fromEntries(hidden));
+    }
     state.landing = landing;
     if (!(await this.land(out.downloaded, setAgain, 'arrival'))) return report('synced');
     /** Lists that wait for room in Drive, with their text here. */
@@ -2458,18 +2478,7 @@ export class SyncEngine {
         ...groupsFile.groups.map((group) => group.id),
       ]);
       const mine = await local.agentFlags();
-      const theirs: Record<string, AgentFlag> = {};
-      // D-185 security review L3: only well-formed flags from Drive.
-      if (itemsFile.agents && typeof itemsFile.agents === 'object')
-        for (const [id, flag] of Object.entries(itemsFile.agents as Record<string, unknown>)) {
-          const { hidden, at } = (flag ?? {}) as Record<string, unknown>;
-          if (
-            typeof hidden === 'boolean' &&
-            typeof at === 'string' &&
-            !Number.isNaN(Date.parse(at))
-          )
-            theirs[id] = { hidden, at };
-        }
+      const theirs = marksThere();
       const adopt: Record<string, AgentFlag> = {};
       for (const id of synced) {
         const here = mine[id];
