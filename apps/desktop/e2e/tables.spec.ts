@@ -1480,7 +1480,7 @@ test('a picture in mini’s note opens large in the main window; mini keeps the 
   await pictures.first().hover();
   await expect
     .poll(() => app.evaluate(() => (globalThis as unknown as { cursor?: unknown }).cursor))
-    .toEqual(['custom', 12, 12]);
+    .toEqual(['custom', 6, 6]);
   // Being edited in mini, the last letters not saved yet.
   await mini.locator('.cm-line', { hasText: 'End.' }).click();
   await mini.keyboard.press('End');
