@@ -394,6 +394,12 @@ test('removed from Drive on another device: kept here with the quiet note', asyn
       globalThis as unknown as { __flintE2E: { syncDrive: { trashInDrive(name: string): void } } }
     ).__flintE2E.syncDrive.trashInDrive('Reading');
   });
+  // (As its Flint does: recorded, or it would be looked at again for a minute first, D-199.)
+  await setMeta('removed.json', ['removed', 'read'], {
+    how: 'unsynced',
+    at: Date.now() + CLOCK_OFFSET,
+    device: 'DAVIT-LAPTOP',
+  });
   await syncNow();
   await nav('Reading').click();
   await expect(main.locator('.list-header .sync-line')).toHaveText(
@@ -483,6 +489,51 @@ test('offline: the cloud says so, changes wait, and go up once back', async () =
   await expect(popover.getByRole('button', { name: 'Sync now' })).toBeVisible();
   await expect(popover.getByRole('button', { name: 'Sync settings…' })).toBeVisible();
   await main.keyboard.press('Escape');
+});
+
+test('a full Drive: said once, what waits is named, the rest goes on, and it goes on by itself (D-199)', async () => {
+  const toast = main.locator('.toast');
+  await setDrive({ quota: 0 });
+  await nav('Groceries').click();
+  await writeFile(
+    join(flint, 'Groceries.md'),
+    `${await file('Groceries.md')}- [ ] Rye bread [id:: eeeeee]\n`,
+  );
+  await expect(main.locator('.row', { hasText: 'Rye bread' })).toBeVisible();
+  await syncNow();
+  await expect(statusButton()).toHaveAttribute('aria-label', 'Sync needs attention');
+  await expect(toast).toContainText('Google Drive is full · 1 list isn’t syncing');
+  await toast.getByRole('button', { name: 'Show' }).click();
+  const popover = main.locator('.sync-popover');
+  await expect(popover).toContainText(
+    'Google Drive is full. Not syncing: Groceries. It’s safe on this PC and will sync by itself once there’s room.',
+  );
+  await expect(main.locator('.sync-line')).toHaveText('Not syncing · Google Drive is full');
+  await picture('drive-full');
+  await popover.getByRole('button', { name: 'Free up space' }).click();
+  expect((await hooks()).opened.at(-1)).toBe('https://one.google.com/storage');
+  await main.keyboard.press('Escape');
+  await expect(nav('Groceries').locator('.nav-cloud')).toHaveAttribute(
+    'title',
+    'Not syncing: Google Drive is full',
+  );
+  await typeInPalette(main, 'free up space');
+  await expect(
+    main.locator('.palette-item', { hasText: 'Free up space in Google Drive' }),
+  ).toBeVisible();
+  await main.keyboard.press('Escape');
+  await main.keyboard.press('Escape');
+  // Still full: not said again.
+  await expect(toast).toHaveCount(0, { timeout: 15_000 });
+  await syncNow();
+  await expect(statusButton()).toHaveAttribute('aria-label', 'Sync needs attention');
+  await expect(toast).toHaveCount(0);
+  expect((await drive())['Groceries']).not.toContain('Rye bread');
+  await setDrive({ quota: 1e9 });
+  await syncNow();
+  await expect(statusButton()).toHaveAttribute('aria-label', 'Synced with Google Drive');
+  await expect(nav('Groceries').locator('.nav-cloud')).toHaveCount(0);
+  expect((await drive())['Groceries']).toContain('Rye bread');
 });
 
 test('the palette has Sync now and Choose what syncs…; the sort menu has Synced only', async () => {

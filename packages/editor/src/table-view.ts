@@ -1,4 +1,4 @@
-import { history, isolateHistory, redo, undo } from '@codemirror/commands';
+import { history, invertedEffects, isolateHistory, redo, undo } from '@codemirror/commands';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import {
   Annotation,
@@ -68,9 +68,10 @@ export interface CellAt {
 
 /** The cell around a position, if the position is in a table. */
 export function cellAt(state: EditorState, at: number): CellAt | null {
-  const table = tableAt(state, at);
-  if (!table || at < table.from || at > table.to) return null;
+  // From its line's start (D-200): at the table's very end, looking on from there is outside it.
   const lineFrom = state.doc.lineAt(at).from;
+  const table = tableAt(state, lineFrom);
+  if (!table || at < table.from || at > table.to) return null;
   let row = table.rows.findIndex((each) => each.from === lineFrom);
   // On the delimiter row: the first body row, else the header.
   if (row < 0) row = table.rows.length > 1 ? 1 : 0;
@@ -78,6 +79,92 @@ export function cellAt(state: EditorState, at: number): CellAt | null {
   let column = cells.findIndex((cell) => at >= cell.from && at <= cell.to);
   if (column < 0) column = at < (cells[0]?.from ?? 0) ? 0 : Math.max(0, cells.length - 1);
   return { table, row, column: Math.min(column, Math.max(0, table.columns - 1)) };
+}
+
+/** D-200: goes to a cell its row hasn't got (a row written with fewer cells than the header). */
+const toMissingCell = StateEffect.define<{
+  readonly column: number;
+  /** Undone back into: where the column's header stood (the columns may have changed since). */
+  readonly header?: number;
+}>({
+  map: (value, changes) =>
+    value.header === undefined ? value : { ...value, header: changes.mapPos(value.header, -1) },
+});
+
+/**
+ * D-200: the active cell when its row hasn't got it: drawn, but with no place in the text. The
+ * note's caret then stands at the row's end, which alone would mean the row's last cell; this is
+ * the column that is meant (the row is the caret's). It lasts until the caret goes elsewhere;
+ * typing makes the cell (`setCell`), a visit writes nothing. Changes around it (a row above, a
+ * column taken out, text before the table) leave it the same cell, by its header's place; undoing
+ * what was typed into it brings it back.
+ */
+const missingCell = StateField.define<{ readonly column: number } | null>({
+  create: () => null,
+  update(value, tr) {
+    const columnAt = (at: number): { column: number } | null => {
+      const header = cellAt(tr.state, tr.state.selection.main.head)?.table.rows[0];
+      const column = (header?.cells ?? []).findIndex((cell) => at >= cell.from && at <= cell.to);
+      return column < 0 ? null : { column };
+    };
+    for (const effect of tr.effects)
+      if (effect.is(toMissingCell))
+        return effect.value.header === undefined
+          ? { column: effect.value.column }
+          : columnAt(effect.value.header);
+    if (!value || tr.selection) return null;
+    if (!tr.docChanged) return value;
+    const was = headerOf(tr.startState, value.column);
+    // Its header written anew: it can't be told which column that is.
+    if (
+      !was ||
+      (was.textTo > was.textFrom && tr.changes.touchesRange(was.textFrom, was.textTo) === 'cover')
+    )
+      return null;
+    return columnAt(tr.changes.mapPos(was.to, -1));
+  },
+  provide: (field) =>
+    invertedEffects.of((tr) => {
+      const missing = tr.docChanged ? tr.startState.field(field, false) : null;
+      const header = missing ? headerOf(tr.startState, missing.column) : undefined;
+      return missing && header
+        ? [toMissingCell.of({ column: missing.column, header: header.to })]
+        : [];
+    }),
+});
+
+/** The header's cell of a column, in the table the caret is in. */
+function headerOf(state: EditorState, column: number): TableCell | undefined {
+  return cellAt(state, state.selection.main.head)?.table.rows[0]?.cells[column];
+}
+
+/** D-200: whether the active cell is one its row hasn't got. */
+export const inMissingCell = (state: EditorState): boolean =>
+  (state.field(missingCell, false) ?? null) !== null;
+
+/** The cell the note's caret is in, one its row hasn't got included. */
+export function activeCell(state: EditorState): CellAt | null {
+  const selection = state.selection.main;
+  const here = selection.empty ? cellAt(state, selection.head) : null;
+  const missing = state.field(missingCell, false);
+  if (!here || !missing) return here;
+  // Filled in from outside meanwhile, it is that cell all the same.
+  return missing.column < here.table.columns ? { ...here, column: missing.column } : here;
+}
+
+/** The caret into a cell, at an offset in its text (one its row hasn't got: remembered). */
+export function goToCell(
+  state: EditorState,
+  table: ParsedTable,
+  row: number,
+  column: number,
+  offset: number | 'end',
+): { selection: { anchor: number }; effects?: StateEffect<unknown> } {
+  const cell = table.rows[row]?.cells[column];
+  return {
+    selection: { anchor: cellPosition(state, cell, row, table, offset) },
+    ...(!cell && { effects: toMissingCell.of({ column }) }),
+  };
 }
 
 /** The position in the note for an offset into a cell's shown text (`\|` counts as one). */
@@ -194,8 +281,7 @@ const cellRange = StateField.define<CellRange | null>({
     if (!next) return null;
     if (!set && tr.docChanged && !tr.annotation(onRange)) return null;
     if (!set && !tr.docChanged && !tr.selection) return next;
-    const selection = tr.state.selection.main;
-    const here = selection.empty ? cellAt(tr.state, selection.head) : null;
+    const here = activeCell(tr.state);
     const from = set ? next.from : tr.changes.mapPos(next.from, -1);
     if (!here || here.table.from !== from || !samePlace(here, next.anchor)) return null;
     const head = {
@@ -265,7 +351,7 @@ let undoToast: { readonly view: EditorView; readonly hide: () => void } | null =
  * step, so the toast goes as soon as the note changes again (Proposed: it would take back
  * something else); after it, the note has the keys again (the active cell's editor, if any).
  */
-function offerUndo(view: EditorView, text: string): void {
+export function offerUndo(view: EditorView, text: string): void {
   undoToast?.hide();
   const hide = announceUndo(text, () => {
     undoToast = null;
@@ -477,11 +563,10 @@ class TableWidget extends WidgetType {
     if (holder.key === `${row}:${column}`) return;
     event.preventDefault();
     const point = { x: event.clientX, y: event.clientY };
-    const cell = live.rows[row]?.cells[column];
     focusNextCell = true;
     pendingClick = point;
     view.dispatch({
-      selection: { anchor: cellPosition(view.state, cell, row, live, 'end') },
+      ...goToCell(view.state, live, row, column, 'end'),
       userEvent: 'select.pointer',
     });
   }
@@ -1140,10 +1225,9 @@ function goTo(
   column: number,
   at: 'start' | 'end',
 ): void {
-  const cell = table.rows[row]?.cells[column];
   focusNextCell = true;
   view.dispatch({
-    selection: { anchor: cellPosition(view.state, cell, row, table, at === 'start' ? 0 : 'end') },
+    ...goToCell(view.state, table, row, column, at === 'start' ? 0 : 'end'),
     scrollIntoView: true,
     userEvent: 'select',
   });
@@ -1293,6 +1377,11 @@ function cellEditor(
       selection: { anchor: Math.min(caret, text.length) },
       extensions: [
         history(),
+        // D-200: a note that can't be written (a newer format, another window editing it) can't be
+        // typed into through its cells either: the letters would show here and never be saved.
+        EditorState.changeFilter.of(
+          (tr) => tr.annotation(fromNote) === true || !view.state.readOnly,
+        ),
         keymap.of([
           { key: 'Tab', run: keys((here) => next(here)), shift: keys((here) => previous(here)) },
           { key: 'Enter', run: keys((here) => below(here)) },
@@ -1395,19 +1484,35 @@ function cellEditor(
             ?.annotation(Transaction.userEvent);
           const set = view.state.changes(changes);
           const cell = here.table.rows[here.row]?.cells[here.column];
-          const start = cell
-            ? set.mapPos(cell.textFrom === cell.textTo ? cell.from : cell.textFrom, 1)
-            : set.mapPos(here.table.rows[here.row]?.to ?? here.table.to, 1);
           const lead = typed.length - typed.trimStart().length;
           const shown = typed
             .trimStart()
             .slice(0, Math.max(0, update.state.selection.main.head - lead));
           // The caret's place in the note: the text before it as `setCell` writes it (D-154: the
           // same escaping, so a backslash before it, or a pipe, never shifts it).
-          const offset = escapeCell(shown).length + (cell && cell.textFrom === cell.textTo ? 1 : 0);
+          let anchor: number;
+          if (cell) {
+            const empty = cell.textFrom === cell.textTo;
+            const start = set.mapPos(empty ? cell.from : cell.textFrom, 1);
+            anchor = start + escapeCell(shown).length + (empty ? 1 : 0);
+          } else {
+            // D-200: a cell the row has only now: where it stands in the new text.
+            const doc = set.apply(view.state.doc);
+            const { from, to } = here.table;
+            const after = parseTable(doc, set.mapPos(from, -1), set.mapPos(to, 1));
+            anchor = after
+              ? cellPosition(
+                  { doc },
+                  after.rows[here.row]?.cells[here.column],
+                  here.row,
+                  after,
+                  shown.length,
+                )
+              : set.mapPos(here.table.rows[here.row]?.to ?? to, 1);
+          }
           view.dispatch({
             changes: set,
-            selection: { anchor: Math.min(start + offset, set.newLength) },
+            selection: { anchor: Math.min(anchor, set.newLength) },
             userEvent: event ?? 'input',
           });
         }),
@@ -1421,7 +1526,7 @@ function decorate(state: EditorState): DecorationSet {
   const raw = state.field(rawTable, false) ?? null;
   const selected = state.field(cellRange, false) ?? null;
   const selection = state.selection.main;
-  const at = selection.empty ? cellAt(state, selection.head) : null;
+  const at = activeCell(state);
   const ranges: Range<Decoration>[] = [];
   for (const table of tablesIn(state)) {
     if (raw !== null && raw >= table.from && raw <= table.to) continue;
@@ -1722,7 +1827,7 @@ export function tableCommands(view: EditorView, here: CellAt): TableCommand[] {
     if (notice) offerUndo(view, notice);
   };
   const live = (): ParsedTable => tableAt(view.state, table.from) ?? table;
-  return [
+  const commands: TableCommand[] = [
     {
       id: 'table:row-above',
       label: 'Add row above',
@@ -1812,6 +1917,10 @@ export function tableCommands(view: EditorView, here: CellAt): TableCommand[] {
         ]
       : []),
   ];
+  // D-200: a note that can't be written: only a look at its markdown.
+  return view.state.readOnly
+    ? commands.map((each) => (each.id === 'table:markdown' ? each : { ...each, disabled: true }))
+    : commands;
 }
 
 /** The menu: the commands in groups (adding, deleting, the table as a whole). */
@@ -1860,7 +1969,9 @@ let lastInTable: { view: EditorView; at: number } | null = null;
 export function tablePaletteCommands(): TableCommand[] {
   const last = lastInTable;
   if (!last || !last.view.dom.isConnected) return [];
-  const here = cellAt(last.view.state, last.at);
+  const { state } = last.view;
+  const here =
+    (state.selection.main.head === last.at && activeCell(state)) || cellAt(state, last.at);
   return here ? tableCommands(last.view, here) : [];
 }
 
@@ -1875,7 +1986,12 @@ const trackCaret = EditorView.updateListener.of((update) => {
 /** Tables in the note editor: drawn, edited in place, kept whole by selections (NOTE-10). */
 export function tables(): Extension {
   return [
+    // D-200: what a cell or the table's handles would write into a note that can't be written.
+    EditorState.changeFilter.of(
+      (tr) => !(tr.startState.readOnly && (tr.isUserEvent('input') || tr.isUserEvent('delete'))),
+    ),
     rawTable,
+    missingCell,
     cellRange,
     tableDecorations,
     wholeTables,

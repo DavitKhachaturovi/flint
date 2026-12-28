@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryFiles } from './memory-files';
+import { sortTasks } from './views';
 import { INBOX, NameProblem, Workspace } from './workspace';
 
 /** Tuesday 10 March 2026, 11:20: the end-to-end tests' day (D-107). */
@@ -273,6 +274,95 @@ describe('capture (MOB-02, CAP-02, CAP-03, CAP-05)', () => {
   });
 });
 
+describe('what is added, shared and looked for (MOB-03, MOB-09, MOB-11)', () => {
+  it('puts files and a shared text into the notes of a capture', async () => {
+    const { flint } = await open();
+    const done = await flint.capture(
+      'Look at this',
+      INBOX,
+      NOW,
+      ['attachments/a.jpg'],
+      'https://acme.example/x',
+    );
+    expect(flint.task(done?.key ?? '', NOW)).toMatchObject({
+      title: 'Look at this',
+      body: 'https://acme.example/x\n![](attachments/a.jpg)',
+      images: 1,
+    });
+    expect(await flint.capture('', INBOX, NOW, ['attachments/b.jpg'])).not.toBeNull();
+  });
+
+  it('adds a shared text to the end of a note, under its time, in the note’s line endings', async () => {
+    const { flint, text } = await open({
+      'Plan.md': `${head('pln1', 'note')}Old`,
+      'Win.md': head('win1', 'note').replace(/\n/g, '\r\n') + 'Old\r\n',
+      'New.md': head('new1', 'note'),
+    });
+    await flint.appendToNote('pln1', 'one\ntwo', NOW);
+    expect(text('Plan.md')).toBe(
+      `${head('pln1', 'note')}Old\n\n**10 Mar 2026, 11:20**\n\none\ntwo\n`,
+    );
+    await flint.undo(NOW);
+    expect(text('Plan.md')).toBe(`${head('pln1', 'note')}Old`);
+    await flint.appendToNote('win1', 'one', NOW);
+    expect(text('Win.md')).not.toMatch(/[^\r]\n/);
+    await flint.appendToNote('new1', 'one', NOW);
+    expect(text('New.md')).toBe(`${head('new1', 'note')}**10 Mar 2026, 11:20**\n\none\n`);
+    expect(await flint.appendToNote('uni1', 'one', NOW)).toBeNull();
+  });
+
+  it('makes quick notes, drops an empty one, and a name makes it a note (NOTE-08)', async () => {
+    const { flint, text } = await open();
+    const { listId } = await flint.newQuickNote(NOW);
+    const second = await flint.newQuickNote(NOW);
+    expect(flint.listsView().quick.map(({ name }) => name)).toEqual([
+      'Quick note 2026-03-10 1120',
+      'Quick note 2026-03-10 1120 (2)',
+    ]);
+    await flint.dropEmptyQuick(second.listId);
+    await flint.saveNote(listId, 'Something\n', NOW);
+    await flint.dropEmptyQuick(listId);
+    expect(flint.listsView().quick).toHaveLength(1);
+    await flint.renameList(listId, 'Ideas');
+    expect(text('Ideas.md')).toBe(`${head(listId, 'note')}Something\n`);
+    await flint.undo(NOW);
+    expect(flint.listsView().quick).toHaveLength(1);
+  });
+
+  it('finds lists, tasks and notes by every word, with the words marked', async () => {
+    const { flint } = await open({
+      'Plan.md': `${head('pln1', 'note')}# Q2\n\nThe LOGIN page for Alex\n`,
+    });
+    const found = flint.search('login');
+    expect(found.tasks).toMatchObject([
+      { id: 'aa11', title: [{}, { text: 'login', hit: true }, {}] },
+    ]);
+    expect(found.notes).toMatchObject([
+      { id: 'pln1', detail: [{ text: 'The ' }, { text: 'LOGIN', hit: true }, {}] },
+    ]);
+    expect(flint.search('alex login').tasks).toEqual([]);
+    expect(flint.search('bounces').tasks).toMatchObject([{ id: 'aa11' }]);
+    expect(flint.search('UNI').lists).toMatchObject([{ id: 'uni1' }]);
+    expect(flint.search('  ')).toMatchObject({ lists: [], tasks: [], notes: [] });
+  });
+
+  it('deletes only attachments nothing mentions, over a day old (MEDIA-04)', async () => {
+    const { files, flint } = await open({
+      'attachments/used one.jpg': 'x',
+      'attachments/in-trash.jpg': 'x',
+      'attachments/draft.jpg': 'x',
+      'attachments/orphan.jpg': 'x',
+      'Plan.md': `${head('pln1', 'note')}![](attachments/used%20one.jpg)\n`,
+      '.flint/trash/2026-03-09-100000-Old.md': `${head('old1', 'note')}![](attachments/in-trash.jpg)\n`,
+    });
+    expect(await flint.cleanAttachments(new Date(1_000), ['attachments/draft.jpg'])).toEqual([]);
+    expect(await flint.cleanAttachments(NOW, ['attachments/draft.jpg'])).toEqual(['orphan.jpg']);
+    files.notText.add('.flint/trash/2026-03-09-100000-Old.md');
+    files.set('attachments/other.jpg', 'x');
+    expect(await flint.cleanAttachments(NOW, [])).toEqual([]);
+  });
+});
+
 describe('lists, notes and the Trash (LIST-01, MOB-10)', () => {
   it('makes, renames and deletes a list; each undone', async () => {
     const { flint, text } = await open();
@@ -357,6 +447,115 @@ describe('lists, notes and the Trash (LIST-01, MOB-10)', () => {
       `---\nflint: 1\nid: ${id}\nmode: note\ntags: x\n---\nText, edited\n`,
     );
     expect(await flint.saveNote(id, 'Again\n', NOW)).toBe(id);
+  });
+
+  it('converts a list to a note and back without losing anything (LIST-04)', async () => {
+    const { flint, text } = await open();
+    expect(await flint.convertList('uni1', NOW)).toMatchObject({ label: 'Now a note' });
+    expect(flint.list('uni1', NOW)?.noteText).toContain('Fix the login loop');
+    expect(flint.reminders(NOW)).toEqual([]);
+    await flint.undo(NOW);
+    expect(text('Unicorn.md')).toBe(UNICORN);
+    expect(await flint.convertList(INBOX, NOW)).toBeNull();
+  });
+
+  it('turns a task into a note named after it; undo brings the task back (TASK-17)', async () => {
+    const { flint, text } = await open();
+    const done = await flint.taskToNote('aa11', NOW);
+    expect(done).toMatchObject({ label: 'Converted to note Fix the login loop', key: null });
+    expect(text('Fix the login loop.md')).toBe(
+      head(done?.listId ?? '', 'note') +
+        'It bounces back to `/login`.\n\n- [x] Reproduce it\n- [ ] Check the cookie domain\n',
+    );
+    expect(text('Unicorn.md')).not.toContain('login');
+    await flint.undo(NOW);
+    expect(text('Unicorn.md')).toBe(UNICORN);
+    expect(text('Fix the login loop.md')).toBeUndefined();
+  });
+
+  it('names the note as a file can be named, with a number when it is taken (TASK-17)', async () => {
+    const { flint, text } = await open({ 'Unicorn what next.md': head('uni2', 'note') });
+    const added = await flint.capture('Unicorn: what/next?', INBOX, NOW);
+    const done = await flint.taskToNote(added?.key ?? '', NOW);
+    expect(text('Unicorn what next 2.md')).toBe(head(done?.listId ?? '', 'note'));
+    expect(await flint.taskToNote('nothing', NOW)).toBeNull();
+  });
+
+  it('duplicates a list below it: new IDs, no reminders; undo takes the copy away (D-72)', async () => {
+    const { flint, text } = await open({ 'Trip.md': head('trp1', 'note') });
+    const { listId } = await flint.duplicateList('uni1', NOW);
+    const copy = text('Unicorn copy.md') ?? '';
+    expect(copy).not.toMatch(/reminder|aa11|uni1/);
+    expect(flint.list(listId, NOW)).toMatchObject({ name: 'Unicorn copy', open: 3 });
+    const names = flint.listsView().items.map((item) => item.kind === 'list' && item.list.name);
+    expect(names.indexOf('Unicorn copy')).toBe(names.indexOf('Unicorn') + 1);
+    await flint.undo(NOW);
+    expect(text('Unicorn copy.md')).toBeUndefined();
+  });
+
+  it('orders lists and groups, each undone, keeping what it does not know (LIST-05)', async () => {
+    const { files, flint } = await open({
+      'Trip.md': head('trp1', 'note'),
+      'Zoo.md': head('zoo1'),
+      '.flint/sidebar.json': JSON.stringify({ flint: 1, later: 'kept', items: [{ list: 'zoo1' }] }),
+    });
+    const shown = (): unknown =>
+      flint
+        .listsView()
+        .items.map((item) =>
+          item.kind === 'group' ? [item.name, ...titles2(item.lists)] : item.list.name,
+        );
+    const titles2 = (lists: readonly { readonly name: string }[]): string[] =>
+      lists.map(({ name }) => name);
+    expect(shown()).toEqual(['Zoo', 'Trip', 'Unicorn']);
+    await flint.placeList('uni1', { group: null, index: 0 });
+    expect(shown()).toEqual(['Unicorn', 'Zoo', 'Trip']);
+    await flint.newGroup('Work', 'trp1');
+    expect(shown()).toEqual([['Work', 'Trip'], 'Unicorn', 'Zoo']);
+    await expect(flint.newGroup('work')).rejects.toThrow(NameProblem);
+    const work = flint.listsView().items[0];
+    const group = work?.kind === 'group' ? work.id : '';
+    await flint.placeList('zoo1', { group, index: 0 });
+    expect(shown()).toEqual([['Work', 'Zoo', 'Trip'], 'Unicorn']);
+    expect(await flint.placeList('zoo1', { group, index: 0 })).toBeNull();
+    await flint.placeList(group, { group: null, index: 1 });
+    expect(shown()).toEqual(['Unicorn', ['Work', 'Zoo', 'Trip']]);
+    await flint.deleteGroup(group);
+    expect(shown()).toEqual(['Unicorn', 'Zoo', 'Trip']);
+    await flint.undo(NOW);
+    expect(shown()).toEqual(['Unicorn', ['Work', 'Zoo', 'Trip']]);
+    expect(JSON.parse(files.texts.get('.flint/sidebar.json') ?? '')).toEqual({
+      flint: 1,
+      later: 'kept',
+      items: [{ list: 'uni1' }, { group, name: 'Work', lists: ['zoo1', 'trp1'] }],
+    });
+    expect((await Workspace.open(files, NOW)).listsView()).toEqual(flint.listsView());
+  });
+
+  it('sorts lists by what was edited last, groups staying in place (LIST-06)', async () => {
+    const { flint } = await open({ 'Trip.md': head('trp1'), 'Zoo.md': head('zoo1') });
+    await flint.capture('A bear', 'zoo1', NOW);
+    const first = flint.listsView('edited').items[0];
+    expect(first).toMatchObject({ list: { name: 'Zoo' } });
+    expect(flint.listsView().items[0]).toMatchObject({ list: { name: 'Trip' } });
+  });
+
+  it('sorts tasks for a look, never in the file (TASK-08)', async () => {
+    const { flint, text } = await open();
+    const tasks = (flint.list('uni1', NOW)?.items ?? []).flatMap((item) =>
+      item.kind === 'task' ? [item.task] : [],
+    );
+    await flint.setPriority('cc11', 'medium', NOW);
+    expect(titles(sortTasks(tasks, 'priority'))[0]).toBe('Fix the login loop');
+    expect(titles(sortTasks(tasks, 'reminder'))).toEqual([
+      'Rotate the storage keys',
+      'Review the pull request',
+      'Fix the login loop',
+    ]);
+    expect(titles(sortTasks([...tasks].reverse(), 'added'))).toEqual(titles([...tasks].reverse()));
+    expect(text('Unicorn.md')?.indexOf('aa11')).toBeLessThan(
+      text('Unicorn.md')?.indexOf('cc11') ?? 0,
+    );
   });
 
   it('shows the groups and order of sidebar.json, keeping quick notes apart', async () => {

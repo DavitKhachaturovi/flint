@@ -16,6 +16,7 @@ export function TaskDetails(props: {
   readonly onBack: () => void;
   readonly onNotes: () => void;
   readonly onPick: (picker: Picker, task: TaskRow) => void;
+  readonly onOpenFile: (link: string) => void;
 }): ReactElement {
   const { workspace, now, act } = useFlint();
   const task = workspace.task(props.taskKey, now);
@@ -130,7 +131,7 @@ export function TaskDetails(props: {
           {task.body.trim() === '' ? (
             <Text style={styles.none}>No notes yet.</Text>
           ) : (
-            <NotesPreview text={task.body} />
+            <NotesPreview text={task.body} onOpenFile={props.onOpenFile} />
           )}
           <View style={styles.edit}>
             <Icon name="pencil" size={13} color={color.textMuted} weight={2} />

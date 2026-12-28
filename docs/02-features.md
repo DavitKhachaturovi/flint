@@ -531,6 +531,7 @@ Interaction details (keys, visuals, motion) live in [03](03-ux-and-design-langua
 - Built in 1.2.0 (D-141, D-144, D-149).
 
 ---
+- **D-200 (Davit):** a row written with fewer cells than the header is drawn with all of them, and the ones it hasn’t got work like any other: a click, Tab, the arrows and Shift+click reach them. A visit writes nothing; typing makes the cell (and the empty ones before it).
 
 ## 7. Media
 
@@ -548,6 +549,7 @@ Interaction details (keys, visuals, motion) live in [03](03-ux-and-design-langua
 - **D-87:** a picture's right-click menu (body and note thumbnails, the composer's chips, and the image viewer, which gets one): **Copy image**, **Open in viewer**, **Open in default app**, **Show in folder**.
 - **D-89:** the image viewer's right-click menu works (Copy image, Open in default app, Show in folder); other files' menus have Open in default app and Show in folder.
 - **D-91:** "Open in viewer" in a picture's menu in a note or the panel opens the viewer (it did nothing).
+- **D-200 (Davit):** **Delete image** in a picture’s right-click menu, in notes and task bodies: its markdown goes, with its line when it was alone on it, with Undo; the file stays in `attachments/` (MEDIA-04). **Backspace** right after a picture, or **Delete** right before it, takes the whole picture (it took the last character of its hidden markdown, which then stood there broken).
 
 ### MEDIA-03 — Large files are linked, not copied (v1, D-84)
 - ~~Warn when adding a file above a size threshold.~~ **D-84 (replaces the warning):** no hard size limit. Up to **25 MB** a file is copied into `attachments/`; above it, it is added **as a link to its original location** at once (nothing copied).
@@ -923,7 +925,7 @@ Opt-in sync of chosen lists, notes and groups between your PCs through **your ow
 - The Drive folder renamed or moved: nothing to do (found by its Drive ID); Settings shows its new path.
 - The Drive folder in Drive's trash or deleted: sync pauses, "Needs attention · The Flint folder is in Drive's trash" with **Restore it in Drive** (opens Drive's trash in the browser) and **Start a new folder** (uploads what this PC syncs). Never read as "everything removed".
 - Access revoked or the sign-in expired: "Needs attention · sign in again" with **Sign in again**; changes made meanwhile sync afterwards.
-- Drive full: "Google Drive is full" naming what didn't fit ("kazbegi-flight.mp4, 1.8 GB"); text and bookkeeping go first, then attachments smallest first.
+- **Drive full (D-199):** "Google Drive is full. Not syncing: Groceries, Trip and 2 attachments. They’re safe on this PC and will sync by themselves once there’s room." with **Free up space** (the provider's storage page in the browser; also in Ctrl+K while it is full), in the sync card and in Settings → Sync & accounts. The list's header says "Not syncing · Google Drive is full" and its sidebar row has the cloud with "!". Said once as a short message ("Google Drive is full · 2 lists aren’t syncing", **Show** opens the card), again only after there was room in between. Everything else goes on: what other devices changed still arrives, attachments and groups too. Text and bookkeeping go first, then attachments smallest first; tried again every 3 minutes and with each change. **In a space** it says whose drive it is: the files count for whoever made the space, so "Alex’s Google Drive is full", with no button, as only Alex can make room; your own full drive only keeps your pins and reminders there from your other devices. The storage left isn't shown: it is mostly mail and photos, not Flint's.
 - Offline or Google unreachable: "Offline · changes sync when you're back"; retried by itself (at once when the network returns, otherwise backing off up to the 3-minute cycle).
 - A run that has to run again (another PC wrote meanwhile, a note being typed in) runs again 5 s later; **D-181:** the log says why (which note, list or bookkeeping file, the revision expected and found, which device wrote it and when). **D-183:** a run that changes nothing here asks for no other run (synced groups are applied only when they differ).
 - **Changing the Flint folder** (DATA-07) while connected: the account stays, the new folder syncs nothing until What should sync? is answered for it (Proposed).
@@ -1124,10 +1126,10 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - A round-cornered **+** button (60 px, the strong surface) at the bottom right of Today, Inbox and every list opens **capture**: a sheet over the keyboard, keyboard up, the cursor in the title. From a list it captures into that list; elsewhere into Inbox (CAP-02).
 - **Shorthand while typing** (CAP-03, CAP-04): `!h`, `##list`, `@15:00` turn into chips above the text as on the PC; the `##` list autocomplete (CAP-05). The sheet's tools: priority, list, reminder, photo or file (MOB-09), notes; "to Unicorn" and the save button at the right. The save button (or Enter on the keyboard) saves and closes; the sheet slides away.
 - **Draft kept** (CAP-08): leaving the sheet keeps what was typed for the next open.
-- **The app shortcut:** long-pressing Flint's icon offers **New task**, which opens capture straight away.
+- **The app shortcut:** long-pressing Flint's icon offers **New task**, which opens capture straight away. It can be dragged onto the home screen as an icon of its own.
 
 ### MOB-03 — Sharing to Flint (D-165 Q1, Q6)
-- Flint is a target in Android's share sheet for text, links, images and files. **Save to Flint** opens as a sheet over the other app: **New task** or **Add to a note**, the shared text as the title (editable, with shorthand), a link or file shown below it (a link goes into the task's notes, TASK-10's link titles), the target (Inbox by default) and **Save**. The other app stays where it was.
+- Flint is a target in Android's share sheet for text, links, images and files. **Save to Flint** opens as a sheet over the other app: **New task** or **Add to a note**, the shared text as the title (editable, with shorthand), a link or file shown below it (a link goes into the task's notes, TASK-10's link titles), the target (Inbox by default) and **Save**. The other app stays where it was. **Built (Proposed):** the sheet opens inside Flint, and Save goes straight back to the other app.
 - **Add to a note** appends to the chosen note (the last one used preselected) under a dated line (Proposed).
 
 ### MOB-04 — Today (TODAY-01, TODAY-03)
@@ -1135,7 +1137,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 
 ### MOB-05 — Task lists and rows (TASK-*)
 - Rows as on the PC: the priority stripe, the checkbox (tap to complete, TASK-06's motion), the title, and one line under it for what the task has (pinned, a reminder's time, notes, subtasks "1 of 2", images). The list's header: back, the sync cloud while synced, sort (TASK-08), more (rename, convert, delete, sync with Google Drive…).
-- **Swipes:** right completes; left reveals **Move** and **Delete**. Long-press starts dragging (TASK-01, one level of subtasks kept); a long-press menu on a row has the rest (pin, priority, duplicate, convert to a note).
+- **Swipes:** right completes; left reveals **Move** and **Delete**. Long-press lifts the row: moving it reorders (TASK-01, one level of subtasks kept), letting go without moving opens a menu with the rest (pin, priority, reminder, move, duplicate, convert to a note as TASK-17, delete). Lists and groups on the Lists screen work the same way (LIST-05).
 - **Completed** collapses at the bottom with its count (TASK-06).
 - **Non-task content** in a list shows read-only as on the PC (TASK-15).
 
@@ -1157,7 +1159,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - Notifications need Android's permission, asked on first use (MOB-12) and again only from Settings.
 
 ### MOB-09 — Attachments (D-165 Q6)
-- Images inline and full screen with pinch to zoom; videos with their first frame, played in Android's player; other files as a chip opening with Android's Open with. Added from the camera, the gallery or sharing to Flint (MOB-03), into `attachments/` as on the PC (MEDIA-02), originals unchanged. Synced with their items (SYNC-01). A PC's linked large file (MEDIA-03) shows as a placeholder: "kazbegi-flight.mp4 · only on DAVIT-LAPTOP".
+- Images inline and full screen with pinch to zoom; videos with their first frame, played in Android's player; other files as a chip opening with Android's Open with. Added from the camera, the gallery (Android's photo picker, which needs no permission), Android's files or sharing to Flint (MOB-03), into `attachments/` as on the PC (MEDIA-02), originals unchanged. Synced with their items (SYNC-01). A PC's linked large file (MEDIA-03) shows as a placeholder: "kazbegi-flight.mp4 · only on DAVIT-LAPTOP".
 
 ### MOB-10 — Undo and Trash (D-165 Q5)
 - Every task and list action shows the **undo bar** at the bottom for about 5 seconds: "Task completed · **Undo**", "Task deleted · **Undo**", "Moved to Groceries · **Undo**" (one step). Deleting a list or note asks first ("Delete Groceries? It goes to Trash for 30 days.").
@@ -1168,9 +1170,9 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 
 ### MOB-12 — Settings, first use and storage (D-165 Q4)
 - **First use:** "Write it down before it's gone.", three lines (notes kept inside Flint on this phone and what uninstalling means; Drive sync and no Flint server; reminders as notifications), **Connect Google Drive** and **Start without sync**.
-- **Settings:** Sync (the account, What syncs, the devices of SYNC-02, Synced N min ago with Sync now, Disconnect); On this phone (the storage line, **Export…**); Reminders (notifications, snooze length); Writing (link patterns, NOTE-07); About (version, Privacy, What's new, the update line).
+- **Settings:** Sync (the account, What syncs, the devices of SYNC-02, Synced N min ago with Sync now, Disconnect); On this phone (the storage line, **Export…**); Reminders (notifications, on time, snooze length of 5, 10, 15, 30 or 60 minutes, hide the task's text REM-10); Writing (link patterns, NOTE-07); About (version, Privacy, What's new, the update line).
 - **Storage:** Flint's private app storage, the same layout as a Flint folder (04 §8); **Export…** copies it as plain markdown into a folder the user picks (DATA-05's content, not zipped, Proposed). Android's automatic backup off.
-- **Updates:** an APK from GitHub Releases at first; About checks GitHub's release listing (only that host, APP-09) and says "Flint for Android 1.1.0 is available" with **Download**, which opens the release page (Proposed). The Play Store later.
+- **Updates:** an APK from GitHub Releases at first; About checks GitHub's release listing (only that host, APP-09) and says "Flint for Android 1.1.0 is available" with **Download**, which opens the release page (Proposed). It asks at most once a day, and only when Settings is opened. The Play Store later.
 
 ### MOB-13 — Sync on the phone (SYNC-01, SYNC-02)
 - The same engine and rules as the PC (04 §7): What should sync? on connecting, chosen items, conflicts as cards, deletes to Trash everywhere, stop syncing per device. Device name: the phone's name from Android's settings (upper case, as on the PC).

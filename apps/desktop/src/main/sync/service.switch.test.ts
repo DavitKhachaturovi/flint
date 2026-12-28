@@ -88,6 +88,8 @@ async function pc(device: string, first: Record<string, string> = {}) {
   const next = {
     account: MICROSOFT as Account | Error,
     before: null as ((what: string) => Promise<void>) | null,
+    /** Lists begun to be copied there (they go side by side, D-199): from the second on it is half-way. */
+    lists: 0,
   };
   const watched = (drive: FakeDrive): Drive => {
     const real = drive.as();
@@ -96,7 +98,10 @@ async function pc(device: string, first: Record<string, string> = {}) {
         const value: unknown = Reflect.get(of, key);
         if (typeof value !== 'function') return value;
         return async (...args: unknown[]): Promise<unknown> => {
-          if (drive === onedrive) await next.before?.(String(key));
+          if (drive === onedrive) {
+            if (key === 'create' && args[1] === 'list') next.lists++;
+            await next.before?.(String(key));
+          }
           return Reflect.apply(value, of, args) as Promise<unknown>;
         };
       },
@@ -323,8 +328,7 @@ describe('switching to the other place', () => {
   it('cancelled while it copies: as it was, and it syncs on', async () => {
     const { a, b } = await two();
     a.next.before = async (what) => {
-      if (what === 'create' && onedrive.contents().size === 1)
-        await a.service.act({ kind: 'cancel-switch' });
+      if (what === 'create' && a.next.lists === 2) await a.service.act({ kind: 'cancel-switch' });
     };
     await a.service.act({ kind: 'switch', to: 'microsoft' });
     a.next.before = null;
@@ -343,7 +347,7 @@ describe('switching to the other place', () => {
     const { a } = await two();
     let down = true;
     a.next.before = (what) =>
-      down && what === 'create' && onedrive.contents().size === 1
+      down && what === 'create' && a.next.lists >= 2
         ? Promise.reject(new DriveError('offline'))
         : Promise.resolve();
     const switching = a.service.act({ kind: 'switch', to: 'microsoft' });
@@ -477,7 +481,7 @@ describe('a switch and what comes in between (its review, D-197)', () => {
   it('the account disconnected while the lists are copied to it: it doesn’t come back', async () => {
     const { a } = await two();
     a.next.before = async (what) => {
-      if (what !== 'create' || onedrive.contents().size !== 1) return;
+      if (what !== 'create' || a.next.lists !== 2) return;
       a.next.before = null;
       // `mainRemoveAccount`: not the one your own lists sync with, so its file goes.
       if (!(await a.service.disconnect('microsoft:you@example.com')))
@@ -491,7 +495,7 @@ describe('a switch and what comes in between (its review, D-197)', () => {
   it('Microsoft renews the sign-in during the move: the new one is kept', async () => {
     const { a } = await two();
     a.next.before = async (what) => {
-      if (what !== 'create' || onedrive.contents().size !== 1) return;
+      if (what !== 'create' || a.next.lists !== 2) return;
       a.next.before = null;
       const renewed = { ...MICROSOFT, refreshToken: 'm2' };
       expect((await a.service.renewed(renewed)) || (await a.accounts.renew(renewed))).toBe(true);
@@ -589,7 +593,7 @@ describe('a switch another PC, or this one, was stopped in', () => {
   it('Google disconnected in the middle of a switch, then started with OneDrive', async () => {
     const { a } = await two();
     a.next.before = async (what) => {
-      if (what !== 'create' || onedrive.contents().size !== 1) return;
+      if (what !== 'create' || a.next.lists !== 2) return;
       a.next.before = null;
       await a.service.disconnect('you@example.com');
     };

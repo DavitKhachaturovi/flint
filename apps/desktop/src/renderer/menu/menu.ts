@@ -247,7 +247,8 @@ export function openMenu(
   let grown = false;
   const place = (level: Level, beside: HTMLElement | null): void => {
     const { menu } = level;
-    const { width, height } = menu.getBoundingClientRect();
+    // D-200: its own size, not what shows while it opens (from a slightly smaller one).
+    const { offsetWidth: width, offsetHeight: height } = menu;
     // D-115: within the window's visible part (mini's window reaches past the screen's edge).
     const area = floatingArea();
     const tall = area.bottom - area.top;

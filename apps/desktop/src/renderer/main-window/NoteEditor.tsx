@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import type { EditorView } from '@codemirror/view';
 import { noteAppend } from '@flint/core/shorthand';
+import { SavedText } from '@flint/editor';
 import { MarkdownEditor } from '../editor/MarkdownEditor.js';
 import { useNoteEditing, type EditorWindow } from '../editor/note-editing.js';
 import type { ShowImage } from './Body.js';
 
 const SAVE_AFTER_MS = 600;
+const RETRY_SAVE_MS = 3000;
 
 /**
  * A note in the live-preview editor (M5, NOTE-01, D-79): saved 600 ms after typing stops, when the
@@ -60,8 +62,13 @@ export function NoteEditor(props: {
   const { id, text, readOnly, onId, onImage, mono, focus, onFocused } = props;
   const view = useRef<EditorView | null>(null);
   const me = props.window ?? 'main';
-  const latest = useRef({ id, value: text, dirty: false });
+  const latest = useRef({ id });
+  /** D-200: what was typed here, and what the file has of it. */
+  const [ledger] = useState(() => new SavedText(text));
   const timer = useRef<number | undefined>(undefined);
+  /** The save under way, and how often one failed in a row. */
+  const saving = useRef<Promise<unknown> | null>(null);
+  const failed = useRef(0);
   const creating = useRef<Promise<string | null> | null>(null);
   // What the editor shows: the note's text, or the other window's live text (also what it handed
   // over, kept until a newer read).
@@ -72,30 +79,50 @@ export function NoteEditor(props: {
   }, [id]);
   useEffect(() => {
     setBase(text);
-    if (latest.current.dirty) return;
-    latest.current.value = text;
   }, [text]);
 
   /** Saves what is waiting (making the note first if it has none); the text it has. */
   const saveNow = async (): Promise<string> => {
     window.clearTimeout(timer.current);
-    if (!latest.current.dirty) return latest.current.value;
+    // Nothing the file hasn't got, or won't have in a moment (typed and taken back, say): what
+    // changed elsewhere meanwhile isn't written over.
+    if (!ledger.unsaved) {
+      await saving.current;
+      return ledger.value;
+    }
     if (!latest.current.id) {
-      if (!props.create) return latest.current.value;
+      if (!props.create) return ledger.value;
       creating.current ??= props.create();
       const made = await creating.current;
-      if (!made) return latest.current.value;
-      latest.current.id = made;
-      onId(made, '');
+      if (!made) return ledger.value;
+      if (!latest.current.id) {
+        latest.current.id = made;
+        onId(made, '');
+      }
+      // Another key that waited for the note too has sent it all: sent again, it would count as
+      // written even if that save fails (D-200).
+      if (!ledger.unsaved) {
+        await saving.current;
+        return ledger.value;
+      }
     }
-    const { id: noteId, value: noteText } = latest.current;
-    latest.current.dirty = false;
-    const outcome = await window.flintMain.saveNote(noteId, noteText);
+    const { id: noteId } = latest.current;
+    const sent = ledger.value;
+    // D-198: with the text the file had, so main keeps what was added at its end meanwhile.
+    const before = ledger.save();
+    const save = window.flintMain.saveNote(noteId, sent, before).catch(() => null);
+    saving.current = save;
+    const outcome = await save;
+    ledger.saved(sent, outcome?.ok === true);
+    if (outcome?.ok) failed.current = 0;
+    // Not saved (another program holds the file, a full disk): tried again, for a while.
+    else if (view.current && ++failed.current <= 20)
+      timer.current = window.setTimeout(() => void saveRef.current(), RETRY_SAVE_MS);
     if (outcome?.ok && outcome.listId !== noteId) {
       latest.current.id = outcome.listId;
       onId(outcome.listId, noteId);
     }
-    return noteText;
+    return sent;
   };
   const saveRef = useRef(saveNow);
   saveRef.current = saveNow;
@@ -107,7 +134,6 @@ export function NoteEditor(props: {
   useEffect(() => {
     if (editing.liveText === null) return;
     setBase(editing.liveText);
-    if (!latest.current.dirty) latest.current.value = editing.liveText;
   }, [editing.liveText]);
   const locked = editing.elsewhere !== null;
   // A note made on the first keystroke was focused before it had an ID: it claims it once it has.
@@ -183,10 +209,9 @@ export function NoteEditor(props: {
           openLink: (href) => window.flintMain.openLink(href),
           openImage: (images, index) => onImage(images, index),
         }}
+        ledger={ledger}
         onChange={(value) => {
           props.onText?.(value);
-          latest.current.value = value;
-          latest.current.dirty = true;
           editing.typed(value);
           window.clearTimeout(timer.current);
           // The first keystroke of a note not made yet makes it at once.

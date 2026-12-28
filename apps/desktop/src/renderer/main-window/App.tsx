@@ -133,6 +133,7 @@ import { setConflictDevice } from '@flint/editor';
 import { setLinkedSync } from '../media/media.js';
 import {
   syncedAgo,
+  waitingCount,
   type SyncAction,
   type SyncEverythingPreview,
   type SyncStatusView,
@@ -954,6 +955,43 @@ export function App(): ReactElement {
       { dismiss: { label: 'Later' }, ms: UPDATE_TOAST_MS },
     );
   }, [updates, onScreen, showToast]);
+  /** Opens the sync card; null while its button isn't on screen. */
+  const showSyncCard = useRef<(() => void) | null>(null);
+  /** D-199: full drives already told about: again only once there was room in between. */
+  const toldFull = useRef(new Set<string>());
+  useEffect(() => {
+    if (!onScreen) return;
+    const told = toldFull.current;
+    /** Each with what the toast says when it is full, and nothing while that isn't known. */
+    const tell = (key: string, full: boolean, room: boolean, say: () => void): void => {
+      if (room) told.delete(key);
+      if (!full || told.has(key)) return;
+      told.add(key);
+      say();
+    };
+    const { problem } = sync;
+    tell('own', problem?.kind === 'quota', sync.phase === 'synced', () => {
+      if (!problem) return;
+      showToast(`${providerOf(sync).cloud} is full · ${waitingCount(problem)}`, false, {
+        label: 'Show',
+        run: () => {
+          if (showSyncCard.current) showSyncCard.current();
+          else openSettingsRef.current('sync');
+        },
+      });
+    });
+    for (const space of spaces)
+      tell(space.id, space.sync?.full !== undefined, space.sync?.phase === 'synced', () =>
+        showToast(
+          `${space.sync?.problem ?? ''} · ${space.name} isn’t syncing all your changes`,
+          false,
+          {
+            label: 'Show',
+            run: () => openSettingsRef.current('spaces'),
+          },
+        ),
+      );
+  }, [sync, spaces, onScreen, showToast]);
   /** APP-14, D-113: the capture tip's pattern (a task added right after coming to the front). */
   const frontAdd = useFrontAdds();
   /**
@@ -4593,7 +4631,7 @@ export function App(): ReactElement {
           onEdit={() => setEditingBody(task.key)}
           onDone={(body) => saveBody(task.key, body)}
           // D-87: saved as it is typed, and if the editor goes without being left.
-          onSave={(body) => void change({ kind: 'body', key: task.key, body })}
+          onSave={(body) => change({ kind: 'body', key: task.key, body })}
           onOpenPage={() => openPage(task.key)}
           onImage={showImage}
           onRemovePart={(body, kind) => removePart(task.key, body, kind)}
@@ -5869,6 +5907,16 @@ export function App(): ReactElement {
                 keywords: 'sync google drive cloud turn off disconnect',
                 run: () => setSyncDialog({ kind: 'stop-own' }),
               },
+              ...(sync.problem?.kind === 'quota'
+                ? [
+                    {
+                      id: 'sync:free-space',
+                      label: `Free up space in ${cloud}`,
+                      keywords: 'sync google drive onedrive full storage quota room',
+                      run: () => void syncAct({ kind: 'free-space', provider: sync.provider }),
+                    },
+                  ]
+                : []),
               // D-197: from one place to the other, and along with another PC's switch.
               ...(sync.moving !== null
                 ? sync.moving.settled
@@ -6290,7 +6338,7 @@ export function App(): ReactElement {
           ),
       ),
     onReminder: (task, anchor) => changeReminder(task, anchor),
-    onBody: (key, body) => void change({ kind: 'body', key, body }),
+    onBody: (key, body) => change({ kind: 'body', key, body }),
     onRemovePart: (key, body, kind) => removePart(key, body, kind),
     onAddSubtask: addSubtask,
     onImage: showImage,
@@ -6394,6 +6442,14 @@ export function App(): ReactElement {
         </span>
       );
     }
+    // D-199: it waits for room, also one that never got there.
+    if (sync.problem?.waiting?.some((entry) => entry.listId === id))
+      return (
+        <span className="sync-line">
+          <CloudIcon size={13} mark="alert" />
+          Not syncing · {cloud} is full
+        </span>
+      );
     if (!listSyncs(sync, id)) return null;
     const ago = syncedAgo(sync.lastSync, minute);
     const conflicts = sync.conflicts.find((entry) => entry.listId === id)?.count ?? 0;
@@ -6577,6 +6633,7 @@ export function App(): ReactElement {
                       lists={lists}
                       onSettings={() => openSettings('sync')}
                       onOpen={(id) => openList(id)}
+                      show={showSyncCard}
                     />
                   )}
                   {(() => {
@@ -6874,7 +6931,7 @@ export function App(): ReactElement {
                       readOnly={view.readOnly !== null}
                       onBack={leavePage}
                       onTitle={(text) => void change({ kind: 'edit', key: pageTask.key, text })}
-                      onBody={(body) => void change({ kind: 'body', key: pageTask.key, body })}
+                      onBody={(body) => change({ kind: 'body', key: pageTask.key, body })}
                       onAddSubtask={() => addSubtask(pageTask)}
                       onImage={showImage}
                       onRemovePart={(body, kind) => removePart(pageTask.key, body, kind)}
@@ -8107,15 +8164,22 @@ type SyncDialogState =
 /** SYNC-01, D-161: the sidebar's Show filter (the sort menu). */
 type SyncFilter = 'all' | 'synced' | 'local';
 
+/** What needs attention among some lists or notes; `full`: the drive one of them waits for. */
+interface Attention {
+  readonly conflicts: number;
+  readonly newer: number;
+  readonly full: string | null;
+}
+
 /**
  * SYNC-01, D-163: unresolved sync conflicts in these lists or notes; SYNC-02 (D-166): and how many
- * of them wait for a newer Flint.
+ * of them wait for a newer Flint; D-199: or for room in a full drive.
  */
-function conflictsIn(
-  sync: SyncStatusView,
-  ids: readonly string[],
-): { readonly conflicts: number; readonly newer: number } {
+function conflictsIn(sync: SyncStatusView, ids: readonly string[]): Attention {
   return {
+    full: (sync.problem?.waiting ?? []).some((entry) => ids.includes(entry.listId))
+      ? providerOf(sync).cloud
+      : null,
     conflicts: sync.conflicts
       .filter((entry) => ids.includes(entry.listId))
       .reduce((sum, entry) => sum + entry.count, 0),
@@ -8129,14 +8193,13 @@ function conflictsIn(
  * Synced items carry no mark otherwise: the list's header says it syncs, and the Show filter picks
  * synced items out.
  */
-function NavCloud(props: {
-  readonly attention: { readonly conflicts: number; readonly newer: number };
-}): ReactElement | null {
-  const { conflicts, newer } = props.attention;
-  if (conflicts === 0 && newer === 0) return null;
+function NavCloud(props: { readonly attention: Attention }): ReactElement | null {
+  const { conflicts, newer, full } = props.attention;
+  if (conflicts === 0 && newer === 0 && full === null) return null;
   const title = [
     conflicts === 0 ? '' : conflicts === 1 ? '1 sync conflict' : `${conflicts} sync conflicts`,
     newer === 0 ? '' : 'Needs a newer Flint to sync',
+    full === null ? '' : `Not syncing: ${full} is full`,
   ]
     .filter((part) => part !== '')
     .join(' · ');
@@ -8260,8 +8323,22 @@ function NavItem(props: {
           event.detail === 1 &&
           !event.ctrlKey &&
           !event.shiftKey
-        )
-          slow.current = window.setTimeout(onRename, RENAME_DELAY_MS);
+        ) {
+          // D-200: a press or a key anywhere in between is going on with something else: a name
+          // field opening then would take what is typed there.
+          const start = window.setTimeout(() => {
+            stop();
+            onRename();
+          }, RENAME_DELAY_MS);
+          const stop = (): void => {
+            window.clearTimeout(start);
+            window.removeEventListener('pointerdown', stop, true);
+            window.removeEventListener('keydown', stop, true);
+          };
+          window.addEventListener('pointerdown', stop, true);
+          window.addEventListener('keydown', stop, true);
+          slow.current = start;
+        }
       }}
       onDoubleClick={(event) => {
         if (!onRename || event.ctrlKey || event.shiftKey) return;
@@ -8502,7 +8579,7 @@ function TaskPage(props: {
   readonly readOnly: boolean;
   readonly onBack: () => void;
   readonly onTitle: (text: string) => void;
-  readonly onBody: (body: string) => void;
+  readonly onBody: (body: string) => unknown;
   readonly onAddSubtask: () => void;
   readonly onImage: ShowImage;
   /** D-80: a code block or an image deleted from the body. */

@@ -1598,24 +1598,28 @@ async function start(): Promise<void> {
         return { ok: false, problem: 'Flint could not change the sidebar' } as const;
       });
   });
-  ipcMain.handle(Channels.mainSaveNote, async (event, id: unknown, text: unknown) => {
-    if (!owns(event.sender) || typeof id !== 'string' || typeof text !== 'string') return null;
-    const now = new Date();
-    const outcome = await workspace.saveNote(id, text, now).catch((error: unknown) => {
-      log(`could not save the note: ${String(error)}`);
-      return { ok: false, problem: 'Flint could not save the note' } as const;
-    });
-    // D-122: step 4: a quick note with something in it (an empty one opened isn't "made").
-    if (
-      outcome.ok &&
-      tour.running &&
-      tour.currentStep === 3 &&
-      text.trim() !== '' &&
-      workspace.summaries(now).some((list) => list.id === outcome.listId && list.quick)
-    )
-      tourEvent('made');
-    return outcome;
-  });
+  ipcMain.handle(
+    Channels.mainSaveNote,
+    async (event, id: unknown, text: unknown, base: unknown) => {
+      if (!owns(event.sender) || typeof id !== 'string' || typeof text !== 'string') return null;
+      const now = new Date();
+      const shown = typeof base === 'string' ? base : undefined;
+      const outcome = await workspace.saveNote(id, text, now, shown).catch((error: unknown) => {
+        log(`could not save the note: ${String(error)}`);
+        return { ok: false, problem: 'Flint could not save the note' } as const;
+      });
+      // D-122: step 4: a quick note with something in it (an empty one opened isn't "made").
+      if (
+        outcome.ok &&
+        tour.running &&
+        tour.currentStep === 3 &&
+        text.trim() !== '' &&
+        workspace.summaries(now).some((list) => list.id === outcome.listId && list.quick)
+      )
+        tourEvent('made');
+      return outcome;
+    },
+  );
   // AGENT-01, D-198: Copy ID: only an ID (a short word), never text from a page.
   ipcMain.handle(Channels.mainCopyId, async (event, id: unknown) => {
     if (!owns(event.sender) || typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) return false;
@@ -2905,9 +2909,15 @@ async function start(): Promise<void> {
           onStatus: (view) => {
             // D-198: connected just now (not at a start): the reminders already passed in the lists
             // about to arrive don't all ring here.
-            const on = !['unavailable', 'disconnected', 'signing-in'].includes(view.phase);
-            if (on && syncWasOn === false) remindersJoined();
-            if (view.phase !== 'unavailable') syncWasOn = on;
+            // Signing in again, or to switch, is no new start: a task that arrives after it rings.
+            const off =
+              view.phase === 'disconnected' ||
+              (view.phase === 'signing-in' && view.signing?.why === 'start');
+            if (off) syncWasOn = false;
+            else if (view.phase !== 'unavailable' && view.phase !== 'signing-in') {
+              if (syncWasOn === false) remindersJoined();
+              syncWasOn = true;
+            }
             if (!mainWindow.isDestroyed())
               mainWindow.webContents.send(Channels.mainSyncChanged, view);
           },
@@ -3180,8 +3190,8 @@ async function start(): Promise<void> {
     powerMonitor.on('resume', () => hub.service.wake());
     app.on('before-quit', () => void hub.stop());
     // The spaces preview (11 Dec 2026): Drive's change feed, one call per account, at a pace that
-    // follows Flint: about every 3 s in front, 30 s behind other windows, 3 min while the PC is
-    // idle; at once when a Flint window comes to the front. A change starts the rounds it needs.
+    // follows Flint: every second in front, 10 s behind other windows, 3 min while the PC is idle
+    // (D-199); at once when a Flint window comes to the front. A change starts the rounds it needs.
     /** Test runs: an account whose sign-in no longer works. */
     const signedOutFeed: FeedSource = {
       changesStart: () => Promise.reject(new DriveError('auth')),
@@ -3216,16 +3226,20 @@ async function start(): Promise<void> {
         pace: () =>
           syncHooks
             ? 500
-            : BrowserWindow.getFocusedWindow()
-              ? 3_000
-              : powerMonitor.getSystemIdleTime() >= 300
-                ? 180_000
-                : 30_000,
-        onChanges: (account, fileIds, spaces) => {
+            : powerMonitor.getSystemIdleTime() >= 300
+              ? // (In front of a PC nobody is at: every 10 s, as nothing says when they are back.)
+                BrowserWindow.getFocusedWindow()
+                ? 10_000
+                : 180_000
+              : BrowserWindow.getFocusedWindow()
+                ? 1_000
+                : 10_000,
+        onChanges: (account, fileIds, spaces, contents) => {
           hub.service.remoteChanged(account, fileIds);
           const known = hub.service.spaceFileIds(account);
-          if (![...fileIds].some((id) => !known.has(id))) return;
-          if (sync && account === personalAccount) sync.remoteChanged();
+          const others = new Set([...fileIds].filter((id) => !known.has(id)));
+          if (others.size === 0) return;
+          if (sync && account === personalAccount) sync.remoteChanged(others, contents);
           if (spaces) lookForOwnSoon();
         },
         onGap: (account) => {
@@ -3404,6 +3418,7 @@ async function start(): Promise<void> {
         sync: {
           phase: found.status.phase,
           problem: found.status.problem,
+          ...(found.full && { full: found.full }),
           lastSync: found.status.lastSync,
         },
       }),

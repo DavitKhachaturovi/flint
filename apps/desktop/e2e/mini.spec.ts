@@ -1094,7 +1094,7 @@ test('the list tab shows any task list: a click on the active tab (or its chevro
   // From another tab, the chevron opens the picker; the pick shows the tab. Inbox comes back.
   await mini.keyboard.press('Control+1');
   await expect(mini.locator('.mini-tabs .trash-tab.on')).toHaveText('Today');
-  await mini.locator('.mini-tab-pick').click();
+  await mini.locator('.mini-tab-list .mini-tab-pick').click();
   await expect(picker.locator('.fl-picker-row', { hasText: 'Inbox' })).toHaveCount(1);
   await expect(picker.locator('.fl-picker-row', { hasText: 'Work' })).toHaveCount(0);
   await picker.locator('.fl-picker-row', { hasText: 'Inbox' }).click();

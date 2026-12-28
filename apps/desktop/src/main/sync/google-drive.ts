@@ -5,9 +5,13 @@
  * the PC that wrote it), so nothing is matched by name alone. Requests go through sync's own
  * session (`fetch`), with the access token from `token()`.
  */
+import { createHash } from 'node:crypto';
 import { FILES_MIME_TYPE, MINE_MIME_TYPE, SPACE_MIME_TYPE } from '@flint/core/spaces';
 import {
   DriveError,
+  metaOf,
+  readMoved,
+  type CompatFile,
   type Drive,
   type RemoteFile,
   type RemoteFolder,
@@ -15,10 +19,11 @@ import {
 } from '@flint/core/sync';
 import { DRIVE_API, DRIVE_UPLOAD } from './google.js';
 import type { Fetch } from './oauth.js';
+import { RequestPace, retryAfter } from './request-pace.js';
 
 const FOLDER_TYPE = 'application/vnd.google-apps.folder';
 const FILE_FIELDS =
-  'id,name,mimeType,trashed,parents,appProperties,md5Checksum,headRevisionId,size,modifiedTime';
+  'id,name,mimeType,trashed,parents,appProperties,md5Checksum,headRevisionId,size,modifiedTime,createdTime';
 const SIMPLE_LIMIT = 5 * 1024 * 1024;
 const SUBFOLDERS = { attachment: 'attachments', meta: '.flint-sync' } as const;
 
@@ -33,14 +38,35 @@ interface ApiFile {
   headRevisionId?: string;
   size?: string;
   modifiedTime?: string;
+  createdTime?: string;
 }
 
-const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+/** Requests tried again while Drive is busy, and how long each wait may be. */
+const TRIES = 4;
+const LONGEST_WAIT_MS = 30_000;
+/** After that many the cheap question is given up for the account (until Flint starts again). */
+const MISLED = 5;
+/** After a folder is made: how often it is looked for, for how long at least, and at most. */
+const LOOK_EVERY_MS = 1_500;
+const LOOK_FOR_MS = 3_000;
+const LOOK_AT_MOST_MS = 12_000;
+/** How long the names of the folders above are taken for the same (they are only shown). */
+const PATH_FOR_MS = 10 * 60_000;
+
+/** What tells Flint's folders from others of their name. */
+type FolderMark = 'flintFolder' | 'flintSpaces';
+
+/** By Drive's own clock, the ID deciding between two of the same moment: alike on every PC. */
+const olderFirst = (one: ApiFile, other: ApiFile): number =>
+  (Date.parse(one.createdTime ?? '') || 0) - (Date.parse(other.createdTime ?? '') || 0) ||
+  (one.id < other.id ? -1 : one.id > other.id ? 1 : 0);
 
 export interface GoogleDriveOptions {
   readonly fetch: Fetch;
   /** A valid access token (refreshed when needed); `fresh`: the last one was refused. */
   readonly token: (fresh: boolean) => Promise<string>;
+  readonly pace?: RequestPace;
+  readonly wait?: (ms: number) => Promise<void>;
 }
 
 export class GoogleDrive implements Drive {
@@ -48,10 +74,23 @@ export class GoogleDrive implements Drive {
   private readonly token: (fresh: boolean) => Promise<string>;
   /** Subfolder IDs per sync folder and kind. */
   private readonly subfolders = new Map<string, string>();
+  /** Subfolders being looked for or made, so that files made side by side share one. */
+  private readonly making = new Map<string, Promise<string>>();
+  private readonly pace: RequestPace;
+  private readonly wait: (ms: number) => Promise<void>;
+  /** The sync folder this PC made, until it is known to have files in it (`folder`). */
+  private made: { readonly id: string; readonly name: string } | null = null;
+  /** The names above a folder, by its parent's ID. */
+  private above: { readonly parent: string; readonly names: string[]; readonly at: number } | null =
+    null;
+  /** Times in a row `changes/startPageToken` named a change the list knew nothing of. */
+  private misled = 0;
 
   constructor(options: GoogleDriveOptions) {
     this.fetch = options.fetch;
     this.token = options.token;
+    this.pace = options.pace ?? new RequestPace();
+    this.wait = options.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
   /** One request, with the token, retried on 401 (once, a fresh token) and on 429/5xx (backing off). */
@@ -61,7 +100,9 @@ export class GoogleDrive implements Drive {
     notFound?: () => never,
   ): Promise<Response> {
     let fresh = false;
-    for (let attempt = 0; ; attempt++) {
+    const write = init.method !== undefined && init.method !== 'GET';
+    for (let attempt = 1; ; attempt++) {
+      await this.pace.ready(write);
       const token = await this.token(fresh);
       let response: Response;
       try {
@@ -85,21 +126,24 @@ export class GoogleDrive implements Drive {
       const text = await response.text().catch(() => '');
       if (
         response.status === 403 &&
-        /storageQuotaExceeded|quotaExceeded"|The user's Drive storage quota/i.test(text)
+        /storageQuotaExceeded|The user's Drive storage quota/i.test(text)
       ) {
         throw new DriveError('quota');
       }
-      if (
-        (response.status === 429 ||
-          response.status >= 500 ||
-          /rateLimitExceeded|userRateLimitExceeded/.test(text)) &&
-        attempt < 3
-      ) {
-        await wait(2000 * 2 ** attempt);
+      // Too many requests (a 403 too): it passes, and is no fault of this file.
+      const busy =
+        response.status === 429 ||
+        response.status >= 500 ||
+        // (Too many invites, `sharingRateLimitExceeded`, is another matter: that takes a day.)
+        (response.status === 403 &&
+          /"(?:userR|r)ateLimitExceeded"|User rate limit exceeded/.test(text));
+      if (busy && attempt < TRIES) {
+        const backOff = 1000 * 2 ** attempt * (1 + Math.random() / 4);
+        // Every other request of this account waits too.
+        this.pace.hold(Math.min(retryAfter(response) ?? backOff, LONGEST_WAIT_MS));
         continue;
       }
-      if (response.status === 429 || response.status >= 500)
-        throw new DriveError('offline', `Drive answered ${response.status}`);
+      if (busy) throw new DriveError('offline', `Drive answered ${response.status}`);
       throw new DriveError('other', `Drive answered ${response.status}: ${text.slice(0, 200)}`);
     }
   }
@@ -119,6 +163,7 @@ export class GoogleDrive implements Drive {
       revision: file.md5Checksum ?? file.headRevisionId ?? file.modifiedTime ?? '',
       size: Number(file.size ?? 0),
       modifiedTime: file.modifiedTime ? Date.parse(file.modifiedTime) : 0,
+      ...(file.createdTime !== undefined && { created: Date.parse(file.createdTime) }),
       device: properties['device'] ?? null,
       ...(file.headRevisionId !== undefined && { version: file.headRevisionId }),
     };
@@ -156,10 +201,31 @@ export class GoogleDrive implements Drive {
     return body.startPageToken;
   }
 
-  /** The files changed since `token` (one call when nothing changed) and the token to ask next. */
-  async changes(token: string): Promise<{ fileIds: string[]; token: string; spaces: boolean }> {
+  /**
+   * How often to ask, given Flint's pace: as often as it likes while the cheap question tells
+   * (D-199), else as before.
+   */
+  every(pace: number): number {
+    return this.misled < MISLED ? pace : Math.max(pace, pace <= 1000 ? 3_000 : 30_000);
+  }
+
+  /**
+   * The files changed since `token` and the token to ask next. Whether anything changed at all is
+   * asked first, as that costs a twentieth of the list (5 quota units, not 100; D-199): the token to
+   * start from now is still the one known. An account where the two never agree is asked for the
+   * list each time.
+   */
+  async changes(token: string): Promise<{
+    fileIds: string[];
+    token: string;
+    spaces: boolean;
+    contents: ReadonlyMap<string, ChangedFile>;
+  }> {
     const fileIds: string[] = [];
+    const contents = new Map<string, ChangedFile>();
     let spaces = false;
+    const latest = this.misled < MISLED ? await this.changesStart() : null;
+    if (latest === token) return { fileIds, token, spaces, contents };
     let page = token;
     for (;;) {
       const params = new URLSearchParams({
@@ -167,19 +233,32 @@ export class GoogleDrive implements Drive {
         pageSize: '1000',
         spaces: 'drive',
         includeRemoved: 'true',
-        fields: 'nextPageToken,newStartPageToken,changes(fileId,file(mimeType))',
+        fields:
+          'nextPageToken,newStartPageToken,changes(fileId,removed,file(name,mimeType,md5Checksum,trashed,parents))',
       });
       const body = await this.json<{
-        changes?: { fileId?: string; file?: { mimeType?: string } }[];
+        changes?: { fileId?: string; removed?: boolean; file?: Partial<ApiFile> }[];
         nextPageToken?: string;
         newStartPageToken?: string;
       }>(`${DRIVE_API}/changes?${params.toString()}`);
-      for (const change of body.changes ?? []) {
-        if (change.fileId) fileIds.push(change.fileId);
-        spaces ||= change.file?.mimeType === MINE_MIME_TYPE;
+      for (const { fileId, removed, file } of body.changes ?? []) {
+        spaces ||= file?.mimeType === MINE_MIME_TYPE;
+        if (!fileId) continue;
+        fileIds.push(fileId);
+        const { name, md5Checksum, trashed, parents } = file ?? {};
+        // (The last word about a file counts.)
+        contents.delete(fileId);
+        if (removed !== true && trashed !== true && name !== undefined && md5Checksum !== undefined)
+          contents.set(fileId, { name, revision: md5Checksum, folder: parents?.[0] ?? null });
       }
-      if (body.newStartPageToken) return { fileIds, token: body.newStartPageToken, spaces };
-      if (!body.nextPageToken) return { fileIds, token: page, spaces };
+      const next = body.newStartPageToken;
+      if (next) {
+        // Nothing changed, and still not the token just said. (Once may be a list that lags.)
+        if (latest !== null)
+          this.misled = fileIds.length === 0 && next === token ? this.misled + 1 : 0;
+        return { fileIds, token: next, spaces, contents };
+      }
+      if (!body.nextPageToken) return { fileIds, token: page, spaces, contents };
       page = body.nextPageToken;
     }
   }
@@ -195,36 +274,122 @@ export class GoogleDrive implements Drive {
         gone,
       );
       if (file.trashed) gone();
+      // Made here a moment ago and nothing in it yet (the first sync was cut off): looked once more
+      // for another, that the search didn't know then. From its first file on it stays.
+      if (this.made?.id === file.id) {
+        const { name: called } = this.made;
+        if ((await this.children(file.id)).length > 0) this.made = null;
+        else {
+          const other = await this.chosen(await this.folders('flintFolder', called));
+          if (other && other.id !== file.id) {
+            this.made = null;
+            return { id: other.id, path: await this.path(other) };
+          }
+        }
+      }
       return { id: file.id, path: await this.path(file) };
     }
     // drive.file sees only what Flint made: a folder another of this user's PCs made is reused.
+    const existing = await this.chosen(await this.folders('flintFolder', name));
+    if (existing) return { id: existing.id, path: await this.path(existing) };
+    const made = await this.makeFolder('flintFolder', name);
+    this.made = { id: made.id, name };
+    // Drive takes a second folder of the same name (D-199): another PC may be making one right now, and
+    // neither would ever see the other's lists. The search lags behind what was just made: looked for
+    // until it knows this one, and a moment longer. Then every PC takes the same (`chosen`). The other
+    // one stays, empty: whether another PC has just put something in it can't be told for sure.
+    for (let looked = LOOK_EVERY_MS; ; looked += LOOK_EVERY_MS) {
+      await this.wait(LOOK_EVERY_MS);
+      const all = await this.folders('flintFolder', name);
+      const known = all.some((file) => file.id === made.id);
+      if ((!known || looked < LOOK_FOR_MS) && looked < LOOK_AT_MOST_MS) continue;
+      const one = (await this.chosen(known ? all : [...all, made])) ?? made;
+      if (one.id === made.id) return { id: made.id, path: `My Drive › ${made.name}` };
+      this.made = null;
+      return { id: one.id, path: await this.path(one) };
+    }
+  }
+
+  /**
+   * The one of several sync folders that every PC takes (D-199): where something happened last (a
+   * device synced, or your lists moved away: a new PC has to hear that), one in use before one they
+   * left, one with lists before an empty one, the oldest. There are two when PCs made one each in the
+   * same moment (both empty: the oldest), or when a folder that was replaced by a new one came back
+   * from Drive's trash (the one in use, not the old lines).
+   */
+  private async chosen(all: readonly ApiFile[]): Promise<ApiFile | undefined> {
+    if (all.length < 2) return all[0];
+    const known = await Promise.all(
+      all.map(async (folder) => {
+        const files = await this.list(folder.id);
+        const file = metaOf(files, 'compat.json');
+        let last = 0;
+        let left = false;
+        if (file)
+          try {
+            const text = Buffer.from(await this.read(file)).toString('utf8');
+            const compat = JSON.parse(text) as Partial<CompatFile> | null;
+            const moved = readMoved(compat);
+            const seen = Object.values(compat?.devices ?? {}).map(
+              (device) => Date.parse(String(device?.seen)) || 0,
+            );
+            last = Math.max(0, moved?.at ?? 0, ...seen);
+            left = moved !== null;
+          } catch (error) {
+            const refused = error instanceof DriveError && error.problem === 'other';
+            if (!refused && !(error instanceof SyntaxError)) throw error;
+            // It says nothing, but when it was written: each device writes in it at least hourly.
+            last = file.modifiedTime;
+          }
+        const lists = files.some((each) => each.kind === 'list');
+        return { folder, order: [-last, left ? 1 : 0, lists ? 0 : 1] };
+      }),
+    );
+    known.sort((one, other) => {
+      const at = one.order.findIndex((value, index) => value !== other.order[index]);
+      return at < 0
+        ? olderFirst(one.folder, other.folder)
+        : (one.order[at] ?? 0) - (other.order[at] ?? 0);
+    });
+    return known[0]?.folder;
+  }
+
+  /** Flint's folders of that name in this account, told by their mark, the oldest first. */
+  private async folders(mark: FolderMark, name: string): Promise<ApiFile[]> {
     const params = new URLSearchParams({
-      q: `mimeType = '${FOLDER_TYPE}' and trashed = false and appProperties has { key='flintFolder' and value='1' } and name = '${name.replace(/'/g, "\\'")}'`,
+      q: `mimeType = '${FOLDER_TYPE}' and trashed = false and appProperties has { key='${mark}' and value='1' } and name = '${name.replace(/'/g, "\\'")}'`,
       fields: `files(${FILE_FIELDS})`,
       spaces: 'drive',
     });
-    const found =
-      (await this.json<{ files?: ApiFile[] }>(`${DRIVE_API}/files?${params.toString()}`)).files ??
-      [];
-    const existing = found.find((file) => file.parents?.length) ?? found[0];
-    if (existing) return { id: existing.id, path: await this.path(existing) };
-    const made = await this.json<ApiFile>(`${DRIVE_API}/files?fields=${FILE_FIELDS}`, {
+    const { files = [] } = await this.json<{ files?: ApiFile[] }>(
+      `${DRIVE_API}/files?${params.toString()}`,
+    );
+    // (One in no folder is only taken when there is no other.)
+    const placed = files.filter((file) => file.parents?.length);
+    return (placed.length > 0 ? placed : files).sort(olderFirst);
+  }
+
+  private makeFolder(mark: FolderMark, name: string): Promise<ApiFile> {
+    return this.json<ApiFile>(`${DRIVE_API}/files?fields=${FILE_FIELDS}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name,
         mimeType: FOLDER_TYPE,
         parents: ['root'],
-        appProperties: { flintFolder: '1' },
+        appProperties: { [mark]: '1' },
       }),
     });
-    return { id: made.id, path: `My Drive › ${made.name}` };
   }
 
   /** "My Drive › Flint", or with "…" where a parent isn't Flint's to see (drive.file). */
   private async path(file: ApiFile): Promise<string> {
     const names = [file.name];
     let parent = file.parents?.[0];
+    const first = parent;
+    const known = this.above;
+    if (known && known.parent === first && Date.now() - known.at < PATH_FOR_MS)
+      return ['My Drive', ...known.names, file.name].join(' › ');
     for (let depth = 0; parent && depth < 8; depth++) {
       try {
         const up = await this.json<ApiFile>(
@@ -238,17 +403,24 @@ export class GoogleDrive implements Drive {
         break;
       }
     }
+    if (first !== undefined)
+      this.above = { parent: first, names: names.slice(0, -1), at: Date.now() };
     return ['My Drive', ...names].join(' › ');
   }
 
-  private async subfolder(
-    folderId: string,
-    kind: 'attachment' | 'meta',
-    create: boolean,
-  ): Promise<string | null> {
+  private async subfolder(folderId: string, kind: 'attachment' | 'meta'): Promise<string> {
     const key = `${folderId}/${kind}`;
     const known = this.subfolders.get(key);
     if (known) return known;
+    const making =
+      this.making.get(key) ??
+      this.makeSubfolder(folderId, kind).finally(() => this.making.delete(key));
+    this.making.set(key, making);
+    return making;
+  }
+
+  private async makeSubfolder(folderId: string, kind: 'attachment' | 'meta'): Promise<string> {
+    const key = `${folderId}/${kind}`;
     const name = SUBFOLDERS[kind];
     const found = (await this.children(folderId)).find(
       (file) => file.mimeType === FOLDER_TYPE && file.name === name,
@@ -257,7 +429,6 @@ export class GoogleDrive implements Drive {
       this.subfolders.set(key, found.id);
       return found.id;
     }
-    if (!create) return null;
     const made = await this.json<ApiFile>(`${DRIVE_API}/files?fields=id`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -271,11 +442,27 @@ export class GoogleDrive implements Drive {
     const gone = (): never => {
       throw new DriveError('folder-gone');
     };
+    // Attachments, their subfolder known from before, are listed at the same time (D-199); what is in
+    // the folder now says whether it is still the one. Never the bookkeeping: it is listed after the
+    // lists, or `compat.json` could be from before a move that emptied the place in between (D-197).
+    const inside = new Map<string, Promise<ApiFile[] | null>>();
+    const early = this.subfolders.get(`${folderId}/attachment`);
+    // (One that is gone, or refused: asked again below if it is there after all.)
+    if (early)
+      inside.set(
+        early,
+        this.children(early).catch(() => null),
+      );
     const top = await this.children(folderId).catch((error: unknown) => {
       if (error instanceof DriveError && error.problem === 'other' && /404/.test(error.message))
         gone();
       throw error;
     });
+    for (const kind of ['attachment', 'meta'] as const) {
+      const key = `${folderId}/${kind}`;
+      const known = this.subfolders.get(key);
+      if (known && !top.some((file) => file.id === known)) this.subfolders.delete(key);
+    }
     const out: RemoteFile[] = [];
     for (const file of top) {
       if (file.mimeType === FOLDER_TYPE) {
@@ -287,7 +474,7 @@ export class GoogleDrive implements Drive {
               : null;
         if (!kind) continue;
         this.subfolders.set(`${folderId}/${kind}`, file.id);
-        for (const inner of await this.children(file.id)) {
+        for (const inner of (await inside.get(file.id)) ?? (await this.children(file.id))) {
           if (inner.mimeType !== FOLDER_TYPE) out.push(this.remote(inner, kind));
         }
       } else if (file.appProperties?.['flintKind'] === 'list') {
@@ -302,6 +489,12 @@ export class GoogleDrive implements Drive {
       `${DRIVE_API}/files/${encodeURIComponent(file.id)}?alt=media`,
     );
     return new Uint8Array(await response.arrayBuffer());
+  }
+
+  /** A list's revision is its content's MD5 (`remote`). */
+  holds(file: RemoteFile, content: Uint8Array): boolean {
+    if (!/^[0-9a-f]{32}$/.test(file.revision)) return true;
+    return createHash('md5').update(content).digest('hex') === file.revision;
   }
 
   private async upload(
@@ -356,7 +549,7 @@ export class GoogleDrive implements Drive {
     content: Uint8Array,
     device: string,
   ): Promise<RemoteFile> {
-    const parent = kind === 'list' ? folderId : await this.subfolder(folderId, kind, true);
+    const parent = kind === 'list' ? folderId : await this.subfolder(folderId, kind);
     const file = await this.upload(
       'POST',
       '',
@@ -431,29 +624,14 @@ export class GoogleDrive implements Drive {
   // "Flint spaces" folder, shared by Drive itself (it sends the invite e-mail). With `drive.file`,
   // a member's Flint can open them only after picking them in Google's picker. ──
 
-  /** The "Flint spaces" folder in My Drive: found by its mark (any of this account's PCs made it). */
+  /**
+   * The "Flint spaces" folder in My Drive: found by its mark (any of this account's PCs made it), the
+   * oldest when two were made at once. It is looked for each time and a space's files are known by
+   * their IDs, so a second one costs nothing: new files go to the oldest from then on.
+   */
   async spacesFolder(name: string): Promise<string> {
-    const params = new URLSearchParams({
-      q: `mimeType = '${FOLDER_TYPE}' and trashed = false and appProperties has { key='flintSpaces' and value='1' } and name = '${name.replace(/'/g, "\\'")}'`,
-      fields: 'files(id,parents)',
-      spaces: 'drive',
-    });
-    const found =
-      (await this.json<{ files?: ApiFile[] }>(`${DRIVE_API}/files?${params.toString()}`)).files ??
-      [];
-    const existing = found.find((file) => file.parents?.length) ?? found[0];
-    if (existing) return existing.id;
-    const made = await this.json<ApiFile>(`${DRIVE_API}/files?fields=id`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name,
-        mimeType: FOLDER_TYPE,
-        parents: ['root'],
-        appProperties: { flintSpaces: '1' },
-      }),
-    });
-    return made.id;
+    const [existing] = await this.folders('flintSpaces', name);
+    return (existing ?? (await this.makeFolder('flintSpaces', name))).id;
   }
 
   /** Makes a space's two files (`<name>.flintspace`, `<name>.flintfiles`) in the spaces folder. */
@@ -743,6 +921,15 @@ export class GoogleDrive implements Drive {
       { method: 'DELETE' },
     );
   }
+}
+
+/** What a file holds after a change. */
+export interface ChangedFile {
+  /** Its name in Drive. */
+  readonly name: string;
+  readonly revision: string;
+  /** The folder it is in, when said. */
+  readonly folder: string | null;
 }
 
 /** A space file's facts, as the space store reports them. */

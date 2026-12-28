@@ -1,6 +1,7 @@
 import { syntaxTree } from '@codemirror/language';
 import { ChangeSet, type ChangeSpec, type EditorState, Text } from '@codemirror/state';
 import type { SyntaxNode } from '@lezer/common';
+import { textChanges } from './text-changes.js';
 
 /**
  * GFM tables in the note editor (NOTE-10; D-141 Q9–Q11): a table's lines read into rows and cells
@@ -592,7 +593,10 @@ export function alignTable(state: EditorState, table: ParsedTable): ChangeSpec[]
     line(table.delimiter, (_cell, column) => dashes(column)),
     ...body.map((row) => line(row, (cell, column) => pad(written(cell), column))),
   ];
-  const next = lines.join('\n');
-  if (next === doc.sliceString(table.from, table.to)) return [];
-  return [{ from: table.from, to: table.to, insert: next }];
+  // Only the padding changes, so the caret stays in its cell (D-200).
+  return textChanges(doc.sliceString(table.from, table.to), lines.join('\n')).map((change) => ({
+    from: table.from + change.from,
+    to: table.from + change.to,
+    insert: change.insert,
+  }));
 }

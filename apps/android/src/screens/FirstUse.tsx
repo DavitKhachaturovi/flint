@@ -1,0 +1,99 @@
+import { type ReactElement } from 'react';
+import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import icon from '../../assets/icon.png';
+import { color, duration, font, radius } from '../theme';
+import { Icon, type IconName } from '../ui/icons';
+import { Button } from '../ui/parts';
+
+const POINTS: readonly { readonly icon: IconName; readonly text: string }[] = [
+  {
+    icon: 'phone',
+    text: 'Your notes are kept inside Flint on this phone. Uninstalling Flint deletes what isn’t exported.',
+  },
+  {
+    icon: 'cloud',
+    text: 'Sync with Flint on your PCs, through your own Google Drive, comes in a later version. There is no Flint server.',
+  },
+  { icon: 'bell', text: 'Reminders arrive as notifications. Android will ask once.' },
+];
+
+/** MOB-12: the first start: what Flint keeps, and where. */
+export function FirstUse(props: { readonly onStart: () => void }): ReactElement {
+  const insets = useSafeAreaInsets();
+  return (
+    <Animated.View
+      entering={FadeIn.duration(duration.state)}
+      exiting={FadeOut.duration(duration.state)}
+      style={[StyleSheet.absoluteFill, styles.ground]}
+    >
+      <ScrollView
+        contentContainerStyle={[
+          styles.page,
+          { paddingTop: insets.top + 56, paddingBottom: insets.bottom + 24 },
+        ]}
+      >
+        <Image accessibilityIgnoresInvertColors source={icon} style={styles.icon} />
+        <Text accessibilityRole="header" style={styles.title}>
+          Write it down <Text style={styles.strong}>before it’s gone.</Text>
+        </Text>
+        <Text style={styles.lead}>Flint on your phone: capture, Today, your lists and notes.</Text>
+        <View style={styles.points}>
+          {POINTS.map((point) => (
+            <View key={point.icon} style={styles.point}>
+              <View style={styles.tile}>
+                <Icon name={point.icon} size={17} />
+              </View>
+              <Text style={styles.text}>{point.text}</Text>
+            </View>
+          ))}
+        </View>
+        <View style={styles.grow} />
+        <Button label="Start" primary onPress={props.onStart} />
+      </ScrollView>
+    </Animated.View>
+  );
+}
+
+const styles = StyleSheet.create({
+  ground: { backgroundColor: color.groundWindow },
+  page: { flexGrow: 1, paddingHorizontal: 24 },
+  icon: { width: 64, height: 64, borderRadius: radius.card },
+  title: {
+    marginTop: 28,
+    fontFamily: font.bold,
+    fontSize: 32,
+    lineHeight: 37,
+    letterSpacing: -0.96,
+    color: color.textHeadingSoft,
+  },
+  strong: { color: color.textHighlight },
+  lead: {
+    marginTop: 12,
+    fontFamily: font.regular,
+    fontSize: 16,
+    lineHeight: 24,
+    color: color.textSecondary,
+  },
+  points: { marginTop: 36, marginBottom: 32, gap: 20 },
+  point: { flexDirection: 'row', gap: 14 },
+  tile: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.button,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: color.edgeFloat,
+    backgroundColor: color.groundTile,
+  },
+  text: {
+    flex: 1,
+    fontFamily: font.regular,
+    fontSize: 15,
+    lineHeight: 22,
+    color: color.textBody,
+  },
+  grow: { flex: 1 },
+});

@@ -703,7 +703,8 @@ test('menus, delete to trash, move between lists, list and note actions (M4 step
   // Right-click a task: its menu; Move to… opens the list picker; a new name makes a new list.
   await main.locator('.row', { hasText: 'Fix the gate' }).click({ button: 'right' });
   // D-91: in groups: Complete · Edit · Open as page / Priority ▸ · Reminder ▸ · Pin · Send to
-  // Focus (D-170) / Add ▸ / Move to… · Duplicate · Give to Claude (D-151) / More ▸ / Delete.
+  // Focus (D-170) / Add ▸ / Move to… · Duplicate · Give to Claude (D-151) · Copy ID (D-198) /
+  // More ▸ / Delete.
   await expect(menuItems).toHaveText([
     'Complete',
     'Edit',
@@ -716,6 +717,7 @@ test('menus, delete to trash, move between lists, list and note actions (M4 step
     'Move to…',
     'Duplicate',
     'Give to Claude',
+    'Copy ID',
     'More',
     'Delete',
   ]);

@@ -1,68 +1,128 @@
 /**
- * A note, or a task's notes, on the phone (MOB-07): the header, the editor (a web view,
- * NoteEditorDom) and the native keyboard bar, which shows while the keyboard is up. The text comes
- * without Flint's header and is saved as it is typed.
+ * A note, or a task's notes, on the phone (MOB-07): the header, the editor (one web view kept warm,
+ * NoteEditorDom) and the native keyboard bar, which rides on the keyboard. The screen is always
+ * there, out of sight while no note is open; opening one slides it in with the text already showing.
  */
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import {
   AppState,
   BackHandler,
   Keyboard,
   KeyboardAvoidingView,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
-import Animated, { FadeOut } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  FadeOut,
+  useAnimatedStyle,
+  useReducedMotion,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { flintSystem } from '../../modules/flint-system';
 import { color, duration, font } from '../theme';
+import { Icon, type IconName } from '../ui/icons';
 import { NotesPreview } from '../ui/NotesPreview';
 import { IconButton } from '../ui/parts';
-import NoteEditorDom, { type NoteEditorHandle } from './NoteEditorDom';
+import NoteEditorDom, {
+  type LinkSettings,
+  type NoteEditorHandle,
+  type OpenNote,
+  type SaveMoment,
+} from './NoteEditorDom';
 
 /** Leaving waits this long for the editor's last words; a web view that hangs can't keep the user. */
 const LEAVE_MS = 1_000;
+/** The editor's web view starts once the first screen is up, so it never slows that down. */
+const WARM_AFTER_MS = 800;
 
-/** The keyboard bar's buttons (D-165 Q3, mockup 14): label and the editor command they run. */
-const BAR: readonly { readonly label: string; readonly command: string; readonly a11y: string }[] =
-  [
-    { label: '[ ]', command: 'task', a11y: 'Checklist' },
-    { label: '•', command: 'bullet', a11y: 'Bulleted list' },
-    { label: '1.', command: 'number', a11y: 'Numbered list' },
-    { label: '→', command: 'indent', a11y: 'Indent' },
-    { label: '←', command: 'outdent', a11y: 'Outdent' },
-    { label: 'H', command: 'h2', a11y: 'Heading' },
-    { label: 'B', command: 'bold', a11y: 'Bold' },
-    { label: 'Undo', command: 'undo', a11y: 'Undo' },
-    { label: 'Redo', command: 'redo', a11y: 'Redo' },
-  ];
-
-/** When the text comes to be saved: while typing, on leaving Flint, on leaving the note. */
-export type SaveMoment = 'typing' | 'away' | 'leaving';
-
-export function NoteScreen(props: {
+/** What is open: a note or a task's notes. */
+export interface NoteSession {
+  /** Names it: another one opens the editor anew. */
+  readonly id: string;
   readonly title: string;
   readonly text: string;
+  readonly mono: boolean;
+  readonly readOnly: boolean;
   readonly onSave: (text: string, moment: SaveMoment) => Promise<unknown>;
+  readonly onMore?: () => void;
+}
+
+/** The keyboard bar's buttons (D-165 Q3, mockup 14). */
+const BAR: readonly {
+  readonly icon: IconName;
+  readonly command: string;
+  readonly label: string;
+}[] = [
+  { icon: 'checklist', command: 'task', label: 'Checklist' },
+  { icon: 'bullets', command: 'bullet', label: 'Bulleted list' },
+  { icon: 'numbers', command: 'number', label: 'Numbered list' },
+  { icon: 'indent', command: 'indent', label: 'Indent' },
+  { icon: 'outdent', command: 'outdent', label: 'Outdent' },
+  { icon: 'heading', command: 'h2', label: 'Heading' },
+  { icon: 'bold', command: 'bold', label: 'Bold' },
+  { icon: 'image', command: 'attach', label: 'Photo or file' },
+];
+
+export function NoteScreen(props: {
+  readonly session: NoteSession | null;
+  readonly links: LinkSettings;
   readonly onBack: () => void;
+  readonly onOpenFile: (link: string) => void;
+  /** Asks for a photo or a file; its link, or null. */
+  readonly onAttach: () => Promise<readonly string[]>;
 }): ReactElement {
-  const { onBack, onSave } = props;
+  const { session, links } = props;
   const editor = useRef<NoteEditorHandle>(null);
-  // The editor has the text from here on: what it saves must not come back into it.
-  const [text] = useState(props.text);
-  const [keyboard, setKeyboard] = useState(false);
-  const [ready, setReady] = useState(false);
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const still = useReducedMotion();
+  const [warm, setWarm] = useState(false);
+  const [keyboard, setKeyboard] = useState(false);
+  const [formats, setFormats] = useState('');
+  const [note, setNote] = useState<OpenNote | null>(null);
+  const [ready, setReady] = useState(0);
+  const latest = useRef(props);
+  latest.current = props;
+  /** The session a turn belongs to: a late answer is saved to its own note, never another. */
+  const turns = useRef(new Map<number, NoteSession>());
+  const turn = useRef(0);
   const leaving = useRef(false);
 
-  const left = useRef(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWarm(true), WARM_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const open = useCallback((next: NoteSession, text: string): void => {
+    turn.current += 1;
+    turns.current.set(turn.current, next);
+    for (const old of turns.current.keys()) if (old < turn.current - 4) turns.current.delete(old);
+    setNote({ turn: turn.current, text, mono: next.mono, readOnly: next.readOnly });
+    setFormats('');
+  }, []);
+
+  // The text is read when a note opens; what the editor saves never comes back into it.
+  const id = session?.id;
+  useEffect(() => {
+    leaving.current = false;
+    const next = latest.current.session;
+    if (!next) return;
+    setWarm(true);
+    open(next, next.text);
+  }, [id, open]);
+
   const back = useCallback((): void => {
-    if (left.current) return;
-    left.current = true;
-    onBack();
-  }, [onBack]);
+    if (!leaving.current) return;
+    leaving.current = false;
+    latest.current.onBack();
+  }, []);
   const leave = useCallback((): void => {
     if (leaving.current) return;
     leaving.current = true;
@@ -72,6 +132,7 @@ export function NoteScreen(props: {
   }, [back]);
 
   useEffect(() => {
+    if (id === undefined) return undefined;
     const listeners = [
       Keyboard.addListener('keyboardDidShow', () => setKeyboard(true)),
       Keyboard.addListener('keyboardDidHide', () => setKeyboard(false)),
@@ -84,79 +145,180 @@ export function NoteScreen(props: {
         return true;
       }),
     ];
-    return () => listeners.forEach((listener) => listener.remove());
-  }, [leave]);
+    return () => {
+      listeners.forEach((listener) => listener.remove());
+      setKeyboard(false);
+    };
+  }, [id, leave]);
 
-  const save = async (next: string, moment: SaveMoment): Promise<void> => {
-    await onSave(next, moment);
-    if (moment === 'leaving') back();
+  // Stable, so the editor is told only of what changed.
+  const calls = useMemo(
+    () => ({
+      onChange: async (from: number, text: string, moment: SaveMoment): Promise<void> => {
+        await turns.current.get(from)?.onSave(text, moment);
+        if (moment === 'leaving' && from === turn.current) back();
+      },
+      // Started, or started again after Android took its memory: with what was saved last.
+      onStart: (): Promise<void> => {
+        const now = latest.current.session;
+        if (now && turn.current > 0) open(now, now.text);
+        return Promise.resolve();
+      },
+      onReady: (from: number): Promise<void> => Promise.resolve(setReady(from)),
+      onFormats: (now: string): Promise<void> => Promise.resolve(setFormats(now)),
+      onOpenLink: async (href: string): Promise<void> => {
+        if (/^(https?|mailto|tel):/i.test(href)) await Linking.openURL(href).catch(() => undefined);
+      },
+      onOpenFile: (link: string): Promise<void> => Promise.resolve(latest.current.onOpenFile(link)),
+      firstFrame: (link: string): Promise<string | null> =>
+        flintSystem.firstFrame(decodeURIComponent(link)).catch(() => null),
+    }),
+    [back, open],
+  );
+  const dom = useMemo(
+    () =>
+      ({
+        style: { flex: 1, backgroundColor: color.groundWindow },
+        overScrollMode: 'never',
+      }) as const,
+    [],
+  );
+
+  const press = (command: string): void => {
+    if (command !== 'attach') {
+      editor.current?.run(command);
+      return;
+    }
+    void latest.current.onAttach().then((added) => {
+      for (const link of added) editor.current?.run('insert', `![](${link})`);
+    });
   };
 
+  const shown = session !== null;
+  const slide = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateX: withTiming(shown ? 0 : width, {
+          duration: still ? 0 : shown ? duration.page : duration.state,
+          easing: Easing.out(Easing.cubic),
+        }),
+      },
+    ],
+  }));
+  const on = new Set(formats.split(' '));
+
   return (
-    <KeyboardAvoidingView
-      style={styles.screen}
-      behavior="padding"
-      // The screen starts under the status bar; the keyboard is measured from the top.
-      keyboardVerticalOffset={insets.top}
+    <Animated.View
+      pointerEvents={shown ? 'auto' : 'none'}
+      importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+      style={[styles.over, { top: insets.top, paddingBottom: insets.bottom }, slide]}
     >
-      <View style={styles.header}>
-        <IconButton icon="back" label="Back" size={22} onPress={leave} />
-        <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
-          {props.title}
-        </Text>
-      </View>
-      <View style={styles.editor}>
-        <NoteEditorDom
-          ref={editor}
-          text={text}
-          onChange={save}
-          onReady={() => Promise.resolve(setReady(true))}
-          dom={{ style: { flex: 1, backgroundColor: color.groundWindow } }}
-        />
-        {/* The text at once, until the web view has it (MOB-07: a note opens with its screen). */}
-        {!ready && (
-          <Animated.View
-            exiting={FadeOut.duration(duration.fast)}
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, styles.preview]}
-          >
-            <NotesPreview text={text} />
-          </Animated.View>
-        )}
-      </View>
-      {keyboard && (
-        <ScrollView
-          horizontal
-          keyboardShouldPersistTaps="always"
-          style={styles.bar}
-          contentContainerStyle={styles.barContent}
-          accessibilityRole="toolbar"
-          accessibilityLabel="Formatting"
-        >
-          {BAR.map((button) => (
-            <Pressable
-              key={button.command}
-              accessibilityRole="button"
-              accessibilityLabel={button.a11y}
-              onPress={() => editor.current?.run(button.command)}
-              style={({ pressed }) => [styles.barButton, pressed && styles.barButtonOn]}
+      <KeyboardAvoidingView
+        style={styles.screen}
+        behavior="padding"
+        // The screen starts under the status bar; the keyboard is measured from the top.
+        keyboardVerticalOffset={insets.top}
+      >
+        <View style={styles.header}>
+          <IconButton icon="back" label="Back" size={22} onPress={leave} />
+          <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
+            {session?.title}
+          </Text>
+          {session?.onMore && (
+            <IconButton
+              icon="more"
+              label="More"
+              onPress={() => {
+                // The menu may rename or delete it: what was typed is saved first.
+                editor.current?.run('flush', 'away');
+                Keyboard.dismiss();
+                session.onMore?.();
+              }}
+            />
+          )}
+        </View>
+        <View style={styles.screen}>
+          {warm && (
+            <NoteEditorDom
+              ref={editor}
+              root={flintSystem.root}
+              note={note}
+              links={links}
+              dom={dom}
+              {...calls}
+            />
+          )}
+          {/* The text at once, until the web view has it. */}
+          {session && note && ready !== note.turn && (
+            <Animated.View
+              exiting={FadeOut.duration(duration.fast)}
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, styles.preview]}
             >
-              <Text style={styles.barLabel}>{button.label}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-      )}
-    </KeyboardAvoidingView>
+              <NotesPreview text={note.text} />
+            </Animated.View>
+          )}
+        </View>
+        {keyboard && session && !session.readOnly && (
+          <View style={styles.bar} accessibilityRole="toolbar" accessibilityLabel="Formatting">
+            <ScrollView
+              horizontal
+              keyboardShouldPersistTaps="always"
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.barContent}
+            >
+              {BAR.map((button) => (
+                <Pressable
+                  key={button.command}
+                  accessibilityRole="button"
+                  accessibilityLabel={button.label}
+                  accessibilityState={{ selected: on.has(button.command) }}
+                  onPress={() => press(button.command)}
+                  style={({ pressed }) => [
+                    styles.barButton,
+                    (pressed || on.has(button.command)) && styles.barButtonOn,
+                  ]}
+                >
+                  <Icon
+                    name={button.icon}
+                    color={on.has(button.command) ? color.textHighlight : color.textIcon}
+                  />
+                </Pressable>
+              ))}
+              <View style={styles.barLine} />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Undo"
+                accessibilityHint="Hold to redo"
+                accessibilityActions={[{ name: 'longpress', label: 'Redo' }]}
+                onAccessibilityAction={() => press('redo')}
+                onPress={() => press('undo')}
+                onLongPress={() => press('redo')}
+                style={({ pressed }) => [styles.barButton, pressed && styles.barButtonOn]}
+              >
+                <Icon name="undo" />
+              </Pressable>
+            </ScrollView>
+          </View>
+        )}
+      </KeyboardAvoidingView>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: color.groundWindow },
+  over: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: color.groundWindow,
+  },
+  screen: { flex: 1, overflow: 'hidden' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 4,
-    paddingRight: 20,
+    paddingHorizontal: 4,
     paddingTop: 10,
   },
   title: {
@@ -166,10 +328,8 @@ const styles = StyleSheet.create({
     fontSize: 17,
     color: color.textHighlight,
   },
-  editor: { flex: 1, overflow: 'hidden' },
   preview: { backgroundColor: color.groundWindow, paddingHorizontal: 20, paddingTop: 8 },
   bar: {
-    flexGrow: 0,
     height: 58,
     backgroundColor: color.groundCard,
     borderTopWidth: 1,
@@ -177,13 +337,12 @@ const styles = StyleSheet.create({
   },
   barContent: { alignItems: 'center', paddingHorizontal: 6, gap: 2 },
   barButton: {
-    minWidth: 44,
+    width: 44,
     height: 44,
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 8,
   },
-  barButtonOn: { backgroundColor: color.groundTile },
-  barLabel: { fontSize: 16, color: color.textBody, fontWeight: '600' },
+  barButtonOn: { backgroundColor: color.groundAction },
+  barLine: { width: 1, height: 26, marginHorizontal: 2, backgroundColor: color.edgeFloat },
 });

@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   FadeIn,
@@ -11,8 +11,9 @@ import { useFlint } from '../flint';
 import { color, duration, font, radius, size } from '../theme';
 import { Icon } from '../ui/icons';
 import { IconButton } from '../ui/parts';
+import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
 import { TaskRow, type RowActions } from '../ui/TaskRow';
-import type { ListItem } from '../workspace/views';
+import { sortTasks, type ListItem, type TaskSort } from '../workspace/views';
 
 type Item =
   | {
@@ -23,14 +24,25 @@ type Item =
     }
   | { readonly id: 'completed'; readonly count: number };
 
+const SORTED: Readonly<Record<TaskSort, string>> = {
+  priority: 'Sorted by priority',
+  reminder: 'Sorted by reminder time',
+  added: 'Sorted by date added',
+};
+
 /** A task list as a screen (MOB-05), Inbox too: the open tasks in a card, Completed under them. */
 export function TaskList(props: {
   readonly id: string;
   readonly actions: RowActions;
   readonly onMore: () => void;
   readonly onBack?: () => void;
+  /** TASK-08: a temporary order, for this look at the list only. */
+  readonly sort: TaskSort | null;
+  readonly onSort: (sort: TaskSort | null) => void;
+  readonly onSortMenu: () => void;
 }): ReactElement {
-  const { workspace, now } = useFlint();
+  const { workspace, now, act } = useFlint();
+  const { sort } = props;
   const [shown, setShown] = useState(false);
   const list = workspace.list(props.id, now);
   const turn = useAnimatedStyle(() => ({
@@ -44,9 +56,45 @@ export function TaskList(props: {
       first: index === 0,
       last: index === parts.length - 1,
     }));
+  // Sorted, only the tasks show: headings and text have no place in that order (TASK-08).
+  const shownItems: readonly ListItem[] = !list
+    ? []
+    : sort
+      ? sortTasks(
+          list.items.flatMap((item) => (item.kind === 'task' ? [item.task] : [])),
+          sort,
+        ).map((task) => ({ kind: 'task', task }))
+      : list.items;
+  const open = card(shownItems, 'text');
+  const keys = open.map(({ id }) => id);
+  const joined = keys.join('\n');
+  const isTask = new Set(
+    open.flatMap((item) => ('part' in item && item.part.kind === 'task' ? [item.id] : [])),
+  );
+  const tasks = [...isTask].join('\n');
+  // Dropped between other tasks; headings and text between them stay where they are (D-22).
+  const onDrop = useCallback(
+    (key: string, to: number): Promise<unknown> => {
+      const all = joined.split('\n');
+      const known = new Set(tasks.split('\n'));
+      const from = all.indexOf(key);
+      if (from === to) return Promise.resolve();
+      const rest = all.filter((id) => id !== key);
+      const above = rest.slice(0, to).findLast((id) => known.has(id));
+      const below = rest.slice(to).find((id) => known.has(id));
+      const [at, other] =
+        to > from ? (['after', above] as const) : (['before', below ?? above] as const);
+      if (other === undefined) return Promise.resolve();
+      return act((flint, now) => flint.place(key, at, other, now));
+    },
+    [act, joined, tasks],
+  );
+  const reorder = useReorder(keys, onDrop);
+  const movable = sort === null && list?.readOnly === null;
+  const copy = open.find(({ id }) => id === reorder.lifted);
   const items: Item[] = list
     ? [
-        ...card(list.items, 'text'),
+        ...open,
         ...(list.completed.length > 0
           ? [{ id: 'completed' as const, count: list.completed.length }]
           : []),
@@ -59,73 +107,134 @@ export function TaskList(props: {
       ]
     : [];
 
+  // Only what is new fades in, not a row that scrolls into view.
+  const ids = items.map(({ id }) => id).join('\n');
+  const known = useRef<ReadonlySet<string> | null>(null);
+  useEffect(() => {
+    known.current = new Set(ids.split('\n'));
+  }, [ids]);
+  const isNew = (id: string): boolean => known.current?.has(id) === false;
+
   return (
     <View style={styles.screen}>
       <View style={[styles.header, !props.onBack && styles.headerTab]}>
         {props.onBack && <IconButton icon="back" label="Back" size={22} onPress={props.onBack} />}
         <View style={styles.grow} />
-        {props.onBack && <IconButton icon="more" label="More" onPress={props.onMore} />}
+        <IconButton icon="sort" label="Sort" on={sort !== null} onPress={props.onSortMenu} />
+        <IconButton icon="more" label="More" onPress={props.onMore} />
       </View>
-      <Animated.FlatList
-        data={items}
-        keyExtractor={(item) => item.id}
-        itemLayoutAnimation={LinearTransition.duration(duration.state)}
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={
-          <Text accessibilityRole="header" numberOfLines={2} style={styles.title}>
-            {list?.name ?? 'This list is gone'}
-            {list && <Text style={styles.open}> · {list.open} open</Text>}
-          </Text>
-        }
-        ListEmptyComponent={
-          <View style={styles.empty}>
-            <Icon name="check" size={20} color={color.textMuted} />
-            <Text style={styles.emptyText}>
-              Nothing here. Tap + to write something down before it’s gone.
-            </Text>
-          </View>
-        }
-        renderItem={({ item }) => {
-          if (item.id === 'completed' && 'count' in item)
-            return (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: shown }}
-                accessibilityLabel={`Completed, ${item.count}`}
-                onPress={() => setShown(!shown)}
-                style={({ pressed }) => [styles.completed, pressed && styles.pressed]}
-              >
-                <Animated.View style={turn}>
-                  <Icon name="chevron" size={12} color={color.textMuted} weight={2.6} />
+      <View ref={reorder.areaRef} collapsable={false} style={styles.grow}>
+        <Animated.FlatList
+          ref={reorder.scrollRef as never}
+          scrollEnabled={reorder.lifted === null}
+          data={items}
+          keyExtractor={(item) => item.id}
+          initialNumToRender={14}
+          maxToRenderPerBatch={8}
+          windowSize={7}
+          // Not while a row is dropped: the rows are in their new places already.
+          {...(reorder.lifted === null && {
+            itemLayoutAnimation: LinearTransition.duration(duration.state),
+          })}
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={
+            <View>
+              <Text accessibilityRole="header" numberOfLines={2} style={styles.title}>
+                {list?.name ?? 'This list is gone'}
+                {list && <Text style={styles.open}> · {list.open} open</Text>}
+              </Text>
+              {sort && (
+                <Animated.View
+                  entering={FadeIn.duration(duration.state)}
+                  exiting={FadeOut.duration(duration.fast)}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => props.onSort(null)}
+                    style={({ pressed }) => [styles.sorted, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.sortedText}>{SORTED[sort]} · </Text>
+                    <Text style={[styles.sortedText, styles.sortedBack]}>Back to manual order</Text>
+                  </Pressable>
                 </Animated.View>
-                <Text style={styles.completedText}>Completed</Text>
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>{item.count}</Text>
-                </View>
-              </Pressable>
-            );
-          if (!('part' in item)) return null;
-          const { part, first, last } = item;
-          return (
-            <Animated.View
-              entering={FadeIn.duration(duration.state)}
-              exiting={FadeOut.duration(duration.fast)}
-              style={[styles.card, first && styles.cardFirst, last && styles.cardLast]}
-            >
-              {!first && <View style={styles.line} />}
-              {part.kind === 'task' ? (
-                <TaskRow task={part.task} actions={props.actions} />
-              ) : (
-                <Text style={part.kind === 'heading' ? styles.heading : styles.other}>
-                  {part.text}
+              )}
+              {list?.readOnly && (
+                <Text style={styles.sortedText}>
+                  {list.readOnly === 'newer-format'
+                    ? 'Read-only: it needs a newer Flint.'
+                    : 'Read-only: Flint can’t read this file safely.'}
                 </Text>
               )}
-            </Animated.View>
-          );
-        }}
-      />
+            </View>
+          }
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <Icon name="check" size={20} color={color.textMuted} />
+              <Text style={styles.emptyText}>
+                Nothing here. Tap + to write something down before it’s gone.
+              </Text>
+            </View>
+          }
+          renderItem={({ item }) => {
+            if (item.id === 'completed' && 'count' in item)
+              return (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: shown }}
+                  accessibilityLabel={`Completed, ${item.count}`}
+                  onPress={() => setShown(!shown)}
+                  style={({ pressed }) => [styles.completed, pressed && styles.pressed]}
+                >
+                  <Animated.View style={turn}>
+                    <Icon name="chevron" size={12} color={color.textMuted} weight={2.6} />
+                  </Animated.View>
+                  <Text style={styles.completedText}>Completed</Text>
+                  <View style={styles.badge}>
+                    <Text style={styles.badgeText}>{item.count}</Text>
+                  </View>
+                </Pressable>
+              );
+            if (!('part' in item)) return null;
+            const { part, first, last } = item;
+            return (
+              <Animated.View
+                {...(isNew(item.id) && { entering: FadeIn.duration(duration.state) })}
+                exiting={FadeOut.duration(duration.fast)}
+              >
+                {/* The whole piece of the card moves aside, its edges too. */}
+                <ReorderRow
+                  reorder={reorder}
+                  id={item.id}
+                  movable={movable && isTask.has(item.id)}
+                  onMenu={() => {
+                    if (part.kind === 'task') props.actions.menu(part.task);
+                  }}
+                >
+                  {(hold) => (
+                    <View style={[styles.card, first && styles.cardFirst, last && styles.cardLast]}>
+                      {!first && <View style={styles.line} />}
+                      {part.kind === 'task' ? (
+                        <TaskRow task={part.task} actions={props.actions} hold={hold} />
+                      ) : (
+                        <Text style={part.kind === 'heading' ? styles.heading : styles.other}>
+                          {part.text}
+                        </Text>
+                      )}
+                    </View>
+                  )}
+                </ReorderRow>
+              </Animated.View>
+            );
+          }}
+        />
+        <ReorderCopy reorder={reorder}>
+          {copy && 'part' in copy && copy.part.kind === 'task' && (
+            <TaskRow task={copy.part.task} actions={props.actions} lifted />
+          )}
+        </ReorderCopy>
+      </View>
     </View>
   );
 }
@@ -146,6 +255,15 @@ const styles = StyleSheet.create({
     color: color.textHeadingSoft,
   },
   open: { color: color.textHighlight },
+  sorted: { flexDirection: 'row', minHeight: 44, alignItems: 'center', marginTop: -12 },
+  sortedText: {
+    marginLeft: 4,
+    marginBottom: 8,
+    fontFamily: font.regular,
+    fontSize: 14,
+    color: color.textMuted,
+  },
+  sortedBack: { marginLeft: 0, color: color.textPrimary },
   content: { paddingHorizontal: 16, paddingBottom: 120 },
   card: {
     overflow: 'hidden',

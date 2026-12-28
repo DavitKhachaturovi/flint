@@ -30,13 +30,20 @@ export function planReminders(
   scheduled: readonly Alarm[],
   shown: readonly string[],
   now: Date,
+  /** REM-10: nothing of the task shows in a notification. */
+  hideText = false,
 ): ReminderPlan {
   const wanted = new Map(
     flint.reminders(now).map(({ key, at, title, listName, priority }): [string, Alarm] => {
       const { hour, minute } = fromDate(new Date(at));
       const time = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
       const text = priority ? `${time} · ${priority} priority` : time;
-      return [key, { id: key, at, title, text, list: listName }];
+      return [
+        key,
+        hideText
+          ? { id: key, at, title: 'Flint reminder', text: '', list: '' }
+          : { id: key, at, title, text, list: listName },
+      ];
     }),
   );
   const due = (id: string): boolean => flint.task(id, now)?.reminder?.state === 'overdue';

@@ -35,8 +35,10 @@ import type {
   SyncProvider,
   SyncStatusView,
 } from '../../shared/sync.js';
+import { PROVIDERS } from '../../shared/providers.js';
 import { PROVIDER_NAMES, accountKey } from '../spaces/accounts.js';
 import { signInProblem } from './oauth.js';
+import type { FileContent } from './change-feed.js';
 import type { Account, SyncStore } from './store.js';
 
 export const AFTER_CHANGE_MS = 5_000;
@@ -134,7 +136,7 @@ class CantSave extends Error {}
 const MOVE_TRIES = 5;
 
 /** What answers at once and changes nothing, whoever asks. */
-const ASKED = new Set<PropertyKey>(['now', 'busy', 'elsewhere']);
+const ASKED = new Set<PropertyKey>(['now', 'busy', 'elsewhere', 'holds']);
 
 /** `target`, refusing every call once `inCharge` says no (an engine that was replaced). */
 function whileInCharge<T extends object>(
@@ -308,8 +310,20 @@ export class SyncService {
     this.quickTimer.unref?.();
   }
 
-  /** Drive's change feed says this account's files changed (another device): sync now. */
-  remoteChanged(): void {
+  /**
+   * Drive's change feed says these files of this account changed: sync now, unless all of them hold
+   * what this PC wrote itself a moment ago (D-199).
+   */
+  remoteChanged(
+    fileIds: ReadonlySet<string> = new Set(),
+    contents: ReadonlyMap<string, FileContent> = new Map(),
+  ): void {
+    const { engine } = this;
+    const own = (id: string): boolean => {
+      const now = contents.get(id);
+      return now !== undefined && engine?.knows(id, now.name, now.revision, now.folder) === true;
+    };
+    if (fileIds.size > 0 && [...fileIds].every(own)) return;
     void this.request();
   }
 
@@ -358,7 +372,9 @@ export class SyncService {
     if (this.state.moving?.dropped) await this.clearMove();
     // (It had been marked after all, and goes on now.)
     if (this.engine !== engine || this.move) return;
+    const began = performance.now();
     const report = await engine.run();
+    const took = ((performance.now() - began) / 1000).toFixed(1);
     // Stopped, or signed in again, while it ran: what it says is no longer about this.
     if (this.engine !== engine) return;
     this.lastReport = report;
@@ -387,6 +403,7 @@ export class SyncService {
           kind: 'quota',
           message: `${this.driveName()} is full`,
           files: report.didNotFit,
+          waiting: report.waiting,
         };
         break;
       case 'folder-gone':
@@ -448,7 +465,7 @@ export class SyncService {
     }
     if (report.downloaded.length > 0 || report.uploaded.length > 0) {
       this.options.log(
-        `sync: ${report.downloaded.length} written here, ${report.uploaded.length} to Drive`,
+        `sync: ${report.downloaded.length} written here, ${report.uploaded.length} to Drive, in ${took} s`,
       );
     }
     await this.countConflicts();
@@ -716,6 +733,9 @@ export class SyncService {
         return;
       case 'restore-in-drive':
         this.place().open(this.place().trashUrl);
+        return;
+      case 'free-space':
+        this.place(action.provider).open(PROVIDERS[action.provider].storage);
         return;
       case 'update-flint':
         this.options.checkForUpdates?.();

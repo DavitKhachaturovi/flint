@@ -23,7 +23,7 @@ import type {
   LocalSide,
   TaskTimes,
 } from './drive.js';
-import { encodeUtf8 } from './utf8.js';
+import { decodeUtf8, encodeUtf8 } from './utf8.js';
 
 class Pc implements LocalSide {
   readonly device: string;
@@ -98,6 +98,7 @@ class Pc implements LocalSide {
       folder: (...args) => through(() => real.folder(...args)),
       list: (...args) => through(() => real.list(...args)),
       read: (...args) => through(() => real.read(...args)),
+      ...(real.holds && { holds: real.holds }),
       create: (...args) => through(() => real.create(...args)),
       update: (...args) => through(() => real.update(...args)),
       versions: (...args) => through(() => real.versions(...args)),
@@ -374,6 +375,12 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
   it('removed in Drive itself counts as unsynced, never as deleted', async () => {
     const { drive, laptop } = await twoPcs();
     drive.trashInDrive('Groceries');
+    // Looked at again for a minute first (D-199): an older Flint records a delete after its uploads.
+    for (let look = 0; look < 3; look++) {
+      expect((await laptop.sync()).again).toBe(true);
+      expect(laptop.engine.state.notices).toEqual([]);
+      laptop.clock += 20_000;
+    }
     await laptop.sync();
     expect(laptop.text('groc')).toBe(groceries);
     expect(laptop.engine.state.notices).toEqual(['groc']);
@@ -481,6 +488,446 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     expect((await laptop.sync()).status).toBe('synced');
     await work.sync();
     expect(work.attachments.get('big.mp4')?.length).toBe(5000);
+  });
+
+  it('tells its own writes from another PC’s, when the change feed names them (D-199)', async () => {
+    const { drive, laptop, work } = await twoPcs();
+    laptop.attachments.set('small.png', new Uint8Array(10));
+    laptop.edit('trip', (text) => text + '\n![](attachments/small.png)\n');
+    laptop.groupList = [{ id: 'g-pers', name: 'Personal', lists: ['groc'] }];
+    await laptop.sync();
+    const { engine } = laptop;
+    const folder = engine.state.folderId ?? '';
+    const unknown = (): string[] =>
+      drive.list(folder).flatMap(({ id, kind, name, revision }) => {
+        const inDrive = kind === 'list' ? `${name}.md` : name;
+        return engine.knows(id, inDrive, revision, kind === 'list' ? folder : 'sub') ? [] : [name];
+      });
+    expect(unknown()).toEqual([]);
+    await work.sync();
+    work.edit('groc', (text) => text.replace('Oat', 'Soy'));
+    await work.sync();
+    expect(unknown()).toContain('Groceries');
+    await laptop.sync();
+    expect(unknown()).toEqual([]);
+    // Renamed, or taken out of the folder, by hand: its content as it was.
+    const { id, name, revision } = drive.fileNamed('Trip ideas') ?? expect.fail();
+    expect(engine.knows(id, `${name}.md`, revision, folder)).toBe(true);
+    expect(engine.knows(id, 'Other.md', revision, folder)).toBe(false);
+    expect(engine.knows(id, `${name}.md`, revision, 'elsewhere')).toBe(false);
+    expect(engine.knows('another', `${name}.md`, revision, folder)).toBe(false);
+  });
+
+  it('a new list in a group both PCs have arrives in it, and stays', async () => {
+    const { laptop, work } = await twoPcs();
+    laptop.groupList = [{ id: 'g', name: 'Group', lists: ['groc'] }];
+    for (const pc of [laptop, work, laptop]) await pc.sync();
+    laptop.add('new', 'New', `${head('new')}- [ ] New [id:: nnnnnn]\n`);
+    laptop.groupList = [{ id: 'g', name: 'Group', lists: ['groc', 'new'] }];
+    for (const pc of [laptop, work, laptop, work, laptop]) await pc.sync();
+    for (const pc of [laptop, work]) expect(pc.groupList[0]?.lists).toEqual(['groc', 'new']);
+  });
+
+  it('a full Drive: what others changed still arrives, and the lists that wait are named (D-199)', async () => {
+    const { drive, laptop, work } = await twoPcs();
+    laptop.attachments.set('small.png', new Uint8Array(10));
+    laptop.edit('trip', (text) => text + '\n![](attachments/small.png)\n');
+    laptop.groupList = [{ id: 'g-pers', name: 'Personal', lists: ['groc', 'trip'] }];
+    await laptop.sync();
+    work.add('mine', 'Mine', `${head('mine')}- [ ] Here only [id:: hhhhhh]\n`);
+    work.add('next', 'Next', `${head('next')}- [ ] Here too [id:: iiiiii]\n`);
+    work.groupList = [{ id: 'g-work', name: 'Work', lists: ['groc', 'mine'] }];
+    work.attachments.set('own.png', new Uint8Array(1));
+    work.edit('groc', (text) => `${text}![](attachments/own.png)\n`);
+    drive.quota = 0;
+    for (let run = 0; run < 3; run++) {
+      const report = await work.sync();
+      expect(report.status).toBe('quota');
+      expect(report.waiting.map((each) => each.name).sort()).toEqual(['Groceries', 'Mine', 'Next']);
+      // Text first: the picture waits too, though it alone might fit.
+      expect(report.didNotFit).toEqual([{ name: 'own.png', size: 1 }]);
+      expect(work.attachments.get('small.png')?.length).toBe(10);
+      expect(work.groupList.map((group) => group.name)).toContain('Personal');
+    }
+    drive.quota = Number.POSITIVE_INFINITY;
+    const report = await work.sync();
+    expect(report).toMatchObject({ status: 'synced', waiting: [], didNotFit: [] });
+    await laptop.sync();
+    expect(laptop.text('mine')).toContain('Here only');
+    expect(laptop.attachments.get('own.png')?.length).toBe(1);
+    expect(laptop.groupList.find((group) => group.name === 'Work')?.lists).toEqual([
+      'groc',
+      'mine',
+    ]);
+    for (const pc of [work, laptop, work]) await pc.sync();
+    expect(work.groupList.find((group) => group.name === 'Work')?.lists).toEqual(['groc', 'mine']);
+  });
+
+  it('a full Drive: a group never names a list that isn’t there yet, for another PC to drop (D-199)', async () => {
+    const { drive, laptop, work } = await twoPcs();
+    laptop.add('new', 'New', `${head('new')}- [ ] ${'long '.repeat(400)}[id:: nnnnnn]\n`);
+    laptop.groupList = [{ id: 'g-new', name: 'Group', lists: ['groc', 'new'] }];
+    drive.quota = 1900;
+    expect((await laptop.sync()).status).toBe('quota');
+    for (const pc of [work, laptop, work]) await pc.sync();
+    expect(work.groupList.map((group) => group.lists)).toEqual([['groc']]);
+    expect(laptop.groupList.map((group) => group.lists)).toEqual([['groc', 'new']]);
+    drive.quota = Number.POSITIVE_INFINITY;
+    for (const pc of [laptop, work, laptop, work]) await pc.sync();
+    for (const pc of [laptop, work])
+      expect(pc.groupList.map((group) => group.lists)).toEqual([['groc', 'new']]);
+  });
+
+  it('a full Drive: a task moved between lists meanwhile is never in neither there (D-199)', async () => {
+    for (const [from, to] of [
+      ['one', 'two'],
+      ['two', 'one'],
+    ] as const) {
+      const { drive, laptop: a, work: b } = await twoPcs();
+      for (const id of ['one', 'two'])
+        a.add(id, id, `${head(id)}- [ ] Stays ${id} [id:: st${id}0]\n`);
+      for (const pc of [a, b]) await pc.sync();
+      drive.quota = 0;
+      a.edit('groc', (text) => `${text}- [ ] No room [id:: noroom]\n`);
+      expect((await a.sync()).status).toBe('quota');
+      const task = `- [ ] Stays ${from} [id:: st${from}0]\n`;
+      a.edit(from, (text) => text.replace(task, ''));
+      a.edit(to, (text) => text + task);
+      for (let run = 0; run < 3; run++) {
+        expect((await a.sync()).status).toBe('quota');
+        await b.sync();
+        expect(`${b.text('one') ?? ''}${b.text('two') ?? ''}`).toContain(task);
+        expect(b.trashedTasks).toEqual([]);
+      }
+      drive.quota = Number.POSITIVE_INFINITY;
+      for (const pc of [a, b, a, b]) await pc.sync();
+      for (const pc of [a, b]) {
+        expect(pc.text(from)).not.toContain(`st${from}0`);
+        expect(pc.text(to)?.split(`st${from}0`)).toHaveLength(2);
+      }
+    }
+  });
+
+  it('a full Drive: a list deleted there and edited here goes back up once there is room (D-199)', async () => {
+    const { drive, laptop, work } = await twoPcs();
+    laptop.lists.delete('groc');
+    await laptop.sync();
+    work.edit('groc', (text) => `${text}- [ ] Kept [id:: kkkkkk]\n`);
+    drive.quota = 0;
+    for (let run = 0; run < 3; run++) {
+      expect((await work.sync()).status).toBe('quota');
+      expect(work.text('groc')).toContain('Kept');
+    }
+    drive.quota = Number.POSITIVE_INFINITY;
+    for (const pc of [work, laptop, work]) await pc.sync();
+    for (const pc of [work, laptop]) expect(pc.text('groc')).toContain('Kept');
+    expect(work.engine.state.notices).toEqual([]);
+  });
+
+  it('a first sync: new files side by side, a few at a time; the same lists whatever is answered first or cut off (D-199)', async () => {
+    let most = 0;
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.nat({ max: 4 }), { minLength: 40, maxLength: 80 }),
+        fc.option(fc.integer({ min: 1, max: 45 }), { nil: 0 }),
+        fc.boolean(),
+        fc.boolean(),
+        async (turns, cut, lost, together) => {
+          const shared = 7;
+          const drive = new FakeDrive();
+          const pcs = ['A', 'B'].map((name) => new Pc(name, drive));
+          const [a, b] = pcs as [Pc, Pc];
+          let asked = 0;
+          for (const pc of pcs) {
+            let now = 0;
+            let count = 0;
+            pc.intercept(async (call) => {
+              const mine = ++count;
+              most = Math.max(most, ++now);
+              try {
+                for (let turn = turns[asked++ % turns.length] ?? 0; turn > 0; turn--)
+                  await Promise.resolve();
+                if (pc === a && mine === cut && !lost) throw new DriveError('offline');
+                const answer = await call();
+                if (pc === a && mine === cut) throw new DriveError('offline');
+                return answer;
+              } finally {
+                now--;
+              }
+            });
+            if (together)
+              for (let list = 0; list < 7; list++) {
+                const id = `${pc.device}${list}`;
+                pc.add(id, `List ${id}`, `${head(id)}- [ ] Mine [id:: mine${id}]\n`);
+              }
+            for (let list = 0; list < shared; list++)
+              pc.add(
+                `list${list}`,
+                `List ${list}`,
+                `${head(`list${list}`)}- [ ] Both [id:: both${list}0]\n${pc === a ? `- [ ] Own [id:: own${list}00]\n` : ''}`,
+              );
+            pc.add(
+              `only${pc.device}`,
+              `Only ${pc.device}`,
+              `${head(`only${pc.device}`)}- [ ] ${pc.device} [id:: only${pc.device}0]\n![](attachments/${pc.device}.png)\n`,
+            );
+            pc.attachments.set(`${pc.device}.png`, new Uint8Array(20));
+          }
+          if (together) await Promise.all([a.sync(), b.sync()]);
+          for (const pc of [a, b, a, b, a]) await pc.sync();
+          for (const pc of pcs) {
+            for (let list = 0; list < shared; list++) {
+              const text = pc.text(`list${list}`) ?? '';
+              expect(text.split(`both${list}0`)).toHaveLength(2);
+              expect(text.split(`own${list}00`)).toHaveLength(2);
+            }
+            expect([...pc.lists.keys()].sort()).toEqual([...a.lists.keys()].sort());
+            expect([...pc.attachments.keys()].sort()).toEqual(['A.png', 'B.png']);
+          }
+          for (const id of a.lists.keys()) expect(b.text(id)).toBe(a.text(id));
+          const made = drive.names().filter((name) => !name.endsWith('.json'));
+          // (Two PCs at once make a file each; the newer one counts from then on.)
+          if (!together) expect(made.length).toBe(new Set(made).size);
+        },
+      ),
+      { numRuns: Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 300) / 5) },
+    );
+    expect(most).toBe(8);
+  }, 300_000);
+
+  describe('the review of D-199', () => {
+    const line = (word: string, id: string): string => `- [ ] ${word} [id:: ${id}]\n`;
+    /** Two lists on both PCs, and room for only a little more. */
+    const start = async () => {
+      const drive = new FakeDrive();
+      const [a, b] = ['A', 'B'].map((name) => new Pc(name, drive)) as [Pc, Pc];
+      a.add('aaaa', 'Alpha', head('aaaa') + line('Task', 'tttttt') + line('Stay', 'ssssss'));
+      a.add('bbbb', 'Beta', head('bbbb') + line('Other', 'oooooo'));
+      for (const pc of [a, b, a]) await pc.sync();
+      const inDrive = (task: string): string[] =>
+        [...drive.contents()].flatMap(([name, text]) => (text.includes(task) ? [name] : []));
+      const on = (pc: Pc, task: string): string[] =>
+        [...pc.lists].flatMap(([id, { text }]) => (text.includes(task) ? [id] : []));
+      const room = (more: number): void => {
+        const folder = a.engine.state.folderId ?? '';
+        drive.quota = drive.list(folder).reduce((sum, file) => sum + file.size, 0) + more;
+      };
+      return { drive, a, b, inDrive, on, room };
+    };
+    const inTurn = async (...pcs: Pc[]): Promise<void> => {
+      for (const pc of pcs) await pc.sync();
+    };
+
+    it('a full Drive: a list is only deleted there once its tasks are in Drive elsewhere', async () => {
+      const { drive, a, b, inDrive, on, room } = await start();
+      a.add('nnnn', 'New', head('nnnn') + line('Long '.repeat(300), 'nnnnnn'));
+      room(400);
+      await a.sync();
+      a.edit('nnnn', (text) => text + line('Task', 'tttttt') + line('Stay', 'ssssss'));
+      a.lists.delete('aaaa');
+      for (let run = 0; run < 3; run++) {
+        await inTurn(a, b);
+        for (const task of ['tttttt', 'ssssss']) {
+          expect(inDrive(task)).toEqual(['Alpha']);
+          expect(on(b, task)).toEqual(['aaaa']);
+        }
+      }
+      drive.quota = Number.POSITIVE_INFINITY;
+      await inTurn(a, b, a, b);
+      for (const pc of [a, b]) {
+        expect([...pc.lists.keys()].sort()).toEqual(['bbbb', 'nnnn']);
+        expect(on(pc, 'tttttt')).toEqual(['nnnn']);
+      }
+    });
+
+    it('a list deleted while another PC syncs at any step, cut off or with no room: deleted there too', async () => {
+      for (const how of ['between', 'offline', 'full'] as const)
+        for (let step = 1; step <= 14; step++) {
+          const { drive, a, b } = await start();
+          a.lists.delete('aaaa');
+          a.add('nnnn', 'New', head('nnnn') + line('New', 'nnnnnn'));
+          let count = 0;
+          let off = false;
+          a.intercept(async (call) => {
+            if (++count === step && how === 'offline') off = true;
+            if (off) throw new DriveError('offline');
+            const answer = await call();
+            if (count === step && how === 'between') await b.sync();
+            if (count === step && how === 'full') drive.quota = 0;
+            return answer;
+          });
+          await a.sync();
+          await b.sync();
+          off = false;
+          await inTurn(a, b);
+          drive.quota = Number.POSITIVE_INFINITY;
+          await inTurn(a, b, a, b);
+          for (const pc of [a, b]) {
+            expect([...pc.lists.keys()].sort(), `${how} ${step}`).toEqual(['bbbb', 'nnnn']);
+            expect(pc.engine.state.stopped, `${how} ${step}`).toEqual([]);
+          }
+          expect(b.trash, `${how} ${step}`).toEqual(['aaaa']);
+        }
+    });
+
+    it('a list deleted here and edited elsewhere while the others go up: the edit wins', async () => {
+      for (let step = 1; step <= 12; step++) {
+        const { drive, a, b } = await start();
+        a.lists.delete('aaaa');
+        a.add('nnnn', 'New', head('nnnn') + line('New', 'nnnnnn'));
+        let count = 0;
+        let next: string | null = null;
+        a.intercept(async (call) => {
+          if (++count !== step) return call();
+          b.edit('aaaa', (text) => text.replace('Stay', 'Stay here'));
+          await b.sync();
+          const { length } = drive.calls;
+          const answer = await call();
+          next = drive.calls[length] ?? null;
+          return answer;
+        });
+        await a.sync();
+        if (next === null) break;
+        await inTurn(b, a, b, a);
+        // (Between the last look and the trash there is no telling: it is in Flint's Trash there.)
+        if (next === 'trash') expect(b.trash).toEqual(['aaaa']);
+        else
+          for (const pc of [a, b])
+            expect(pc.text('aaaa') ?? '', `step ${step}, ${String(next)}`).toContain('Stay here');
+      }
+    });
+
+    it('a full Drive: a task stays in its list there until the one it goes to has room', async () => {
+      for (const how of ['chain', 'typed in', 'started again'] as const) {
+        const { drive, a, b, inDrive, on, room } = await start();
+        // Full from the run before.
+        a.add('nnnn', 'New', head('nnnn') + line('Long '.repeat(300), 'nnnnnn'));
+        room(200);
+        await a.sync();
+        const task = line('Task', 'tttttt');
+        a.edit(
+          'aaaa',
+          (text) => text.replace(task, '') + (how === 'chain' ? line('Typed', 'yyyyyy') : ''),
+        );
+        a.edit('bbbb', (text) => text + task + line('Much '.repeat(100), 'mmmmmm'));
+        const pc = how === 'started again' ? a.restarted(drive) : a;
+        await inTurn(pc, b);
+        pc.busy = (id) => how === 'typed in' && id === 'bbbb';
+        await inTurn(pc, b);
+        pc.busy = () => false;
+        await inTurn(pc, b);
+        expect(inDrive('tttttt'), how).toEqual(['Alpha']);
+        expect(b.trashedTasks, how).toEqual([]);
+        drive.quota = Number.POSITIVE_INFINITY;
+        await inTurn(pc, b, pc, b);
+        for (const each of [pc, b]) expect(on(each, 'tttttt'), how).toEqual(['bbbb']);
+      }
+    });
+
+    it('a new list typed in during its first sync stays in its group', async () => {
+      const { a, b } = await start();
+      a.groupList = [{ id: 'g', name: 'Group', lists: ['aaaa'] }];
+      await inTurn(a, b, a);
+      a.add('nnnn', 'New', head('nnnn') + line('New', 'nnnnnn'));
+      a.groupList = [{ id: 'g', name: 'Group', lists: ['aaaa', 'nnnn'] }];
+      a.busy = (id) => id === 'nnnn';
+      await inTurn(a, b);
+      a.busy = () => false;
+      await inTurn(a, b, a, b, a);
+      for (const pc of [a, b]) expect(pc.groupList[0]?.lists).toEqual(['aaaa', 'nnnn']);
+    });
+
+    // (OneDrive holds one file of a name.)
+    const twoOfAName = it.skipIf(FakeDrive.like === 'onedrive');
+    twoOfAName(
+      'two `groups.json`, a group only in the newer one: kept, and one file is left',
+      async () => {
+        for (const newestFirst of [false, true]) {
+          const { drive, a, b } = await start();
+          const folder = a.engine.state.folderId ?? '';
+          const list = drive.list.bind(drive);
+          const group = { id: 'g', name: 'Work', lists: ['aaaa', 'bbbb'] };
+          // As 1.11.0 may have left it: it read and wrote whichever Drive listed first.
+          drive.clock += 1_000;
+          drive.create(
+            folder,
+            'meta',
+            'groups.json',
+            'groups.json',
+            encodeUtf8(JSON.stringify({ flint: 1, groups: [group] })),
+            'B',
+          );
+          if (newestFirst) drive.list = (id) => list(id).reverse();
+          for (const pc of [a, b]) {
+            pc.groupList = [{ ...group }];
+            pc.engine.state.groups = [{ ...group }];
+          }
+          await inTurn(a, b, a, b);
+          for (const pc of [a, b]) expect(pc.groupList).toEqual([group]);
+          expect(drive.names().filter((name) => name === 'groups.json')).toHaveLength(1);
+          // Deleted later, it stays deleted.
+          a.groupList = [];
+          await inTurn(a, b, a, b);
+          for (const pc of [a, b]) expect(pc.groupList).toEqual([]);
+        }
+      },
+    );
+
+    it('a list that only this PC has doesn’t keep a group deleted elsewhere', async () => {
+      const { a, b } = await start();
+      a.engine.stop(['bbbb'], false, () => []);
+      a.add('mmmm', 'Mine', '');
+      a.groupList = [{ id: 'g', name: 'Group', lists: ['aaaa', 'mmmm'] }];
+      await inTurn(a, b, a);
+      expect(b.groupList[0]?.lists).toEqual(['aaaa']);
+      b.groupList = [];
+      await inTurn(b, a, b, a);
+      expect([a.groupList, b.groupList]).toEqual([[], []]);
+    });
+
+    it('new lists with a picture each, cut off at any step: every picture goes up', async () => {
+      for (let step = 1; step <= 40; step++) {
+        const drive = new FakeDrive();
+        const pc = new Pc('A', drive);
+        const names = [1, 2, 3, 4, 5, 6].map((n) => `p${n}.png`);
+        for (const name of names) {
+          pc.attachments.set(name, new Uint8Array(20));
+          pc.add(
+            name,
+            name,
+            `${head(name)}- [ ] See [id:: ${name.slice(0, 2)}0000]\n![](attachments/${name})\n`,
+          );
+        }
+        let count = 0;
+        pc.intercept((call) =>
+          ++count === step ? Promise.reject(new DriveError('offline')) : call(),
+        );
+        await inTurn(pc, pc, pc);
+        expect([...drive.contents('attachment').keys()].sort(), `step ${step}`).toEqual(names);
+      }
+    });
+
+    it('an attachment cut off at any step goes up with the next run', async () => {
+      for (let step = 1; step <= 14; step++) {
+        const { drive, a, b } = await start();
+        a.attachments.set('p.png', new Uint8Array(20));
+        a.edit('aaaa', (text) => `${text}![](attachments/p.png)\n`);
+        let count = 0;
+        let off = false;
+        a.intercept(async (call) => {
+          if (++count === step) off = true;
+          if (off) throw new DriveError('offline');
+          return call();
+        });
+        await a.sync();
+        off = false;
+        count = 100;
+        await inTurn(a, a, b);
+        expect([...drive.contents('attachment').keys()], `step ${step}`).toEqual(['p.png']);
+        expect(b.attachments.has('p.png'), `step ${step}`).toBe(true);
+        expect(a.engine.state.pending).toEqual([]);
+      }
+    });
   });
 
   it('groups carry name and members (Q3)', async () => {
@@ -1257,6 +1704,38 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       for (const line of ['Tents', 'Stove']) expect(pc.text('trip')).toContain(line);
   });
 
+  it('a note overwritten just while it is read, and put back since: not taken for the one listed (D-199)', async () => {
+    const { drive, laptop: a, work: b } = await twoPcs();
+    b.edit('trip', (text) => `${text}\nTents\n`);
+    const [before, after] = [a.text('trip') ?? '', b.text('trip') ?? ''];
+    await b.sync();
+    const put = async (text: string): Promise<void> => {
+      const file = drive.fileNamed('Trip ideas') ?? expect.fail();
+      await drive.as().update(file, encodeUtf8(text), { device: 'THIRD-PC' });
+    };
+    const read = drive.read.bind(drive);
+    const trip = drive.fileNamed('Trip ideas')?.id;
+    await put(`${after}\nStove\n`);
+    drive.read = (file) => {
+      if (file.id !== trip) return read(file);
+      // Another PC's older text lands right before, and what it replaced is put back right after.
+      drive.read = read;
+      const listed = decodeUtf8(read(file));
+      const now = drive.fileNamed('Trip ideas') ?? expect.fail();
+      drive.update(now, encodeUtf8(before), { device: 'THIRD-PC' });
+      const content = read(file);
+      drive.update(drive.fileNamed('Trip ideas') ?? now, encodeUtf8(listed), {
+        device: 'THIRD-PC',
+      });
+      return content;
+    };
+    await a.sync();
+    a.edit('groc', (text) => `${text}- [ ] Later [id:: llllll]\n`);
+    for (const pc of [a, b, a]) await pc.sync();
+    for (const pc of [a, b])
+      for (const line of ['Tents', 'Stove']) expect(pc.text('trip')).toContain(line);
+  });
+
   it('a write not listed at first, the other PC writing the very same later: nothing is undone', async () => {
     const { drive, laptop: a, work: b } = await twoPcs();
     const before = a.text('trip') ?? '';
@@ -1350,6 +1829,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
               folder: async (...args) => (await step(), real.folder(...args)),
               list: async (...args) => (await step(), real.list(...args)),
               read: async (...args) => (await step(), real.read(...args)),
+              ...(real.holds && { holds: real.holds }),
               create: async (...args) => (await step(), real.create(...args)),
               update: async (...args) => (await step(), real.update(...args)),
               versions: async (...args) => (await step(), real.versions(...args)),

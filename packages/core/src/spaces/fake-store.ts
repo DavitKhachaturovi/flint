@@ -31,6 +31,8 @@ interface Stored {
 
 export class FakeSpaceStore {
   private readonly files = new Map<string, Stored>();
+  /** Accounts whose drive is full: a file there can't be written (it counts for its owner). */
+  readonly full = new Set<string>();
   /** Display names by address. */
   private readonly people = new Map<string, string>();
   private counter = 0;
@@ -150,6 +152,7 @@ export class FakeSpaceStore {
         this.later(() => {
           check(`write ${fileId}`);
           const file = this.stored(fileId, address);
+          if (this.full.has(file.owner)) throw new SpaceStoreError('quota');
           if (this.ref(file).revision !== expect) throw new SpaceStoreError('changed');
           // Drive: someone may write between the check and the write; OneDrive refuses then.
           if (this.beforeWrite) {
@@ -181,6 +184,7 @@ export class FakeSpaceStore {
       create: (name, mimeType, content) =>
         this.later(() => {
           check(`create ${name}`);
+          if (this.full.has(address)) throw new SpaceStoreError('quota');
           const file: Stored = {
             id: this.next('f'),
             name,
@@ -217,6 +221,7 @@ export class FakeSpaceStore {
           const known = this.mines.get(key);
           const file = known === undefined ? undefined : this.files.get(known);
           if (file && !file.deleted) return this.ref(file);
+          if (this.full.has(address)) throw new SpaceStoreError('quota');
           const made: Stored = {
             id: this.next('f'),
             name,

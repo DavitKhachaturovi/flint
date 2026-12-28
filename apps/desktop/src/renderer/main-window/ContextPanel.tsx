@@ -92,7 +92,7 @@ export interface PanelHandlers {
   readonly onPriority: (task: TaskRow, anchor: DOMRect) => void;
   readonly onList: (task: TaskRow, anchor: DOMRect) => void;
   readonly onReminder: (task: TaskRow, anchor: DOMRect) => void;
-  readonly onBody: (key: string, body: string) => void;
+  readonly onBody: (key: string, body: string) => unknown;
   readonly onRemovePart: (key: string, body: string, kind: 'code' | 'image') => void;
   readonly onAddSubtask: (task: TaskRow) => void;
   readonly onImage: ShowImage;

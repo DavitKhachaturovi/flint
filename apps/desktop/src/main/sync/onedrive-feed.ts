@@ -6,7 +6,7 @@
  * that repeats a file starts nothing. The account's own drive is watched also with no space here:
  * another device of yours may make one (its `.flintmine` is named then, D-195).
  */
-import type { FeedSource } from './change-feed.js';
+import type { FeedSource, FileContent } from './change-feed.js';
 import { GraphError, packRef, unpackRef, type DriveRef, type OneDrive } from './onedrive.js';
 
 /** What is watched: each with where to ask next (null: gone, the space's round says why). */
@@ -24,6 +24,10 @@ interface Watched {
 }
 
 const DELETED = 'deleted';
+/** At most two requests a second for an account (D-199): several files of others' are one each. */
+const EACH_MS = 500;
+/** How many requests a look takes, by account (a feed is made anew for each look). */
+const asks = new WeakMap<OneDrive, number>();
 
 export function oneDriveFeed(
   drive: OneDrive,
@@ -106,11 +110,13 @@ export function oneDriveFeed(
         changed.add(file);
       }
     };
+    asks.set(drive, 1 + shared.size);
     await Promise.all([ownDrive(), ...[...shared].map(([file, ref]) => sharedFile(file, ref))]);
     return next;
   };
 
   return {
+    every: (pace) => Math.max(pace, (asks.get(drive) ?? 1) * EACH_MS),
     changesStart: async () =>
       // The rounds at start-up cover what changed before it, so what this names isn't told.
       JSON.stringify(
@@ -143,8 +149,16 @@ export function oneDriveFolderFeed(drive: OneDrive, folder: () => string | null)
       if (known.id !== folder() || known.link === null)
         return { fileIds: [], token: await start(), spaces: false };
       const { items, next } = await drive.changesSince(known.link);
+      // (A folder is named with every change in it.)
+      const files = items.filter((item) => item.deleted || !item.folder);
+      const contents = new Map<string, FileContent>();
+      for (const { id, name, cTag, deleted } of files) {
+        contents.delete(id);
+        if (!deleted && cTag !== null) contents.set(id, { name, revision: cTag, folder: null });
+      }
       return {
-        fileIds: items.map((item) => item.id),
+        fileIds: files.map((item) => item.id),
+        contents,
         token: JSON.stringify({ id: known.id, link: next }),
         spaces: false,
       };
@@ -164,6 +178,7 @@ export const noFeed: FeedSource = {
  */
 export function bothFeeds(one: FeedSource, other: FeedSource): FeedSource {
   return {
+    every: (pace) => Math.max(pace, one.every?.(pace) ?? 0, other.every?.(pace) ?? 0),
     changesStart: async () =>
       JSON.stringify(await Promise.all([one.changesStart(), other.changesStart()])),
     changes: async (token) => {
@@ -175,6 +190,7 @@ export function bothFeeds(one: FeedSource, other: FeedSource): FeedSource {
       const answers = await Promise.all([ask(one, mine), ask(other, theirs)]);
       return {
         fileIds: answers.flatMap((answer) => [...answer.fileIds]),
+        contents: new Map(answers.flatMap((answer) => [...(answer.contents ?? [])])),
         token: JSON.stringify(answers.map((answer) => answer.token)),
         // (Not said means it may be.)
         spaces: answers.some((answer) => answer.spaces !== false && answer.fileIds.length > 0),

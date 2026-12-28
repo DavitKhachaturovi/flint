@@ -54,7 +54,7 @@ export const size = {
   meta: 12.5,
 } as const;
 
-/** D-60: Onest and Geist Mono, bundled. A weight is a family of its own on Android. */
+/** D-60: Onest (FiraGO for Georgian) and Geist Mono, registered by `modules/flint-system`. */
 export const font = {
   regular: 'Onest_400Regular',
   medium: 'Onest_500Medium',

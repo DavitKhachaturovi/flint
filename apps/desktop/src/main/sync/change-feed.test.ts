@@ -1,5 +1,5 @@
 import { DriveError } from '@flint/core/sync';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ChangeFeed, type FeedSource, type FeedTimers } from './change-feed.js';
 
 /** Drive's change feed for every account (the spaces preview's speed-up, 11 Dec 2026). */
@@ -68,7 +68,7 @@ describe('the change feed', () => {
     feed.start();
     await feed.now();
     expect(seen).toEqual([]);
-    expect(timers.waiting()).toEqual([3_000]);
+    await vi.waitFor(() => expect(timers.waiting()).toEqual([3_000]));
     alex.change('spc1');
     alex.change('min1');
     await feed.now();
@@ -126,7 +126,7 @@ describe('the change feed', () => {
     await feed.now();
     pace = 180_000;
     await feed.now();
-    expect(timers.waiting()).toEqual([180_000]);
+    await vi.waitFor(() => expect(timers.waiting()).toEqual([180_000]));
     connected = false;
     await feed.now();
     alex.change('spc1');
@@ -246,4 +246,117 @@ describe('the change feed', () => {
     expect(states).toEqual([false]);
     feed.stop();
   });
+});
+
+it('a source that wants to be asked less often is, and at once when Flint comes to the front (D-199)', async () => {
+  const timers = handTimers();
+  let now = 0;
+  const asked: string[] = [];
+  const counting = (name: string, every?: (pace: number) => number): FeedSource => ({
+    changesStart: () => Promise.resolve('0'),
+    changes: (token) => {
+      asked.push(name);
+      return Promise.resolve({ fileIds: [], token });
+    },
+    ...(every && { every }),
+  });
+  const sources = new Map([
+    ['quick', counting('quick')],
+    ['slow', counting('slow', (pace) => Math.max(pace, 3_000))],
+  ]);
+  const feed = new ChangeFeed({
+    sources: () => sources,
+    pace: () => 1_000,
+    onChanges: () => undefined,
+    onGap: () => undefined,
+    log: () => undefined,
+    timers,
+    clock: () => now,
+  });
+  feed.start();
+  await feed.now();
+  asked.length = 0;
+  const settled = (): Promise<void> => new Promise((done) => setImmediate(done));
+  await settled();
+  asked.length = 0;
+  for (let second = 0; second < 6; second++) {
+    now += 1_000;
+    timers.fire();
+    await settled();
+  }
+  expect(asked.filter((name) => name === 'quick')).toHaveLength(6);
+  expect(asked.filter((name) => name === 'slow')).toHaveLength(2);
+  asked.length = 0;
+  now += 10;
+  await feed.now();
+  expect(asked).toEqual(['quick', 'slow']);
+  feed.stop();
+});
+
+it('an account that keeps failing sits out by time, not by turns, and holds up no other (D-199)', async () => {
+  const timers = handTimers();
+  let pace = 1_000;
+  let failed = 0;
+  let quick = 0;
+  let release = (): void => undefined;
+  const sources = new Map<string, FeedSource>([
+    [
+      'failing',
+      {
+        changesStart: () => Promise.resolve('0'),
+        changes: () => {
+          failed++;
+          return Promise.reject(new DriveError('other', 'refused'));
+        },
+      },
+    ],
+    [
+      'slow',
+      {
+        changesStart: () => new Promise((done) => (release = () => done('0'))),
+        changes: (token) => Promise.resolve({ fileIds: [], token }),
+      },
+    ],
+    [
+      'quick',
+      {
+        changesStart: () => (quick++, Promise.resolve('0')),
+        changes: (token) => (quick++, Promise.resolve({ fileIds: [], token })),
+      },
+    ],
+  ]);
+  const feed = new ChangeFeed({
+    sources: () => sources,
+    pace: () => pace,
+    onChanges: () => undefined,
+    onGap: () => undefined,
+    log: () => undefined,
+    timers,
+  });
+  feed.start();
+  const settled = (): Promise<void> => new Promise((done) => setImmediate(done));
+  await settled();
+  // Asked although the one before it hasn't answered yet.
+  expect(quick).toBe(1);
+  release();
+  await settled();
+  /** How long (ms) until it is asked again, at this pace. */
+  const until = async (at: number): Promise<number> => {
+    pace = at;
+    const before = failed;
+    let ms = 0;
+    while (failed === before && ms < 600_000) {
+      timers.fire();
+      await settled();
+      ms += at;
+    }
+    return ms;
+  };
+  for (let time = 0; time < 9; time++) await until(1_000);
+  for (const at of [1_000, 10_000, 1_000]) {
+    const ms = await until(at);
+    expect(ms).toBeGreaterThanOrEqual(180_000);
+    expect(ms).toBeLessThanOrEqual(180_000 + 3 * at);
+  }
+  feed.stop();
 });

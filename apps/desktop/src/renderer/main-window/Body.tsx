@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { blockFor, type BlockKind } from '@flint/core/shorthand';
+import { SavedText } from '@flint/editor';
 import { MarkdownEditor } from '../editor/MarkdownEditor.js';
 import { bodyHtml, removeBodyPart } from '../../shared/body-markdown.js';
 import { linkPatternsVersion } from '../../shared/link-patterns.js';
@@ -239,7 +240,10 @@ function BodyView(props: {
                 ]
               : []),
             ...(trash
-              ? ['divider' as const, { label: 'Delete', action: () => trash.click() }]
+              ? [
+                  'divider' as const,
+                  { label: picture ? 'Delete image' : 'Delete', action: () => trash.click() },
+                ]
               : []),
           ],
           { x: event.clientX, y: event.clientY },
@@ -284,7 +288,7 @@ function BodyEditor(props: {
   readonly placeholder?: string;
   readonly onDone: (body: string) => void;
   /** D-87: saves what is typed as it is typed (debounced), and if the editor goes unexpectedly. */
-  readonly onSave?: ((body: string) => void) | undefined;
+  readonly onSave?: ((body: string) => unknown) | undefined;
   readonly onImage?: ShowImage | undefined;
 }): ReactElement {
   const { initial, placeholder, onDone, onImage } = props;
@@ -300,6 +304,7 @@ function BodyEditor(props: {
     <div onMouseDown={(event) => event.stopPropagation()}>
       <MarkdownEditor
         text={initial}
+        ledger={autosave.ledger}
         className="body-editor"
         ariaLabel="Body"
         autoFocus
@@ -318,40 +323,61 @@ function BodyEditor(props: {
 }
 
 const SAVE_AFTER_MS = 600;
+const RETRY_SAVE_MS = 3000;
 
 /**
  * D-87: a notes editor never loses what was typed: each change is saved a moment later (as notes
  * are), and what is still unsaved is saved when the editor goes, whether or not it was left first.
  * `settle` marks a value as saved by the caller (leaving the editor saves it itself).
+ * D-200: `ledger` tells the editor when a body changed elsewhere may go in.
  */
 export function useAutosave(
-  initial: string,
-  save: ((text: string) => void) | undefined,
-): { readonly change: (text: string) => void; readonly settle: (text: string) => void } {
-  const state = useRef({ value: initial, saved: initial, timer: 0 });
-  const saveRef = useRef(save);
-  saveRef.current = save;
-  const flush = (): void => {
-    const current = state.current;
-    window.clearTimeout(current.timer);
-    if (current.value === current.saved) return;
-    current.saved = current.value;
-    saveRef.current?.(current.value);
-  };
-  const flushRef = useRef(flush);
-  flushRef.current = flush;
-  useEffect(() => () => flushRef.current(), []);
+  body: string,
+  save: ((text: string) => unknown) | undefined,
+): {
+  readonly ledger: SavedText;
+  readonly change: () => void;
+  readonly settle: (text: string) => void;
+  /** Saves now what still waits. */
+  readonly flush: () => void;
+} {
+  const [ledger] = useState(() => new SavedText(body, { trims: true }));
+  const timer = useRef(0);
+  const failed = useRef(0);
+  const here = useRef(true);
+  const latest = useRef({ body, save });
+  latest.current = { body, save };
+  const [flush] = useState(() => async (): Promise<void> => {
+    window.clearTimeout(timer.current);
+    if (!ledger.unsaved) return;
+    const sent = ledger.value;
+    ledger.save();
+    const outcome = await Promise.resolve(latest.current.save?.(sent)).catch(() => null);
+    // Null: not written, or nothing to write as the body has it already.
+    const ok = outcome !== null || latest.current.body.trim() === sent.trim();
+    ledger.saved(sent, ok);
+    if (ok) failed.current = 0;
+    else if (here.current && ++failed.current <= 20)
+      timer.current = window.setTimeout(() => void flush(), RETRY_SAVE_MS);
+  });
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+      void flush();
+    };
+  }, []);
   return {
-    change: (text) => {
-      state.current.value = text;
-      window.clearTimeout(state.current.timer);
-      state.current.timer = window.setTimeout(() => flushRef.current(), SAVE_AFTER_MS);
+    ledger,
+    change: () => {
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => void flush(), SAVE_AFTER_MS);
     },
     settle: (text) => {
-      window.clearTimeout(state.current.timer);
-      state.current.value = text;
-      state.current.saved = text;
+      window.clearTimeout(timer.current);
+      ledger.took(text);
     },
+    flush: () => void flush(),
   };
 }
 
@@ -375,7 +401,7 @@ export function BodyBlock(props: {
   /** D-84: Copy into Flint on a linked file: the body to save. */
   readonly onRelink?: (body: string) => void;
   /** D-87: saves while typing (debounced) and when the editor goes; never loses text. */
-  readonly onSave?: (body: string) => void;
+  readonly onSave?: (body: string) => unknown;
   readonly placeholder?: string;
 }): ReactElement {
   const { body, inline, editing, editable, onEdit, onDone, onOpenPage, onImage, placeholder } =
@@ -443,32 +469,20 @@ export function LiveNotes(props: {
   readonly id: string;
   readonly body: string;
   readonly className: string;
-  readonly onSave: (body: string) => void;
+  readonly onSave: (body: string) => unknown;
   readonly onImage: ShowImage;
 }): ReactElement {
-  const { id, body, className, onSave, onImage } = props;
-  const [focused, setFocused] = useState(false);
-  // The text the editor was made with: it follows the body only while nobody types in it.
-  const [shown, setShown] = useState(body);
-  useEffect(() => {
-    if (!focused) setShown(body);
-  }, [body, focused]);
-  const autosave = useAutosave(shown, onSave);
-  const save = (text: string): void => {
-    autosave.settle(text);
-    if (text.trim() !== body.trim()) onSave(text);
-  };
+  return <NotesEditor key={props.id} {...props} />;
+}
+
+function NotesEditor(props: Parameters<typeof LiveNotes>[0]): ReactElement {
+  const { body, className, onSave, onImage } = props;
+  const autosave = useAutosave(body, onSave);
   return (
-    <div
-      className="live-notes"
-      onFocus={() => setFocused(true)}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
-      }}
-    >
+    <div className="live-notes">
       <MarkdownEditor
-        key={`${id}:${shown}`}
-        text={shown}
+        text={body}
+        ledger={autosave.ledger}
         className={className}
         ariaLabel="Notes"
         placeholder="Notes, code, links…"
@@ -477,9 +491,9 @@ export function LiveNotes(props: {
           openImage: (images, index) => onImage(images, index),
         }}
         onChange={autosave.change}
-        onBlur={save}
-        onEscape={(text) => {
-          save(text);
+        onBlur={autosave.flush}
+        onEscape={() => {
+          autosave.flush();
           (document.activeElement as HTMLElement | null)?.blur();
         }}
       />

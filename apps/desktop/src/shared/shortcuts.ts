@@ -28,7 +28,7 @@ export const SHORTCUTS: readonly ShortcutGroup[] = [
     shortcuts: [
       { keys: 'Ctrl+Shift+Space', action: 'Quick capture', hotkey: 'capture' },
       // CAP-12, D-198.
-      { keys: 'Ctrl+J', action: 'In quick capture: write a quick note instead of a task' },
+      { keys: 'Ctrl+J', action: 'In quick capture: a note instead of a task' },
       { keys: 'Ctrl+Shift+X', action: 'Capture the selected text', hotkey: 'selection' },
       { keys: 'Ctrl+Alt+Space', action: 'Show or hide mini mode', hotkey: 'mini' },
       // MINI-02, D-157: the selection into mini's note.

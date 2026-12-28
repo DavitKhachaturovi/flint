@@ -8,9 +8,13 @@ import {
   editorExtensions,
   fromEditor,
   insertBlock,
+  activeCell,
+  inMissingCell,
   isCellsMarkdown,
   lineEndingOf,
   previewMode,
+  textChanges,
+  type SavedText,
   replaceLink,
   sourceMode,
   toEditor,
@@ -48,7 +52,9 @@ export function MarkdownEditor(props: {
   readonly handlers?: PreviewHandlers;
   /** Every change, as it is typed. */
   readonly onChange?: (text: string) => void;
-  /** Leaving the editor (focus elsewhere). */
+  /** D-200: what was typed and what the file has of it: whether `text` may go in now. */
+  readonly ledger: SavedText;
+  /** Leaving the editor (focus elsewhere; from a table's cell to another isn't leaving). */
   readonly onBlur?: (text: string) => void;
   /** D-107: the editor took the focus (a caret asked for has arrived). */
   readonly onFocus?: () => void;
@@ -84,8 +90,9 @@ export function MarkdownEditor(props: {
   /** The note's line ending, given back with every text (D-141: byte-exact files). */
   const eol = useRef<LineEnding>(lineEndingOf(text));
   const out = (editor: EditorView): string => fromEditor(editor.state.doc.toString(), eol.current);
-  /** Typed and not yet handed over with `text` (it wins over `text`). */
-  const pending = useRef(false);
+  /** A text from outside that waits: looked at again until it can go in. */
+  const retry = useRef(0);
+  const takeRef = useRef(() => {});
 
   useLayoutEffect(() => {
     const parent = host.current;
@@ -134,11 +141,14 @@ export function MarkdownEditor(props: {
           EditorView.updateListener.of((update) => {
             const outside = update.transactions.some((tr) => tr.annotation(fromOutside));
             if (update.docChanged && !outside) {
-              pending.current = true;
-              latest.current.onChange?.(out(update.view));
+              const typed = out(update.view);
+              latest.current.ledger.typed(typed);
+              latest.current.onChange?.(typed);
             }
-            if (update.focusChanged && !update.view.hasFocus)
+            if (update.focusChanged && !update.view.hasFocus && !keysIn(update.view)) {
               latest.current.onBlur?.(out(update.view));
+              latest.current.ledger.left();
+            }
             if (update.focusChanged && update.view.hasFocus) latest.current.onFocus?.();
           }),
           // SYNC-01, D-161 Q5: sync's conflict callouts as cards.
@@ -163,7 +173,30 @@ export function MarkdownEditor(props: {
     view.current = editor;
     latest.current.onView?.(editor);
     if (autoFocus) editor.focus();
+    // D-200: a table's cell has an editor of its own, so the note's hears nothing of the keyboard
+    // coming to one or leaving from it: the same as for the note (it saves, it takes the editing).
+    const inCell = (target: EventTarget | null): boolean =>
+      target instanceof Element && target.closest('.cm-fl-cell-active') !== null;
+    let leaving = 0;
+    const onIn = (event: FocusEvent): void => {
+      window.clearTimeout(leaving);
+      if (inCell(event.target)) latest.current.onFocus?.();
+    };
+    const onOut = (event: FocusEvent): void => {
+      if (!inCell(event.target)) return;
+      window.clearTimeout(leaving);
+      // Once the keyboard is where it goes (the next cell, the note, or away).
+      leaving = window.setTimeout(() => {
+        if (view.current !== editor || editor.hasFocus || keysIn(editor)) return;
+        latest.current.onBlur?.(out(editor));
+        latest.current.ledger.left();
+      }, 10);
+    };
+    editor.contentDOM.addEventListener('focusin', onIn);
+    editor.contentDOM.addEventListener('focusout', onOut);
     return () => {
+      window.clearTimeout(leaving);
+      window.clearTimeout(retry.current);
       view.current = null;
       latest.current.onView?.(null);
       editor.destroy();
@@ -190,23 +223,40 @@ export function MarkdownEditor(props: {
   // A change from outside shows when nothing typed is waiting to be saved. D-143: not an undo step
   // (Ctrl+Z here undoes only what was done here, never the file changed elsewhere, nor another
   // note's text brought back into this one), so undo maps what was typed over it.
-  useEffect(() => {
+  // D-200: one that had to wait is looked at again, so it is never left out for good (a letter
+  // typed and taken back saves nothing, so no newer text would come and settle it).
+  takeRef.current = (): void => {
+    window.clearTimeout(retry.current);
     const editor = view.current;
     if (!editor) return;
     eol.current = lineEndingOf(text);
-    const current = editor.state.doc.toString();
-    const next = toEditor(text);
-    if (current === next) {
-      pending.current = false;
-      return;
-    }
-    if (pending.current && editor.hasFocus && !latest.current.locked) return;
-    pending.current = false;
+    const composing =
+      editor.composing || (EditorView.findFromDOM(cellOf(editor))?.composing ?? false);
+    const { ledger, locked: elsewhere = false } = latest.current;
+    const verdict = ledger.judge(text, {
+      composing,
+      locked: elsewhere,
+      keys: keysIn(editor),
+    });
+    if (verdict === 'wait') retry.current = window.setTimeout(() => takeRef.current(), RETRY_MS);
+    if (verdict !== 'take') return;
+    ledger.took(text);
+    const changes = editor.state.changes(textChanges(editor.state.doc.toString(), toEditor(text)));
+    const inCell = editor.hasFocus ? null : activeCell(editor.state);
+    const row = inCell?.table.rows[inCell.row];
+    const cell = row?.cells[inCell?.column ?? 0];
+    const covered = (part: { from: number; to: number } | undefined): boolean =>
+      part !== undefined && changes.touchesRange(part.from, part.to) === 'cover';
+    const missing = inMissingCell(editor.state);
     editor.dispatch({
-      changes: difference(current, next),
+      changes,
       annotations: [fromOutside.of(true), Transaction.addToHistory.of(false)],
     });
-  }, [text]);
+    // The cell being typed in went away: the keys go nowhere rather than into its neighbour.
+    const gone = covered(row) || covered(cell) || (missing && !inMissingCell(editor.state));
+    if (gone && keysIn(editor)) (document.activeElement as HTMLElement | null)?.blur();
+  };
+  useEffect(() => takeRef.current(), [text]);
 
   // NOTE-09, D-141: Source mode switched: the live preview off or on, the text fading over (Q12).
   const sourceOn = props.source?.on === true;
@@ -223,8 +273,9 @@ export function MarkdownEditor(props: {
       });
   }, [sourceOn]);
 
-  // D-109: locked while another window edits the note, unlocked once this one may type.
-  useEffect(() => {
+  // D-109: locked while another window edits the note, unlocked once this one may type: in the same
+  // step as the line that says so goes (D-200), or a first letter typed right then was ignored.
+  useLayoutEffect(() => {
     view.current?.dispatch({
       effects: lock.current.reconfigure(locked ? EditorState.readOnly.of(true) : []),
     });
@@ -233,22 +284,22 @@ export function MarkdownEditor(props: {
   return <div ref={host} className={`md-editor ${className}`} />;
 }
 
+/** How often a text from outside that has to wait is looked at again. */
+const RETRY_MS = 500;
+
+/**
+ * D-200: whether the keyboard is in the note, a table's cell included: a cell has an editor of its
+ * own, so the note's has no focus then, and a change from outside took back what was being typed.
+ */
+const keysIn = (editor: EditorView): boolean =>
+  editor.hasFocus || (document.hasFocus() && editor.contentDOM.contains(document.activeElement));
+
+/** The active cell's own editor element, or the note's. */
+const cellOf = (editor: EditorView): HTMLElement =>
+  editor.contentDOM.querySelector<HTMLElement>('.cm-fl-cell-active .cm-editor') ?? editor.dom;
+
 /** D-109: a change that came from outside (a save, another window's typing): not typing here. */
 const fromOutside = Annotation.define<boolean>();
-
-/** The smallest change from `from` to `to` (the same start and end kept), so the caret stays. */
-function difference(from: string, to: string): { from: number; to: number; insert: string } {
-  let start = 0;
-  while (start < from.length && start < to.length && from[start] === to[start]) start++;
-  let end = 0;
-  while (
-    end < from.length - start &&
-    end < to.length - start &&
-    from[from.length - 1 - end] === to[to.length - 1 - end]
-  )
-    end++;
-  return { from: start, to: from.length - end, insert: to.slice(start, to.length - end) };
-}
 
 /** Paste as plain text (NOTE-02): the next paste skips CAP-06's fencing. */
 let plainPaste = false;

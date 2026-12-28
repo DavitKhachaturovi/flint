@@ -108,6 +108,7 @@ export class FakeDrive {
       folder: (knownId, name) => this.later(() => this.folder(knownId, name)),
       list: (folderId) => this.later(() => this.list(folderId)),
       read: (file) => this.later(() => this.read(file)),
+      ...(!this.one && { holds: (file, content) => file.revision === checksum(content) }),
       create: (folderId, kind, name, flintId, content, device) =>
         this.later(() => this.create(folderId, kind, name, flintId, content, device)),
       update: async (file, content, options) => {
@@ -226,6 +227,8 @@ export class FakeDrive {
       revision: this.tag(id, content, 1),
       size: content.length,
       modifiedTime: this.clock,
+      // (Told apart also while the clock stands: one made later is never the older one.)
+      ...(!this.one && { created: this.clock + this.counter / 1000 }),
       device: this.one ? null : device,
     };
     this.beforeWrite?.(file);

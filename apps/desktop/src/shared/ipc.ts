@@ -510,6 +510,8 @@ export interface SpaceSyncView {
   /** What needs doing, in plain words. */
   readonly problem: string | null;
   readonly lastSync: number | null;
+  /** D-199: a drive is full: yours, or that of `by` (null: their name isn't known). */
+  readonly full?: { readonly yours: boolean; readonly by: string | null };
 }
 
 /** D-190 Q23: a space your other devices have, offered on this PC. */

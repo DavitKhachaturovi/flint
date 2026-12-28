@@ -130,6 +130,19 @@ export function oneDriveFiles(drive: OneDrive): Drive {
 
     async list(folderId): Promise<RemoteFile[]> {
       const folder = await drive.ownFile(folderId);
+      // Attachments, their subfolder known from before, are listed at the same time (D-199); never the
+      // bookkeeping: `compat.json` could be from before a move that emptied the place (D-197).
+      const early = new Map<string, Promise<readonly ItemFacts[] | null>>();
+      const known = subfolders.get(`${folderId}/attachment`);
+      // (One that is gone, or refused: asked again below if it is there after all.)
+      if (known)
+        early.set(
+          known.item,
+          drive.children(known).then(
+            (found) => found.files,
+            () => null,
+          ),
+        );
       const { files, folders } = await drive.children(folder).catch((error: unknown) => {
         if (isMissing(error)) throw new DriveError('folder-gone');
         throw error;
@@ -142,9 +155,8 @@ export function oneDriveFiles(drive: OneDrive): Drive {
           return [];
         }
         subfolders.set(key, found.ref);
-        return (await drive.children(found.ref)).files.map((facts) =>
-          remote(facts, kind, facts.name),
-        );
+        const inner = (await early.get(found.ref.item)) ?? (await drive.children(found.ref)).files;
+        return inner.map((facts) => remote(facts, kind, facts.name));
       };
       const [lists, attachments, meta] = await Promise.all([
         listsOf(files),

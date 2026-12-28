@@ -59,6 +59,7 @@ export class ReminderService {
   static async start(options: ReminderServiceOptions): Promise<ReminderService> {
     let fired: FiredReminders = {};
     let since = 0;
+    let first = false;
     let lists: readonly string[] | null = null;
     try {
       const state = JSON.parse(await readFile(options.statePath, 'utf8')) as {
@@ -74,9 +75,12 @@ export class ReminderService {
     } catch (error) {
       // D-198: the first start on this PC: what was due before it isn't a miss of this PC. A file
       // that can't be read is something else: every reminder due now counts as missed once.
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') since = Date.now();
+      first = (error as NodeJS.ErrnoException).code === 'ENOENT';
+      if (first) since = Date.now();
     }
     const service = new ReminderService(options, { fired, since, lists });
+    // Kept at once: only this start is the first, whether or not anything is due.
+    if (first) service.save();
     powerMonitor.on('resume', () => service.check());
     // D-182: Windows drops a toast shown on the lock screen; the reminders wait for the unlock.
     powerMonitor.on('lock-screen', () => service.lock());

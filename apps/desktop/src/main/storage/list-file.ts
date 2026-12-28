@@ -71,6 +71,22 @@ export class ListFile {
     return applied;
   }
 
+  /** How many changes wait to be written: where `takeBack` goes back to. */
+  get waiting(): number {
+    return this.pending.length;
+  }
+
+  /**
+   * D-27, D-198: the changes made since `waiting` was `mark`, whose write failed, are dropped: a
+   * capture comes back as the draft, and Retry would otherwise write it a second time beside them.
+   */
+  takeBack(mark: number): void {
+    if (this.pending.length <= mark) return;
+    this.pending.length = mark;
+    const written = parseDocument(this.diskText ?? '', { keySeed: this.path });
+    this.document = rebase(new Map([[this.path, written]]), this.pending).get(this.path) ?? written;
+  }
+
   async save(context: SaveContext): Promise<SaveOutcome> {
     const nothing: SaveOutcome = { written: false, rebased: false, renamed: new Map() };
     if (this.readOnly || this.pending.length === 0) return nothing;

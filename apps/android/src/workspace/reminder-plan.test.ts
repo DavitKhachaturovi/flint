@@ -29,6 +29,12 @@ describe('Android’s alarms follow the reminders (MOB-08)', () => {
     expect(planReminders(flint, [ALARM], [], NOW)).toEqual(NOTHING);
   });
 
+  it('says nothing of the task when its text is hidden (REM-10)', async () => {
+    const flint = await open();
+    const [alarm] = planReminders(flint, [ALARM], [], NOW, true).schedule;
+    expect(alarm).toEqual({ ...ALARM, title: 'Flint reminder', text: '', list: '' });
+  });
+
   it('sets it again when its time, title or priority changed', async () => {
     const flint = await open();
     await flint.editTitle('aa11', 'Review the new plan !l', NOW);
