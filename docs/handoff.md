@@ -2,13 +2,15 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0. 1.12.1: released (28 Dec 2026)
+## 0. 1.12.2: prepared (29 Dec 2026), waiting for Davit to try its installer
 
-`main` and `v1.12.1` are at `0641dcc`: urgent sync faults only (groups deleted by a device on Only what I choose, new tasks under Completed, syncing without end, Hidden from agents; D-202). It came from the branch `release-1.12.1` with a pull request for its CI, as 1.9.1 did, and is merged into `next`. 1.12.0 (`b198ed1`) came the same day.
+On `next`: saves that fail (D-201), Source mode (D-203), Hidden from agents (D-204), pictures in mini mode (D-205), a space's groups (D-206), IDs of six characters (D-207). Release when Davit says so: `main` fast-forwarded to the green commit, Davit tags it.
 
-**On `next` for the version after it:** saves that fail (D-201), Source mode says it is on (D-203). Davit gets both in one preview.
+**After it:** (1) the rare lost words, the rest of D-202 (branch `claude/d202-rest`, `03c27f8..0d41c75`; in review, not on `next`). (2) The two gaps in moving the Flint folder (docs/06 §0; Davit: right after 1.12.2). (3) Then Flint for Android goes on with its own sync (A3), Google Drive first; Davit paused it to keep the PC free.
 
-**Under way, each in its own session:** (1) sync: the three gaps left in Hidden from agents, then the rest of D-202 (rare lost words; reviewed before it goes to `next`), reordering in a space's groups, new task IDs of six characters (04 §7). (2) Flint bugs: what Davit reports. (3) Flint for Android: the check on Davit's phone passed, reminders included; its own sync (A3), Google Drive first.
+## 0a. 1.12.1: released (28 Dec 2026)
+
+`main` and `v1.12.1` were at `0641dcc`: urgent sync faults only (D-202), from the branch `release-1.12.1` with a pull request for its CI, as 1.9.1.
 
 ## 0b. 1.11.0: released (25 Dec 2026)
 
