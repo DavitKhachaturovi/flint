@@ -19,6 +19,7 @@ import {
 } from './drive.js';
 import { mergeLists, type ListVersions } from './merge.js';
 import { madeFrom } from './diff.js';
+import { oneCompat } from './one-compat.js';
 import { taskIds, withoutTasks } from './tasks-of.js';
 import type { Combine } from './text-merge.js';
 import { JUST_MOVED, timed } from './state.js';
@@ -1352,7 +1353,8 @@ export class SyncEngine {
     state.folderId = folder.id;
     state.folderPath = folder.path;
     if (found?.status === 'rejected') throw found.reason;
-    const files = found && folder.id === known ? [...found.value] : await drive.list(folder.id);
+    const listedNow = found && folder.id === known ? found.value : await drive.list(folder.id);
+    const files = await oneCompat(drive, listedNow, device);
     const meta = (name: string): RemoteFile | undefined => metaOf(files, name);
     const groupsFileRemote = meta('groups.json');
     const itemsFileRemote = meta('items.json');

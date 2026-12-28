@@ -38,6 +38,7 @@ import {
   type RemoteVersion,
 } from './drive.js';
 import { mergeLists } from './merge.js';
+import { oneCompat } from './one-compat.js';
 import { SIDE_BY_SIDE_MS } from './replaced.js';
 import {
   JUST_MOVED,
@@ -172,22 +173,29 @@ async function readMeta<T>(
 
 interface Place {
   readonly drive: Drive;
+  /** This device. */
+  readonly device: string;
   /** The place's folder; null until it was found or made. */
   folder: string | null;
 }
+
+/** A place's files, with one `compat.json` (D-199). */
+const filesOf = async ({ drive, folder, device }: Place): Promise<RemoteFile[]> =>
+  oneCompat(drive, await drive.list(folder ?? ''), device);
 
 /**
  * Changes a place's bookkeeping file by what it says now, again when another device writes it at
  * that moment. `change` answers null to leave it.
  */
 async function rewrite<T extends object>(
-  { drive, folder }: Place,
+  place: Place,
   name: string,
   device: string,
   change: (value: T | null) => object | null,
 ): Promise<void> {
+  const { drive, folder } = place;
   for (let attempt = 1; ; attempt++) {
-    const file = metaOf(await drive.list(folder ?? ''), name);
+    const file = metaOf(await filesOf(place), name);
     const content = file ? await drive.read(file) : null;
     // (Written over between the two: looked at again.)
     if (file && content && drive.holds?.(file, content) === false && attempt < TRIES) continue;
@@ -245,8 +253,12 @@ const byTheirClock = (options: MoveOptions): MoveOptions => ({
 export async function movePlace(given: MoveOptions): Promise<SyncState> {
   const options = byTheirClock(given);
   const { state, save, place, now } = options;
-  const from: Place = { drive: told(options.from, 'from'), folder: state.folderId };
-  const to: Place = { drive: told(options.to, 'to'), folder: null };
+  const from: Place = {
+    drive: told(options.from, 'from'),
+    device: options.device,
+    folder: state.folderId,
+  };
+  const to: Place = { drive: told(options.to, 'to'), device: options.device, folder: null };
   if (from.folder === null) throw new MoveError('unsettled');
   if (state.moving && !samePlace(state.moving.to, place)) await undo(options, from, to);
   state.moving ??= {
@@ -394,8 +406,8 @@ function markMoved(
   });
 }
 
-const compatOf = async ({ drive, folder }: Place): Promise<CompatFile | null> =>
-  readMeta<CompatFile>(drive, await drive.list(folder ?? ''), COMPAT);
+const compatOf = async (place: Place): Promise<CompatFile | null> =>
+  readMeta<CompatFile>(place.drive, await filesOf(place), COMPAT);
 
 export const samePlace = (one: MovePlace, other: MovePlace): boolean =>
   one.provider === other.provider &&
@@ -465,7 +477,7 @@ async function claim(
   const { device, now } = options;
   const folder = to.folder ?? '';
   for (let attempt = 1; ; attempt++) {
-    let files = await to.drive.list(folder);
+    let files = await filesOf(to);
     const compat = await readMeta<CompatFile>(to.drive, files, COMPAT);
     if (compat && Number(compat.sync) > SYNC_VERSION) throw new MoveError('update');
     const filling = compat?.filling;
@@ -782,8 +794,9 @@ const isText = (file: Pick<RemoteFile, 'kind'>): boolean => file.kind !== 'attac
  * The old place's files. Throws `moved` when another device has moved the lists from there, or is
  * filling it again: what it lacks then isn't deleted.
  */
-async function stillThere({ drive, folder }: Place, { id, copied }: Moving): Promise<RemoteFile[]> {
-  let files = await drive.list(folder ?? '');
+async function stillThere(place: Place, { id, copied }: Moving): Promise<RemoteFile[]> {
+  const { drive } = place;
+  let files = await filesOf(place);
   for (;;) {
     const compat = await readMeta<CompatFile>(drive, files, COMPAT);
     const mark = readMoved(compat);
@@ -791,7 +804,7 @@ async function stillThere({ drive, folder }: Place, { id, copied }: Moving): Pro
     const there = new Set(files.map((file) => file.id));
     if (Object.keys(copied).every((each) => there.has(each))) return files;
     // Something is gone: listed once more, as the place may have been emptied and filled in between.
-    const again = await drive.list(folder ?? '');
+    const again = await filesOf(place);
     const same = again.length === files.length && again.every((file) => there.has(file.id));
     if (same && metaOf(again, COMPAT)?.revision === metaOf(files, COMPAT)?.revision) return again;
     files = again;
@@ -1137,8 +1150,8 @@ async function undo(options: MoveOptions, from: Place, to: Place): Promise<void>
 export async function cancelMove(options: MoveOptions): Promise<void> {
   await undo(
     options,
-    { drive: told(options.from, 'from'), folder: options.state.folderId },
-    { drive: told(options.to, 'to'), folder: null },
+    { drive: told(options.from, 'from'), device: options.device, folder: options.state.folderId },
+    { drive: told(options.to, 'to'), device: options.device, folder: null },
   );
 }
 
@@ -1153,8 +1166,12 @@ export type FollowOptions = Omit<
  */
 export async function followMove(options: FollowOptions): Promise<SyncState> {
   const { state } = options;
-  const from: Place = { drive: told(options.from, 'from'), folder: state.folderId };
-  const to: Place = { drive: told(options.to, 'to'), folder: null };
+  const from: Place = {
+    drive: told(options.from, 'from'),
+    device: options.device,
+    folder: state.folderId,
+  };
+  const to: Place = { drive: told(options.to, 'to'), device: options.device, folder: null };
   if (from.folder === null) throw new MoveError('unsettled');
   let mark: Moved | null;
   try {
@@ -1192,10 +1209,14 @@ export async function followMove(options: FollowOptions): Promise<SyncState> {
  */
 export async function leftHalfWay(given: MoveOptions): Promise<boolean> {
   const options = byTheirClock(given);
-  const from: Place = { drive: told(options.from, 'from'), folder: options.state.folderId };
+  const from: Place = {
+    drive: told(options.from, 'from'),
+    device: options.device,
+    folder: options.state.folderId,
+  };
   const mark = readMoved(await compatOf(from));
   if (!mark) return false;
-  const to: Place = { drive: told(options.to, 'to'), folder: mark.folder };
+  const to: Place = { drive: told(options.to, 'to'), device: options.device, folder: mark.folder };
   return leftOver(to, mark, options, await compatOf(to));
 }
 
