@@ -5,7 +5,7 @@ import { textChanges } from './text-changes.js';
 
 const apply = (before: string, after: string): { set: ChangeSet; text: string } => {
   const doc = Text.of(before.split('\n'));
-  const set = ChangeSet.of(textChanges(before, after) as { from: number }[], doc.length);
+  const set = ChangeSet.of(textChanges(before, after), doc.length);
   return { set, text: set.apply(doc).toString() };
 };
 
