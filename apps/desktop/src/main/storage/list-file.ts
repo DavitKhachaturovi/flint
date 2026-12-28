@@ -22,6 +22,8 @@ import { readListFile, writeFileAtomic, type ReadResult } from './atomic.js';
 export interface SaveContext {
   readonly now: LocalDateTime;
   readonly isTaken: (id: string) => boolean;
+  /** D-201: one try only, for a file that couldn't be written before. */
+  readonly once?: boolean;
 }
 
 export interface SaveOutcome {
@@ -38,6 +40,15 @@ export class ListFile {
   readonly path: string;
   private diskText: string | null;
   private pending: Op[] = [];
+  /** What the last write that failed would have written. */
+  private tried: {
+    readonly from: FlintDocument;
+    readonly document: FlintDocument;
+    readonly renamed: ReadonlyMap<string, string>;
+    readonly text: string;
+  } | null = null;
+  /** Since when a file that had text has been empty (ms). */
+  private emptySince: number | null = null;
   document: FlintDocument;
   /** Why the file can't be edited, if it can't (not UTF-8, newer format, unknown mode, unreadable). */
   readOnly: string | null = null;
@@ -60,14 +71,44 @@ export class ListFile {
     return this.pending.length > 0;
   }
 
-  /** Applies an operation to this list (its `list` must be this file's path). */
-  apply(op: Op): Applied | null {
-    if (this.readOnly) return null;
+  /** D-201: only for now (another program holds it, or is writing it): what Flint has is right. */
+  get heldForNow(): boolean {
+    return /^(unreadable|being written)/.test(this.readOnly ?? '');
+  }
+
+  /** The changes not yet written; a whole new text leaves what came before it out. */
+  get changes(): readonly Op[] {
+    const whole = this.pending.findLastIndex((op) => op.type === 'setText');
+    return whole > 0 ? this.pending.slice(whole) : this.pending;
+  }
+
+  /** The text the file will have once it can be written. */
+  get nextText(): string {
+    return this.tried?.text ?? serializeDocument(this.document);
+  }
+
+  /** The text last read from, or written to, the file. */
+  get savedText(): string | null {
+    return this.diskText;
+  }
+
+  /** D-201: changes kept from before (the last run, or the file's old name), to be written here. */
+  adopt(ops: readonly Op[]): void {
+    for (const op of ops) this.apply(retarget(op, this.path), { held: true });
+  }
+
+  /**
+   * Applies an operation to this list (its `list` must be this file's path). `held`: also while
+   * another program holds the file; it is written once it lets go.
+   */
+  apply(op: Op, options: { readonly held?: boolean } = {}): Applied | null {
+    if (this.readOnly && !(options.held && this.heldForNow)) return null;
     const applied = applyOp(new Map([[this.path, this.document]]), op);
     const next = applied?.documents.get(this.path);
     if (!applied || !next) return null;
     this.document = next;
     this.pending.push(op);
+    this.tried = null;
     return applied;
   }
 
@@ -83,40 +124,64 @@ export class ListFile {
   takeBack(mark: number): void {
     if (this.pending.length <= mark) return;
     this.pending.length = mark;
+    this.tried = null;
     const written = parseDocument(this.diskText ?? '', { keySeed: this.path });
     this.document = rebase(new Map([[this.path, written]]), this.pending).get(this.path) ?? written;
   }
 
+  /**
+   * Writes the changes. Until that has worked, the list stays as it was (D-201): the tasks' new IDs
+   * are only in it once the file has them, as the changes waiting name the tasks by their old keys.
+   */
   async save(context: SaveContext): Promise<SaveOutcome> {
     const nothing: SaveOutcome = { written: false, rebased: false, renamed: new Map() };
-    if (this.readOnly || this.pending.length === 0) return nothing;
+    if ((this.readOnly && !this.heldForNow) || this.pending.length === 0) return nothing;
     const read = await readListFile(this.path);
-    let rebased = false;
-    if (read.kind === 'text' && read.text !== this.diskText) {
-      const fresh = parseDocument(read.text, { keySeed: this.path });
-      this.document = rebase(new Map([[this.path, fresh]]), this.pending).get(this.path) ?? fresh;
-      rebased = true;
-    } else if (read.kind === 'unreadable' || read.kind === 'not-utf8') {
+    // D-156: emptied by a program that is writing it. Still empty a minute later, it was emptied for
+    // good: written as Flint has it.
+    const emptied = read.kind === 'text' && read.text === '' && (this.diskText ?? '') !== '';
+    if (emptied) {
+      this.emptySince ??= Date.now();
+      if (Date.now() - this.emptySince < EMPTY_FOR_GOOD_MS)
+        throw new Error(`cannot save ${this.path}: being written`);
+    } else this.emptySince = null;
+    if (read.kind === 'unreadable' || read.kind === 'not-utf8')
       throw new Error(
         `cannot save ${this.path}: ${read.kind === 'unreadable' ? read.reason : 'not UTF-8'}`,
       );
+    let { document } = this;
+    const rebased = read.kind === 'text' && !emptied && read.text !== this.diskText;
+    if (rebased) {
+      const fresh = parseDocument(read.text, { keySeed: this.path });
+      document = rebase(new Map([[this.path, fresh]]), this.pending).get(this.path) ?? fresh;
     }
-    let renamed: ReadonlyMap<string, string> = new Map();
-    if (documentMode(this.document) === 'tasks') {
-      const prepared = prepareForSave(this.document, context);
-      this.document = prepared.document;
-      renamed = prepared.renamed;
+    // The same text as at the last try, new IDs included, unless something changed since.
+    let tried = this.tried?.from === document ? this.tried : null;
+    if (!tried) {
+      const prepared =
+        documentMode(document) === 'tasks'
+          ? prepareForSave(document, context)
+          : { document, renamed: new Map<string, string>() };
+      tried = {
+        from: document,
+        document: prepared.document,
+        renamed: prepared.renamed,
+        text: serializeDocument(prepared.document),
+      };
+      this.tried = tried;
     }
-    const text = serializeDocument(this.document);
-    if (read.kind === 'text' && text === read.text) {
-      this.diskText = text;
-      this.pending = [];
-      return { written: false, rebased, renamed };
-    }
-    await writeFileAtomic(this.path, text, { tempDirectory: tempDirectoryFor(this.path) });
-    this.diskText = text;
+    const written = read.kind !== 'text' || tried.text !== read.text;
+    if (written)
+      await writeFileAtomic(this.path, tried.text, {
+        tempDirectory: tempDirectoryFor(this.path),
+        ...(context.once && { once: true }),
+      });
+    this.document = tried.document;
+    this.diskText = tried.text;
     this.pending = [];
-    return { written: true, rebased, renamed };
+    this.tried = null;
+    this.readOnly = null;
+    return { written, rebased, renamed: tried.renamed };
   }
 
   /**
@@ -147,6 +212,15 @@ export class ListFile {
     this.readOnly = readOnlyReason(read, this.document);
     return 'reloaded';
   }
+}
+
+const EMPTY_FOR_GOOD_MS = 60_000;
+
+/** An operation made for a list's file under another path. */
+function retarget(op: Op, path: string): Op {
+  return op.type === 'batch'
+    ? { ...op, ops: op.ops.map((each) => retarget(each, path)) }
+    : { ...op, list: path };
 }
 
 /** `.flint/tmp` next to the list: same volume, never shown as a list (docs/04 §2). */

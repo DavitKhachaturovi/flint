@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { SPACE_ID } from '@flint/core/spaces';
 import { existsSync, statSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import {
   addTask,
   applyOp,
@@ -13,6 +13,9 @@ import {
   convertToTasks,
   deleteTask,
   documentMode,
+  isProvisionalKey,
+  rebase,
+  renameOp,
   duplicateDocument,
   duplicateTask,
   editTitle,
@@ -87,7 +90,14 @@ import {
 } from '@flint/core/focus';
 import { FocusFile } from '../focus-file.js';
 import { dayStamp, TodayFile } from '../today-file.js';
-import { renameRetrying, writeFileAtomic } from '../storage/atomic.js';
+import { readListFile, renameRetrying, writeFileAtomic } from '../storage/atomic.js';
+import { LateWrite } from '../storage/late-write.js';
+import {
+  reasonOf,
+  retryDelay,
+  type UnwrittenEntry,
+  type UnwrittenReason,
+} from '../storage/unwritten.js';
 import type { SnapshotStore } from '../storage/snapshots.js';
 
 /**
@@ -386,6 +396,26 @@ export class AgentReadOnlyError extends Error {
   }
 }
 
+/** D-201: a list made so that nothing is lost: of what another program wrote, or what was typed. */
+export interface OtherVersion {
+  readonly listId: string;
+  readonly name: string;
+  readonly of: string;
+  /** It has what was typed here; else what the other program wrote. */
+  readonly typed?: true;
+}
+
+/** A file's text without Flint's header, line endings and a BOM aside. */
+const plainText = (text: string): string =>
+  text
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/^---\n[\s\S]*?\n---\n/, '')
+    .trimEnd();
+
+/** D-201: a list's file can't be moved yet: it hasn't got what was typed. */
+class NotWrittenYet extends Error {}
+
 interface AgentSnapshot {
   readonly lists: ReadonlyMap<
     string,
@@ -586,6 +616,10 @@ export class Workspace {
     return this.serial(async () => {
       const state = this.others.get(id);
       if (!state) return { ok: false, problem: 'That space isn’t on this PC' };
+      for (const list of this.lists.filter((each) => each.entry.space === id)) {
+        const waiting = await this.unwrittenProblem(list, now);
+        if (waiting) return { ok: false, problem: waiting };
+      }
       const trash = await ensureTrashFolder(this.folder);
       // Its bookkeeping still to be saved goes in first: later it would hold the folder, or miss it.
       await this.meta.dropSpace(id);
@@ -926,11 +960,27 @@ export class Workspace {
     const state = key === undefined ? undefined : this.others.get(key);
     if (state) state.sidebarFile = file;
     else this.sidebarFile = file;
-    const path = state ? join(state.folder, '.flint', 'sidebar.json') : this.sidebarPath;
-    await mkdir(dirname(path), { recursive: true });
-    await writeFileAtomic(path, writeSidebar(file), { tempDirectory: tempDirectoryFor(path) });
+    let late = this.lateSidebars.get(key);
+    if (!late) {
+      late = new LateWrite(async (options) => {
+        const now = key === undefined ? undefined : this.others.get(key);
+        // A space that went away meanwhile.
+        if (key !== undefined && !now) return;
+        const path = now ? join(now.folder, '.flint', 'sidebar.json') : this.sidebarPath;
+        await mkdir(dirname(path), { recursive: true });
+        await writeFileAtomic(path, writeSidebar(now?.sidebarFile ?? this.sidebarFile), {
+          tempDirectory: tempDirectoryFor(path),
+          ...options,
+        });
+      });
+      this.lateSidebars.set(key, late);
+    }
+    await late.now();
     this.notify();
   }
+
+  /** Each space's sidebar file (Personal's: undefined). */
+  private readonly lateSidebars = new Map<string | undefined, LateWrite>();
 
   /** D-74: a new list (a duplicate) right below another, in its group if it has one (its space). */
   private async placeAfter(id: string, after: string): Promise<void> {
@@ -965,7 +1015,14 @@ export class Workspace {
    */
   async settled(): Promise<void> {
     await this.queue.catch(() => undefined);
-    await Promise.allSettled([this.meta.settled(), this.today.settled(), this.focus.settled()]);
+    await this.retryUnwritten().catch(() => false);
+    await Promise.allSettled([
+      this.meta.settled(),
+      this.today.settled(),
+      this.focus.settled(),
+      this.lateUiState.settled(),
+      ...[...this.lateSidebars.values()].map((late) => late.settled()),
+    ]);
   }
 
   /** Changes run one at a time: watcher refreshes, captures and undos never interleave. */
@@ -1212,7 +1269,7 @@ export class Workspace {
         const flag = this.quickFlag(list);
         if (!flag || flag === 'true' || flag >= today || list.file.readOnly) continue;
         const text = serializeDocument(list.file.document).replace(QUICK_LINE, '$1');
-        await this.applyAndSave(list, { type: 'setText', list: list.file.path, text }, now);
+        await this.applyAndSave(list, { type: 'setText', list: list.file.path, text }, now, 'keep');
         count++;
       }
       return count;
@@ -1307,8 +1364,9 @@ export class Workspace {
     label: string,
     now: Date,
     files: StepFiles = {},
+    onFail: 'keep' | 'takeBack' = 'keep',
   ): Promise<string> {
-    const applied = await this.applyAndSave(list, op, now);
+    const applied = await this.applyAndSave(list, op, now, onFail);
     this.remember(
       this.opsStep(label, [{ path: list.entry.path, inverse: applied.inverse }], true, files),
     );
@@ -1351,6 +1409,7 @@ export class Workspace {
     undoing: boolean,
     files: StepFiles,
   ): UndoEntry {
+    const since = this.renames.length;
     return {
       label,
       run: async (now) => {
@@ -1358,7 +1417,8 @@ export class Workspace {
         for (const part of parts) {
           const list = this.lists.find(({ entry }) => entry.path === part.path);
           if (!list) return null;
-          const applied = await this.applyAndSave(list, part.inverse, now);
+          const inverse = this.renamedSince(part.path, part.inverse, since);
+          const applied = await this.applyAndSave(list, inverse, now, 'keep');
           next.unshift({ path: part.path, inverse: applied.inverse });
         }
         if (files.trash) {
@@ -1398,11 +1458,15 @@ export class Workspace {
     if (id === FOCUS_ID) return this.focusChange(change, now);
     const list = this.find(id);
     if (!list || list.entry.mode === 'note') return null;
+    if ('key' in change) {
+      const key = this.currentKey(list, change.key);
+      if (key !== change.key) return this.changeNow(id, { ...change, key }, now);
+    }
     const document = list.file.document;
     const path = list.file.path;
     const outcome = (label: string, key: string | null, target = list): ChangeOutcome => ({
       label,
-      key,
+      key: key && this.currentKey(target, key),
       listId: this.listId(target.entry),
       listName: target.entry.id === INBOX_ID ? 'Inbox' : target.entry.name,
     });
@@ -1513,7 +1577,7 @@ export class Workspace {
           change.key,
         );
         // M6: a task pinned now goes to the top of Today, pinned today.
-        if (change.pinned) this.today.pinnedNow(change.key, now);
+        if (change.pinned) this.today.pinnedNow(this.currentKey(list, change.key), now);
         return done;
       }
       case 'toNote':
@@ -1610,8 +1674,9 @@ export class Workspace {
     const inserted = onto(target.file.path);
     const removed = onto(list.file.path);
     if (!inserted || !removed) return null;
-    const added = await this.applyAndSave(target, inserted, now);
-    const taken = await this.applyAndSave(list, removed, now);
+    // The task is in its new list on disk before it leaves the old one.
+    const added = await this.applyAndSave(target, inserted, now, 'takeBack');
+    const taken = await this.applyAndSave(list, removed, now, 'keep');
     const name = target.entry.id === INBOX_ID ? 'Inbox' : target.entry.name;
     const label = `Moved to ${name}`;
     this.remember(
@@ -1801,6 +1866,8 @@ export class Workspace {
         listNameProblem(trimmed) ??
         (this.sameName(trimmed, list) ? 'A list with that name exists' : null);
       if (problem) return { ok: false, problem };
+      const waiting = await this.unwrittenProblem(list, now);
+      if (waiting) return { ok: false, problem: waiting };
       const label = `Renamed to ${trimmed}`;
       const previous = list.entry.name;
       await this.moveListFile(list, trimmed);
@@ -1815,12 +1882,12 @@ export class Workspace {
       });
       // Undo renames from the new name back to the previous one; redo the other way.
       this.remember(step(trimmed, previous));
-      void now;
       return { ok: true, listId: this.listId(list.entry), label };
     });
   }
 
   private async moveListFile(list: Loaded, name: string): Promise<void> {
+    await this.mustBeWritten(list);
     // In the list's own folder: a space's list renamed stays in its space (SPACE-01).
     const path = join(dirname(list.entry.path), `${name}.md`);
     // Never overwrite another file; a change of case is the same file on Windows.
@@ -1920,7 +1987,6 @@ export class Workspace {
     options: { readonly fresh?: boolean } = {},
   ): Promise<ListOutcome> {
     return this.serial(async () => {
-      void now;
       const problem = this.moveToSpaceProblem(id, target);
       if (problem !== null) return { ok: false, problem };
       const list = this.find(id);
@@ -1928,9 +1994,12 @@ export class Workspace {
       const to = this.spaceKey(target);
       const from = list.entry.space;
       if (to === from) return { ok: true, listId: id, label: '' };
+      const waiting = await this.unwrittenProblem(list, now);
+      if (waiting) return { ok: false, problem: waiting };
       const spaceName = to === undefined ? 'Personal' : (this.others.get(to)?.name ?? 'the space');
       await this.carryAttachments(serializeDocument(list.file.document), from, to);
       const move = async (loaded: Loaded, space: string | undefined): Promise<void> => {
+        await this.mustBeWritten(loaded);
         const path = join(this.folderOf(space), basename(loaded.entry.path));
         // Never onto another file (rename replaces it on Windows): a file of that name that the
         // name check missed (not a list, made meanwhile) stops the move instead.
@@ -1998,8 +2067,11 @@ export class Workspace {
       if (list) this.agentMayWrite(list.entry.space);
       if (!list || list.entry.id === INBOX_ID)
         return { ok: false, problem: "Inbox can't be deleted" };
+      const waiting = await this.unwrittenProblem(list, now);
+      if (waiting) return { ok: false, problem: waiting };
       const label = `Deleted ${list.entry.name}`;
       const trashed = async (loaded: Loaded): Promise<UndoEntry> => {
+        await this.mustBeWritten(loaded);
         const original = loaded.entry.path;
         // SPACE-04: into the Trash of the list's own space.
         const space = loaded.entry.space;
@@ -2009,6 +2081,8 @@ export class Workspace {
         );
         await rename(original, inTrash);
         this.lists.splice(this.lists.indexOf(loaded), 1);
+        if (loaded.entry.mode === 'note' && loaded.entry.id)
+          this.goneNotes.set(loaded.entry.id, { name: loaded.entry.name, space, trash: inTrash });
         if (loaded.entry.id) this.trashedOf(space).add(loaded.entry.id);
         for (const { task } of allTasks(loaded.file.document)) this.trashedOf(space).add(task.key);
         return {
@@ -2048,9 +2122,44 @@ export class Workspace {
    * other change made meanwhile gives way to the typing, as before.
    */
   saveNote(id: string, text: string, now: Date, base?: string): Promise<ListOutcome> {
-    return this.serial(() =>
-      this.writeNote(id, (current) => keepAdded(text, current, base), 'Edited note', now),
-    );
+    return this.serial(() => {
+      const gone = this.find(id) ? undefined : this.goneNotes.get(id);
+      return gone && base !== undefined && text !== base
+        ? this.saveGone(id, gone, text)
+        : this.writeNote(id, (current) => keepAdded(text, current, base), 'Edited note', now);
+    });
+  }
+
+  /** D-201: notes that went while Flint runs, by ID: to its Trash (where), or just gone. */
+  private readonly goneNotes = new Map<
+    string,
+    { readonly name: string; readonly space?: string | undefined; readonly trash?: string }
+  >();
+
+  /**
+   * The last letters typed in a note, arriving after it went: one deleted in Flint has them in
+   * Trash (Undo and Restore bring them back); one whose file is gone is there again with them.
+   */
+  private async saveGone(
+    id: string,
+    gone: { readonly name: string; readonly space?: string | undefined; readonly trash?: string },
+    text: string,
+  ): Promise<ListOutcome> {
+    if (gone.trash !== undefined) {
+      const current = await readFile(gone.trash, 'utf8').catch(() => null);
+      const header = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(current ?? '')?.[0];
+      if (header === undefined) return { ok: false, problem: 'That note is gone' };
+      await writeFileAtomic(gone.trash, header + text, {
+        tempDirectory: tempDirectoryFor(gone.trash),
+      });
+      return { ok: true, listId: id, label: '' };
+    }
+    let name = gone.name;
+    for (let count = 2; this.sameName(name); count++) name = `${gone.name} ${count}`;
+    const header = NEW_LIST_HEADER(id, 'note');
+    const made = await this.createList(name, 'note', id, header + text, gone.space);
+    this.goneNotes.delete(id);
+    return { ok: true, listId: this.listId(made.entry), label: '' };
   }
 
   /**
@@ -2089,18 +2198,13 @@ export class Workspace {
           now,
         );
         const text = [typed, ...links].filter((part) => part !== '').join('\n\n');
-        const mark = list.file.waiting;
-        try {
-          return await this.writeNote(
-            id,
-            (note) => withParagraph(note, text),
-            'Added to the note',
-            now,
-          );
-        } catch (error) {
-          list.file.takeBack(mark);
-          throw error;
-        }
+        return this.writeNote(
+          id,
+          (note) => withParagraph(note, text),
+          'Added to the note',
+          now,
+          'takeBack',
+        );
       });
     const wanted = request.note === '' ? this.latestQuickNote(now) : request.note;
     if (wanted !== null && wanted !== '+') {
@@ -2129,10 +2233,12 @@ export class Workspace {
     next: (text: string) => string,
     label: string,
     now: Date,
+    onFail: 'keep' | 'takeBack' = 'keep',
   ): Promise<ListOutcome> {
     const list = this.find(id);
     if (list) this.agentMayWrite(list.entry.space);
-    if (!list || list.entry.mode !== 'note' || list.file.readOnly)
+    const closed = list?.file.readOnly && !(onFail === 'keep' && list.file.heldForNow);
+    if (!list || list.entry.mode !== 'note' || closed)
       return { ok: false, problem: "This note can't be edited" };
     let current = serializeDocument(list.file.document);
     let header = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(current)?.[0];
@@ -2142,12 +2248,24 @@ export class Workspace {
       const newId = generateId(this.isTaken);
       header = NEW_LIST_HEADER(newId, 'note');
       current = header + current;
-      await this.applyAndSave(list, { type: 'setText', list: list.file.path, text: current }, now);
+      await this.applyAndSave(
+        list,
+        { type: 'setText', list: list.file.path, text: current },
+        now,
+        onFail,
+      );
       list.entry = { ...list.entry, id: newId };
     }
     const full = header + next(current.slice(header.length));
     if (full !== current)
-      await this.record(list, { type: 'setText', list: list.file.path, text: full }, label, now);
+      await this.record(
+        list,
+        { type: 'setText', list: list.file.path, text: full },
+        label,
+        now,
+        {},
+        onFail,
+      );
     return { ok: true, listId: this.listId(list.entry), label };
   }
 
@@ -2826,7 +2944,7 @@ export class Workspace {
           .map(({ task }) => setPinned(list.file.path, task.key, false));
         const op = bulk(ops);
         if (!op) continue;
-        await this.applyAndSave(list, op, now);
+        await this.applyAndSave(list, op, now, 'keep');
         count += ops.length;
       }
       if (count > 0) this.notify();
@@ -2888,7 +3006,7 @@ export class Workspace {
         const removed = onto(list.file.path);
         if (!inserted || !removed || !archive.apply(inserted)) continue;
         await archive.save({ now: fromDate(now), isTaken: this.isTaken });
-        await this.applyAndSave(list, removed, now);
+        await this.applyAndSave(list, removed, now, 'keep');
         count += keys.length;
       }
       if (count > 0) this.notify();
@@ -3481,13 +3599,13 @@ export class Workspace {
     const removed = onto(from);
     if (!inserted || !removed) return false;
     if (toList) {
-      await this.applyAndSave(list, inserted, now);
+      await this.applyAndSave(list, inserted, now, 'takeBack');
       if (!archive.apply(removed)) return false;
       await archive.save({ now: fromDate(now), isTaken: this.isTaken });
     } else {
       if (!archive.apply(inserted)) return false;
       await archive.save({ now: fromDate(now), isTaken: this.isTaken });
-      await this.applyAndSave(list, removed, now);
+      await this.applyAndSave(list, removed, now, 'keep');
     }
     return true;
   }
@@ -3645,7 +3763,10 @@ export class Workspace {
     applied: Exclusive['applied'],
   ): Pick<AgentRunOutcome<unknown>, 'steps' | 'keys' | 'lists'> {
     const steps: AgentStep[] = [];
-    const created = [...after.lists.keys()].filter((id) => !before.lists.has(id));
+    // Not a note Flint made itself meanwhile, to keep another program's text (D-201).
+    const created = [...after.lists.keys()].filter(
+      (id) => !before.lists.has(id) && !this.keptVersions.has(id),
+    );
     const createdPaths = new Set(created.map((id) => after.lists.get(id)?.path));
     const keys = new Set<string>();
     const changedLists = new Set<string>();
@@ -3791,7 +3912,14 @@ export class Workspace {
   private async step(from: UndoEntry[], to: UndoEntry[], now: Date): Promise<string | null> {
     const entry = from.pop();
     // A list deleted since (an undone new list, or by another program) can't be redone into.
-    const opposite = entry ? await entry.run(now) : null;
+    const opposite = entry
+      ? await entry.run(now).catch((error: unknown) => {
+          // D-201: not yet; the same step again once the file has what it lacks.
+          if (!(error instanceof NotWrittenYet)) throw error;
+          from.push(entry);
+          return null;
+        })
+      : null;
     if (!entry || !opposite) return null;
     to.push(opposite);
     return entry.label;
@@ -3811,6 +3939,9 @@ export class Workspace {
       if (known) known.name = space.name;
       await this.loadSpace(space);
     }
+    // D-201: what waited in a space that went goes on where its list is now, or in Personal.
+    for (const list of [...this.unwritten.keys()])
+      if (!this.lists.includes(list)) await this.write(list, new Date()).catch(() => undefined);
   }
 
   /**
@@ -3858,22 +3989,39 @@ export class Workspace {
       // another list (`file:<name>`) until the next read, and the window, asking for it by its ID,
       // got nothing and showed a blank page.
       if (entry)
-        loaded.entry = entry.unsettled
-          ? {
-              path: entry.path,
-              name: entry.name,
-              created: entry.created,
-              id: loaded.entry.id,
-              mode: loaded.entry.mode,
-              ...(where !== undefined ? { space: where } : {}),
-            }
-          : entry;
-      else this.lists.splice(this.lists.indexOf(loaded), 1);
+        // D-201: nor one whose file hasn't got yet what makes it what it is (its first header, a
+        // conversion).
+        loaded.entry =
+          entry.unsettled || this.unwritten.has(loaded)
+            ? {
+                path: entry.path,
+                name: entry.name,
+                created: entry.created,
+                id: loaded.entry.id,
+                mode: loaded.entry.mode,
+                ...(where !== undefined ? { space: where } : {}),
+              }
+            : entry;
+      // D-201: with changes its file hasn't got, it stays, and is written again.
+      else if (!this.unwritten.has(loaded)) {
+        this.lists.splice(this.lists.indexOf(loaded), 1);
+        if (loaded.entry.mode === 'note' && loaded.entry.id)
+          this.goneNotes.set(loaded.entry.id, { name: loaded.entry.name, space: where });
+      }
     }
     for (const entry of entries) {
       if (!this.lists.some((loaded) => loaded.entry.path === entry.path)) {
         this.lists.push({ entry, file: await ListFile.open(entry.path) });
       }
+    }
+    // D-201: renamed meanwhile: its unwritten changes go on under the new name.
+    for (const [gone, state] of [...this.unwritten]) {
+      if (gone.entry.id === null || entries.some((entry) => entry.path === gone.entry.path))
+        continue;
+      const now = this.lists.find((each) => each !== gone && each.entry.id === gone.entry.id);
+      if (!now) continue;
+      this.lists.splice(this.lists.indexOf(gone), 1);
+      this.carryOver(gone, now, state);
     }
     await this.lists.find((loaded) => loaded.entry.path === path)?.file.reload();
   }
@@ -4191,13 +4339,7 @@ export class Workspace {
       priority: parsed.priority,
       reminder: parsed.reminder,
     });
-    const mark = target.file.waiting;
-    try {
-      await this.applyAndSave(target, op, now);
-    } catch (error) {
-      target.file.takeBack(mark);
-      throw error;
-    }
+    await this.applyAndSave(target, op, now, 'takeBack');
     // D-85: for the panel's Recently captured.
     this.meta.captured(id, now);
     if (target.entry.id !== INBOX_ID) await this.markRecent(this.listId(target.entry));
@@ -4244,8 +4386,9 @@ export class Workspace {
       this.inbox,
       { type: 'insert', list: this.inbox.file.path, task, where: { at: 'top' } },
       now,
+      'takeBack',
     );
-    await this.applyAndSave(list, deleteTask(list.file.path, created.taskId), now);
+    await this.applyAndSave(list, deleteTask(list.file.path, created.taskId), now, 'keep');
     await this.dropIfEmpty(list);
   }
 
@@ -4263,6 +4406,7 @@ export class Workspace {
     if (serializeDocument(list.file.document) !== text) return;
     await unlink(list.file.path);
     this.lists.splice(this.lists.indexOf(list), 1);
+    this.forgetUnwritten(list);
     await this.forgetRecent(list.entry.id ?? '');
   }
 
@@ -4273,13 +4417,41 @@ export class Workspace {
       throw new AgentReadOnlyError(space ?? 'personal');
   }
 
-  private async applyAndSave(list: Loaded, op: Op, now: Date): Promise<Applied> {
+  /**
+   * One change to a list, written. When the write fails: by default the change stays in the list, to
+   * be tried again (D-201), and this throws; `keep`: it stays and the caller goes on, as with one
+   * written; `takeBack`: it is dropped and this throws (a capture, the first half of a move). An
+   * agent is told it failed, so its change never stays.
+   */
+  private async applyAndSave(
+    list: Loaded,
+    op: Op,
+    now: Date,
+    onFail: 'throw' | 'keep' | 'takeBack' = 'throw',
+  ): Promise<Applied> {
     this.agentMayWrite(list.entry.space);
-    if (list.file.readOnly)
+    if (list.file.readOnly && !(onFail === 'keep' && list.file.heldForNow))
       throw new Error(`${list.entry.name} can't be edited (${list.file.readOnly})`);
-    const applied = list.file.apply(op);
-    if (!applied) throw new Error(`could not change ${list.entry.name}`);
-    await list.file.save({ now: fromDate(now), isTaken: this.isTaken });
+    const mark = list.file.waiting;
+    const renamedBefore = this.renames.length;
+    const done = list.file.apply(op, { held: onFail === 'keep' });
+    if (!done) throw new Error(`could not change ${list.entry.name}`);
+    const drop = onFail === 'takeBack' || (this.exclusive.getStore()?.agent ?? null) !== null;
+    try {
+      await this.write(list, now);
+    } catch (error) {
+      if (drop) {
+        list.file.takeBack(mark);
+        if (!list.file.dirty) this.forgetUnwritten(list);
+        else this.tellUnwritten();
+      }
+      if (drop || onFail !== 'keep') throw error;
+    }
+    // By the tasks' keys as they are now that it is written.
+    const applied: Applied = {
+      ...done,
+      inverse: this.renamedSince(list.file.path, done.inverse, renamedBefore),
+    };
     // docs/04 §3: what changed was touched; new tasks (with their IDs written now) are first seen.
     // AGENT-01 (D-185 Q4): by the agent whose request this is, or by the user (clearing touchedBy).
     const run = this.exclusive.getStore();
@@ -4298,6 +4470,381 @@ export class Workspace {
     // A conversion (LIST-04), or undoing one, changes the list's mode.
     list.entry = { ...list.entry, mode: documentMode(list.file.document) };
     return applied;
+  }
+
+  /** D-201: the IDs tasks got when their list was written, by list file, in order. */
+  private readonly renames: { readonly path: string; readonly ids: ReadonlyMap<string, string> }[] =
+    [];
+
+  /** A task written with an ID for the first time has it as its key; an old key still finds it. */
+  private currentKey(list: Loaded, key: string): string {
+    if (!isProvisionalKey(key) || findTask(list.file.document, key)) return key;
+    for (let at = this.renames.length - 1; at >= 0; at--) {
+      const step = this.renames[at];
+      const id = step?.path === list.file.path ? step.ids.get(key) : undefined;
+      if (id !== undefined && findTask(list.file.document, id)) return id;
+    }
+    return key;
+  }
+
+  /** An undo step made when `since` renames had happened, for the tasks' keys as they are now. */
+  private renamedSince(path: string, op: Op, since: number): Op {
+    return this.renames
+      .slice(since)
+      .reduce((now, step) => (step.path === path ? renameOp(now, step.ids) : now), op);
+  }
+
+  // ── Changes that couldn't be written (D-201) ──
+
+  /** Each list with changes its file hasn't got, since a write failed. */
+  private readonly unwritten = new Map<
+    Loaded,
+    {
+      base: string | null;
+      readonly since: number;
+      reason: UnwrittenReason;
+      failures: number;
+      /** The other version made of what another program wrote, as Flint wrote it. */
+      copy?: { readonly path: string; readonly text: string };
+    }
+  >();
+  private readonly unwrittenListeners = new Set<(entries: readonly UnwrittenEntry[]) => void>();
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Entries of another Flint folder: kept as they are until it is opened again. */
+  private foreign: readonly UnwrittenEntry[] = [];
+
+  /** Called whenever what couldn't be written changes: with all of it (none: all is written). */
+  onUnwritten(listener: (entries: readonly UnwrittenEntry[]) => void): () => void {
+    this.unwrittenListeners.add(listener);
+    return () => this.unwrittenListeners.delete(listener);
+  }
+
+  /** What couldn't be written yet, in the order it began. */
+  unwrittenLists(): (UnwrittenEntry & { readonly listId: string })[] {
+    return [...this.unwritten].map(([list, { base, since, reason }]) => ({
+      listId: this.listId(list.entry),
+      path: list.entry.path,
+      id: list.entry.id,
+      name: list.entry.name,
+      mode: list.entry.mode,
+      base,
+      result: list.file.nextText,
+      ops: list.file.changes,
+      since,
+      reason,
+    }));
+  }
+
+  /** The same with what waits for another Flint folder: what is kept for the next start. */
+  unwrittenAll(): UnwrittenEntry[] {
+    return [...this.unwrittenLists(), ...this.foreign];
+  }
+
+  private tellUnwritten(): void {
+    const entries = this.unwrittenAll();
+    for (const listener of this.unwrittenListeners) listener(entries);
+  }
+
+  private forgetUnwritten(list: Loaded): void {
+    if (!this.unwritten.delete(list)) return;
+    if (this.unwritten.size === 0) clearTimeout(this.retryTimer);
+    this.tellUnwritten();
+  }
+
+  /** Writes a list's changes. Failed, they stay in it and are tried again until they are written. */
+  private async write(list: Loaded, now: Date): Promise<void> {
+    const known = this.unwritten.get(list);
+    // Its space went meanwhile.
+    if (known && !this.lists.includes(list)) {
+      try {
+        const now = this.lists.find(
+          (each) => list.entry.id !== null && each.entry.id === list.entry.id,
+        );
+        if (now) {
+          this.carryOver(list, now, known);
+          await this.write(now, new Date());
+        } else {
+          await this.createList(
+            this.freeName(list.entry.name),
+            list.entry.mode === 'note' ? 'note' : 'tasks',
+            list.entry.id ?? undefined,
+            list.file.nextText,
+          );
+          this.forgetUnwritten(list);
+        }
+      } catch (error) {
+        known.failures++;
+        this.retryLater();
+        throw error;
+      }
+      return;
+    }
+    try {
+      if (known) await this.keepOther(list, known);
+      const saved = await list.file.save({
+        now: fromDate(now),
+        isTaken: this.isTaken,
+        // Known to be held: one try, so nothing else waits for it.
+        ...(known && { once: true }),
+      });
+      if (saved.renamed.size > 0) {
+        this.renames.push({ path: list.file.path, ids: saved.renamed });
+        this.today.renamed(saved.renamed);
+        this.meta.seen(saved.renamed.values(), now);
+      }
+      // Not Flint's to change any more: what waited goes into a list of its own.
+      if (list.file.dirty) {
+        await this.keepTyped(list, known?.base ?? list.file.savedText);
+        list.file.takeBack(0);
+      }
+    } catch (error) {
+      if (list.file.dirty) {
+        const entry = known ?? {
+          base: list.file.savedText,
+          since: Date.now(),
+          reason: 'other' as const,
+          failures: 0,
+        };
+        entry.reason = await reasonOf(error, list.entry.path);
+        entry.failures++;
+        this.unwritten.set(list, entry);
+        this.tellUnwritten();
+        this.retryLater();
+      }
+      throw error;
+    }
+    if (known) this.forgetUnwritten(list);
+  }
+
+  /**
+   * A note is written whole, so what another program (or a sync) wrote into it since the write
+   * failed would be gone: it becomes a note of its own first. (A task list's changes go on top of
+   * what its file has now, one by one.)
+   */
+  private async keepOther(
+    list: Loaded,
+    known: { base: string | null; copy?: { readonly path: string; readonly text: string } },
+  ): Promise<void> {
+    if (!list.file.changes.some((op) => op.type === 'setText')) return;
+    // Not Flint's to write: that text stays where it is.
+    if (list.file.readOnly && !list.file.heldForNow) return;
+    const read = await readListFile(list.entry.path);
+    if (read.kind !== 'text') return;
+    const theirs = plainText(read.text);
+    if (
+      theirs === '' ||
+      [known.base ?? '', list.file.nextText].some((own) => plainText(own) === theirs)
+    )
+      return;
+    const other = parseDocument(read.text);
+    // Written again while this still waits: the same note has its latest, unless it was changed.
+    const last = this.lists.find(
+      ({ entry, file }) =>
+        entry.path === known.copy?.path && serializeDocument(file.document) === known.copy.text,
+    );
+    const id = last?.entry.id ?? generateId(this.isTaken);
+    const text = duplicateDocument(other, id, () => generateId(this.isTaken));
+    if (last) {
+      await writeFileAtomic(last.entry.path, text, {
+        tempDirectory: tempDirectoryFor(last.entry.path),
+      });
+      await last.file.reload();
+      known.copy = { path: last.entry.path, text: serializeDocument(last.file.document) };
+      known.base = read.text;
+      return;
+    }
+    const name = this.freeName(`${list.entry.name} (other version)`);
+    const made = await this.createList(
+      name,
+      documentMode(other) === 'tasks' ? 'tasks' : 'note',
+      id,
+      text,
+      list.entry.space,
+    );
+    this.keptVersions.add(this.listId(made.entry));
+    known.copy = { path: made.entry.path, text: serializeDocument(made.file.document) };
+    known.base = read.text;
+    this.tellOther({ listId: this.listId(made.entry), name, of: list.entry.name });
+  }
+
+  /** Lists Flint made by itself so that nothing is lost: nobody's change, an agent's neither. */
+  private readonly keptVersions = new Set<string>();
+
+  /** A list a newer Flint wrote while changes waited for it: they are kept in "(unsaved text)". */
+  private async keepTyped(list: Loaded, base: string | null): Promise<void> {
+    const path = list.file.path;
+    const before = parseDocument(base ?? '', { keySeed: path });
+    const text = serializeDocument(
+      rebase(new Map([[path, before]]), list.file.changes).get(path) ?? before,
+    );
+    await this.typedCopy(list.entry.name, list.entry.mode, text, list.entry.space);
+  }
+
+  /** "<name> (unsaved text)" with `text`, unless a list with that text is there already. */
+  private async typedCopy(
+    name: string,
+    mode: string,
+    text: string,
+    space: string | undefined,
+  ): Promise<void> {
+    const base = `${name} (unsaved text)`;
+    const bare = (each: string): string => plainText(each).replace(/ *\[id:: *[^\]]*\]/g, '');
+    if (
+      this.lists.some(
+        ({ entry, file }) =>
+          entry.name.startsWith(base) && bare(serializeDocument(file.document)) === bare(text),
+      )
+    )
+      return;
+    const id = generateId(this.isTaken);
+    const made = await this.createList(
+      this.freeName(base),
+      mode === 'note' ? 'note' : 'tasks',
+      id,
+      duplicateDocument(parseDocument(text), id, () => generateId(this.isTaken)),
+      space,
+    );
+    this.keptVersions.add(this.listId(made.entry));
+    this.tellOther({
+      listId: this.listId(made.entry),
+      name: made.entry.name,
+      of: name,
+      typed: true,
+    });
+  }
+
+  private tellOther(made: OtherVersion): void {
+    for (const listener of this.otherListeners) listener(made);
+  }
+
+  private readonly otherListeners = new Set<(made: OtherVersion) => void>();
+  /** Called when another version of a note was put in a note of its own (`keepOther`). */
+  onOtherVersion(listener: (made: OtherVersion) => void): () => void {
+    this.otherListeners.add(listener);
+    return () => this.otherListeners.delete(listener);
+  }
+
+  private retryLater(): void {
+    clearTimeout(this.retryTimer);
+    const failures = Math.min(...[...this.unwritten.values()].map((entry) => entry.failures));
+    this.retryTimer = setTimeout(() => void this.retryUnwritten(), retryDelay(failures));
+    this.retryTimer.unref();
+  }
+
+  /** Tries everything that couldn't be written once more, now; whether all of it is written. */
+  async retryUnwritten(now = new Date()): Promise<boolean> {
+    if (this.unwritten.size === 0) return true;
+    await this.serial(
+      async () => {
+        let written = 0;
+        for (const list of [...this.unwritten.keys()])
+          await this.write(list, now).then(
+            () => written++,
+            () => undefined,
+          );
+        return written;
+      },
+      (written) => written > 0,
+    );
+    return this.unwritten.size === 0;
+  }
+
+  /** What waits for `gone` goes on for the same list under another name or in another folder. */
+  private carryOver(
+    gone: Loaded,
+    now: Loaded,
+    state: {
+      base: string | null;
+      since: number;
+      reason: UnwrittenReason;
+      failures: number;
+      copy?: { readonly path: string; readonly text: string };
+    },
+  ): void {
+    now.file.adopt(gone.file.changes);
+    this.unwritten.delete(gone);
+    this.unwritten.set(now, state);
+    this.tellUnwritten();
+  }
+
+  /** `base`, or "base 2"… when a list has that name. */
+  private freeName(base: string): string {
+    let name = base;
+    for (let count = 2; this.sameName(name); count++) name = `${base} ${count}`;
+    return name;
+  }
+
+  /** Throws rather than let a list's file be moved without what it hasn't got yet. */
+  private async mustBeWritten(list: Loaded): Promise<void> {
+    const problem = await this.unwrittenProblem(list, new Date());
+    if (problem) throw new NotWrittenYet(problem);
+  }
+
+  /** Before a list's file is moved or deleted: what isn't in it yet is written, or it stays. */
+  private async unwrittenProblem(list: Loaded, now: Date): Promise<string | null> {
+    if (!this.unwritten.has(list)) return null;
+    return this.write(list, now).then(
+      () => null,
+      () => `“${list.entry.name}” isn’t saved yet. Try again in a moment`,
+    );
+  }
+
+  /** At start: what the last run couldn't write (`unwritten.json`) is written, or waits again. */
+  async restoreUnwritten(entries: readonly UnwrittenEntry[], now = new Date()): Promise<void> {
+    // Those not dealt with yet stay in what is kept, whenever that is written meanwhile.
+    this.foreign = entries;
+    const done = (entry: UnwrittenEntry): void => {
+      this.foreign = this.foreign.filter((each) => each !== entry);
+    };
+    await this.serial(async () => {
+      for (const entry of entries) {
+        const byId =
+          entry.id === null ? undefined : this.lists.find((each) => each.entry.id === entry.id);
+        // Another list may have that file name by now.
+        const list =
+          byId ??
+          this.lists.find(
+            (each) =>
+              each.entry.path === entry.path && (entry.id === null || each.entry.id === null),
+          );
+        if (!list && !entry.path.toLowerCase().startsWith(join(this.folder, sep).toLowerCase()))
+          continue;
+        // Gone, or not Flint's to change any more (a newer Flint's format): a list of its own.
+        if (!list || (list.file.readOnly !== null && !list.file.heldForNow)) {
+          const space = list ? list.entry.space : this.spaceOfPath(entry.path);
+          const here = space !== null && (list || this.folderOf(space) === dirname(entry.path));
+          const mode = entry.mode === 'note' ? 'note' : 'tasks';
+          try {
+            if (list) await this.typedCopy(entry.name, mode, entry.result, list.entry.space);
+            else
+              await this.createList(
+                this.freeName(entry.name),
+                mode,
+                entry.id ?? generateId(this.isTaken),
+                entry.result,
+                here ? space : undefined,
+              );
+          } catch {
+            continue;
+          }
+          done(entry);
+          continue;
+        }
+        done(entry);
+        // Written after all, just before the end.
+        if (list.file.savedText === entry.result) continue;
+        list.file.adopt(entry.ops);
+        if (!list.file.dirty) continue;
+        this.unwritten.set(list, {
+          base: entry.base,
+          since: entry.since,
+          reason: entry.reason,
+          failures: 0,
+        });
+        await this.write(list, now).catch(() => undefined);
+      }
+    });
+    this.tellUnwritten();
   }
 
   /**
@@ -4470,8 +5017,13 @@ export class Workspace {
   /** ui-state.json keeps keys this version doesn't know (docs/04 §2). */
   private async saveUiState(changes: Record<string, unknown>): Promise<void> {
     this.uiState = { ...this.uiState, ...changes };
-    await writeFileAtomic(this.uiStatePath, `${JSON.stringify(this.uiState, null, 2)}\n`, {
-      tempDirectory: join(this.uiStatePath, '..', 'tmp'),
-    });
+    await this.lateUiState.now();
   }
+
+  private readonly lateUiState = new LateWrite((options) =>
+    writeFileAtomic(this.uiStatePath, `${JSON.stringify(this.uiState, null, 2)}\n`, {
+      tempDirectory: join(this.uiStatePath, '..', 'tmp'),
+      ...options,
+    }),
+  );
 }

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -1370,6 +1370,114 @@ const wide = (): Promise<void> =>
       ?.setBounds({ x: -6000, y: 0, width: 1700, height: 860 });
   });
 
+test('a note goes back and forth between two windows while its file can’t be written: no letter shown is lost (D-109, D-201)', async () => {
+  const path = join(flint, 'Shared.md');
+  await openAlone('Shared');
+  await app.evaluate(() =>
+    (globalThis as { __flintE2E?: { showMini?: () => void } }).__flintE2E?.showMini?.(),
+  );
+  await expect.poll(() => app.windows().some((page) => page.url().includes('mini'))).toBe(true);
+  const mini = app.windows().find((page) => page.url().includes('mini')) as Page;
+  if (!(await mini.locator('.cm-line', { hasText: 'Shared.' }).isVisible())) {
+    await mini.locator('.mini-tab-note .mini-tab-pick').click();
+    await mini.locator('.fl-picker .fl-picker-row', { hasText: 'Shared' }).click();
+  }
+  const line = (page: Page): Locator => page.locator('.cm-line', { hasText: 'Shared.' });
+  const free = (page: Page): Promise<void> =>
+    // The disk is held for longer than this: the note changes hands without waiting for it.
+    expect(page.locator('.note-elsewhere')).toHaveCount(0, { timeout: 1000 });
+  // The most of a letter a window has shown.
+  const watch = (page: Page, letter: string): Promise<void> =>
+    page.evaluate((each) => {
+      const seen = window as unknown as Record<string, number>;
+      seen[each] = 0;
+      const look = (): void => {
+        const text = document.querySelector('.cm-content')?.textContent ?? '';
+        seen[each] = Math.max(seen[each] ?? 0, text.split(each).length - 1);
+      };
+      new MutationObserver(look).observe(document.body, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      });
+    }, letter);
+  const shown = (page: Page, letter: string): Promise<number> =>
+    page.evaluate((each) => (window as unknown as Record<string, number>)[each] ?? 0, letter);
+  const count = (text: string, letter: string): number => text.split(letter).length - 1;
+  await watch(main, 'ž');
+  await watch(mini, 'ø');
+
+  await line(main).click();
+  await free(main);
+  await main.keyboard.press('End');
+  await chmod(path, 0o444);
+  try {
+    // The one goes on typing as the other takes the note, twice.
+    await Promise.all([main.keyboard.type('žžžžžžžžžžžž', { delay: 15 }), line(mini).click()]);
+    await free(mini);
+    await mini.keyboard.press('End');
+    await Promise.all([mini.keyboard.type('øøøøøøøøøøøø', { delay: 15 }), line(main).click()]);
+    await free(main);
+    await main.keyboard.press('End');
+    await main.keyboard.type(' done');
+  } finally {
+    await chmod(path, 0o666);
+  }
+  await expect
+    .poll(() => readFile(path, 'utf8'), { timeout: 25_000 })
+    .toMatch(/Shared\.[^\n]* done\n/);
+  const text = await readFile(path, 'utf8');
+  const letters = [await shown(main, 'ž'), await shown(mini, 'ø')];
+  expect(letters[0]).toBeGreaterThan(0);
+  expect([count(text, 'ž'), count(text, 'ø')]).toEqual(letters);
+  await expect(line(mini)).toContainText(' done');
+  await app.evaluate(() =>
+    (globalThis as { __flintE2E?: { hideMini?: () => void } }).__flintE2E?.hideMini?.(),
+  );
+});
+
+test('a note that can’t be saved says so until it is: the message, the note’s line, the palette (D-201)', async () => {
+  await wide();
+  const path = join(flint, 'Shared.md');
+  const copied = (): Promise<string[]> =>
+    app.evaluate(
+      () => (globalThis as { __flintE2E?: { copied?: string[] } }).__flintE2E?.copied ?? [],
+    );
+  await openAlone('Shared');
+  await editor().locator('.cm-line', { hasText: 'End.' }).click();
+  await main.keyboard.press('End');
+  await chmod(path, 0o444);
+  const message = main.locator('.toast.unsaved:not(.leaving)');
+  const noteLine = main.locator('.unsaved-line:not(.leaving)');
+  try {
+    await main.keyboard.type(' Tickets for Alex');
+    await main.locator('.nav:not(.flip-ghost)', { hasText: 'Short' }).first().click();
+    await expect(message).toHaveText(
+      /^“Shared” isn’t saved yet: its file is write-protectedOpen noteCopy text$/,
+      { timeout: 20_000 },
+    );
+    await message.getByText('Copy text').click();
+    await expect(message.getByText('Copied')).toBeVisible();
+    expect((await copied()).at(-1)).toContain('End. Tickets for Alex');
+    await main.keyboard.press('Control+k');
+    await main.keyboard.type('try saving');
+    await expect(main.getByText('Try saving again')).toBeVisible();
+    await main.keyboard.press('Escape');
+    // On the note, its own line says it, and the text is there.
+    await message.getByText('Open note').click();
+    await expect(noteLine).toContainText('Not saved yet: its file is write-protected.');
+    await expect(message).toHaveCount(0);
+    await expect(editor()).toContainText('End. Tickets for Alex');
+    await noteLine.getByText('Try now').click();
+    await expect(noteLine).toBeVisible();
+  } finally {
+    await chmod(path, 0o666);
+  }
+  // Free again: saved by itself, and the line goes.
+  await expect(main.locator('.unsaved-line')).toHaveCount(0, { timeout: 20_000 });
+  expect(await readFile(path, 'utf8')).toContain('End. Tickets for Alex');
+});
+
 test('a table in a task’s notes: letters typed right before leaving the cell stay (D-200)', async () => {
   await wide();
   const read = (): Promise<string> => readFile(join(flint, 'Chores.md'), 'utf8');
@@ -1399,6 +1507,8 @@ test('a task’s notes: a change from elsewhere shows and isn’t written over; 
   const notes = main.locator('.panel-state:not(.panel-ghost) .live-notes .cm-content').first();
   const list = main.locator('.nav:not(.flip-ghost)', { hasText: 'Chores' }).first();
   const other = main.locator('.content .row', { hasText: 'Other' });
+  // Another one first: a click on the list the test before left open would start a rename.
+  await openAlone('Short');
   await list.click();
   await expect(other).toBeVisible();
   // The open list clicked again, then on to a task's notes at once: no rename opens under the

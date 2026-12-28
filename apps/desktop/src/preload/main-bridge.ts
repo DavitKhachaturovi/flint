@@ -26,6 +26,8 @@ import {
   type EditCommand,
   type ListAction,
   type ListActionOutcome,
+  type UnsavedAction,
+  type UnsavedState,
   type ListChange,
   type ListSummary,
   type ListView,
@@ -113,6 +115,17 @@ export const main = {
     return invoke(Channels.mainReserveId) as Promise<string | null>;
   },
   /** AGENT-01, D-198: Copy ID (a task, a list, a note). */
+  /** D-201: the lists and notes that couldn't be saved yet. */
+  unsaved(): Promise<UnsavedState | null> {
+    return invoke(Channels.mainUnsaved) as Promise<UnsavedState | null>;
+  },
+  /** D-201: tries now, copies a list's text, or puts "another version" away. */
+  unsavedAct(action: UnsavedAction): Promise<boolean | null> {
+    return invoke(Channels.mainUnsavedAct, action) as Promise<boolean | null>;
+  },
+  onUnsaved(listener: (state: UnsavedState) => void): void {
+    ipcRenderer.on(Channels.mainUnsavedChanged, (_event, state: UnsavedState) => listener(state));
+  },
   copyId(id: string): Promise<boolean> {
     return invoke(Channels.mainCopyId, id) as Promise<boolean>;
   },

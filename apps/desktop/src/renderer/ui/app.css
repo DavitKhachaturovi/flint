@@ -1700,6 +1700,23 @@ textarea:not([readonly], [disabled]) {
   animation: toast-out var(--fl-dur-base) ease-in forwards;
 }
 
+/* D-201: stays until the list is saved: a long name gives way to the buttons. */
+.toast.unsaved {
+  max-width: min(760px, calc(100% - 48px));
+  box-sizing: border-box;
+}
+
+.toast.unsaved span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toast.unsaved button {
+  flex: 0 0 auto;
+}
+
 @keyframes toast-out {
   to {
     opacity: 0;
@@ -3180,6 +3197,34 @@ a.auto-link {
 
 .mini-toggle:active {
   transform: scale(0.94);
+}
+
+/* D-201: this list or note isn't saved yet: why, Try now, Copy text. */
+.unsaved-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 0;
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--fl-text-muted);
+  animation: panel-crossfade var(--fl-dur-state) ease;
+}
+
+/* Lined up with the note's text. */
+.note-card .unsaved-line {
+  margin-left: 4px;
+}
+
+.unsaved-line.leaving {
+  pointer-events: none;
+  animation: unsaved-out var(--fl-dur-base) ease-in forwards;
+}
+
+@keyframes unsaved-out {
+  to {
+    opacity: 0;
+  }
 }
 
 /* D-109: the other window edits this note: a quiet line, the editor read-only meanwhile. */

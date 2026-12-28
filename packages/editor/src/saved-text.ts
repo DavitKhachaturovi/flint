@@ -31,6 +31,8 @@ export class SavedText {
   /** The last text known to be in it. */
   private written: string;
   private saving = 0;
+  /** Of those, the ones begun before a text was handed over (D-201). */
+  private before = 0;
   private savedAt = -Infinity;
   /** The last save's own text has come back: whatever comes after it is newer. */
   private echoed = false;
@@ -43,6 +45,8 @@ export class SavedText {
   private readonly trims: boolean;
   /** Typed in since the keyboard came, or since a text from outside went in. */
   private touched = false;
+  /** The text the window that had the note handed over: what it is now, whatever was saved when. */
+  private handed: string | null = null;
 
   constructor(
     text: string,
@@ -73,7 +77,13 @@ export class SavedText {
   /** Typed (or pasted, undone…) here. */
   typed(text: string): void {
     this.value = text;
+    this.handed = null;
     this.touched = true;
+  }
+
+  /** D-201: this text comes from the window that has, or had, the note: it goes in at once. */
+  handOver(text: string): void {
+    this.handed = text;
   }
 
   /** The keyboard left the editor. */
@@ -95,6 +105,11 @@ export class SavedText {
   /** The save of `sent` is over (they end in the order they began). */
   saved(sent: string, ok: boolean): void {
     this.saving--;
+    // What the note was before it went to the other window and came back.
+    if (this.before > 0) {
+      this.before--;
+      return;
+    }
     if (ok) {
       this.written = sent;
       this.savedAt = this.now();
@@ -109,7 +124,11 @@ export class SavedText {
     this.file = text;
     this.written = text;
     this.had.add(this.key(text));
-    this.savedAt = -Infinity;
+    // Handed over, it is only on its way to the file: as one just sent (D-201).
+    this.before = this.saving;
+    this.savedAt = text === this.handed ? this.now() : -Infinity;
+    this.echoed = false;
+    this.again = true;
     this.touched = false;
   }
 
@@ -128,7 +147,7 @@ export class SavedText {
       if (this.saving === 0 && !this.again && this.same(text, this.written)) this.echoed = true;
       return 'same';
     }
-    if (state.locked) return 'take';
+    if (state.locked || text === this.handed) return 'take';
     if (state.composing || this.saving > 0) return 'wait';
     // A task's body comes back written its own way (trimmed, a `- [ ]` line made a subtask): not
     // under the caret of someone still typing it.

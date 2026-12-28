@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import type { EditorView } from '@codemirror/view';
 import { noteAppend } from '@flint/core/shorthand';
 import { SavedText } from '@flint/editor';
+import { UnsavedLine } from '../ui/Unsaved.js';
 import { MarkdownEditor } from '../editor/MarkdownEditor.js';
 import { useNoteEditing, type EditorWindow } from '../editor/note-editing.js';
 import type { ShowImage } from './Body.js';
@@ -130,12 +131,20 @@ export function NoteEditor(props: {
   // Opening another list saves what was typed.
   useEffect(() => () => void saveRef.current(), []);
 
-  const editing = useNoteEditing(id || null, me, () => saveRef.current());
-  useEffect(() => {
-    if (editing.liveText === null) return;
-    setBase(editing.liveText);
+  const editing = useNoteEditing(
+    id || null,
+    me,
+    () => {
+      save();
+      return ledger.value;
+    },
+    (value) => ledger.handOver(value),
+  );
+  // In the step it comes in, before a key can (D-201): the editor may unlock in the same one.
+  useLayoutEffect(() => {
+    if (editing.liveText) setBase(editing.liveText.text);
   }, [editing.liveText]);
-  const locked = editing.elsewhere !== null;
+  const { locked } = editing;
   // A note made on the first keystroke was focused before it had an ID: it claims it once it has.
   // (Only then: claiming again whenever the editing moved would take it straight back.)
   const focused = useRef(false);
@@ -178,6 +187,7 @@ export function NoteEditor(props: {
 
   return (
     <>
+      {id !== '' && <UnsavedLine id={id} />}
       {editing.elsewhere && (
         <p className="note-elsewhere" role="status">
           {editing.elsewhere}

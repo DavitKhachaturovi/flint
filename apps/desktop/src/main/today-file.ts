@@ -1,6 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { writeFileAtomic } from './storage/atomic.js';
+import { LateWrite } from './storage/late-write.js';
 
 /**
  * Today's bookkeeping in `.flint/today.json` (TODAY-01, TODAY-02, docs/04 §3, D-89): Today's
@@ -65,6 +66,14 @@ export class TodayFile {
     this.schedule();
   }
 
+  /** D-201: tasks that got their IDs: known by them from now on. */
+  renamed(ids: ReadonlyMap<string, string>): void {
+    if (![...this.orderIds, ...this.pinned.keys()].some((id) => ids.has(id))) return;
+    this.orderIds = this.orderIds.map((id) => ids.get(id) ?? id);
+    this.pinned = new Map([...this.pinned].map(([id, day]) => [ids.get(id) ?? id, day]));
+    this.schedule();
+  }
+
   /** The day a task was pinned; one Flint sees pinned for the first time counts as today. */
   pinnedDay(id: string, now: Date): string {
     const known = this.pinned.get(id);
@@ -98,20 +107,22 @@ export class TodayFile {
 
   /** D-138: what is waiting to be written, written now; resolves once nothing is in flight. */
   settled(): Promise<void> {
-    return this.timer === undefined ? this.writing : this.flush();
+    return this.timer === undefined ? this.writing.then(() => this.late.settled()) : this.flush();
   }
+
+  private readonly late = new LateWrite(() => this.write());
 
   private writing: Promise<void> = Promise.resolve();
 
   async flush(): Promise<void> {
-    const write = this.write();
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    const write = this.writing.then(() => this.late.now());
     this.writing = write;
     return write;
   }
 
   private async write(): Promise<void> {
-    clearTimeout(this.timer);
-    this.timer = undefined;
     const pinnedOn = Object.fromEntries([...this.pinned].sort(([a], [b]) => a.localeCompare(b)));
     await mkdir(dirname(this.path), { recursive: true });
     await writeFileAtomic(
@@ -122,6 +133,6 @@ export class TodayFile {
         2,
       )}\n`,
       { tempDirectory: join(dirname(this.path), 'tmp') },
-    ).catch(() => undefined);
+    );
   }
 }

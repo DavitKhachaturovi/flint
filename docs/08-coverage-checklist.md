@@ -1469,3 +1469,5 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 14 | A picture deleted whole by Backspace or Delete, and by Delete image | MEDIA-02 · Built | 02, D-200, `live-preview.spec.ts` |
 | 15 | The popup’s pickers and menus never cut off | CAP-11 · Built | D-200, `feedback.spec.ts` |
 | 16 | Text from outside never takes typing back, and is never left out for good | NOTE-10, TASK-05, D-109 · Built | D-200, `saved-text.test.ts`, `text-changes.test.ts`, `tables.spec.ts` |
+| 17 | A file that can’t be written: kept, tried again, kept for the next start, said, never lost | DATA-01 · Built | 02, D-201, `unwritten.test.ts`, `unsaved.test.ts`, `tables.spec.ts` |
+| 18 | A note changes hands between mini and the main window without waiting for the disk; no letter shown is lost | D-109 · Built | D-201, `note-editors.test.ts`, `saved-text.test.ts`, `tables.spec.ts` |

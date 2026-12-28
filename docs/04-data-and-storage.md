@@ -46,6 +46,7 @@ App data (not in the Flint folder):
   mini-state.json               ← mini mode's tab, the quick note it shows, and per monitor setup the corner it is anchored to (D-109)
   focus-state.json              ← Focus's timer: the mode, when the session ends (or the time left while paused), the day's session number (FOCUS-01, D-170; machine state, never synced)
   drafts.json                   ← capture popup draft (CAP-08)
+  unwritten.json                ← changes a list's or note's file couldn't take yet, for the next start (DATA-01, D-201); there only while something waits
   draft-attachments            ← images pasted into the draft, until the capture is saved (CAP-06)
   reminders-state.json          ← which reminders were shown, since when this PC shows them, and the lists it knows (REM-07, D-198)
   sync\                         ← Google Drive sync: the encrypted account, state.json, the merge bases (SYNC-01, §7, D-161)
