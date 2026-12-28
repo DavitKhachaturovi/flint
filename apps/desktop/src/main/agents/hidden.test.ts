@@ -69,6 +69,27 @@ it('a mark that comes while the file is still being read keeps what is in it', a
   });
 });
 
+it('a list whose hidden group isn’t here is hidden, kept so, and shown by hand', async () => {
+  const file = await opened();
+  await file.hideWithGroup(['aaaa', 'bbbb'], ['aaaa', 'bbbb']);
+  expect([file.isHidden('aaaa'), file.ids().sort()]).toEqual([true, ['aaaa', 'bbbb']]);
+  // No mark of its own: nothing of it goes to the other devices.
+  expect([file.knownIds(), file.changedAt('aaaa')]).toEqual([[], undefined]);
+  await file.settled();
+  const again = await opened();
+  expect(again.isHidden('aaaa')).toBe(true);
+  // One not looked at stays; one looked at and not among them no longer is.
+  await again.hideWithGroup([], ['aaaa']);
+  expect([again.isHidden('aaaa'), again.isHidden('bbbb')]).toEqual([false, true]);
+  await again.set('bbbb', false, new Date(later));
+  expect([again.isHidden('bbbb'), again.changedAt('bbbb')]).toEqual([
+    false,
+    { hidden: false, at: later },
+  ]);
+  await again.settled();
+  expect((await opened()).ids()).toEqual([]);
+});
+
 it('the later of two marks counts', async () => {
   const file = await opened();
   await file.adopt('aaaa', false, later);

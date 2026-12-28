@@ -15,6 +15,8 @@ import { tempDirectoryFor } from '../storage/list-file.js';
 export class HiddenFile {
   private hidden = new Map<string, string>();
   private shown = new Map<string, string>();
+  /** Lists hidden by a group that isn't here (yet): of no use to other devices, so not synced. */
+  private withGroup = new Set<string>();
   private extra: Record<string, unknown> = {};
   private readonly listeners = new Set<() => void>();
   /** Not read yet, or there but unreadable: agents are refused until it reads (L4). */
@@ -57,11 +59,13 @@ export class HiddenFile {
   private take(content: Record<string, unknown> | null, broken: boolean): void {
     if (this.unsaved && !this.broken) return;
     const was = this.damaged;
-    const { hidden, shown, flint: _version, ...extra } = content ?? {};
+    const { hidden, shown, withGroup, flint: _version, ...extra } = content ?? {};
     void _version;
     this.extra = extra;
     this.hidden = times(hidden);
     this.shown = times(shown);
+    const lists: unknown[] = Array.isArray(withGroup) ? withGroup : [];
+    this.withGroup = new Set(lists.filter((id): id is string => typeof id === 'string'));
     this.broken = broken;
     this.damaged = broken;
     if (was !== broken) for (const listener of this.listeners) listener();
@@ -74,11 +78,11 @@ export class HiddenFile {
   }
 
   isHidden(id: string): boolean {
-    return this.hidden.has(id);
+    return this.hidden.has(id) || this.withGroup.has(id);
   }
 
   ids(): string[] {
-    return [...this.hidden.keys()];
+    return [...new Set([...this.hidden.keys(), ...this.withGroup])];
   }
 
   /** Every item ever hidden or shown here (sync carries each one's latest change). */
@@ -89,7 +93,8 @@ export class HiddenFile {
   /** The user hides or shows an item (never an agent). */
   async set(id: string, hide: boolean, now: Date): Promise<void> {
     if (!(await this.ready())) throw new Error('.flint/agents.json can’t be read');
-    if (hide === this.hidden.has(id)) return;
+    if (hide ? this.hidden.has(id) : !this.isHidden(id)) return;
+    if (!hide) this.withGroup.delete(id);
     const at = now.toISOString();
     if (hide) {
       this.hidden.set(id, at);
@@ -119,6 +124,17 @@ export class HiddenFile {
       this.hidden.delete(id);
       this.shown.set(id, at);
     }
+    await this.save();
+  }
+
+  /** SYNC-01 (04 §7): of the lists `looked` at, those hidden by a group that isn't here. */
+  async hideWithGroup(hidden: readonly string[], looked: readonly string[]): Promise<void> {
+    if (!(await this.ready())) return;
+    const next = new Set([...this.withGroup].filter((id) => !looked.includes(id)));
+    for (const id of hidden) next.add(id);
+    if (next.size === this.withGroup.size && [...next].every((id) => this.withGroup.has(id)))
+      return;
+    this.withGroup = next;
     await this.save();
   }
 
@@ -152,16 +168,22 @@ export class HiddenFile {
       Map<string, string>,
       Map<string, string>,
     ];
+    const withGroup = [...this.withGroup].sort();
     await mkdir(dirname(this.path), { recursive: true });
     const sorted = (map: Map<string, string>): Record<string, string> =>
       Object.fromEntries([...map].sort(([a], [b]) => a.localeCompare(b)));
     await writeFileAtomic(
       this.path,
-      `${JSON.stringify({ ...this.extra, flint: 1, hidden: sorted(hidden), shown: sorted(shown) }, null, 2)}\n`,
+      `${JSON.stringify({ ...this.extra, flint: 1, hidden: sorted(hidden), shown: sorted(shown), ...(withGroup.length > 0 && { withGroup }) }, null, 2)}\n`,
       { tempDirectory: tempDirectoryFor(this.path) },
     );
     // (Changed while it was written: that is on its way.)
-    if (same(hidden, this.hidden) && same(shown, this.shown)) this.unsaved = false;
+    if (
+      same(hidden, this.hidden) &&
+      same(shown, this.shown) &&
+      withGroup.join() === [...this.withGroup].sort().join()
+    )
+      this.unsaved = false;
   }
 }
 

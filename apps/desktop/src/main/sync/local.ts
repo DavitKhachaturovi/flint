@@ -200,6 +200,10 @@ export class WorkspaceSide implements LocalSide {
     for (const [id, flag] of Object.entries(flags)) await hidden.adopt(id, flag.hidden, flag.at);
   }
 
+  async hideWithGroup(hidden: readonly string[], looked: readonly string[]): Promise<void> {
+    await this.options.hidden?.().hideWithGroup(hidden, looked);
+  }
+
   renamedTasks(renamed: ReadonlyMap<string, string>): Promise<void> {
     // Today's order follows a re-IDed incoming task (the pin itself is in its line).
     const order = this.workspace.today.order();
