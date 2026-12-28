@@ -231,6 +231,10 @@ export class SyncService {
         return;
       }
       this.makeEngine();
+      // Before anything can be typed, and before a move that is left asks the network (D-202).
+      await this.engine
+        ?.look()
+        .catch((error: unknown) => this.options.log(`look: ${String(error)}`));
       this.phase = this.state.mode === null ? 'setup' : 'synced';
       this.emit();
       this.schedule();

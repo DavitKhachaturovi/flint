@@ -54,7 +54,11 @@ afterEach(async () => {
 const listsOf = new Map<string, Map<string, { name: string; text: string }>>();
 beforeEach(() => listsOf.clear());
 
-async function pc(device: string, first: Record<string, string> = {}) {
+async function pc(
+  device: string,
+  first: Record<string, string> = {},
+  before: ((what: string) => Promise<void>) | null = null,
+) {
   const lists =
     listsOf.get(device) ??
     new Map(Object.entries(first).map(([id, text]) => [id, { name: `List ${id}`, text }]));
@@ -87,7 +91,7 @@ async function pc(device: string, first: Record<string, string> = {}) {
   /** Who signs in with Microsoft, and what stands in the way of a request to OneDrive. */
   const next = {
     account: MICROSOFT as Account | Error,
-    before: null as ((what: string) => Promise<void>) | null,
+    before,
     /** Lists begun to be copied there (they go side by side, D-199): from the second on it is half-way. */
     lists: 0,
   };
@@ -445,6 +449,41 @@ describe('a switch and what comes in between (its review, D-197)', () => {
     await synced(b);
     void switching;
     expect(over).toBe(true);
+  });
+
+  it('started with a cancelled move to clear away: it looks at its lists before it asks OneDrive (D-202)', async () => {
+    const { a } = await two();
+    await a.accounts.keep(MICROSOFT);
+    await a.service.close();
+    // Flint was closed right after it had written a list, before it could note that.
+    const state = await a.store.readState();
+    const to = { provider: 'microsoft', account: 'you@example.com' } as const;
+    const { id: folderId } = onedrive.folder(null, 'Flint');
+    const moving = { id: 'm1', to, folderId, mine: true, copied: {}, marked: false };
+    const [name, before] = ['List n1', NOTE.replace('one', 'older')];
+    const landing = {
+      listId: 'n1',
+      name,
+      before,
+      text: NOTE,
+      theirs: NOTE,
+      item: null,
+      base: null,
+    };
+    await a.store.writeState({
+      ...state,
+      landing: [landing],
+      moving: { ...moving, dropped: true },
+    });
+    let asked = false;
+    const noted: (boolean | undefined)[] = [];
+    const again = await pc('DESKTOP', {}, async () => {
+      if (!asked) noted.push((await a.store.readState()).landing[0]?.written);
+      asked = true;
+    });
+    await until(() => asked);
+    await synced(again);
+    expect(noted).toEqual([true]);
   });
 
   it('the account signed in again (Add account) while a move waits: sync goes on', async () => {
