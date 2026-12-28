@@ -108,7 +108,8 @@ export class People {
       block[0] = first.replace(/^- \[.\] \S+/, (title) => `${title} ${this.word(key)}`);
     else if (kind < 12) block.splice(1 + this.below(block.length), 0, `    ${this.word(key)} line`);
     else if (kind < 15) {
-      this.ticked.set(key, /^- \[.\] (\S+)/.exec(first)?.[1] ?? '');
+      // (Ticked already: nothing changes, so nothing has to survive a delete elsewhere.)
+      if (first.startsWith('- [ ]')) this.ticked.set(key, /^- \[.\] (\S+)/.exec(first)?.[1] ?? '');
       block[0] = first.replace(/^- \[ \](.*) \[id::/, '- [x]$1 [completion:: 2026-03-10] [id::');
     } else {
       blocks.splice(blocks.indexOf(block), 1);
