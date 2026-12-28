@@ -273,8 +273,9 @@ export function MarkdownEditor(props: {
       });
   }, [sourceOn]);
 
-  // D-109: locked while another window edits the note, unlocked once this one may type.
-  useEffect(() => {
+  // D-109: locked while another window edits the note, unlocked once this one may type: in the same
+  // step as the line that says so goes (D-200), or a first letter typed right then was ignored.
+  useLayoutEffect(() => {
     view.current?.dispatch({
       effects: lock.current.reconfigure(locked ? EditorState.readOnly.of(true) : []),
     });

@@ -1334,6 +1334,8 @@ test('a cell takes the editing over from mini mode; one of a note that can’t b
   await mini.locator('.fl-picker .fl-picker-row', { hasText: 'Shared' }).click();
   await expect(mini.locator('.cm-content').first()).toContainText('Shared.');
   await mini.locator('.cm-line', { hasText: 'Shared.' }).click();
+  // Its keys go in once the main window has let go of the note.
+  await expect(mini.locator('.note-elsewhere')).toHaveCount(0);
   await mini.keyboard.press('End');
   await mini.keyboard.type(' From mini.');
   await expect(main.locator('.note-elsewhere')).toHaveText('Editing in mini mode');
