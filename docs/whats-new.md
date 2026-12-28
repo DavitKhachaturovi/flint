@@ -2,6 +2,14 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
+## 1.12.0 (28 Dec 2026)
+
+- **Much faster sync:** setting up sync on a PC takes about a third of the time it did, and everyday changes reach your other PCs sooner. If your Google Drive or OneDrive is full, Flint now says which lists are waiting. They stay safe on your PC and sync by themselves once there's room.
+- **Capture straight into a note:** press **Ctrl+J** in quick capture, or click its note button. What you type goes into today's latest quick note; click the note's name to pick another.
+- **More for tasks and notes:** fold a task's subtasks with the new button in its row. Right-click a note for **Export as PDF…**, right-click a picture for **Delete image**, and right-click a task, list or note for **Copy ID**, which AI agents can use to find it.
+- **What you type stays:** clicking another task or list saves what you were typing, and a window with text in it no longer closes when you click beside it. Letters no longer get lost when a change arrives while you type in a table. Several rare ways sync could lose an edit are fixed too.
+- **Small things:** Completed stays folded after a restart, a new PC no longer rings for reminders that passed before you connected it, wide pictures show in full, and quick capture appears without a flicker.
+
 ## 1.11.0 (25 Dec 2026)
 
 - **Your own lists on OneDrive:** they can now sync through OneDrive instead of Google Drive. In Settings → **Sync & accounts**, choose **Start syncing…** and pick where. Flint then asks Microsoft for one folder of its own, not for your other files.

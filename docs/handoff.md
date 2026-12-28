@@ -2,11 +2,15 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0. 1.11.0: released (25 Dec 2026)
+## 0. 1.12.0: prepared (28 Dec 2026), waiting for Davit to try its installer
 
-`main` and `v1.11.0` are at `fa4c4e2`: your own lists through Google Drive or OneDrive, with switching (D-197). The privacy policy and terms at flintnotes.app went out with it. Left to try on real accounts: a OneDrive space shared with another person; a work or school account.
+On `next`: faster sync and full-drive messages (D-199), Davit's two feedback rounds (D-198, D-200). Release when Davit says so: `main` fast-forwarded to the green commit, Davit tags it. The other sessions hold their pushes until then.
 
-**On `next` for the version after it:** Davit's round of bugs and requests (D-198). **Coming:** faster sync and full-drive messages (D-199; its changes in `move.ts` get one more review before a release), Flint for Android (its own sync starts after that).
+**After it, in this order:** the rare lost words of 06 §0, then a small edit sent with fewer waits (D-199, only if every check stays); the two save problems of D-200; the phone's own sync (D-165).
+
+## 0b. 1.11.0: released (25 Dec 2026)
+
+`main` and `v1.11.0` were at `fa4c4e2`: your own lists through Google Drive or OneDrive, with switching (D-197). Left to try on real accounts: a OneDrive space shared with another person; a work or school account.
 
 ## 0a. 1.10.0: released (25 Dec 2026)
 
