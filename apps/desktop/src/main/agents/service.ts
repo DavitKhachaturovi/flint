@@ -128,6 +128,7 @@ export class AgentService {
   async stop(): Promise<void> {
     await this.disable(false);
     await this.changes.settled();
+    await this.hiddenFile?.settled();
   }
 
   // ─── the switches (only from Flint's own window) ───────────────────────────────────────────────
@@ -176,7 +177,10 @@ export class AgentService {
   }
 
   async hide(id: string, hide: boolean): Promise<void> {
-    await this.hidden().set(id, hide, this.deps.now());
+    // (The file can't be read: `view` says so, and agents wait anyway.)
+    await this.hidden()
+      .set(id, hide, this.deps.now())
+      .catch(() => this.deps.stateChanged?.());
   }
 
   view(): AgentsView {
@@ -189,7 +193,11 @@ export class AgentService {
       limits: settings.agentsLimits,
       usedThisHour: this.budget.used(now),
       connected: [...new Set(this.connections.values())],
-      problem: this.problem,
+      problem:
+        this.problem ??
+        (this.hidden().damaged
+          ? 'Flint can’t read which lists are hidden from agents (.flint/agents.json), so agents wait.'
+          : null),
       changes: this.changes
         .list(now)
         .slice(0, 100)

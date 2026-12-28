@@ -411,11 +411,13 @@ export class AgentApi {
   private visible(writing = false): Visible {
     const hidden = this.deps.hidden();
     // Security review L4: never guess what's hidden; agents wait until the file reads.
-    if (hidden.broken)
+    if (hidden.broken) {
+      void hidden.load();
       throw fail(
         'internal',
         'Flint can’t read which lists are hidden from agents (.flint/agents.json) yet, so agents wait. Try again in a moment.',
       );
+    }
     return new Visible(
       this.deps.workspace(),
       hidden,
