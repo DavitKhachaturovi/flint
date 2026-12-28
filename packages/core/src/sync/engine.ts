@@ -2039,10 +2039,10 @@ export class SyncEngine {
         const [here, mark] = [marksHere[id], there[id]];
         if (mark?.hidden && (!here || mark.at > here.at)) hidden[id] = mark;
       }
-      const kept =
+      const marksKept =
         Object.keys(hidden).length === 0 || (await local.applyAgentFlags(hidden)) !== false;
       const withGroup = arriving.filter((id) => hiddenThere(id, localGroups));
-      await local.hideWithGroup?.(withGroup, arriving);
+      const kept = (await local.hideWithGroup?.(withGroup, arriving)) !== false && marksKept;
       // Nothing hidden comes while its mark can't be kept: after a restart it would be open.
       if (
         !kept &&

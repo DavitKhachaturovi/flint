@@ -203,8 +203,10 @@ export class WorkspaceSide implements LocalSide {
     return hidden.broken || hidden.kept;
   }
 
-  async hideWithGroup(hidden: readonly string[], looked: readonly string[]): Promise<void> {
-    await this.options.hidden?.().hideWithGroup(hidden, looked);
+  async hideWithGroup(hidden: readonly string[], looked: readonly string[]): Promise<boolean> {
+    const file = this.options.hidden?.();
+    await file?.hideWithGroup(hidden, looked);
+    return !file || file.broken || file.kept;
   }
 
   renamedTasks(renamed: ReadonlyMap<string, string>): Promise<void> {
