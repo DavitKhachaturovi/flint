@@ -4631,7 +4631,7 @@ export function App(): ReactElement {
           onEdit={() => setEditingBody(task.key)}
           onDone={(body) => saveBody(task.key, body)}
           // D-87: saved as it is typed, and if the editor goes without being left.
-          onSave={(body) => void change({ kind: 'body', key: task.key, body })}
+          onSave={(body) => change({ kind: 'body', key: task.key, body })}
           onOpenPage={() => openPage(task.key)}
           onImage={showImage}
           onRemovePart={(body, kind) => removePart(task.key, body, kind)}
@@ -6338,7 +6338,7 @@ export function App(): ReactElement {
           ),
       ),
     onReminder: (task, anchor) => changeReminder(task, anchor),
-    onBody: (key, body) => void change({ kind: 'body', key, body }),
+    onBody: (key, body) => change({ kind: 'body', key, body }),
     onRemovePart: (key, body, kind) => removePart(key, body, kind),
     onAddSubtask: addSubtask,
     onImage: showImage,
@@ -6931,7 +6931,7 @@ export function App(): ReactElement {
                       readOnly={view.readOnly !== null}
                       onBack={leavePage}
                       onTitle={(text) => void change({ kind: 'edit', key: pageTask.key, text })}
-                      onBody={(body) => void change({ kind: 'body', key: pageTask.key, body })}
+                      onBody={(body) => change({ kind: 'body', key: pageTask.key, body })}
                       onAddSubtask={() => addSubtask(pageTask)}
                       onImage={showImage}
                       onRemovePart={(body, kind) => removePart(pageTask.key, body, kind)}
@@ -8323,8 +8323,22 @@ function NavItem(props: {
           event.detail === 1 &&
           !event.ctrlKey &&
           !event.shiftKey
-        )
-          slow.current = window.setTimeout(onRename, RENAME_DELAY_MS);
+        ) {
+          // D-200: a press or a key anywhere in between is going on with something else: a name
+          // field opening then would take what is typed there.
+          const start = window.setTimeout(() => {
+            stop();
+            onRename();
+          }, RENAME_DELAY_MS);
+          const stop = (): void => {
+            window.clearTimeout(start);
+            window.removeEventListener('pointerdown', stop, true);
+            window.removeEventListener('keydown', stop, true);
+          };
+          window.addEventListener('pointerdown', stop, true);
+          window.addEventListener('keydown', stop, true);
+          slow.current = start;
+        }
       }}
       onDoubleClick={(event) => {
         if (!onRename || event.ctrlKey || event.shiftKey) return;
@@ -8565,7 +8579,7 @@ function TaskPage(props: {
   readonly readOnly: boolean;
   readonly onBack: () => void;
   readonly onTitle: (text: string) => void;
-  readonly onBody: (body: string) => void;
+  readonly onBody: (body: string) => unknown;
   readonly onAddSubtask: () => void;
   readonly onImage: ShowImage;
   /** D-80: a code block or an image deleted from the body. */

@@ -1468,3 +1468,4 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 13 | Table cells a short row hasn’t got: clicked, tabbed to, typed into | NOTE-10 · Built | 02, D-200, `tables.spec.ts` |
 | 14 | A picture deleted whole by Backspace or Delete, and by Delete image | MEDIA-02 · Built | 02, D-200, `live-preview.spec.ts` |
 | 15 | The popup’s pickers and menus never cut off | CAP-11 · Built | D-200, `feedback.spec.ts` |
+| 16 | Text from outside never takes typing back, and is never left out for good | NOTE-10, TASK-05, D-109 · Built | D-200, `saved-text.test.ts`, `text-changes.test.ts`, `tables.spec.ts` |

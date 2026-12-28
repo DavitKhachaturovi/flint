@@ -53,6 +53,7 @@ function compared(
   });
 }
 
+const MANY_WORDS = 400;
 const lines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 const words = (line: string): string[] => line.match(/\||\s+|[^\s|]+/g) ?? [];
 
@@ -63,7 +64,11 @@ const words = (line: string): string[] => line.match(/\||\s+|[^\s|]+/g) ?? [];
  * (typing in a table's cell went on in the table's first one).
  */
 export function textChanges(before: string, after: string): TextChange[] {
-  return compared(0, lines(before), lines(after), (at, from, to) =>
-    compared(at, words(from), words(to), trimmed),
-  );
+  return compared(0, lines(before), lines(after), (at, from, to) => {
+    const [was, is] = [words(from), words(to)];
+    // A line of a whole page, rewritten: as one change, or comparing it would hold the window up.
+    return was.length > MANY_WORDS || is.length > MANY_WORDS
+      ? trimmed(at, from, to)
+      : compared(at, was, is, trimmed);
+  });
 }

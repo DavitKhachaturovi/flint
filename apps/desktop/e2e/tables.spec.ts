@@ -1351,12 +1351,16 @@ test('a cell takes the editing over from mini mode; one of a note that can’t b
   expect(await readFile(join(flint, 'Newer.md'), 'utf8')).toBe(NEWER);
 });
 
-test('a table in a task’s notes: letters typed right before leaving the cell stay (D-200)', async () => {
-  await app.evaluate(({ BrowserWindow }) => {
+/** Room for the task's panel beside the list; still off the screen. */
+const wide = (): Promise<void> =>
+  app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()
       .find((each) => each.getTitle() === 'Flint')
       ?.setBounds({ x: -6000, y: 0, width: 1700, height: 860 });
   });
+
+test('a table in a task’s notes: letters typed right before leaving the cell stay (D-200)', async () => {
+  await wide();
   const read = (): Promise<string> => readFile(join(flint, 'Chores.md'), 'utf8');
   await main.locator('.nav:not(.flip-ghost)', { hasText: 'Chores' }).first().click();
   await main.locator('.content .row', { hasText: 'With a table' }).click();
@@ -1375,6 +1379,59 @@ test('a table in a task’s notes: letters typed right before leaving the cell s
   await expect(inNotes(1, 1)).toHaveText('d one two');
   await main.locator('.composer-input').click();
   await expect.poll(read).toContain('| c left | d one two |');
+});
+
+test('a task’s notes: a change from elsewhere shows and isn’t written over; the space typed last stays (D-200)', async () => {
+  await wide();
+  const path = join(flint, 'Chores.md');
+  const read = (): Promise<string> => readFile(path, 'utf8');
+  const notes = main.locator('.panel-state:not(.panel-ghost) .live-notes .cm-content').first();
+  const list = main.locator('.nav:not(.flip-ghost)', { hasText: 'Chores' }).first();
+  const other = main.locator('.content .row', { hasText: 'Other' });
+  await list.click();
+  await expect(other).toBeVisible();
+  // The open list clicked again, then on to a task's notes at once: no rename opens under the
+  // typing (a slow second click renames only when nothing else follows it, D-99).
+  await list.click();
+  await other.click();
+  await notes.click();
+  await expect(notes).toBeFocused();
+  // The caret in it, nothing typed: what is written elsewhere shows, and the next key adds to it.
+  await writeFile(path, (await read()).replace(/(- \[ \] Other .*\n)/, '$1  Written elsewhere\n'));
+  await expect(notes).toHaveText('Written elsewhere');
+  await main.keyboard.press('Control+End');
+  await main.keyboard.type(', then here ');
+  await expect.poll(read).toContain('  Written elsewhere, then here\n');
+  // The file has it without the space; the space stays for the next word.
+  await main.waitForTimeout(3500);
+  await main.keyboard.type('too');
+  await expect.poll(read).toContain('  Written elsewhere, then here too\n');
+  // Changed elsewhere after it was saved, then left: the change shows and stays.
+  await writeFile(path, (await read()).replace('here too', 'here too, and there'));
+  await main.locator('.composer-input').click();
+  await expect(notes).toHaveText('Written elsewhere, then here too, and there', {
+    timeout: 10_000,
+  });
+  expect(await read()).toContain('here too, and there');
+});
+
+test('Backspace at a note’s end just as it saves: the letter doesn’t come back (D-200)', async () => {
+  const path = join(flint, 'Shared.md');
+  const read = (): Promise<string> => readFile(path, 'utf8');
+  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Shared' }).first().click();
+  await editor().locator('.cm-line', { hasText: 'End.' }).click();
+  await main.keyboard.press('Control+End');
+  await main.keyboard.type('Hello');
+  for (const letter of ['a', 'b', 'c']) {
+    await main.keyboard.type(letter);
+    // Taken back the moment the file has it, as its text comes back to the editor.
+    await expect.poll(read, { intervals: [10] }).toContain(`Hello${letter}`);
+    await main.keyboard.press('Backspace');
+    await expect.poll(read).toMatch(/Hello\n?$/);
+  }
+  await main.waitForTimeout(3000);
+  await expect(editor().locator('.cm-line', { hasText: 'Hello' })).toHaveText('Hello');
+  expect(await read()).toMatch(/Hello\n?$/);
 });
 
 test('an edge drag in a note just opened from the sidebar: Ctrl+Z undoes it (D-144)', async () => {

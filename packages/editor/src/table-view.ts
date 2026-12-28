@@ -82,7 +82,14 @@ export function cellAt(state: EditorState, at: number): CellAt | null {
 }
 
 /** D-200: goes to a cell its row hasn't got (a row written with fewer cells than the header). */
-const toMissingCell = StateEffect.define<{ readonly column: number }>();
+const toMissingCell = StateEffect.define<{
+  readonly column: number;
+  /** Undone back into: where the column's header stood (the columns may have changed since). */
+  readonly header?: number;
+}>({
+  map: (value, changes) =>
+    value.header === undefined ? value : { ...value, header: changes.mapPos(value.header, -1) },
+});
 
 /**
  * D-200: the active cell when its row hasn't got it: drawn, but with no place in the text. The
@@ -95,25 +102,45 @@ const toMissingCell = StateEffect.define<{ readonly column: number }>();
 const missingCell = StateField.define<{ readonly column: number } | null>({
   create: () => null,
   update(value, tr) {
-    for (const effect of tr.effects) if (effect.is(toMissingCell)) return effect.value;
+    const columnAt = (at: number): { column: number } | null => {
+      const header = cellAt(tr.state, tr.state.selection.main.head)?.table.rows[0];
+      const column = (header?.cells ?? []).findIndex((cell) => at >= cell.from && at <= cell.to);
+      return column < 0 ? null : { column };
+    };
+    for (const effect of tr.effects)
+      if (effect.is(toMissingCell))
+        return effect.value.header === undefined
+          ? { column: effect.value.column }
+          : columnAt(effect.value.header);
     if (!value || tr.selection) return null;
     if (!tr.docChanged) return value;
-    const header = cellAt(tr.startState, tr.startState.selection.main.head)?.table.rows[0];
-    const was = header?.cells[value.column];
-    const table = cellAt(tr.state, tr.state.selection.main.head)?.table;
-    if (!was || !table) return null;
-    const at = tr.changes.mapPos(was.to, -1);
-    const column = (table.rows[0]?.cells ?? []).findIndex(
-      (cell) => at >= cell.from && at <= cell.to,
-    );
-    return column < 0 ? null : { column };
+    const was = headerOf(tr.startState, value.column);
+    // Its header written anew: it can't be told which column that is.
+    if (
+      !was ||
+      (was.textTo > was.textFrom && tr.changes.touchesRange(was.textFrom, was.textTo) === 'cover')
+    )
+      return null;
+    return columnAt(tr.changes.mapPos(was.to, -1));
   },
   provide: (field) =>
     invertedEffects.of((tr) => {
       const missing = tr.docChanged ? tr.startState.field(field, false) : null;
-      return missing ? [toMissingCell.of(missing)] : [];
+      const header = missing ? headerOf(tr.startState, missing.column) : undefined;
+      return missing && header
+        ? [toMissingCell.of({ column: missing.column, header: header.to })]
+        : [];
     }),
 });
+
+/** The header's cell of a column, in the table the caret is in. */
+function headerOf(state: EditorState, column: number): TableCell | undefined {
+  return cellAt(state, state.selection.main.head)?.table.rows[0]?.cells[column];
+}
+
+/** D-200: whether the active cell is one its row hasn't got. */
+export const inMissingCell = (state: EditorState): boolean =>
+  (state.field(missingCell, false) ?? null) !== null;
 
 /** The cell the note's caret is in, one its row hasn't got included. */
 export function activeCell(state: EditorState): CellAt | null {

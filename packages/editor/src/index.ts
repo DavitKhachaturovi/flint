@@ -16,6 +16,7 @@ export * from './motion.js';
 export * from './notices.js';
 export * from './preview-checks.js';
 export * from './preview.js';
+export * from './saved-text.js';
 export * from './slash.js';
 export * from './syntax.js';
 export * from './table-view.js';
