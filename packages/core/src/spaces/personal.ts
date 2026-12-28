@@ -148,9 +148,11 @@ function cuts(text: string, key: PersonalKey, field: RawField): string[] {
     const start = match.index + before.length + spaceBefore.length;
     if (rangeContaining(start, code)) continue;
     const end = match.index + whole.length;
-    // With the space after it; without one, with the space before it.
-    const keep = spaceAfter !== '' ? spaceBefore : '';
-    out.push(text.slice(0, match.index) + before + keep + text.slice(end));
+    // With the space after it; with only white space after it, with the space before it, so what the
+    // line ended with (a tab) stays.
+    const last = /^[ \t]*$/.test(spaceAfter + text.slice(end));
+    const kept = last ? spaceAfter : spaceBefore;
+    out.push(text.slice(0, match.index) + before + kept + text.slice(end));
   }
   return out;
 }

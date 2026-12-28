@@ -164,4 +164,18 @@ describe('the personal-field split (SPACE-09)', () => {
     );
     expect(serializeDocument(shared)).toBe(header + '- [ ]  Call  (priority::low) [id:: ca01]\n');
   });
+
+  it('white space at a line’s end stays as it was, a tab too (D-201, found by CI’s longer fuzz run)', () => {
+    // The code and the stray bracket keep your field from going in before the ID: it goes at the end.
+    const line = '- [ ] `[pinned:: true]`[id:: abcd]\t`code` `[pinned:: true]` [ Foo::Bar';
+    for (const mine of ['[pinned:: true]', '[reminder:: 2026-10-30T15:00] [pinned:: true]']) {
+      const yours = splitPersonal(parseDocument(`${header}- [ ] Any ${mine} [id:: abcd]\n`)).mine;
+      for (const gap of ['', ' ', '\t', '  ', ' \t', '\t ', '\t\t']) {
+        const shared = `${header}${line}${gap}\n`;
+        const local = applyPersonal(parseDocument(shared), yours);
+        expect(serializeDocument(local)).toContain(`Foo::Bar ${mine}${gap}\n`);
+        expect(serializeDocument(splitPersonal(local).shared)).toBe(shared);
+      }
+    }
+  });
 });

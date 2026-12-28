@@ -1909,3 +1909,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Pictures (MEDIA-02):** Backspace and Delete take a picture whole; Delete image in its menu.
 - **The popup’s menus and pickers were cut off at the bottom:** their height was measured while they were still growing into place, and the window could be taller than its page at that moment; both are counted now.
 - **The subtasks’ icon (TASK-04)** is redrawn in the style of the row’s other icons. Two small checkboxes with lines (*not selected:* a tree, a box under a line), and quiet like its neighbours: showing the subtasks is the usual state, not one to light up.
+
+### D-201 — After 1.12.0: text that couldn’t be saved, two windows on one note
+- **Date:** 28 Dec 2026 · **Status:** In progress.
+- **A tab at a line’s end in a shared list (SPACE-09):** it became a space in the shared copy when your pin or reminder had gone in at the very end of the line. Taken out there, a field now takes the space before it, the one it came with (cosmetic; found by CI’s longer fuzz run).
