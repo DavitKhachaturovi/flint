@@ -2,11 +2,11 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0. 1.12.0: prepared (28 Dec 2026), waiting for Davit to try its installer
+## 0. 1.12.0: released (28 Dec 2026)
 
-On `next`: faster sync and full-drive messages (D-199), Davit's two feedback rounds (D-198, D-200). Release when Davit says so: `main` fast-forwarded to the green commit, Davit tags it. The other sessions hold their pushes until then.
+`main` and `v1.12.0` are at `b198ed1`: faster sync and full-drive messages (D-199), Davit's two feedback rounds (D-198, D-200).
 
-**After it, in this order:** the rare lost words of 06 §0, then a small edit sent with fewer waits (D-199, only if every check stays); the two save problems of D-200; the phone's own sync (D-165).
+**Under way, each in its own session:** (1) sync: the rare lost words of 06 §0, two `compat.json` with one listed late, then a small edit sent with fewer waits, only if every check stays; reviewed before a release. (2) How notes are saved (D-201): a save that fails is really tried again and said when it is given up, no letter lost between two windows with slow saves. (3) Flint for Android: the check on Davit's phone (06, "Everything that needs Davit's phone"), then its own sync (A3).
 
 ## 0b. 1.11.0: released (25 Dec 2026)
 

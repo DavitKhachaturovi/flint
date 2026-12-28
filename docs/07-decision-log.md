@@ -1875,7 +1875,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Proposed while building:** Ctrl+J; subtasks open by default and kept per machine; Completed’s state is one for all lists; the PDF’s look.
 
 ### D-199 — Sync several times faster, and a full drive said clearly (SYNC-01, SPACE-02, SPACE-08)
-- **Date:** 25 Dec 2026 · **Status:** Decided (Davit, three questions); built on `next`, not released. Measured on real accounts (06 §8).
+- **Date:** 25 Dec 2026 · **Status:** Decided (Davit, three questions); released in 1.12.0 (28 Dec 2026). Measured on real accounts (06 §8).
 - **Davit:** the first sync takes long, everyday sync should be as close to real time as is safe without a server, and a full drive must be clear to see.
 - **Found:** every file went by itself, one request after the other. Google's quotas changed in 2026 (05 §5): asking for changes every 3 s would have reached the limit all users share at about 475 people with Flint in front at the same moment.
 - **Q1, what goes side by side (recommended, accepted):** files read and files that are new there; lists written over what is there stay one by one. *Not selected:* those too (little gain, and that is where edits were once lost).
