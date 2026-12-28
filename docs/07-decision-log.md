@@ -1536,6 +1536,14 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
   - **Settings on the phone:** snooze length, hide the task's text (REM-10), link patterns with the built-in ones switchable (NOTE-07). They aren't synced yet.
   - **The update line** asks GitHub's release list at most once a day and only when Settings opens.
   - **Quick notes** (NOTE-08) are named by date and time and go away when left empty.
+- **R-A3 passed (28 Dec 2026):** reminders on Davit's phone came on time. They are notifications, not a ringing alarm, as Davit wants it.
+- **A3, sync on the phone (28 Dec 2026). Google Drive first (Davit; recommended, accepted):** the sign-in and access to the desktop's files were already proven (R-A1); OneDrive follows as a step of its own, with Microsoft's sign-in. *Settled while building (Proposed):*
+  - **One Drive client for both apps**, moved from the desktop into core with nothing changed in what it does; a second copy would drift, and its rules (two folders of one name, replaced writes, a full Drive) protect the notes.
+  - **The account is chosen in Android's own list** and every token is asked for that account, so a phone with several never syncs with another one by itself. Nothing secret is stored.
+  - **A list is written only over what the engine read last,** and an editor's text only over what the editor started from; anything written in between is merged. So the phone needs no lock between typing and syncing, only the engine's "being typed in" for 3 seconds.
+  - **Asked every 5 s while Flint is in front** (the desktop: every second): a phone's battery and network; a change made here goes up after a second.
+  - **In the background** through Expo's background task (WorkManager, 15 minutes at the shortest, as Android allows). Two packages: expo-background-task 58.0.12 and expo-task-manager 58.0.13.
+  - **Not on the phone yet:** OneDrive, spaces (S4), and moving your lists from one place to the other; the phone pauses and says where they went.
 
 ### D-166 — Sync checks what each device can read (SYNC-02)
 - **Date:** 11 Nov 2026 · **Status:** Decided (Davit: with separate phone versions, sync must check compatibility and say clearly when versions don't match, for the future; recommended, accepted, Q9 of D-165's grilling).
