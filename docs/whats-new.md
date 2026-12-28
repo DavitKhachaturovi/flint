@@ -7,7 +7,7 @@ What the app shows in its **What's new** card after an update (APP-15, D-117). N
 - **Your groups stay:** a PC set to **Only what I choose** could remove your groups from all your PCs. It no longer does. Your lists were never affected. If a group is gone, make it again and move its lists into it.
 - **New tasks stay in sight:** a task you added on one PC, while another PC completed the one next to it, could end up under **Completed**. Now it stays where you put it. To bring back one that is already there, tick it and untick it.
 - **Less syncing:** two PCs no longer sync over and over after you reorder the lists in a group.
-- **Hidden from agents:** a list you hid could be readable for AI agents on a PC that got it for the first time, until a PC where it was hidden synced again. That can't happen any more once your PCs are updated. If you use this, check your hidden lists on each PC.
+- **Hidden from agents:** a list you hid could become readable for AI agents: on a PC that got it for the first time, or on all your PCs if the hidden group it was in got removed. Both are fixed. If you use this, please check on each PC that everything you want hidden still is.
 
 Please update every PC that syncs with you, first of all one set to **Only what I choose**.
 
