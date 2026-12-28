@@ -154,7 +154,9 @@ export function Settings(props: {
       <View style={styles.label}>
         <Label>Sync</Label>
       </View>
-      <SyncCard onWhat={props.onWhatSyncs} onChoose={props.onChooseSync} />
+      <View style={styles.sync}>
+        <SyncCard onWhat={props.onWhatSyncs} onChoose={props.onChooseSync} />
+      </View>
 
       <Card label="On this phone">
         <Row
@@ -409,6 +411,7 @@ const styles = StyleSheet.create({
     color: color.textMuted,
   },
   label: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 8 },
+  sync: { marginHorizontal: 16 },
   card: {
     marginHorizontal: 16,
     overflow: 'hidden',

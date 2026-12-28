@@ -177,8 +177,8 @@ export class SyncService {
     return this.options.local.device;
   }
 
-  /** What was connected before goes on. */
-  async start(): Promise<void> {
+  /** Reads what was connected before; nothing is asked of Google yet. */
+  async load(): Promise<void> {
     this.state = await this.options.store.readState();
     this.email = await this.options.store.readAccount();
     if (this.email !== null) {
@@ -186,7 +186,6 @@ export class SyncService {
       this.phase = this.state.mode === null ? 'setup' : 'synced';
     }
     this.emit();
-    await this.request();
   }
 
   // ── The engine ──

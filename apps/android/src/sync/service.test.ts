@@ -58,7 +58,7 @@ class Device {
     const folder = files ?? new MemoryFiles({ 'Inbox.md': head('inbox'), ...texts });
     const flint = await Workspace.open(folder, NOW);
     const device = new Device(name, folder, kept ?? new MemoryFiles(), flint, view);
-    await device.sync.start();
+    await device.sync.load();
     if (!kept) {
       await device.sync.connect();
       if (mode !== null) await device.sync.setMode(mode);

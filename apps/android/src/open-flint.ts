@@ -34,7 +34,9 @@ async function open(): Promise<OpenFlint> {
     log: (message) => console.log(message),
   });
   workspace.onOwnChange(() => sync.changed());
-  return { workspace, sync, started: sync.start().catch(() => undefined) };
+  // Known before the first screen: it must not take a connected phone for one that isn't.
+  await sync.load();
+  return { workspace, sync, started: sync.request() };
 }
 
 /** One Flint for the screens and for a sync in the background: the files have one owner. */

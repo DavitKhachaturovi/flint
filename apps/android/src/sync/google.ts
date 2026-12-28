@@ -6,10 +6,11 @@ import { authorizeDrive, chooseAccount, clearToken } from '../../modules/flint-g
 
 /** The hosts sync may reach (APP-09, docs/05 §5): Google's Drive, and nothing else. */
 const HOST = 'https://www.googleapis.com/';
-/** Only in a development build, when it was asked for: Drive's stand-in (scripts/test-drive.mjs). */
-const TEST: string | null = __DEV__
-  ? ((Constants.expoConfig?.extra?.['testDrive'] as string | undefined) ?? null)
-  : null;
+/**
+ * Drive's stand-in (scripts/test-drive.mjs), only in a development app built with its address
+ * (app.config.ts): never in the released one.
+ */
+const TEST = (Constants.expoConfig?.extra?.['testDrive'] as string | undefined) ?? null;
 /** Google Play services keeps the token; it is asked for again this often. */
 const TOKEN_FOR_MS = 5 * 60_000;
 

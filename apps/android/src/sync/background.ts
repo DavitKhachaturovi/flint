@@ -22,18 +22,20 @@ defineTask(TASK, async () => {
   }
 });
 
-let wanted: boolean | null = null;
+let turn: Promise<void> = Promise.resolve();
 
 /** While something syncs, also with Flint closed. */
-export async function syncInBackground(on: boolean): Promise<void> {
-  if (on === wanted) return;
-  wanted = on;
-  try {
-    // Registered again, its time would start anew at every start of Flint.
-    if ((await isTaskRegisteredAsync(TASK)) === on) return;
-    if (on) await registerTaskAsync(TASK, { minimumInterval: EVERY_MINUTES });
-    else await unregisterTaskAsync(TASK);
-  } catch {
-    wanted = null;
-  }
+export function syncInBackground(on: boolean): Promise<void> {
+  // One after the other: the last word counts.
+  turn = turn.then(async () => {
+    try {
+      // Registered again, its time would start anew at every start of Flint.
+      if ((await isTaskRegisteredAsync(TASK)) === on) return;
+      if (on) await registerTaskAsync(TASK, { minimumInterval: EVERY_MINUTES });
+      else await unregisterTaskAsync(TASK);
+    } catch (error) {
+      console.log(`background sync: ${String(error)}`);
+    }
+  });
+  return turn;
 }
