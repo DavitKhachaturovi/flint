@@ -250,6 +250,67 @@ describe('a space’s sync round (SPACE-02, D-190)', () => {
   });
 });
 
+describe('the order of a space’s groups and of their lists is each device’s own (D-206)', () => {
+  const work = { id: 'g-work', name: 'Work', lists: ['gro1', 'rep1', 'tod1'] };
+  const play = { id: 'g-play', name: 'Play', lists: [] as string[] };
+  type Group = typeof play;
+  const start = async () => {
+    const all = await members();
+    const { alex, sam, cloud, id } = all;
+    const set = ({ folder }: typeof alex, groups: readonly Group[]): void =>
+      void folder.metaFiles.set('groups.json', JSON.stringify({ flint: 1, groups }));
+    const get = ({ folder }: typeof alex): Group[] =>
+      (JSON.parse(folder.metaFiles.get('groups.json') ?? '{"groups":[]}') as { groups: Group[] })
+        .groups;
+    alex.folder.files.set('Repairs', list('rep1', '- [ ] Tap [id:: ta01]\n'));
+    alex.folder.files.set('Today', list('tod1', '- [ ] Call [id:: ca01]\n'));
+    set(alex, [work, play]);
+    const turns = async (count: number): Promise<number> => {
+      const writes = (): number => cloud.calls.filter((call) => call.includes(' write ')).length;
+      const before = writes();
+      for (let n = 0; n < count; n++) {
+        for (const each of [alex, sam]) {
+          cloud.clock += 200_000;
+          await each.round();
+        }
+      }
+      return writes() - before;
+    };
+    await turns(3);
+    return { alex, sam, cloud, id, set, get, turns };
+  };
+
+  it('reordered on one, it stays so there, and nobody writes it again and again', async () => {
+    const { alex, sam, set, get, turns } = await start();
+    expect(get(sam)).toEqual([work, play]);
+    const mine = [play, { ...work, lists: ['tod1', 'gro1', 'rep1'] }];
+    set(alex, mine);
+    expect(await turns(4)).toBe(0);
+    expect([get(alex), get(sam)]).toEqual([mine, [work, play]]);
+  });
+
+  it('what is added, taken out, renamed or deleted elsewhere comes, the order as it is here', async () => {
+    const { alex, sam, set, get, turns } = await start();
+    set(alex, [play, { ...work, lists: ['tod1', 'gro1', 'rep1'] }]);
+    sam.folder.files.set('New', list('new1', '- [ ] New [id:: ne01]\n'));
+    set(sam, [
+      { ...work, name: 'Office', lists: ['new1', 'gro1', 'tod1'] },
+      play,
+      { id: 'g-more', name: 'More', lists: ['rep1'] },
+    ]);
+    await turns(3);
+    const [first, second, third] = get(alex);
+    expect([first, third]).toEqual([play, { id: 'g-more', name: 'More', lists: ['rep1'] }]);
+    expect(second).toEqual({ ...work, name: 'Office', lists: ['tod1', 'gro1', 'new1'] });
+    expect(get(sam)[0]?.lists).toEqual(['new1', 'gro1', 'tod1']);
+    // A group deleted there goes here too, whatever its order here.
+    set(sam, [play]);
+    await turns(3);
+    expect([get(alex), get(sam)]).toEqual([[play], [play]]);
+    expect(await turns(3)).toBe(0);
+  });
+});
+
 describe('the sync round’s review findings (SPACE-02, D-190)', () => {
   const text = (folder: Folder): string => [...folder.files.values()].join('\n');
 

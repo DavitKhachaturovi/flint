@@ -63,10 +63,49 @@ export function writeSpaceGroups(groups: readonly SpaceGroup[]): string {
   )}\n`;
 }
 
-const changed = (group: SpaceGroup, base: SpaceGroup): boolean =>
-  group.name !== base.name || !sameMembers(group.lists, base.lists);
+/** Whether two have the same members: their order is each device's own (D-206). */
+const sameLists = (a: readonly string[], b: readonly string[]): boolean =>
+  sameMembers([...a].sort(), [...b].sort());
 
-/** Three-way merge of a space's groups (this side's order first, then the other side's new ones). */
+const changed = (group: SpaceGroup, base: SpaceGroup): boolean =>
+  group.name !== base.name || !sameLists(group.lists, base.lists);
+
+/** Those of `ids` in the order of `first`, any other after them. */
+const led = (first: readonly string[], ids: readonly string[]): string[] => {
+  const all = new Set(ids);
+  return [...new Set([...first.filter((id) => all.has(id)), ...ids])];
+};
+
+/**
+ * The groups as they come from the space, in this device's order: that of the groups, and of the
+ * lists in each, is its own (D-206, as in personal sync: D-161 Q3). The very text `here` when only
+ * the order differs.
+ */
+export function inOwnOrder(here: string | undefined, merged: string): string {
+  const [own, theirs] = [readSpaceGroups(here), readSpaceGroups(merged)];
+  const byId = new Map(theirs.map((group) => [group.id, group]));
+  const ownById = new Map(own.map((group) => [group.id, group]));
+  const groups = led(
+    own.map(({ id }) => id),
+    theirs.map(({ id }) => id),
+  ).flatMap((id): SpaceGroup[] => {
+    const group = byId.get(id);
+    return group ? [{ ...group, lists: led(ownById.get(id)?.lists ?? [], group.lists) }] : [];
+  });
+  const same =
+    here !== undefined &&
+    groups.length === own.length &&
+    groups.every((group, at) => {
+      const was = own[at];
+      return was?.id === group.id && was.name === group.name && sameMembers(was.lists, group.lists);
+    });
+  return same ? here : writeSpaceGroups(groups);
+}
+
+/**
+ * Three-way merge of a space's groups, in the order the other side has them, then this side's new
+ * ones: an order here is never written into the space for itself (D-206).
+ */
 export function mergeSpaceGroups(
   base: readonly SpaceGroup[] | null,
   mine: readonly SpaceGroup[],
@@ -76,7 +115,7 @@ export function mergeSpaceGroups(
   const theirsById = new Map(theirs.map((group) => [group.id, group]));
   const mineById = new Map(mine.map((group) => [group.id, group]));
   const out: SpaceGroup[] = [];
-  for (const id of [...new Set([...mineById.keys(), ...theirsById.keys()])]) {
+  for (const id of [...new Set([...theirsById.keys(), ...mineById.keys()])]) {
     const b = baseById.get(id);
     const m = mineById.get(id);
     const t = theirsById.get(id);
@@ -84,7 +123,7 @@ export function mergeSpaceGroups(
       out.push({
         id,
         name: b && m.name === b.name ? t.name : m.name,
-        lists: mergeMembers(b?.lists ?? [], m.lists, t.lists),
+        lists: led(t.lists, mergeMembers(b?.lists ?? [], m.lists, t.lists)),
       });
     } else if (m) {
       // Not in theirs: deleted there when it was there unchanged; else new here, or changed here.

@@ -15,7 +15,8 @@ describe('a space’s groups (SPACE-02)', () => {
     const mine = [group('g-home', 'Home', 'gro1', 'fla1'), group('g-trip', 'Trip', 'trp1')];
     const theirs = [group('g-home', 'Home', 'gro1', 'car1')];
     expect(mergeSpaceGroups(base, mine, theirs)).toEqual([
-      group('g-home', 'Home', 'gro1', 'fla1', 'car1'),
+      // (In the order the space has them, then this side's new ones: D-206.)
+      group('g-home', 'Home', 'gro1', 'car1', 'fla1'),
       group('g-trip', 'Trip', 'trp1'),
     ]);
   });
