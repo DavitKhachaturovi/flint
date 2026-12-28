@@ -2607,6 +2607,8 @@ async function start(): Promise<void> {
   const mayLeave = (last = false): Promise<boolean> => {
     // The question is open: to it.
     if (asking && !mainWindow.isDestroyed()) showMain();
+    // Quitting already: it goes on by itself, and what was answered isn't asked again.
+    if (quitSaves !== 'no') return Promise.resolve(false);
     leaving ??= Promise.race([
       workspace.settled().then(() => true),
       new Promise<boolean>((resolve) => setTimeout(() => resolve(false), last ? 20_000 : 3000)),

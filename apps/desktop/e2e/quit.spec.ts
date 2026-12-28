@@ -393,9 +393,12 @@ async function windowsEnds(running: ElectronApplication): Promise<string> {
   const script = `
     Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);'
     $h = [IntPtr]${handle}; $r = [IntPtr]::Zero
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     $asked = [W.U]::SendMessageTimeout($h, 0x11, [IntPtr]::Zero, [IntPtr]::Zero, 2, 5000, [ref]$r)
     Write-Output "asked $asked answer $r"
-    $null = [W.U]::SendMessageTimeout($h, 0x16, [IntPtr]1, [IntPtr]::Zero, 2, 5000, [ref]$r)`;
+    $first = $clock.ElapsedMilliseconds
+    $null = [W.U]::SendMessageTimeout($h, 0x16, [IntPtr]1, [IntPtr]::Zero, 2, 5000, [ref]$r)
+    Write-Output "took $first and $($clock.ElapsedMilliseconds - $first) ms"`;
   return new Promise((resolve, reject) =>
     execFile('powershell.exe', ['-NoProfile', '-Command', script], (error, out) =>
       error ? reject(new Error(error.message)) : resolve(out),
@@ -409,7 +412,13 @@ test('Windows shutting down is never held up: not by unsaved text, nor by the qu
   trayQuit(running);
   await expect.poll(async () => (await asked(running)).length, { timeout: 15_000 }).toBe(1);
   // Yes, it may end; and Flint does.
-  expect(await windowsEnds(running)).toMatch(/asked [1-9]\d* answer 1/);
+  const answered = await windowsEnds(running);
+  expect(answered).toMatch(/asked [1-9]\d* answer 1/);
+  // At once: Windows waits 5 s before it calls a program hung.
+  const [, asking = '', ending = ''] = /took (\d+) and (\d+) ms/.exec(answered) ?? [];
+  console.log(`Windows ending: Flint took ${asking} and ${ending} ms`);
+  expect(Number(asking || 'NaN')).toBeLessThan(2000);
+  expect(Number(ending || 'NaN')).toBeLessThan(2000);
   await exits(5000);
 });
 
