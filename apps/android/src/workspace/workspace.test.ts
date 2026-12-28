@@ -481,6 +481,35 @@ describe('lists, notes and the Trash (LIST-01, MOB-10)', () => {
     expect(await flint.taskToNote('nothing', NOW)).toBeNull();
   });
 
+  it('keeps what a sync wrote while a note or a task’s notes were open in the editor (MOB-13)', async () => {
+    const { flint, text } = await open({ 'Trip.md': `${head('trp1', 'note')}Sea\nCity\n` });
+    let merged = 0;
+    const over = (base: string) => ({ base, merged: () => void merged++ });
+    await flint.saveNote('trp1', 'Sea\nCity\nLake\n', NOW, over('Sea\nCity\n'));
+    expect([text('Trip.md'), merged]).toEqual([`${head('trp1', 'note')}Sea\nCity\nLake\n`, 0]);
+    // Another device added a line; the editor still has the text from before it.
+    const now = text('Trip.md') ?? '';
+    await flint.syncWrite('trp1', now.replace('Sea', 'Mountains\nSea'), 'Trip', now);
+    await flint.saveNote('trp1', 'Sea\nCity\nLake\nHut\n', NOW, over('Sea\nCity\nLake\n'));
+    expect(text('Trip.md')).toBe(`${head('trp1', 'note')}Mountains\nSea\nCity\nLake\nHut\n`);
+    // Both changed one line: both are there.
+    const then = text('Trip.md') ?? '';
+    await flint.syncWrite('trp1', then.replace('Hut', 'Hut in May'), 'Trip', then);
+    const mine = 'Mountains\nSea\nCity\nLake\nHut in June\n';
+    await flint.saveNote('trp1', mine, NOW, over('Mountains\nSea\nCity\nLake\nHut\n'));
+    expect(text('Trip.md')).toMatch(
+      /Hut in June\n> \[!conflict\] Also changed on another device.*\n> Hut in May/,
+    );
+    expect(merged).toBe(2);
+
+    await flint.setBody('bb11', 'One\nTwo\n', NOW, over(''));
+    const list = text('Unicorn.md') ?? '';
+    await flint.syncWrite('uni1', list.replace('    One', '    Zero\n    One'), 'Unicorn', list);
+    await flint.setBody('bb11', 'One\nTwo\nThree\n', NOW, over('One\nTwo\n'));
+    expect(flint.task('bb11', NOW)?.body).toBe('Zero\nOne\nTwo\nThree');
+    expect(merged).toBe(3);
+  });
+
   it('duplicates a list below it: new IDs, no reminders; undo takes the copy away (D-72)', async () => {
     const { flint, text } = await open({ 'Trip.md': head('trp1', 'note') });
     const { listId } = await flint.duplicateList('uni1', NOW);

@@ -1,5 +1,7 @@
 package app.flintnotes.googleauth
 
+import android.accounts.Account
+import android.accounts.AccountManager
 import android.app.Activity
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
@@ -19,24 +21,51 @@ import expo.modules.kotlin.modules.ModuleDefinition
  */
 class FlintGoogleAuthModule : Module() {
   private var pending: Promise? = null
+  private var choosing: Promise? = null
 
   override fun definition() = ModuleDefinition {
     Name("FlintGoogleAuth")
 
     /**
-     * An access token for `scopes`. `interactive`: Google's consent screen may show (Connect);
-     * otherwise a token is only returned when consent was given before (background syncs).
+     * Android's own list of the phone's Google accounts, with "Add account"; the address chosen, or
+     * null when it was closed. Flint learns of no other account and needs no permission for it.
      */
-    AsyncFunction("authorize") { scopes: List<String>, interactive: Boolean, promise: Promise ->
+    AsyncFunction("chooseAccount") { current: String?, promise: Promise ->
       val activity = appContext.currentActivity
       if (activity == null) {
         promise.reject("NO_ACTIVITY", "Flint isn't in the foreground", null)
         return@AsyncFunction
       }
+      choosing?.resolve(null)
+      choosing = promise
+      val account = current?.let { Account(it, GOOGLE) }
+      val intent =
+        AccountManager.newChooseAccountIntent(account, null, arrayOf(GOOGLE), null, null, null, null)
+      try {
+        activity.startActivityForResult(intent, CHOOSE_CODE)
+      } catch (error: Exception) {
+        choosing = null
+        promise.reject("CHOOSE_FAILED", error.message, error)
+      }
+    }
+
+    /**
+     * An access token for `scopes` of that account. `interactive`: Google's consent screen may show
+     * (Connect); otherwise a token is only returned when consent was given before, also with no
+     * screen of Flint's open (background syncs).
+     */
+    AsyncFunction("authorize") { email: String, scopes: List<String>, interactive: Boolean, promise: Promise ->
+      val activity = appContext.currentActivity
+      val context = activity ?: appContext.reactContext
+      if (context == null || (interactive && activity == null)) {
+        promise.reject("NO_ACTIVITY", "Flint isn't in the foreground", null)
+        return@AsyncFunction
+      }
       val request = AuthorizationRequest.builder()
         .setRequestedScopes(scopes.map { Scope(it) })
+        .setAccount(Account(email, GOOGLE))
         .build()
-      Identity.getAuthorizationClient(activity)
+      Identity.getAuthorizationClient(context)
         .authorize(request)
         .addOnSuccessListener { result ->
           if (!result.hasResolution()) {
@@ -44,7 +73,7 @@ class FlintGoogleAuthModule : Module() {
             return@addOnSuccessListener
           }
           val intent = result.pendingIntent
-          if (!interactive || intent == null) {
+          if (!interactive || intent == null || activity == null) {
             promise.reject("NEEDS_CONSENT", "Google needs you to allow access again", null)
             return@addOnSuccessListener
           }
@@ -77,6 +106,12 @@ class FlintGoogleAuthModule : Module() {
     }
 
     OnActivityResult { activity: Activity, payload ->
+      if (payload.requestCode == CHOOSE_CODE) {
+        val chosen = payload.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+        choosing?.resolve(chosen.takeIf { payload.resultCode == Activity.RESULT_OK })
+        choosing = null
+        return@OnActivityResult
+      }
       if (payload.requestCode != REQUEST_CODE) return@OnActivityResult
       val promise = pending ?: return@OnActivityResult
       pending = null
@@ -104,5 +139,7 @@ class FlintGoogleAuthModule : Module() {
 
   companion object {
     private const val REQUEST_CODE = 0x464c // "FL"
+    private const val CHOOSE_CODE = 0x464d
+    private const val GOOGLE = "com.google"
   }
 }

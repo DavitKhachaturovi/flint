@@ -49,7 +49,13 @@ import {
 } from '@flint/core/time';
 import { readText, type FlintFiles } from './files';
 import { ListFile } from './list-file';
-import type { LocalGroup, LocalItem, TaskTimes } from '@flint/core/sync';
+import {
+  conflictTime,
+  mergeText,
+  type LocalGroup,
+  type LocalItem,
+  type TaskTimes,
+} from '@flint/core/sync';
 import { search, type SearchResult } from './search';
 import {
   dayStamp,
@@ -155,6 +161,13 @@ const trashedAt = (file: string): Date | null => {
 /** A list a sync wanted to write was changed here since the sync read it: the next one takes it. */
 export class ChangedHere extends Error {}
 
+/** An editor's text is saved over what it started from. */
+export interface Over {
+  readonly base: string;
+  /** Something else changed it since: what is saved has both. */
+  readonly merged: () => void;
+}
+
 /** An operation that puts a whole text back, whatever is there by then. */
 const wholeText = (op: Op): boolean =>
   op.type === 'setText' || (op.type === 'batch' && op.ops.some(wholeText));
@@ -178,6 +191,8 @@ export class Workspace {
   private readonly ownListeners = new Set<() => void>();
   /** Goes up with every change, so screens know to look again. */
   version = 0;
+  /** This phone's name, for conflict callouts (docs/04 §7). */
+  device = 'THIS PHONE';
 
   private constructor(files: FlintFiles) {
     this.files = files;
@@ -584,13 +599,16 @@ export class Workspace {
     );
   }
 
-  setBody(key: string, body: string, now: Date): Promise<Done | null> {
+  /** A task's notes from the editor (`overlaid`). */
+  setBody(key: string, typed: string, now: Date, over?: Over): Promise<Done | null> {
     return this.onTask(
       key,
-      ({ file }, task) => [
-        body.trim() === getBody(task).trim() ? null : setBody(file.path, key, body.trim()),
-        'Notes changed',
-      ],
+      ({ file }, task) => {
+        const current = getBody(task).trim();
+        const from = over && { ...over, base: over.base.trim() };
+        const body = this.overlaid(typed.trim(), current, now, from).trim();
+        return [body === current ? null : setBody(file.path, key, body), 'Notes changed'];
+      },
       now,
     );
   }
@@ -1212,13 +1230,30 @@ export class Workspace {
     return removed;
   }
 
-  /** A note's text (without its header); a file without one gets it now (D-23). */
-  saveNote(id: string, text: string, now: Date): Promise<string> {
+  /**
+   * What an editor hands in, over what is there now. When a sync wrote since the editor's `base`,
+   * both changes are kept, as when two devices changed it (docs/04 §7), and `over.merged` says so.
+   */
+  private overlaid(text: string, current: string, now: Date, over: Over | undefined): string {
+    const plain = (each: string): string => each.replace(/\r\n?/g, '\n');
+    if (!over || plain(current) === plain(over.base)) return text;
+    const labels = { mine: this.device, theirs: 'another device', when: conflictTime(now) };
+    const { text: both } = mergeText(plain(over.base), text, current, labels);
+    if (both !== text) over.merged();
+    return both;
+  }
+
+  /**
+   * A note's text (without its header) from the editor (`overlaid`); a file without a
+   * header gets it now (D-23).
+   */
+  saveNote(id: string, typed: string, now: Date, over?: Over): Promise<string> {
     return this.run(async () => {
       const list = this.find(id);
       if (this.modeOf(list) !== 'note') throw new Error('not a note');
       const current = serializeDocument(list.file.document);
       const head = HEADER.exec(current)?.[0];
+      const text = this.overlaid(typed, current.slice(head?.length ?? 0), now, over);
       const hasId = list.file.document.frontmatter?.id && !id.startsWith('file:');
       if (head !== undefined && hasId) {
         if (head + text !== current)

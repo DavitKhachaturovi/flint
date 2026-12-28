@@ -34,6 +34,7 @@ import NoteEditorDom, {
   type LinkSettings,
   type NoteEditorHandle,
   type OpenNote,
+  type OutsideText,
   type SaveMoment,
 } from './NoteEditorDom';
 
@@ -50,7 +51,18 @@ export interface NoteSession {
   readonly text: string;
   readonly mono: boolean;
   readonly readOnly: boolean;
-  readonly onSave: (text: string, moment: SaveMoment) => Promise<unknown>;
+  /**
+   * Saves it over `base`, the text the editor started from. What is stored then (a task's notes
+   * lose the spaces around them), 'merged' with another device's change, or null: not saved (yet).
+   */
+  readonly onSave: (
+    text: string,
+    moment: SaveMoment,
+    base: string,
+  ) => Promise<{ readonly stored: string } | 'merged' | null>;
+  /** What it is now; null when it is gone. */
+  readonly current: () => string | null;
+  readonly onTyping: () => void;
   readonly onMore?: () => void;
 }
 
@@ -73,6 +85,7 @@ const BAR: readonly {
 export function NoteScreen(props: {
   readonly session: NoteSession | null;
   readonly links: LinkSettings;
+  readonly device: string;
   readonly onBack: () => void;
   readonly onOpenFile: (link: string) => void;
   /** Asks for a photo or a file; its link, or null. */
@@ -91,7 +104,10 @@ export function NoteScreen(props: {
   const latest = useRef(props);
   latest.current = props;
   /** The session a turn belongs to: a late answer is saved to its own note, never another. */
-  const turns = useRef(new Map<number, NoteSession>());
+  const turns = useRef(
+    new Map<number, { readonly session: NoteSession; base: string; stored: string | null }>(),
+  );
+  const [outside, setOutside] = useState<OutsideText | null>(null);
   const turn = useRef(0);
   const leaving = useRef(false);
 
@@ -102,7 +118,7 @@ export function NoteScreen(props: {
 
   const open = useCallback((next: NoteSession, text: string): void => {
     turn.current += 1;
-    turns.current.set(turn.current, next);
+    turns.current.set(turn.current, { session: next, base: text, stored: text });
     for (const old of turns.current.keys()) if (old < turn.current - 4) turns.current.delete(old);
     setNote({ turn: turn.current, text, mono: next.mono, readOnly: next.readOnly });
     setFormats('');
@@ -117,6 +133,17 @@ export function NoteScreen(props: {
     setWarm(true);
     open(next, next.text);
   }, [id, open]);
+
+  /** The open note is something else than its editor has: a sync wrote it, or a save was merged. */
+  const look = useCallback((): void => {
+    const open = turns.current.get(turn.current);
+    if (!open || latest.current.session?.id !== open.session.id) return;
+    const text = open.session.current();
+    if (text !== null && text !== open.stored)
+      setOutside({ turn: turn.current, from: open.base, text });
+  }, []);
+  const text = session?.text;
+  useEffect(look, [text, look]);
 
   const back = useCallback((): void => {
     if (!leaving.current) return;
@@ -155,13 +182,28 @@ export function NoteScreen(props: {
   const calls = useMemo(
     () => ({
       onChange: async (from: number, text: string, moment: SaveMoment): Promise<void> => {
-        await turns.current.get(from)?.onSave(text, moment);
+        const open = turns.current.get(from);
+        const saved = await open?.session.onSave(text, moment, open.base);
+        if (open && saved) {
+          open.base = text;
+          open.stored = saved === 'merged' ? null : saved.stored;
+          look();
+        }
         if (moment === 'leaving' && from === turn.current) back();
       },
       // Started, or started again after Android took its memory: with what was saved last.
       onStart: (): Promise<void> => {
         const now = latest.current.session;
         if (now && turn.current > 0) open(now, now.text);
+        return Promise.resolve();
+      },
+      onTyping: (from: number): Promise<void> =>
+        Promise.resolve(turns.current.get(from)?.session.onTyping()),
+      onTook: (from: number, text: string): Promise<void> => {
+        const open = turns.current.get(from);
+        if (open) open.base = open.stored = text;
+        // Changed once more meanwhile.
+        look();
         return Promise.resolve();
       },
       onReady: (from: number): Promise<void> => Promise.resolve(setReady(from)),
@@ -173,7 +215,7 @@ export function NoteScreen(props: {
       firstFrame: (link: string): Promise<string | null> =>
         flintSystem.firstFrame(decodeURIComponent(link)).catch(() => null),
     }),
-    [back, open],
+    [back, look, open],
   );
   const dom = useMemo(
     () =>
@@ -243,6 +285,8 @@ export function NoteScreen(props: {
               ref={editor}
               root={flintSystem.root}
               note={note}
+              outside={outside}
+              device={props.device}
               links={links}
               dom={dom}
               {...calls}

@@ -62,6 +62,7 @@ import { UndoBar } from './ui/UndoBar';
 import { Viewer } from './ui/Viewer';
 import { fileName, fileType } from './workspace/note-blocks';
 import type { ListsSort, ListSummary, TaskRow, TaskSort } from './workspace/views';
+import { typingIn } from './sync/typing';
 import { INBOX } from './workspace/workspace';
 
 type Tab = 'today' | 'inbox' | 'lists';
@@ -232,11 +233,20 @@ function Main(): ReactElement {
         mono: mono.includes(id),
         readOnly: note.readOnly !== null,
         onMore: () => listMenu(id),
-        onSave: (text) =>
-          act(async (flint, at) => {
-            noteIds.current.set(top.id, await flint.saveNote(id, text, at));
+        current: () => workspace.list(noteIds.current.get(top.id) ?? top.id, now)?.noteText ?? null,
+        onTyping: () => typingIn(noteIds.current.get(top.id) ?? top.id),
+        onSave: async (text, _moment, base) => {
+          let result: Awaited<ReturnType<NoteSession['onSave']>> = null;
+          await act(async (flint, at) => {
+            const known = noteIds.current.get(top.id) ?? top.id;
+            let both = false;
+            const over = { base, merged: () => void (both = true) };
+            noteIds.current.set(top.id, await flint.saveNote(known, text, at, over));
+            result = both ? 'merged' : { stored: text };
             return null;
-          }),
+          });
+          return result;
+        },
       };
     }
     if (top?.kind === 'body') {
@@ -248,13 +258,26 @@ function Main(): ReactElement {
         text: task.body,
         mono: false,
         readOnly: false,
-        onSave: async (text, moment) => {
+        current: () => workspace.task(top.key, now)?.body ?? null,
+        onTyping: () => typingIn(workspace.locate(top.key)),
+        onSave: async (text, moment, base) => {
           // A checkbox line becomes a subtask when it is saved (docs/04 §3): saved once, not at
           // every pause, and the editor doesn't stay open on a text that is no longer so.
           const subtasks = CHECKBOX.test(text);
-          if (subtasks && moment === 'typing') return;
-          await act((flint, at) => flint.setBody(top.key, text, at), { quiet: true });
-          if (subtasks && moment === 'away') pop();
+          if (subtasks && moment === 'typing') return null;
+          let result: Awaited<ReturnType<NoteSession['onSave']>> = null;
+          await act(
+            async (flint, at) => {
+              let both = false;
+              const over = { base, merged: () => void (both = true) };
+              const done = await flint.setBody(top.key, text, at, over);
+              result = both ? 'merged' : { stored: flint.task(top.key, at)?.body ?? text };
+              return done;
+            },
+            { quiet: true },
+          );
+          if (subtasks && result && moment === 'away') pop();
+          return result;
         },
       };
     }
@@ -394,6 +417,7 @@ function Main(): ReactElement {
       <NoteScreen
         session={session}
         links={links}
+        device={workspace.device}
         onBack={leaveNote}
         onOpenFile={openFile}
         onAttach={() => new Promise((done) => setSheet({ kind: 'attach', done }))}

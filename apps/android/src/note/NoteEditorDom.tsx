@@ -10,7 +10,7 @@ import '../../../../docs/design/tokens.css';
 import '@flint/editor/editor.css';
 import { indentLess, indentMore, redo, undo } from '@codemirror/commands';
 import { forceParsing, syntaxTree } from '@codemirror/language';
-import { EditorState } from '@codemirror/state';
+import { EditorState, Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { setBuiltInLinksOff, setLinkPatterns, type LinkPattern } from '@flint/core/links';
 import {
@@ -18,7 +18,9 @@ import {
   editorExtensions,
   fromEditor,
   lineEndingOf,
+  setConflictDevice,
   setEditorHost,
+  textChanges,
   toEditor,
 } from '@flint/editor';
 import { useDOMImperativeHandle, type DOMImperativeFactory, type DOMProps } from 'expo/dom';
@@ -44,6 +46,17 @@ export interface OpenNote {
   readonly readOnly: boolean;
 }
 
+/**
+ * What the open note is now, when something else changed it (a sync, or this very save merged with
+ * another device's change). `from`: the text it was made from; an editor with anything else in it
+ * has typing that isn't saved yet, and that save brings the two together (`Workspace.overlaid`).
+ */
+export interface OutsideText {
+  readonly turn: number;
+  readonly from: string;
+  readonly text: string;
+}
+
 export interface LinkSettings {
   readonly patterns: readonly LinkPattern[];
   readonly builtInOff: readonly string[];
@@ -53,6 +66,8 @@ const NO_PICKER = { pickImage: (): Promise<string | null> => Promise.resolve(nul
 
 /** How long after the last keystroke the text goes to the native side to be saved. */
 const SAVE_AFTER_MS = 400;
+/** While a keyboard still composes a word, a change from outside waits this long. */
+const RETRY_MS = 500;
 
 const VIDEO = /\.(mp4|m4v|webm|mov)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
@@ -79,8 +94,15 @@ function NoteEditorDom(props: {
   /** The Flint folder's address, for its pictures. */
   readonly root: string;
   readonly note: OpenNote | null;
+  readonly outside: OutsideText | null;
+  /** This phone's name, for the conflict cards. */
+  readonly device: string;
   readonly links: LinkSettings;
   readonly onChange: (turn: number, text: string, moment: SaveMoment) => Promise<void>;
+  /** Something is being typed: a sync leaves the note alone meanwhile. */
+  readonly onTyping: (turn: number) => Promise<void>;
+  /** The editor shows this text from outside now. */
+  readonly onTook: (turn: number, text: string) => Promise<void>;
   /** The web view (re)started, with nothing open. */
   readonly onStart: () => Promise<void>;
   /** This note's text is on screen, formatted: the native preview over it can go. */
@@ -101,14 +123,15 @@ function NoteEditorDom(props: {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const formats = useRef('');
 
-  /** The text goes to be saved; when leaving, an unchanged one too, as the answer to `flush`. */
+  /** The text goes to be saved; when leaving (Flint or the note), an unchanged one too. */
   const save = (moment: SaveMoment): void => {
     clearTimeout(timer.current);
+    timer.current = undefined;
     const editor = view.current;
     const note = open.current;
     if (!editor || !note) return;
     const text = editor.state.doc.toString();
-    if (text === note.saved && moment !== 'leaving') return;
+    if (text === note.saved && moment === 'typing') return;
     // Unchanged, it goes back as it came: not a line ending is touched (docs/04 §4).
     note.saved = text;
     void latest.current.onChange(note.turn, fromEditor(text, note.eol), moment);
@@ -166,11 +189,39 @@ function NoteEditorDom(props: {
     void latest.current.onStart();
   }, []);
 
+  // A change from outside (another device's): the parts that differ, the cursor stays where it is.
+  const { outside, device } = props;
+  useEffect(() => {
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const take = (): void => {
+      const editor = view.current;
+      const note = open.current;
+      if (!editor || !note || outside?.turn !== note.turn) return;
+      const text = toEditor(outside.text);
+      const shown = editor.state.doc.toString();
+      if (shown !== toEditor(outside.from) || shown === text) return;
+      if (editor.composing) {
+        retry = setTimeout(take, RETRY_MS);
+        return;
+      }
+      note.saved = text;
+      editor.dispatch({
+        changes: textChanges(shown, text),
+        annotations: Transaction.addToHistory.of(false),
+      });
+      void latest.current.onTook(note.turn, outside.text);
+    };
+    take();
+    return () => clearTimeout(retry);
+  }, [outside]);
+  useEffect(() => setConflictDevice(device), [device]);
+
   const turn = props.note?.turn;
   useEffect(() => {
     const { note } = latest.current;
     if (!host.current || !note) return;
     clearTimeout(timer.current);
+    timer.current = undefined;
     const text = toEditor(note.text);
     open.current = { turn: note.turn, saved: text, eol: lineEndingOf(note.text) };
     const state = EditorState.create({
@@ -183,7 +234,8 @@ function NoteEditorDom(props: {
           handlers: { openLink: (href) => void latest.current.onOpenLink(href) },
         }),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
+          if (update.docChanged && update.state.doc.toString() !== open.current?.saved) {
+            if (timer.current === undefined) void latest.current.onTyping(note.turn);
             clearTimeout(timer.current);
             timer.current = setTimeout(() => save('typing'), SAVE_AFTER_MS);
           }

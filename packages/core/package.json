@@ -41,6 +41,11 @@
       "types": "./dist/sync/index.d.ts",
       "default": "./dist/sync/index.js"
     },
+    "./google": {
+      "source": "./src/google/index.ts",
+      "types": "./dist/google/index.d.ts",
+      "default": "./dist/google/index.js"
+    },
     "./spaces": {
       "source": "./src/spaces/index.ts",
       "types": "./dist/spaces/index.d.ts",
