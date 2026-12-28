@@ -108,8 +108,13 @@ test.afterEach(async () => {
   if (child && child.exitCode === null) child.kill();
   child = undefined;
   await chmod(tripFile(), 0o666).catch(() => undefined);
-  // An ended app's files stay held for a moment.
-  await rm(dataDirectory, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  // An ended app's files stay held for a moment; a temporary folder left behind fails nothing.
+  await rm(dataDirectory, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 100,
+  }).catch(() => undefined);
 });
 
 test('a quit while the popup fades out (opened from clipboard history, Esc keeps a draft) exits cleanly (CAP-08, NAV-08, D-138)', async () => {
@@ -371,6 +376,9 @@ test('“Quit without saving” to another folder that then isn’t used: the ne
   await expect.poll(async () => (await asked(running)).length, { timeout: 15_000 }).toBe(3);
   expect(await exitsWithin(1500)).toBe(false);
   expect(await flintLog()).not.toMatch(/Z quitting/);
+  await answer(running, ['quit']);
+  trayQuit(running);
+  await exits(15_000);
 });
 
 test('a quit that didn’t ask first (app.quit) asks on its way out, and ends (D-201)', async () => {
