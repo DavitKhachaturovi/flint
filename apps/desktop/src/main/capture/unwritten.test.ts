@@ -52,30 +52,35 @@ afterEach(async () => {
 
 // A write that is refused is tried for about 1.6 s first.
 describe('a file that can’t be written (D-201)', { timeout: 20_000 }, () => {
-  it('a note: kept, said, and written by itself once the file lets go; one undo step', async () => {
-    const workspace = await open();
-    const told: number[] = [];
-    workspace.onUnwritten((entries) => told.push(entries.length));
-    await hold('Trip');
-    expect(await workspace.saveNote('trip', 'Tickets for Alex', now, 'Tickets')).toMatchObject({
-      ok: true,
-    });
-    expect(await read('Trip')).toBe(`${TRIP}Tickets`);
-    expect(workspace.view('trip', now)?.noteText).toBe('Tickets for Alex');
-    expect(workspace.unwrittenLists()).toMatchObject([
-      { listId: 'trip', name: 'Trip', reason: 'protected' },
-    ]);
-    // Typed on meanwhile, and still held.
-    await workspace.saveNote('trip', 'Tickets for Alex, hotel', now, 'Tickets for Alex');
-    expect(await workspace.retryUnwritten(now)).toBe(false);
-    await letGo('Trip');
-    // Not by reading the file until it changes: a read just then refuses Flint's one try (Windows).
-    await vi.waitFor(() => expect(told.at(-1)).toBe(0), { timeout: 12_000, interval: 50 });
-    expect(await read('Trip')).toBe(`${TRIP}Tickets for Alex, hotel`);
-    expect(workspace.unwrittenLists()).toEqual([]);
-    await workspace.undoLast(now);
-    expect(await read('Trip')).toBe(`${TRIP}Tickets for Alex`);
-  });
+  it(
+    'a note: kept, said, and written by itself once the file lets go; one undo step',
+    { timeout: 45_000 },
+    async () => {
+      const workspace = await open();
+      const told: number[] = [];
+      workspace.onUnwritten((entries) => told.push(entries.length));
+      await hold('Trip');
+      expect(await workspace.saveNote('trip', 'Tickets for Alex', now, 'Tickets')).toMatchObject({
+        ok: true,
+      });
+      expect(await read('Trip')).toBe(`${TRIP}Tickets`);
+      expect(workspace.view('trip', now)?.noteText).toBe('Tickets for Alex');
+      expect(workspace.unwrittenLists()).toMatchObject([
+        { listId: 'trip', name: 'Trip', reason: 'protected' },
+      ]);
+      // Typed on meanwhile, and still held.
+      await workspace.saveNote('trip', 'Tickets for Alex, hotel', now, 'Tickets for Alex');
+      expect(await workspace.retryUnwritten(now)).toBe(false);
+      await letGo('Trip');
+      // The next try comes after 8 s, and 15 s later if something holds the file just then (seen twice on
+      // CI). Told by Flint, not by reading the file meanwhile: a read can be what refuses a try (Windows).
+      await vi.waitFor(() => expect(told.at(-1)).toBe(0), { timeout: 30_000, interval: 50 });
+      expect(await read('Trip')).toBe(`${TRIP}Tickets for Alex, hotel`);
+      expect(workspace.unwrittenLists()).toEqual([]);
+      await workspace.undoLast(now);
+      expect(await read('Trip')).toBe(`${TRIP}Tickets for Alex`);
+    },
+  );
 
   it('a note another program wrote meanwhile: its version becomes a note of its own, what was typed stays', async () => {
     const workspace = await open();
