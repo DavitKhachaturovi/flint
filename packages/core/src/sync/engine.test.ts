@@ -897,6 +897,122 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       expect(Object.keys(inDrive() as object)).toEqual(['aaaa', 'home']);
     });
 
+    it('mixed devices, whatever they choose, stop and regroup: only what someone took away is gone', async () => {
+      const LISTS = ['aaaa', 'bbbb', 'cccc', 'dddd', 'eeee'];
+      const act = fc.record({
+        who: fc.nat({ max: 2 }),
+        kind: fc.nat({ max: 9 }),
+        one: fc.nat({ max: 30 }),
+        two: fc.nat({ max: 30 }),
+      });
+      await fc.assert(
+        fc.asyncProperty(fc.array(act, { minLength: 1, maxLength: 14 }), async (acts) => {
+          const drive = new FakeDrive();
+          const all = ['PC', 'LAPTOP', 'PHONE'].map((name) => new Pc(name, drive));
+          const [pc] = all as [Pc];
+          for (const id of LISTS) pc.add(id, id, head(id));
+          const first: LocalGroup[] = [
+            { id: 'g1', name: 'One', lists: ['aaaa', 'bbbb'] },
+            { id: 'g2', name: 'Two', lists: ['cccc'] },
+            { id: 'g3', name: 'Three', lists: [] },
+          ];
+          pc.groupList = first.map((group) => ({ ...group }));
+          for (const each of [...all, ...all]) await each.sync();
+          /** What someone deleted, renamed or put elsewhere: anything else has to be as it was. */
+          const touched = new Set<string>();
+          for (const { who, kind, one, two } of acts) {
+            const each = all[who] ?? pc;
+            const { state } = each.engine;
+            const synced = (id: string): boolean => each.engine.wanted(id, () => []);
+            const mine = each.groupList.filter(({ id }) => synced(id));
+            const group = mine[one % Math.max(1, mine.length)];
+            const other = mine[two % Math.max(1, mine.length)];
+            const change = (id: string, next: (group: LocalGroup) => LocalGroup): void => {
+              each.groupList = each.groupList.map((old) => (old.id === id ? next(old) : old));
+            };
+            if (kind === 0 && who > 0) {
+              const ids = [...LISTS, 'g1', 'g2', 'g3'];
+              state.mode = 'chosen';
+              state.chosen = ids.filter((_, index) => ((one * 31 + two) >> index) % 2 === 1);
+              state.stopped = state.stopped.filter((id) => !state.chosen.includes(id));
+              await each.sync();
+            } else if (kind === 1) {
+              Object.assign(state, { mode: 'everything', chosen: [], stopped: [] });
+              await each.sync();
+            } else if (kind === 2 && who > 0) {
+              const id = [...LISTS, 'g1', 'g2'][one % 7] ?? 'aaaa';
+              // As the app does: forgotten at once, then a sync (if it is online).
+              const members = each.groupList.find((old) => old.id === id)?.lists ?? [];
+              each.engine.stop([id], false, () => members);
+              for (const list of [id, ...members]) delete state.items[list];
+              if (one % 3 > 0) await each.sync();
+              // Its copy here may go as well.
+              if (two % 2 === 0 && each.lists.delete(id))
+                each.groupList = each.groupList.map((old) => ({
+                  ...old,
+                  lists: old.lists.filter((list) => list !== id),
+                }));
+            } else if (kind === 3 && group) {
+              touched.add(`name ${group.id}`);
+              change(group.id, (old) => ({ ...old, name: `${old.name}!` }));
+            } else if (kind === 4 && group && other && group !== other && group.lists.length > 0) {
+              const list = group.lists[two % group.lists.length] ?? '';
+              touched.add(`list ${list}`);
+              change(group.id, (old) => ({ ...old, lists: old.lists.filter((id) => id !== list) }));
+              change(other.id, (old) => ({ ...old, lists: [...old.lists, list] }));
+            } else if (kind === 5 && group && two % 3 === 0) {
+              touched.add(`group ${group.id}`);
+              each.groupList = each.groupList.filter(({ id }) => id !== group.id);
+            } else await each.sync();
+            drive.clock += 200_000;
+          }
+          const settle = async (): Promise<void> => {
+            for (let round = 0; round < 4; round++) for (const each of all) await each.sync();
+          };
+          const files = (): string =>
+            drive
+              .list(pc.engine.state.folderId ?? '')
+              .map(({ flintId, revision }) => `${flintId} ${revision}`)
+              .join();
+          await settle();
+          const before = files();
+          for (const each of all) await each.sync();
+          expect(files()).toBe(before);
+          expect([...pc.lists.keys()].sort()).toEqual(LISTS);
+          for (const { id, name, lists } of first) {
+            if (touched.has(`group ${id}`)) continue;
+            const now = pc.groupList.find((group) => group.id === id);
+            expect([id, now?.name.replace(/!+$/, '')]).toEqual([id, name]);
+            if (!touched.has(`name ${id}`)) expect([id, now?.name]).toEqual([id, name]);
+            for (const list of lists)
+              if (!touched.has(`list ${list}`))
+                expect([id, list, now?.lists.includes(list)]).toEqual([id, list, true]);
+          }
+          // All of them on everything: they have the same.
+          for (const each of all)
+            Object.assign(each.engine.state, { mode: 'everything', chosen: [], stopped: [] });
+          await settle();
+          const groups = (each: Pc): unknown =>
+            each.groupList
+              .map(({ id, name, lists }) => [id, name, [...lists].sort()])
+              .sort(([one], [two]) => (String(one) < String(two) ? -1 : 1));
+          for (const each of all) expect(groups(each)).toEqual(groups(pc));
+        }),
+        { numRuns: Number(process.env['FLINT_FUZZ_RUNS'] ?? 300), ...SAME_RUNS },
+      );
+    }, 120_000);
+
+    it('one stopped, deleted here and synced again before the next sync: it comes back', async () => {
+      const { pc, phone } = await start();
+      phone.engine.state.chosen = ['work'];
+      await inTurn(phone, phone);
+      phone.engine.stop(['work'], false, () => ['aaaa']);
+      phone.groupList = [];
+      Object.assign(phone.engine.state, { mode: 'everything', chosen: [], stopped: [] });
+      await inTurn(phone, pc, phone);
+      for (const each of [pc, phone]) expect(each.groupList).toEqual([work, home]);
+    });
+
     it('a state from before, that knows them all: nothing is deleted', async () => {
       for (const chosen of [[], ['work']]) {
         const { pc, phone } = await start();

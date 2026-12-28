@@ -1156,6 +1156,8 @@ export class SyncEngine {
       this.state.notices = this.state.notices.filter((entry) => entry !== id);
       if (everywhere && !this.state.removals.includes(id)) this.state.removals.push(id);
     }
+    // Not known here any more: deleted here from now on, one isn't deleted for the others (D-202).
+    if (!everywhere) this.state.groups = this.state.groups.filter(({ id }) => !all.has(id));
   }
 
   /** Starts syncing lists or groups on this PC (right-click, Choose…, a move into a synced group). */
@@ -2340,11 +2342,11 @@ export class SyncEngine {
       }
       if (!m || !t) continue;
       const name = b && m.name === b.name ? t.name : m.name;
-      // One that is in Drive but not on this PC at all (stopped, or not to be read here) wasn't taken
-      // out of the group here: it can't be in it.
+      // One that is in Drive but wasn't on this PC when this run began (stopped, not to be read here,
+      // or only arriving now) wasn't taken out of the group here: it couldn't be in it.
       const absent = t.lists.filter(
         (list) =>
-          !listsHere.has(list) &&
+          !localById.has(list) &&
           !deleting.has(list) &&
           remote.has(list) &&
           local.elsewhere?.(list) !== true,
