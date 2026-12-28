@@ -51,6 +51,7 @@ import { Share } from './screens/Share';
 import { ChoiceSheet, MoveSheet, NameSheet, PrioritySheet, ReminderSheet } from './screens/Sheets';
 import { TaskDetails, type Picker } from './screens/TaskDetails';
 import { TaskList } from './screens/TaskList';
+import { ChooseSync, StopSyncSheet, SyncSheet, WhatSyncsSheet } from './screens/Sync';
 import { Today } from './screens/Today';
 import { Trash } from './screens/Trash';
 import { color, duration, font } from './theme';
@@ -69,7 +70,7 @@ type Tab = 'today' | 'inbox' | 'lists';
 type Route =
   | { readonly kind: 'list' | 'note'; readonly id: string }
   | { readonly kind: 'task' | 'body'; readonly key: string }
-  | { readonly kind: 'settings' | 'trash' | 'search' | 'links' };
+  | { readonly kind: 'settings' | 'trash' | 'search' | 'links' | 'chooseSync' };
 type Named = Pick<ListSummary, 'id' | 'name' | 'mode'>;
 interface TempSort {
   readonly listId: string;
@@ -89,6 +90,14 @@ type SheetState =
   | { readonly kind: 'sortLists' }
   | { readonly kind: 'allow' }
   | { readonly kind: 'snooze' }
+  | { readonly kind: 'sync' }
+  | { readonly kind: 'whatSyncs' }
+  | {
+      readonly kind: 'stopSync';
+      readonly id: string;
+      readonly name: string;
+      readonly lists?: number;
+    }
   | { readonly kind: 'share'; readonly shared: Extract<Launch, { kind: 'share' }> }
   | { readonly kind: 'attach'; readonly done: (links: readonly string[]) => void };
 
@@ -121,7 +130,7 @@ function Problem(props: { readonly message: string }): ReactElement {
 }
 
 function Main(): ReactElement {
-  const { workspace, now, act, say } = useFlint();
+  const { workspace, sync, syncView, now, act, say } = useFlint();
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<Tab>(() => appState().tab ?? 'today');
   const [stack, setStack] = useState<readonly Route[]>([]);
@@ -200,6 +209,14 @@ function Main(): ReactElement {
     return () => state.remove();
   }, [workspace]);
 
+  // Just connected: what should sync? (D-161); asked again in Settings until it is answered.
+  const { phase } = syncView;
+  const phaseBefore = useRef(phase);
+  useEffect(() => {
+    if (phase === 'setup' && phaseBefore.current === 'signing-in') setSheet({ kind: 'whatSyncs' });
+    phaseBefore.current = phase;
+  }, [phase]);
+
   // The first reminder: Android's two permissions, explained once (MOB-08); after that in Settings.
   const ringing = workspace.reminders(now).length > 0;
   useEffect(() => {
@@ -217,8 +234,11 @@ function Main(): ReactElement {
     }),
     [act, push],
   );
-  const openList = (list: Pick<ListSummary, 'id' | 'mode'>): void =>
+  const openList = (list: Pick<ListSummary, 'id' | 'mode'>): void => {
+    // "No longer synced" was seen.
+    if (syncView.notices.includes(list.id)) void sync.dismissNotice(list.id);
     push({ kind: list.mode === 'note' ? 'note' : 'list', id: list.id });
+  };
 
   const top = stack.at(-1);
   const session = ((): NoteSession | null => {
@@ -334,8 +354,12 @@ function Main(): ReactElement {
             snooze={snooze}
             onLinks={() => push({ kind: 'links' })}
             onSnooze={() => setSheet({ kind: 'snooze' })}
+            onWhatSyncs={() => setSheet({ kind: 'whatSyncs' })}
+            onChooseSync={() => push({ kind: 'chooseSync' })}
           />
         );
+      case 'chooseSync':
+        return <ChooseSync onBack={pop} />;
       case 'links':
         return (
           <LinkPatterns
@@ -369,7 +393,11 @@ function Main(): ReactElement {
       <View style={styles.window} importantForAccessibility={top ? 'no-hide-descendants' : 'auto'}>
         <View style={styles.window}>
           {tab === 'today' ? (
-            <Today actions={actions} onSearch={() => push({ kind: 'search' })} />
+            <Today
+              actions={actions}
+              onSearch={() => push({ kind: 'search' })}
+              onSync={() => setSheet({ kind: 'sync' })}
+            />
           ) : tab === 'inbox' ? (
             <TaskList
               id={INBOX}
@@ -383,6 +411,11 @@ function Main(): ReactElement {
               sort={listsSort}
               onSort={() => setSheet({ kind: 'sortLists' })}
               onSearch={() => push({ kind: 'search' })}
+              onSync={() =>
+                syncView.phase === 'disconnected'
+                  ? push({ kind: 'settings' })
+                  : setSheet({ kind: 'sync' })
+              }
               onMenu={(list, group) => setSheet({ kind: 'list', list, group })}
               onGroupMenu={(group) => setSheet({ kind: 'group', group })}
               onNew={() => setSheet({ kind: 'new' })}
@@ -429,6 +462,8 @@ function Main(): ReactElement {
           onSheet={setSheet}
           onClose={close}
           openList={openList}
+          onSettings={() => push({ kind: 'settings' })}
+          onChooseSync={() => push({ kind: 'chooseSync' })}
           listsSort={listsSort}
           onListsSort={(sort) => {
             setListsSort(sort);
@@ -551,6 +586,8 @@ function Sheets(props: {
   readonly onSheet: (sheet: SheetState | null) => void;
   readonly onClose: () => void;
   readonly openList: (list: Pick<ListSummary, 'id' | 'mode'>) => void;
+  readonly onSettings: () => void;
+  readonly onChooseSync: () => void;
   readonly listsSort: ListsSort;
   readonly onListsSort: (sort: ListsSort) => void;
   readonly mono: readonly string[];
@@ -562,7 +599,26 @@ function Sheets(props: {
   readonly onConverted: (id: string, mode: 'tasks' | 'note') => void;
   readonly onGone: (id: string) => void;
 }): ReactElement {
-  const { act, workspace, say } = useFlint();
+  const { act, workspace, say, sync, syncView } = useFlint();
+  /** One list, note or group on or off (SYNC-01); nothing while Drive isn't connected. */
+  const syncChoice = (
+    id: string,
+    name: string,
+    lists?: number,
+  ): ComponentProps<typeof ChoiceSheet>['choices'] => {
+    if (syncView.mode === null || syncView.phase === 'moved') return [];
+    const on = (lists === undefined ? syncView.synced : syncView.syncedGroups).includes(id);
+    return [
+      {
+        label: on ? 'Stop syncing' : 'Sync with Google Drive',
+        icon: on ? 'cloudOff' : 'cloud',
+        onPress: () =>
+          on
+            ? onSheet({ kind: 'stopSync', id, name, ...(lists !== undefined && { lists }) })
+            : void sync.startItem(id),
+      },
+    ];
+  };
   const { sheet, onSheet, onClose } = props;
   switch (sheet.kind) {
     case 'capture':
@@ -752,6 +808,7 @@ function Sheets(props: {
                   },
                 ]
               : []),
+            ...syncChoice(list.id, list.name),
             {
               label: 'Duplicate',
               icon: 'copy',
@@ -773,17 +830,23 @@ function Sheets(props: {
                     label: 'Delete',
                     icon: 'trash' as const,
                     onPress: () =>
-                      Alert.alert(`Delete ${list.name}?`, 'It goes to Trash for 30 days.', [
-                        { text: 'Cancel', style: 'cancel' },
-                        {
-                          text: 'Delete',
-                          style: 'destructive',
-                          onPress: () => {
-                            props.onGone(list.id);
-                            void act((flint, at) => flint.deleteList(list.id, at));
+                      Alert.alert(
+                        `Delete ${list.name}?`,
+                        syncView.synced.includes(list.id)
+                          ? 'On all your devices. It goes to Trash for 30 days.'
+                          : 'It goes to Trash for 30 days.',
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Delete',
+                            style: 'destructive',
+                            onPress: () => {
+                              props.onGone(list.id);
+                              void act((flint, at) => flint.deleteList(list.id, at));
+                            },
                           },
-                        },
-                      ]),
+                        ],
+                      ),
                   },
                 ]),
           ]}
@@ -856,6 +919,11 @@ function Sheets(props: {
               onPress: () =>
                 void act((flint) => flint.placeList(group.id, { group: null, index: 0 })),
             },
+            ...syncChoice(
+              group.id,
+              group.name,
+              workspace.syncGroups().find(({ id }) => id === group.id)?.lists.length ?? 0,
+            ),
             {
               label: 'Delete the group, keep its lists',
               icon: 'trash',
@@ -952,6 +1020,22 @@ function Sheets(props: {
           }))}
         />
       );
+    case 'sync':
+      return <SyncSheet onClose={onClose} onSettings={props.onSettings} onOpen={props.openList} />;
+    case 'whatSyncs':
+      return (
+        <WhatSyncsSheet
+          onClose={onClose}
+          onChoose={() => {
+            onClose();
+            // Nothing syncs yet, but the first look says what is in Drive to choose from.
+            if (syncView.mode === null) void sync.setMode('chosen');
+            props.onChooseSync();
+          }}
+        />
+      );
+    case 'stopSync':
+      return <StopSyncSheet {...sheet} onClose={onClose} />;
     case 'share':
       return <Share shared={sheet.shared} onClose={onClose} />;
     case 'attach': {

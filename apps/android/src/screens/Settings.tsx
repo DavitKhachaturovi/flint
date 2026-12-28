@@ -35,6 +35,7 @@ import { syncReminders } from '../reminders';
 import { color, duration, font, radius, size } from '../theme';
 import { Icon } from '../ui/icons';
 import { Button, IconButton, Label } from '../ui/parts';
+import { SyncCard } from './Sync';
 import { newestVersion, releasePage } from '../updates';
 import { dayStamp } from '../workspace/side-files';
 import { isNewer } from '../workspace/versions';
@@ -100,15 +101,17 @@ function Card(props: { readonly label: string; readonly children: ReactNode }): 
   );
 }
 
-/** MOB-12: the phone's settings. Sync joins them with A3. */
+/** MOB-12: the phone's settings. */
 export function Settings(props: {
   readonly onBack: () => void;
+  readonly onWhatSyncs: () => void;
+  readonly onChooseSync: () => void;
   readonly onSnooze: () => void;
   readonly onLinks: () => void;
   readonly links: LinkSettings;
   readonly snooze: number;
 }): ReactElement {
-  const { workspace, say } = useFlint();
+  const { workspace, say, syncView } = useFlint();
   const [exact, setExact] = useState(canScheduleExact);
   const [allowed, setAllowed] = useState(notificationsAllowed);
   const [hidden, setHidden] = useState(() => appState().hideReminderText ?? false);
@@ -148,11 +151,20 @@ export function Settings(props: {
         Settings
       </Text>
 
+      <View style={styles.label}>
+        <Label>Sync</Label>
+      </View>
+      <SyncCard onWhat={props.onWhatSyncs} onChoose={props.onChooseSync} />
+
       <Card label="On this phone">
         <Row
           first
           title="Your notes are kept inside Flint"
-          detail="Uninstalling Flint deletes what you haven’t exported."
+          detail={
+            syncView.email === null
+              ? 'Uninstalling Flint deletes what you haven’t exported.'
+              : 'Uninstalling Flint deletes what isn’t synced or exported.'
+          }
         />
         <Row title="Export" detail="Copy everything, as plain files, to a folder you choose">
           <Button label={copying ? 'Copying…' : 'Export…'} disabled={copying} onPress={copy} />

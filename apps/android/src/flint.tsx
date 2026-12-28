@@ -7,14 +7,17 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactElement,
   type ReactNode,
 } from 'react';
 import { AppState } from 'react-native';
-import { phoneFiles } from '../modules/flint-files';
 import { appState } from './app-state';
+import { openFlint, type OpenFlint } from './open-flint';
 import { applyReminderActions, syncReminders } from './reminders';
-import { NameProblem, Workspace, type Done } from './workspace/workspace';
+import { syncInBackground } from './sync/background';
+import type { SyncService, SyncView } from './sync/service';
+import { NameProblem, type Done, type Workspace } from './workspace/workspace';
 
 /** The undo bar's text (MOB-10): what was done, or that it couldn't be. */
 export interface Notice {
@@ -25,6 +28,8 @@ export interface Notice {
 
 interface Flint {
   readonly workspace: Workspace;
+  readonly sync: SyncService;
+  readonly syncView: SyncView;
   /** Now, to the minute: what is due and overdue follows it. */
   readonly now: Date;
   readonly notice: Notice | null;
@@ -57,8 +62,31 @@ export function FlintProvider(props: {
   readonly children: ReactNode;
   readonly onProblem: (message: string) => ReactElement;
 }): ReactElement | null {
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [opened, setOpened] = useState<OpenFlint | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    openFlint().then(
+      (flint) => {
+        setOpened(flint);
+        flint.workspace
+          .cleanAttachments(new Date(), appState().draftFiles ?? [])
+          .catch(() => undefined);
+      },
+      (error: unknown) => setProblem(error instanceof Error ? error.message : String(error)),
+    );
+  }, []);
+
+  if (problem !== null) return props.onProblem(problem);
+  return opened && <Running {...opened}>{props.children}</Running>;
+}
+
+function Running({
+  workspace,
+  sync,
+  children,
+}: OpenFlint & { readonly children: ReactNode }): ReactElement {
+  const syncView = useSyncExternalStore(sync.subscribe, () => sync.view);
   const [now, setNow] = useState(() => new Date());
   const [version, setVersion] = useState(0);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -68,19 +96,17 @@ export function FlintProvider(props: {
     setNotice({ id: ++notices.current, text, undo });
   }, []);
 
+  // Sync knows whether Flint is in front, and goes on in the background while something syncs.
   useEffect(() => {
-    Workspace.open(phoneFiles, new Date()).then(
-      (opened) => {
-        setWorkspace(opened);
-        opened.cleanAttachments(new Date(), appState().draftFiles ?? []).catch(() => undefined);
-      },
-      (error: unknown) => setProblem(error instanceof Error ? error.message : String(error)),
-    );
-  }, []);
+    sync.setFront(AppState.currentState === 'active');
+    const state = AppState.addEventListener('change', (next) => sync.setFront(next === 'active'));
+    return () => state.remove();
+  }, [sync]);
+  const syncing = syncView.email !== null && syncView.mode !== null;
+  useEffect(() => void syncInBackground(syncing), [syncing]);
 
   // Coming back to Flint: what was done from notifications, then the alarms.
   useEffect(() => {
-    if (!workspace) return undefined;
     const wake = (): void => {
       setNow(new Date());
       applyReminderActions(workspace)
@@ -123,11 +149,12 @@ export function FlintProvider(props: {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const value = useMemo<Flint | null>(() => {
+  const value = useMemo<Flint>(() => {
     void version;
-    if (!workspace) return null;
     return {
       workspace,
+      sync,
+      syncView,
       now,
       notice,
       act: async (change, options) => {
@@ -149,8 +176,7 @@ export function FlintProvider(props: {
       },
       dismiss: () => setNotice(null),
     };
-  }, [workspace, now, notice, version, say]);
+  }, [workspace, sync, syncView, now, notice, version, say]);
 
-  if (problem !== null) return props.onProblem(problem);
-  return value && <FlintContext.Provider value={value}>{props.children}</FlintContext.Provider>;
+  return <FlintContext.Provider value={value}>{children}</FlintContext.Provider>;
 }

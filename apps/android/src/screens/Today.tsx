@@ -14,6 +14,7 @@ import { Button, Chip, IconButton, Label } from '../ui/parts';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
 import { clock, TaskRow, type RowActions } from '../ui/TaskRow';
 import type { TaskRow as Row } from '../workspace/views';
+import { SyncLine } from './Sync';
 
 /** MOB-04 (TODAY-01 to TODAY-03): the day at a glance, as the desktop's Today. */
 
@@ -34,6 +35,7 @@ export function untilLabel(at: number, now: Date): string {
 export function Today(props: {
   readonly actions: RowActions;
   readonly onSearch: () => void;
+  readonly onSync: () => void;
 }): ReactElement {
   const { workspace, now, act } = useFlint();
   const [showHigh, setShowHigh] = useState(false);
@@ -88,6 +90,9 @@ export function Today(props: {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.search}>
+          <View style={styles.sync}>
+            <SyncLine onPress={props.onSync} />
+          </View>
           <IconButton icon="search" label="Search" size={22} onPress={props.onSearch} />
         </View>
         <View style={styles.head}>
@@ -240,7 +245,8 @@ function Fold(props: {
 
 const styles = StyleSheet.create({
   page: { paddingTop: 22, paddingBottom: 110, gap: 16 },
-  search: { alignItems: 'flex-end', marginBottom: -20, paddingRight: 12 },
+  search: { flexDirection: 'row', alignItems: 'center', paddingRight: 12 },
+  sync: { flex: 1, alignItems: 'flex-start', paddingLeft: 20 },
   head: { paddingHorizontal: 20, gap: 10, paddingBottom: 4 },
   greeting: {
     fontFamily: font.bold,

@@ -10,6 +10,7 @@ import { Button, IconButton, Label } from '../ui/parts';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
 import { dropPlace, linesOf } from '../workspace/lists-lines';
 import type { ListsSort, ListSummary } from '../workspace/views';
+import { SyncButton } from './Sync';
 
 export type GroupSummary = { readonly id: string; readonly name: string };
 
@@ -18,6 +19,7 @@ export function Lists(props: {
   readonly sort: ListsSort;
   readonly onSort: () => void;
   readonly onSearch: () => void;
+  readonly onSync: () => void;
   readonly onOpen: (list: ListSummary) => void;
   readonly onMenu: (list: ListSummary, group: string | null) => void;
   readonly onGroupMenu: (group: GroupSummary) => void;
@@ -25,7 +27,7 @@ export function Lists(props: {
   readonly onSettings: () => void;
   readonly onTrash: () => void;
 }): ReactElement {
-  const { workspace, act } = useFlint();
+  const { workspace, act, syncView } = useFlint();
   const { sort } = props;
   const [folded, setFolded] = useState<readonly string[]>(() => appState().folded ?? []);
   const view = workspace.listsView(sort);
@@ -52,7 +54,17 @@ export function Lists(props: {
   );
   const copy = lines.find(({ id }) => id === reorder.lifted);
 
+  const connected = syncView.mode !== null && syncView.phase !== 'moved';
   const row = (list: ListSummary, hold?: GestureType): ReactElement => {
+    // MOB-01: what syncs carries no mark; what doesn't says so while the rest does.
+    const words =
+      !connected || syncView.synced.includes(list.id)
+        ? null
+        : syncView.notices.includes(list.id)
+          ? 'no longer synced'
+          : syncView.lastSync === null
+            ? null
+            : 'on this phone';
     const content = (
       <Pressable
         accessibilityRole="button"
@@ -75,6 +87,10 @@ export function Lists(props: {
         <Text numberOfLines={1} style={styles.name}>
           {list.name}
         </Text>
+        {words !== null && <Text style={styles.where}>{words}</Text>}
+        {syncView.conflicts[list.id] !== undefined && (
+          <Icon name="cloudAlert" size={18} color={color.textHighlight} />
+        )}
         {list.open > 0 && <Text style={styles.count}>{list.open}</Text>}
       </Pressable>
     );
@@ -93,6 +109,7 @@ export function Lists(props: {
           Lists
         </Text>
         <View style={styles.tools}>
+          <SyncButton onPress={props.onSync} />
           <IconButton icon="plus" label="New list or note" size={22} onPress={props.onNew} />
           <IconButton
             icon="sort"
@@ -283,6 +300,7 @@ const styles = StyleSheet.create({
     borderColor: color.edgeFloat,
   },
   name: { flex: 1, fontFamily: font.regular, fontSize: 16, color: color.textBody },
+  where: { fontFamily: font.regular, fontSize: 12.5, color: color.textFaint },
   count: { fontFamily: font.mono, fontSize: 13, color: color.textMuted },
   empty: {
     paddingHorizontal: 4,

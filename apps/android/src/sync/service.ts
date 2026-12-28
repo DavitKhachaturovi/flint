@@ -172,6 +172,11 @@ export class SyncService {
     };
   }
 
+  /** This phone's name, as the other devices see it. */
+  get device(): string {
+    return this.options.local.device;
+  }
+
   /** What was connected before goes on. */
   async start(): Promise<void> {
     this.state = await this.options.store.readState();

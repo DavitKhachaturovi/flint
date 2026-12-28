@@ -63,7 +63,7 @@ export async function signInToGoogle(current: string | null): Promise<string | n
     const { code } = error as { code?: string };
     if (code === 'CANCELLED') return null;
     if (code === 'GOOGLE_7')
-      throw new Error('No connection to Google. Try again when you’re online.');
+      throw new Error('No connection to Google. Try again when you’re online.', { cause: error });
     throw error;
   }
   throw new Error('Google didn’t let Flint use Drive. Connect again and allow it.');

@@ -177,6 +177,8 @@ function Meta(props: { readonly task: Row }): ReactElement | null {
   else if (body.trim() !== '') words.push('notes');
   if (subtasks.length > 0)
     words.push(`${subtasks.filter(({ done }) => done).length} of ${subtasks.length} subtasks`);
+  // SYNC-01: two devices changed the same lines, and nobody chose yet.
+  if (/^[ \t]*>[ \t]?\[!conflict\]/im.test(body)) words.push('conflict');
   if (!pinned && !reminder && words.length === 0) return null;
   return (
     <Animated.View

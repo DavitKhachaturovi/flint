@@ -1,0 +1,39 @@
+import { BackgroundTaskResult, registerTaskAsync, unregisterTaskAsync } from 'expo-background-task';
+import { defineTask, isTaskRegisteredAsync } from 'expo-task-manager';
+import { openFlint } from '../open-flint';
+import { applyReminderActions, syncReminders } from '../reminders';
+
+/** Android's shortest, and only as it allows (MOB-13); it waits for a network by itself. */
+const EVERY_MINUTES = 15;
+const TASK = 'flint-sync';
+
+// Defined whenever the app's code is loaded: Android may start it with no screen.
+defineTask(TASK, async () => {
+  try {
+    const { workspace, sync, started } = await openFlint();
+    await applyReminderActions(workspace);
+    await started;
+    await sync.request();
+    // What another device changed: its reminders ring here too, a done one's no longer.
+    syncReminders(workspace, new Date());
+    return BackgroundTaskResult.Success;
+  } catch {
+    return BackgroundTaskResult.Failed;
+  }
+});
+
+let wanted: boolean | null = null;
+
+/** While something syncs, also with Flint closed. */
+export async function syncInBackground(on: boolean): Promise<void> {
+  if (on === wanted) return;
+  wanted = on;
+  try {
+    // Registered again, its time would start anew at every start of Flint.
+    if ((await isTaskRegisteredAsync(TASK)) === on) return;
+    if (on) await registerTaskAsync(TASK, { minimumInterval: EVERY_MINUTES });
+    else await unregisterTaskAsync(TASK);
+  } catch {
+    wanted = null;
+  }
+}

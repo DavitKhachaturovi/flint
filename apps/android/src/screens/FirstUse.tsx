@@ -1,20 +1,21 @@
-import { type ReactElement } from 'react';
+import { useEffect, type ReactElement } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import icon from '../../assets/icon.png';
 import { color, duration, font, radius } from '../theme';
 import { Icon, type IconName } from '../ui/icons';
+import { useFlint } from '../flint';
 import { Button } from '../ui/parts';
 
 const POINTS: readonly { readonly icon: IconName; readonly text: string }[] = [
   {
     icon: 'phone',
-    text: 'Your notes are kept inside Flint on this phone. Uninstalling Flint deletes what isn’t exported.',
+    text: 'Your notes are kept inside Flint on this phone. Uninstalling Flint deletes what isn’t synced or exported.',
   },
   {
     icon: 'cloud',
-    text: 'Sync with Flint on your PCs, through your own Google Drive, comes in a later version. There is no Flint server.',
+    text: 'Connect Google Drive to sync with Flint on your PCs. Only what you choose goes to your own Drive; there is no Flint server.',
   },
   { icon: 'bell', text: 'Reminders arrive as notifications. Android will ask once.' },
 ];
@@ -22,6 +23,13 @@ const POINTS: readonly { readonly icon: IconName; readonly text: string }[] = [
 /** MOB-12: the first start: what Flint keeps, and where. */
 export function FirstUse(props: { readonly onStart: () => void }): ReactElement {
   const insets = useSafeAreaInsets();
+  const { sync, syncView } = useFlint();
+  const waiting = syncView.phase === 'signing-in';
+  // Connected: What should sync? comes over the app's first screen.
+  const { onStart } = props;
+  useEffect(() => {
+    if (syncView.email !== null) onStart();
+  }, [syncView.email, onStart]);
   return (
     <Animated.View
       entering={FadeIn.duration(duration.state)}
@@ -50,7 +58,18 @@ export function FirstUse(props: { readonly onStart: () => void }): ReactElement 
           ))}
         </View>
         <View style={styles.grow} />
-        <Button label="Start" primary onPress={props.onStart} />
+        {syncView.connectError !== null && (
+          <Text style={styles.problem}>{syncView.connectError}</Text>
+        )}
+        <View style={styles.buttons}>
+          <Button
+            primary
+            label={waiting ? 'Waiting for Google…' : 'Connect Google Drive'}
+            disabled={waiting}
+            onPress={() => void sync.connect()}
+          />
+          <Button label="Start without sync" disabled={waiting} onPress={onStart} />
+        </View>
       </ScrollView>
     </Animated.View>
   );
@@ -96,4 +115,12 @@ const styles = StyleSheet.create({
     color: color.textBody,
   },
   grow: { flex: 1 },
+  buttons: { gap: 10 },
+  problem: {
+    marginBottom: 12,
+    fontFamily: font.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    color: color.textPrimary,
+  },
 });
