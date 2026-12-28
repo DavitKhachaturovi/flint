@@ -1472,4 +1472,5 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 17 | A file that can’t be written: kept, tried again, kept for the next start, said, never lost | DATA-01 · Built | 02, D-201, `unwritten.test.ts`, `unsaved.test.ts`, `tables.spec.ts` |
 | 18 | A note changes hands between mini and the main window without waiting for the disk; no letter shown is lost | D-109 · Built | D-201, `note-editors.test.ts`, `saved-text.test.ts`, `tables.spec.ts` |
 | 19 | A picture in mini’s note opens large in the main window, without taking the note over | MINI-01, MEDIA-02 · Built | 02, D-205, `tables.spec.ts` |
+| 20 | Moving the Flint folder: what is saved meanwhile goes along; cut off anywhere, it is finished or taken back | DATA-07 · Built | 04, D-209, `folder-move.test.ts`, `quit.spec.ts` |
 | 19 | Source mode says it is on, with Turn off; in view in a scrolled note; mini mode too | NOTE-09 · Built | 02, D-203, `live-preview.spec.ts`, `mini.spec.ts`, `motion.spec.ts` |

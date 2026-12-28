@@ -117,6 +117,10 @@ export const main = {
     return invoke(Channels.mainReserveId) as Promise<string | null>;
   },
   /** AGENT-01, D-198: Copy ID (a task, a list, a note). */
+  /** D-209: why the Flint folder wasn't moved at this start; answered once. */
+  folderMoveProblem(): Promise<string | null> {
+    return invoke(Channels.mainFolderMoveProblem) as Promise<string | null>;
+  },
   /** D-201: the lists and notes that couldn't be saved yet. */
   unsaved(): Promise<UnsavedState | null> {
     return invoke(Channels.mainUnsaved) as Promise<UnsavedState | null>;

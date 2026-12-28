@@ -957,6 +957,13 @@ export function App(): ReactElement {
       { dismiss: { label: 'Later' }, ms: UPDATE_TOAST_MS },
     );
   }, [updates, onScreen, showToast]);
+  // D-209: a move of the Flint folder that came to nothing says so, once the window is seen.
+  useEffect(() => {
+    if (!onScreen) return;
+    void window.flintMain.folderMoveProblem().then((problem) => {
+      if (problem) showToast(problem, false, undefined, { dismiss: { label: 'OK' }, ms: 60_000 });
+    });
+  }, [onScreen, showToast]);
   // D-201: Restart to update never does nothing without a word.
   useEffect(() => {
     window.flintMain.onRestartState((state) => {

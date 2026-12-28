@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
-import { basename, dirname, extname, isAbsolute, join } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path';
 import {
   app,
   BrowserWindow,
@@ -82,7 +82,12 @@ import {
 import { keepLargeCursor } from './cursor-size.js';
 import { UnwrittenFile } from './storage/unwritten.js';
 import { beforeLosing, named, UnsavedNotice, type QuitAnswer } from './unsaved.js';
-import type { PictureView, RestartState, UnsavedState } from '../shared/ipc.js';
+import type {
+  FolderChangeOutcome,
+  PictureView,
+  RestartState,
+  UnsavedState,
+} from '../shared/ipc.js';
 import { SnapshotStore } from './storage/snapshots.js';
 import { zipFolder } from './storage/zip.js';
 import { displayAccelerator } from '../shared/accelerator.js';
@@ -147,7 +152,8 @@ import {
   type AttachOutcome,
 } from './attachments.js';
 import { prepareFlintFolder } from './storage/flint-folder.js';
-import { checkFolder, clashes, copyFlintFolder } from './storage/folder-change.js';
+import { checkFolder, clashes, isWithin } from './storage/folder-change.js';
+import { copyForMove, finishMove } from './storage/folder-move.js';
 import { searchLists, searchTrash } from './search.js';
 import {
   compileLinkPatterns,
@@ -572,9 +578,39 @@ async function start(): Promise<void> {
   if (tourAtStart.from !== null) log(`walkthrough from step ${tourAtStart.from + 1}`);
   if (tourInterrupted) log('walkthrough: the last one was cut short');
   const testData = testDataDirectory();
-  const folder = await prepareFlintFolder(
-    testData ? join(testData, 'Flint') : settings.flintFolder,
+  // A test run's folder is always inside its own data, also after a move.
+  let flintFolder =
+    testData && !isWithin(settings.flintFolder, testData)
+      ? join(testData, 'Flint')
+      : settings.flintFolder;
+  /** The setting; refused, it is as it was in memory too, or the next change would write it. */
+  const useFolder = async (path: string): Promise<void> => {
+    const before = settingsFile.current.flintFolder;
+    try {
+      await settingsFile.update({ flintFolder: path });
+    } catch (error) {
+      await settingsFile.update({ flintFolder: before }).catch(() => undefined);
+      throw error;
+    }
+  };
+  // DATA-07, D-209: a move is finished here, before anything of Flint can write to either folder.
+  const moveRecord = join(app.getPath('userData'), 'folder-move.json');
+  const move = await finishMove(flintFolder, useFolder, { record: moveRecord }).catch(
+    (error: unknown) => {
+      log(`Flint folder: the move wasn't finished: ${String(error)}`);
+      return null;
+    },
   );
+  if (move) log(`Flint folder ${move.moved ? 'moved' : `not moved (${move.problem})`}: ${move.to}`);
+  /** Said once in the main window. */
+  let moveProblem =
+    move && !move.moved
+      ? `The Flint folder wasn’t moved: ${move.problem}. Flint still uses ${flintFolder}`
+      : move?.moved && move.links
+        ? `The Flint folder was moved, but not the links in it: ${move.links.join(', ')}`
+        : null;
+  if (move?.moved) flintFolder = move.to;
+  const folder = await prepareFlintFolder(flintFolder);
   log(
     `Flint folder ${folder.folder}: ${folder.lists.length} lists, Inbox ${folder.inbox}${folder.inboxCreated ? ' (created)' : ''}`,
   );
@@ -661,7 +697,12 @@ async function start(): Promise<void> {
   // D-201: what a file couldn't take is kept in app data too, tried again by the workspace, on
   // waking up and at the next start.
   const unwrittenFile = new UnwrittenFile(join(app.getPath('userData'), 'unwritten.json'), log);
-  const unwrittenBefore = await unwrittenFile.load();
+  // D-209: what waited for the old folder's files waits for the new one's.
+  const unwrittenBefore = (await unwrittenFile.load()).map((entry) =>
+    move?.moved && isWithin(entry.path, move.from)
+      ? { ...entry, path: join(move.to, relative(move.from, entry.path)) }
+      : entry,
+  );
   /** The ways out of Flint (D-201: each asks first when text would be lost); set below. */
   let quitFlint = (): void => app.quit();
   let restartToUpdate = (): void => undefined;
@@ -2043,7 +2084,28 @@ async function start(): Promise<void> {
     log(`give to Claude: ${outcome}`);
     return outcome;
   });
+  ipcMain.handle(Channels.mainFolderMoveProblem, (event) => {
+    if (!owns(event.sender)) return null;
+    const problem = moveProblem;
+    moveProblem = null;
+    return problem;
+  });
+  /** One change of the folder at a time; once it has worked, Flint restarts. */
+  let changingFolder = false;
   ipcMain.handle(Channels.mainChangeFolder, async (event, path: unknown, how: unknown) => {
+    if (changingFolder) return { ok: false, problem: 'Flint is changing its folder already.' };
+    changingFolder = true;
+    const outcome = await changeFolder(event, path, how).finally(() => {
+      changingFolder = false;
+    });
+    changingFolder = outcome?.ok === true && !testHooks;
+    return outcome;
+  });
+  const changeFolder = async (
+    event: Electron.IpcMainInvokeEvent,
+    path: unknown,
+    how: unknown,
+  ): Promise<FolderChangeOutcome | null> => {
     if (
       !owns(event.sender) ||
       typeof path !== 'string' ||
@@ -2078,17 +2140,21 @@ async function start(): Promise<void> {
           ok: false,
           problem: `“${clash}” is already there. Use a Flint subfolder instead.`,
         };
-      const copied = await copyFlintFolder(folder.folder, path);
+      // D-209: Flint goes on on this folder until it has restarted; the next start brings along
+      // what was saved meanwhile, and only then uses the new one.
+      const copied = await copyForMove(folder.folder, path, { record: moveRecord });
       if (!copied.ok) {
-        log(`Flint folder not moved: ${copied.problem ?? ''}`);
-        return { ok: false, problem: copied.problem ?? 'Flint could not move its folder.' };
+        log(`Flint folder not moved: ${copied.problem}`);
+        return { ok: false, problem: `The folder wasn’t moved: ${copied.problem}.` };
       }
       log(`Flint folder copied to ${path}: ${copied.files} files, checked`);
-    } else if (how === 'fresh') await mkdir(path, { recursive: true });
-    await settingsFile.update({ flintFolder: path });
+    } else {
+      if (how === 'fresh') await mkdir(path, { recursive: true });
+      await useFolder(path);
+    }
     // D-119: a walkthrough goes on after the restart (step 1's Change…: at step 2).
     if (tour.running) await tour.restartAt(Math.max(1, tour.currentStep));
-    log(`Flint folder is now ${path} (${how}); restarting`);
+    log(`Flint folder: ${path} (${how}); restarting`);
     if (testHooks) {
       testHooks.relaunched = path;
       return { ok: true };
@@ -2106,7 +2172,7 @@ async function start(): Promise<void> {
       app.quit();
     }, 900);
     return { ok: true };
-  });
+  };
   // D-104: back from that restart: on Settings.
   if (process.argv.includes('--show-settings') && tourAtStart.from === null) {
     showMain();

@@ -65,6 +65,18 @@ async function launch(): Promise<{ app: ElectronApplication; main: Page }> {
   return { app: started, main };
 }
 
+/** Started again after a kill: its helper processes may still hold its data for a moment. */
+async function launchAgain(): Promise<{ app: ElectronApplication; main: Page }> {
+  for (let left = 4; ; left--) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    try {
+      return await launch();
+    } catch (error) {
+      if (left === 0) throw error;
+    }
+  }
+}
+
 /** Whether Flint's process ends within `ms`. */
 function exitsWithin(ms: number): Promise<boolean> {
   const running = child;
@@ -483,8 +495,88 @@ test('the Flint folder isn’t moved while a note waits to be saved; then the te
   expect(await readdir(elsewhere).catch(() => [])).toEqual([]);
   await chmod(tripFile(), 0o666);
   expect(await move()).toEqual({ ok: true });
-  expect(await readFile(join(elsewhere, 'Trip.md'), 'utf8')).toBe(`${TRIP}Tickets for Alex`);
+  // D-209: Flint goes on until it restarts; what is saved until then goes along, whoever saves it.
+  const note = main.locator('.note-editor .cm-content');
+  await note.click();
+  await main.keyboard.press('Control+End');
+  await main.keyboard.type(', and Sam');
+  await main.locator('.nav', { hasText: 'Inbox' }).click();
+  await main.locator('.main .composer-input').click();
+  await main.keyboard.type('Pack');
+  await main.keyboard.press('Enter');
+  const old = join(dataDirectory, 'Flint');
+  await expect.poll(() => readFile(join(old, 'Inbox.md'), 'utf8')).toContain('Pack');
+  await writeFile(join(old, 'By another program.md'), 'hello');
+  // Not a Flint folder yet.
+  expect(await readdir(elsewhere)).toEqual(['.flint-move']);
   trayQuit(running);
+  await exits(15_000);
+  const next = await launch();
+  await next.main.locator('.nav', { hasText: 'Trip' }).click();
+  await expect(next.main.locator('.note-editor .cm-content')).toHaveText(
+    'Tickets for Alex, and Sam',
+  );
+  expect(await readFile(join(elsewhere, 'Trip.md'), 'utf8')).toBe(
+    `${TRIP}Tickets for Alex, and Sam`,
+  );
+  expect(await readFile(join(elsewhere, 'Inbox.md'), 'utf8')).toContain('Pack');
+  expect(await readFile(join(elsewhere, 'By another program.md'), 'utf8')).toBe('hello');
+  expect(await readdir(elsewhere)).not.toContain('.flint-move');
+  // The new folder is the one in use, the old one the backup.
+  await next.main.evaluate(() =>
+    window.flintMain.saveNote('trip', 'New', 'Tickets for Alex, and Sam'),
+  );
+  await expect.poll(() => readFile(join(elsewhere, 'Trip.md'), 'utf8')).toBe(`${TRIP}New`);
+  expect(await readFile(tripFile(), 'utf8')).toBe(`${TRIP}Tickets for Alex, and Sam`);
+  trayQuit(next.app);
+  await exits(15_000);
+});
+
+test('Flint killed in the middle of moving its folder: the next start uses the old one, says so, and moves it whole when asked again (DATA-07, D-209)', async () => {
+  test.setTimeout(120_000);
+  await writeFile(tripFile(), `${TRIP}Tickets`);
+  const attachments = join(dataDirectory, 'Flint', 'attachments');
+  await mkdir(attachments);
+  for (let index = 0; index < 1500; index++)
+    await writeFile(join(attachments, `${index}.bin`), Buffer.alloc(20_000, index % 251));
+  const { app: running, main } = await launch();
+  const flint = await running.evaluate(() => process.pid);
+  await expect(main.locator('.nav', { hasText: 'Trip' })).toBeVisible();
+  const elsewhere = join(dataDirectory, 'New', 'Flint');
+  void main
+    .evaluate((path) => window.flintMain.changeFolder(path, 'move'), elsewhere)
+    .catch(() => undefined);
+  const copied = (): Promise<number> =>
+    readdir(join(elsewhere, '.flint-move', 'copy', 'attachments')).then(
+      (names) => names.length,
+      () => 0,
+    );
+  await expect.poll(copied, { intervals: [20], timeout: 30_000 }).toBeGreaterThan(50);
+  // Flint's own process, not only the one that started it: gone in the middle, as in a power cut.
+  process.kill(flint, 'SIGKILL');
+  await exits(15_000);
+  const left = await copied();
+  expect(left).toBeLessThan(1500);
+  const next = await launchAgain();
+  // The copy had stopped where it was.
+  expect(left).toBeGreaterThan(50);
+  await expect(next.main.locator('.toast')).toContainText(
+    'The Flint folder wasn’t moved: Flint was closed during the copy. Flint still uses',
+  );
+  await next.main.locator('.nav', { hasText: 'Trip' }).click();
+  await expect(next.main.locator('.note-editor .cm-content')).toHaveText('Tickets');
+  expect(await readdir(join(dataDirectory, 'New')).catch(() => [])).toEqual([]);
+  // Asked again, it goes whole.
+  expect(
+    await next.main.evaluate((path) => window.flintMain.changeFolder(path, 'move'), elsewhere),
+  ).toEqual({ ok: true });
+  trayQuit(next.app);
+  await exits(15_000);
+  const last = await launch();
+  await expect(last.main.locator('.nav', { hasText: 'Trip' })).toBeVisible();
+  expect(await readdir(join(elsewhere, 'attachments'))).toHaveLength(1500);
+  expect(await readdir(elsewhere)).not.toContain('.flint-move');
+  trayQuit(last.app);
   await exits(15_000);
 });
 

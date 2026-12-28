@@ -1978,3 +1978,14 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Tests:** both directions at every step of the round; the random rounds now also mix overlaps with lists that leave (they never did both): 0 of 3,941 lost something, 6 of 1,500 before.
 - **Known, older:** a device closed right after it sent a delete, before it noted that, with another member writing within two minutes: the list its Undo brought back goes to Trash (nothing in it is lost). And an Undo after the other member's edit has already brought the list back leaves its changed tasks there twice.
 - **Known, new:** OneDrive saves a write but answers with an error, and the retry reads as changed by someone else: a new task edited in those seconds is there twice (it was merged before). Nothing is lost. Found by reading, not tested.
+
+### D-209 — Moving the Flint folder leaves nothing behind (DATA-07)
+- **Date:** 29 Dec 2026 · **Status:** Built (Davit: fix both gaps).
+- **Two older gaps, found while reviewing D-201:** what was saved after a file had been copied, until Flint had closed, stayed in the old folder; and a move cut off in the middle left a folder that looked like a whole Flint folder.
+- **The last step is at the next start** (04), before anything of Flint is open. *Not selected:* holding back every writer until Flint has closed (typing, captures, agents, sync, reminders, bookkeeping: one forgotten is a loss), or copying only at the start (a large folder would keep Flint shut for minutes).
+- **The copy waits in a folder of its own** (`.flint-move`), on the new drive: put in place by renaming, and never taken for a Flint folder before. *Not selected:* a marker beside the copied lists (another program, or an older Flint, would see a whole folder).
+- **Settings goes over last.** A setting that couldn’t be written no longer stays in memory, where the next change would have written it.
+- **Never guessed:** a new folder that someone worked in before a cut-off move was finished is left as it is; an old folder that is away waits for the next start, one that was made anew under its name is not taken for the old one (the copy may be all there is). Links to other folders were left out without a word; now they are named.
+- **Known:** files changed since the copy began are brought along before any window shows (3,000 of them: 5 s); the message comes after.
+- **Review:** one reviewer, on real files, 60 random runs of cut-off moves among them; five findings, each fixed with a test that failed first.
+- **Tested** by stopping for good before every single change on disk, at the copy, at the next start and at the one after that, with files changed, added and removed in between; and by killing Flint in the middle of a real copy.

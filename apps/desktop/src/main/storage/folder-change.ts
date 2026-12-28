@@ -1,15 +1,11 @@
-import { createReadStream } from 'node:fs';
-import { constants } from 'node:fs';
-import { copyFile, mkdir, readdir, rm, rmdir, stat } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { readdir } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { discoverLists, isInsideOneDrive } from './flint-folder.js';
+import { MOVE_FOLDER, moveFolderIn } from './folder-move.js';
 
 /**
  * Changing the Flint folder (DATA-07, D-104): what a chosen folder holds, so Settings can offer
- * the right choices, and moving the Flint folder there: copied file by file, never over a file
- * that is there already, every copy checked; on any failure, what was copied goes again and the
- * old folder is as it was.
+ * the right choices. Moving the Flint folder there is folder-move.ts.
  */
 
 /** D-104: what a chosen folder holds. */
@@ -41,10 +37,21 @@ export function isWithin(inner: string, outer: string): boolean {
   return path === '' || (!path.startsWith('..') && !isAbsolute(path));
 }
 
-async function stateOf(path: string): Promise<{ state: FolderState | 'missing'; lists: number }> {
+interface Holds {
+  readonly state: FolderState | 'missing';
+  readonly lists: number;
+  /** D-209: a move there was cut off as it was put in place: some of the lists may be missing. */
+  readonly unfinished?: true;
+}
+
+async function stateOf(path: string): Promise<Holds> {
+  const move = await moveFolderIn(path);
   let names: string[];
   try {
-    names = (await readdir(path)).filter((name) => !IGNORED.has(name.toLowerCase()));
+    // A copy that isn't whole yet is in a folder of its own: what is beside it counts.
+    names = (await readdir(path)).filter(
+      (name) => !IGNORED.has(name.toLowerCase()) && !(move === 'flint' && name === MOVE_FOLDER),
+    );
   } catch {
     return { state: 'missing', lists: 0 };
   }
@@ -52,11 +59,14 @@ async function stateOf(path: string): Promise<{ state: FolderState | 'missing'; 
   const lists = await discoverLists(path).catch(() => []);
   const flint =
     names.some((name) => name.toLowerCase() === '.flint') || lists.some((list) => list.id !== null);
+  if (flint && move === 'flint') return { state: 'other', lists: lists.length, unfinished: true };
   return { state: flint ? 'flint' : 'other', lists: lists.length };
 }
 
 /** Why `target` can't be the new Flint folder, given the current one (null when it can). */
-function refusal(target: string, current: string): string | null {
+function refusal(target: string, current: string, holds: Holds): string | null {
+  if (holds.unfinished)
+    return 'A move of a Flint folder to this one was cut off, so lists may be missing in it.';
   if (isWithin(target, current) && isWithin(current, target))
     return 'That is already your Flint folder.';
   if (isWithin(target, current)) return 'That folder is inside your Flint folder.';
@@ -77,106 +87,9 @@ export async function checkFolder(
     state: own.state === 'missing' ? 'empty' : own.state,
     lists: own.lists,
     insideOneDrive: isInsideOneDrive(path, env),
-    refused: refusal(path, current),
-    subfolder: { path: sub, state: subState.state, refused: refusal(sub, current) },
+    refused: refusal(path, current, own),
+    subfolder: { path: sub, state: subState.state, refused: refusal(sub, current, subState) },
   };
-}
-
-/** Every file under `folder`, as paths relative to it; Flint's scratch (`.flint/tmp`) left out. */
-async function filesIn(folder: string, inside = ''): Promise<string[]> {
-  const entries = await readdir(join(folder, inside), { withFileTypes: true });
-  const files: string[] = [];
-  for (const entry of entries) {
-    const path = inside === '' ? entry.name : join(inside, entry.name);
-    if (entry.isDirectory()) {
-      if (path.toLowerCase() === join('.flint', 'tmp')) continue;
-      files.push(...(await filesIn(folder, path)));
-    } else if (entry.isFile()) files.push(path);
-  }
-  return files;
-}
-
-async function digest(path: string): Promise<string> {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
-  return hash.digest('hex');
-}
-
-export interface CopyOutcome {
-  readonly ok: boolean;
-  readonly files: number;
-  /** Why it stopped (nothing is left behind in the target then). */
-  readonly problem?: string;
-}
-
-/**
- * D-104: the Flint folder copied into `target` and checked. Never over an existing file; on any
- * failure everything it made in `target` goes again.
- */
-export async function copyFlintFolder(source: string, target: string): Promise<CopyOutcome> {
-  const made: string[] = [];
-  const madeFolders: string[] = [];
-  const ensure = async (folder: string): Promise<void> => {
-    const missing: string[] = [];
-    let at = folder;
-    while (!(await stat(at).catch(() => null))) {
-      missing.unshift(at);
-      const parent = resolve(at, '..');
-      if (parent === at) break;
-      at = parent;
-    }
-    for (const path of missing) {
-      await mkdir(path);
-      madeFolders.push(path);
-    }
-  };
-  const undo = async (): Promise<void> => {
-    for (const path of made.reverse()) await rm(path, { force: true }).catch(() => undefined);
-    for (const path of madeFolders.reverse()) await rmdir(path).catch(() => undefined);
-  };
-  let files: string[];
-  try {
-    files = await filesIn(source);
-  } catch (error) {
-    return { ok: false, files: 0, problem: `Flint couldn't read its folder (${String(error)}).` };
-  }
-  try {
-    await ensure(target);
-    for (const file of files) {
-      const to = join(target, file);
-      await ensure(resolve(to, '..'));
-      try {
-        await copyFile(join(source, file), to, constants.COPYFILE_EXCL);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-          await undo();
-          return {
-            ok: false,
-            files: 0,
-            problem: `“${file}” is already there. Choose an empty folder or a subfolder.`,
-          };
-        }
-        throw error;
-      }
-      made.push(to);
-    }
-    for (const file of files) {
-      const [from, to] = [join(source, file), join(target, file)];
-      const [a, b] = await Promise.all([stat(from), stat(to)]);
-      if (a.size !== b.size || (await digest(from)) !== (await digest(to))) {
-        await undo();
-        return {
-          ok: false,
-          files: 0,
-          problem: `The copy of “${file}” didn't match. Nothing changed.`,
-        };
-      }
-    }
-    return { ok: true, files: files.length };
-  } catch (error) {
-    await undo();
-    return { ok: false, files: 0, problem: `Flint couldn't copy its folder (${String(error)}).` };
-  }
 }
 
 /** D-104: "Use this folder directly" with Move: a name already there stops it (no overwriting). */

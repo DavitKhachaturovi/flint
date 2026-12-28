@@ -280,6 +280,8 @@ export const Channels = {
   mainUpdatesCheck: 'main:updates-check',
   /** D-136: "Restart now" / "Restart to update": the downloaded update installs, Flint starts again. */
   mainUpdatesRestart: 'main:updates-restart',
+  /** DATA-07, D-209: why the Flint folder wasn't moved at this start, once (null: it was, or none). */
+  mainFolderMoveProblem: 'main:folder-move-problem',
   /** D-201: main → main window: Restart to update waits for what is being saved (RestartState). */
   mainRestartState: 'main:restart-state',
   /** D-136: the "Update ready" toast was shown, or Later pressed (not shown again this session). */

@@ -46,6 +46,7 @@ App data (not in the Flint folder):
   mini-state.json               ← mini mode's tab, the quick note it shows, and per monitor setup the corner it is anchored to (D-109)
   focus-state.json              ← Focus's timer: the mode, when the session ends (or the time left while paused), the day's session number (FOCUS-01, D-170; machine state, never synced)
   drafts.json                   ← capture popup draft (CAP-08)
+  folder-move.json              ← a move of the Flint folder under way (DATA-07, D-209); there only until the next start has finished it
   unwritten.json                ← changes a list's or note's file couldn't take yet, for the next start (DATA-01, D-201); there only while something waits
   draft-attachments            ← images pasted into the draft, until the capture is saved (CAP-06)
   reminders-state.json          ← which reminders were shown, since when this PC shows them, and the lists it knows (REM-07, D-198)
@@ -208,7 +209,12 @@ mode: note
 - **Unreadable files (D-24, Proposed):** a list that is cloud-only (OneDrive Files On-Demand) or locked shows that plainly on the list, never as an empty list.
 
 ### Changing the Flint folder (DATA-07, D-104)
-- **Move:** every file in the Flint folder (lists, notes, `attachments/`, `.flint/` except its `tmp/` scratch) is copied to the new folder, never over an existing file, and each copy is checked against the original (size and SHA-256) before `settings.json`'s `flintFolder` changes; on any failure the copies are removed and nothing changes. The old folder is left as it was, as a backup.
+- **Move (D-209):** in two steps, so that nothing stays behind and a move that is cut off never passes for a whole one. The old folder is only read, and stays as a backup.
+  1. While Flint runs, every file (lists, notes, `attachments/`, `Spaces/`, `.flint/` except its `tmp/`) is copied into `.flint-move/copy/` in the new folder, never over a file that is there, and each copy is flushed to the disk and compared with the original (SHA-256). Then Flint restarts.
+  2. At that start, before anything of Flint is open, so nothing of Flint can write: what changed since is copied again, what went is taken out, the files are put in their place in the new folder, and only then does `settings.json`'s `flintFolder` name it. `.flint-move` goes.
+  - `folder-move.json` in app data says how far it is. Cut off (a quit, a crash, a power cut) in step 1, the next start takes the copy away and says so; in step 2, it finishes. When it can't (no room, a file held for seconds, a name that is there by now, the drive gone), the new folder is as it was, Flint uses the old one and says why.
+  - Links to other folders are not followed: the message after the start names them.
+  - A folder with an unfinished `.flint-move` beside lists is refused in Settings; one with nothing else of a Flint folder can be moved to again.
 - **Start fresh:** the new folder gets a new Inbox at the next start (as a first start does); **Open:** the folder's own lists are used as they are. Either way the old folder isn't touched.
 - Snapshots (`%LOCALAPPDATA%\Flint\snapshots`) are of whichever folder is in use; older ones stay until they expire. Flint restarts to switch.
 

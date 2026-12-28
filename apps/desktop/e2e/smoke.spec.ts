@@ -3436,11 +3436,16 @@ test('M8 step 1b: link patterns made from an example; the Flint folder moved, ch
       () => (globalThis as { __flintE2E?: { relaunched?: string } }).__flintE2E?.relaunched,
     ),
   ).toBe(target);
-  expect(await readFile(join(target, 'Inbox.md'), 'utf8')).toBe(
+  // D-209: the copy waits in a folder of its own for the next start (quit.spec.ts), which this test
+  // doesn't make: until then the old folder is the one in use.
+  const copy = join(target, '.flint-move', 'copy');
+  expect(await readFile(join(copy, 'Inbox.md'), 'utf8')).toBe(
     await readFile(join(flint, 'Inbox.md'), 'utf8'),
   );
-  expect((await readdir(target)).length).toBeGreaterThan(3);
-  expect((await settingsFile())['flintFolder']).toBe(target);
+  expect((await readdir(copy)).length).toBeGreaterThan(3);
+  expect((await settingsFile())['flintFolder']).not.toBe(target);
+  await rm(target, { recursive: true });
+  await rm(join(dataDirectory, 'appdata', 'folder-move.json'));
   await pick('');
   await bounds(1120, 780);
   await main.locator('.sidebar > .nav').first().click();
