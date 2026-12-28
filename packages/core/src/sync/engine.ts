@@ -17,8 +17,8 @@ import {
   type AgentFlag,
   type TaskTimes,
 } from './drive.js';
-import { madeFrom } from './diff.js';
 import { mergeLists, type ListVersions } from './merge.js';
+import { madeFrom } from './diff.js';
 import { taskIds, withoutTasks } from './tasks-of.js';
 import type { Combine } from './text-merge.js';
 import { JUST_MOVED, timed } from './state.js';
@@ -301,6 +301,22 @@ function sameLists(a: readonly string[], b: readonly string[]): boolean {
   return (
     a.length === b.length && all.size === new Set(b).size && b.every((entry) => all.has(entry))
   );
+}
+
+/**
+ * Whether a list's file is the one this PC last synced, as it was then. Another file may have a
+ * version of the same name, as Google names it by its content (D-202).
+ */
+const sameVersion = (
+  item: Pick<SyncedItem, 'fileId' | 'revision'>,
+  file: Pick<RemoteFile, 'id' | 'revision'>,
+): boolean => item.fileId === file.id && item.revision === file.revision;
+
+/** A list to be written here, when it is no longer known whether it was. */
+function unknown(each: Landing): Landing {
+  const out: { written?: boolean } & Landing = { ...each };
+  delete out.written;
+  return out;
 }
 
 /** Three-way merge of group membership: what either side added, minus what either removed. */
@@ -795,6 +811,33 @@ export class SyncEngine {
   }
 
   /**
+   * After a stop: which of the lists noted in `state.landing` were written, by their exact texts.
+   * Kept, so that it is still known when one of them is changed before all of it is finished. Every
+   * run begins with it, as the first one does when Flint starts, before anything can be typed.
+   */
+  async look(): Promise<void> {
+    const { local, state } = this;
+    let more = false;
+    const looked: Landing[] = [];
+    for (const each of state.landing) {
+      const now = !each.written && !each.back ? await local.read(each.listId) : null;
+      const known = now !== null && each.before !== each.text;
+      const written = known
+        ? now === each.text
+          ? true
+          : now === each.before
+            ? false
+            : null
+        : null;
+      if (written !== null && written !== each.written) more = true;
+      looked.push(written === null ? each : { ...each, written });
+    }
+    if (!more) return;
+    state.landing = looked;
+    await this.save().catch(() => undefined);
+  }
+
+  /**
    * Writes the merged lists of `state.landing` here, all of them, and only then makes the copies of
    * Drive they were merged from their bases: a task moved between two lists is in both of them or in
    * neither. Nothing goes up before that. Whatever stops it, the next run starts here and finishes
@@ -809,6 +852,7 @@ export class SyncEngine {
   ): Promise<boolean> {
     const { local, bases, state } = this;
     if (state.landing.length === 0) return true;
+    await this.look();
     const names = new Map((await local.items()).map((item) => [item.listId, item.name]));
     const texts = new Map<string, string | null>();
     const starts = new Map<string, string | null>();
@@ -839,6 +883,7 @@ export class SyncEngine {
     const written = (each: Landing): boolean => {
       const now = texts.get(each.listId) ?? null;
       if (moved || each.written || now === each.text) return true;
+      if (each.written === false) return false;
       // Nothing was here, and something is: written, or an old copy brought back.
       return now !== null && madeFrom(now, each.text, startOf(each) ?? '');
     };
@@ -896,8 +941,7 @@ export class SyncEngine {
           // (One that left: still what it had, as a task may have come from there.)
           const undo = undone.get(each.listId) ?? before ?? each.undo ?? each.before;
           return {
-            ...each,
-            written: false,
+            ...unknown(each),
             before,
             undo,
             had: [...new Set([...(each.had ?? []), ...taskIds(each.before)])],
@@ -909,6 +953,8 @@ export class SyncEngine {
           .filter(({ before, text }) => before !== text),
       ];
     }
+    // From here on a stop can come right after a list was written: what was known of them is over.
+    state.landing = state.landing.map((each) => (each.written === false ? unknown(each) : each));
     const over = state.landing.some(({ before, text }) => before !== null && before !== text);
     // Not saved (a full disk): only a stop while the lists are written would be guesswork.
     if (over) await this.save().catch(() => undefined);
@@ -1623,7 +1669,7 @@ export class SyncEngine {
       const file = remote.get(id);
       if (!file || !wanted(id) || local.busy?.(id) || held.has(id)) return [];
       const previous = state.items[id];
-      if (previous ? previous.revision === file.revision : localById.get(id)?.skip) return [];
+      if (previous ? sameVersion(previous, file) : localById.get(id)?.skip) return [];
       return [file];
     });
     await atOnce(toRead, READS_AT_ONCE, async (file) => {
@@ -1814,7 +1860,7 @@ export class SyncEngine {
         if (record?.how === 'deleted' && record.device === device) delete removedFile.removed[id];
         const mine = await local.read(id);
         const localChanged = mine !== base;
-        const remoteChanged = file.revision !== previous.revision;
+        const remoteChanged = !sameVersion(previous, file);
         const renamedHere = mineItem.name !== previous.localName;
         const renamedThere = file.name !== previous.name;
         if (renamedThere && !renamedHere) {

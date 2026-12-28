@@ -197,8 +197,11 @@ export class CutPc {
     this.steps = 0;
     const { status } = await this.engine.run();
     this.stop = null;
-    if (this.closed) this.restart();
-    else this.saved = JSON.stringify(this.state);
+    if (this.closed) {
+      this.restart();
+      // The first thing it does, before anyone can type in it. (Not before D-202.)
+      await (this.engine as Partial<SyncEngine>).look?.();
+    } else this.saved = JSON.stringify(this.state);
     return status;
   }
 

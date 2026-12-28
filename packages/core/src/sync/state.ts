@@ -57,7 +57,10 @@ export interface Landing {
   readonly item: Omit<SyncedItem, 'localName'> | null;
   /** The hash of its base until then: with any other one, the list was synced since. */
   readonly base: string | null;
-  /** It was written: anything else there now was typed since. */
+  /**
+   * It was written: anything else there now was typed since. False: it surely wasn't (`look`). Not
+   * said: a stop came in between, and only its text can tell.
+   */
   readonly written?: boolean;
   /** What it goes back to if a list of the merge leaves, when that isn't `before`. */
   readonly undo?: string | null;
