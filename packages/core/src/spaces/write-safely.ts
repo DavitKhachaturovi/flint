@@ -304,6 +304,8 @@ export async function writeSafely(
   };
   const pending = store.conditionalWrites ? null : ((await journal?.read()) ?? null);
   let content: Uint8Array;
+  /** What this device had synced before `mine` was changed. */
+  let synced = base;
   /** Whether no other device can be merging the same copies: nothing of ours was side by side. */
   let alone = true;
   if (pending) {
@@ -344,7 +346,6 @@ export async function writeSafely(
       only.last &&
       startedFrom(history.list, only.own) === only.own;
     let from = base;
-    let synced = base;
     if (plain && options.sent) {
       await options.sent.landed();
       from = options.sent.content;
@@ -402,7 +403,10 @@ export async function writeSafely(
             combine: 'agreed',
           })
         : merge(had, content, await holds(had, content), uploaded, {
-            known: content,
+            // A list deleted when it was read may be back now: what was changed here is told by the
+            // copy synced. Nobody has `content` yet, unless a write of the last run landed.
+            ...(synced && { synced }),
+            ...(!alone && { known: content }),
             combine: alone ? 'arrival' : 'agreed',
           });
       continue;
