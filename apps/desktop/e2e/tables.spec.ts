@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import {
   _electron as electron,
@@ -62,6 +63,8 @@ const NEWER = `---\nflint: 2\nid: newer\nmode: note\n---\nIntro.\n\n| a | b |\n|
 const SPACES = `---\nflint: 1\nid: spaces\nmode: note\n---\nIntro.\n\n| a | b |\n| - | - |\n| c | d |\n    \nbelow\n`;
 /** D-144: a table with a short row (only its first cell). */
 const SHORT = `---\nflint: 1\nid: short\nmode: note\n---\nShort.\n\n| a | b | c |\n| - | - | - |\n| 1 |\n| 2 | 3 | 4 |\n\nEnd.\n`;
+/** D-205: pictures in mini mode: one missing, two there. */
+const ALBUM = `---\nflint: 1\nid: album\nmode: note\n---\nAlbum.\n\n![](attachments/gone.png)\n\n![](attachments/pic.png)\n\nBetween.\n\n![](attachments/two.png)\n\nEnd.\n`;
 /** D-200: a short row that is the table's last, at the note's very end. */
 const LAST = `---\nflint: 1\nid: last\nmode: note\n---\nLast.\n\n| a | b | c |\n| - | - | - |\n| 1 |`;
 /** D-200: a note another window edits, and a task with a table in its notes. */
@@ -143,6 +146,9 @@ test.beforeAll(async () => {
   await writeFile(join(flint, 'Tail.md'), TAIL);
   await writeFile(join(flint, 'Short.md'), SHORT);
   await writeFile(join(flint, 'Last.md'), LAST);
+  await writeFile(join(flint, 'Album.md'), ALBUM);
+  await mkdir(join(flint, 'attachments'), { recursive: true });
+  await writeFile(join(flint, 'attachments', 'two.png'), PIXEL);
   await writeFile(join(flint, 'Shared.md'), SHARED);
   await writeFile(join(flint, 'Chores.md'), CHORES);
   await writeFile(join(flint, 'Heading.md'), HEADING);
@@ -1434,6 +1440,129 @@ test('a note goes back and forth between two windows while its file can’t be w
   await app.evaluate(() =>
     (globalThis as { __flintE2E?: { hideMini?: () => void } }).__flintE2E?.hideMini?.(),
   );
+});
+
+test('a picture in mini’s note opens large in the main window; mini keeps the note, Esc leaves it as it was (MINI-01, MEDIA-02, D-205)', async () => {
+  const path = join(flint, 'Album.md');
+  const window = (what: 'hide' | 'visible' | 'minimize' | 'minimized'): Promise<boolean> =>
+    app.evaluate(({ BrowserWindow }, action) => {
+      const found = BrowserWindow.getAllWindows().find((each) => each.getTitle() === 'Flint');
+      if (action === 'hide') found?.hide();
+      if (action === 'minimize') found?.minimize();
+      return (action === 'minimized' ? found?.isMinimized() : found?.isVisible()) ?? false;
+    }, what);
+  const viewer = main.locator('.lightbox:not(.leaving)');
+  // Somewhere else in the main window, which is then closed to the tray.
+  await openAlone('Short');
+  await app.evaluate(() =>
+    (globalThis as { __flintE2E?: { showMini?: () => void } }).__flintE2E?.showMini?.(),
+  );
+  await expect.poll(() => app.windows().some((page) => page.url().includes('mini'))).toBe(true);
+  const mini = app.windows().find((page) => page.url().includes('mini')) as Page;
+  await mini.locator('.mini-tab-note .mini-tab-pick').click();
+  await mini.locator('.fl-picker .fl-picker-row', { hasText: 'Album' }).click();
+  const pictures = mini.locator('.cm-fl-image img');
+  await expect(pictures).toHaveCount(2);
+  await expect(mini.locator('.fl-media-missing')).toHaveCount(1);
+  // The zoom cursor only where there is something to open.
+  await expect(pictures.first()).toHaveCSS('cursor', /zoom-in/);
+  await expect(mini.locator('.fl-media-missing')).not.toHaveCSS('cursor', /zoom-in/);
+  // Being edited in mini, the last letters not saved yet.
+  await mini.locator('.cm-line', { hasText: 'End.' }).click();
+  await mini.keyboard.press('End');
+  await mini.keyboard.type(' Typed in mini');
+  await window('hide');
+  await pictures.nth(1).click();
+  await expect.poll(() => window('visible')).toBe(true);
+  await expect(viewer).toBeVisible();
+  // That picture, among the note's: the second of two.
+  await expect(viewer.locator('.lightbox-image')).toHaveAttribute('src', /two\.png/);
+  await expect(viewer.locator('.lightbox-count')).toHaveText('2 / 2');
+  // Looking took nothing over: mini still edits the note, and nothing typed is lost.
+  await expect(main.locator('.note-elsewhere')).toHaveText('Editing in mini mode');
+  await expect(mini.locator('.note-elsewhere')).toHaveCount(0);
+  await expect.poll(() => readFile(path, 'utf8')).toContain('End. Typed in mini');
+  await main.keyboard.press('Escape');
+  await expect(main.locator('.lightbox')).toHaveCount(0);
+  await expect(main.locator('.note-editor .cm-line', { hasText: 'Album.' })).toBeVisible();
+  await expect(editor()).toContainText('End. Typed in mini');
+  await mini.locator('.cm-line', { hasText: 'End.' }).click();
+  await mini.keyboard.press('End');
+  await mini.keyboard.type(', on');
+  await expect.poll(() => readFile(path, 'utf8')).toContain('End. Typed in mini, on');
+
+  // Edited in the main window: a look from mini doesn't take that over either. And minimised.
+  await main.locator('.cm-line', { hasText: 'Between.' }).click();
+  await expect(mini.locator('.note-elsewhere')).toHaveText('Editing in the main window');
+  await window('minimize');
+  await pictures.first().click();
+  await expect(viewer.locator('.lightbox-image')).toHaveAttribute('src', /pic\.png/);
+  expect(await window('minimized')).toBe(false);
+  await expect(mini.locator('.note-elsewhere')).toHaveText('Editing in the main window');
+  await main.keyboard.press('Escape');
+  await expect(main.locator('.lightbox')).toHaveCount(0);
+  await app.evaluate(() =>
+    (globalThis as { __flintE2E?: { hideMini?: () => void } }).__flintE2E?.hideMini?.(),
+  );
+});
+
+test('a picture in mini’s note, the main window on Settings and in another space; one linked from outside Flint’s folder (MINI-01, MEDIA-03, D-205)', async () => {
+  const made = await main.evaluate(() =>
+    window.flintMain.newSpace({ name: 'Home', kind: 'local' }),
+  );
+  expect(made).toMatchObject({ ok: true });
+  const outside = join(dataDirectory, 'outside.png');
+  await writeFile(outside, PIXEL);
+  await writeFile(
+    join(flint, 'Spaces', 'Home', 'Walls.md'),
+    `---\nflint: 1\nid: walls\nmode: note\n---\nWalls.\n\n![](${pathToFileURL(outside).href})\n`,
+  );
+  const space = main.locator('.space-btn .space-name');
+  // The main window in Personal, on Settings.
+  await openAlone('Short');
+  await expect(space).toHaveText('Personal');
+  await main.locator('.sidebar').getByText('Settings', { exact: true }).click();
+  await expect(main.locator('.settings').first()).toBeVisible();
+  await app.evaluate(() =>
+    (globalThis as { __flintE2E?: { showMini?: () => void } }).__flintE2E?.showMini?.(),
+  );
+  await expect.poll(() => app.windows().some((page) => page.url().includes('mini'))).toBe(true);
+  const mini = app.windows().find((page) => page.url().includes('mini')) as Page;
+  await mini.locator('.mini-tab-note .mini-tab-pick').click();
+  await mini.locator('.fl-picker .fl-picker-row', { hasText: 'Walls' }).click();
+  const picture = mini.locator('.cm-fl-image img');
+  await expect(picture).toHaveClass(/fl-loaded/);
+  await picture.click();
+  const viewer = main.locator('.lightbox:not(.leaving)');
+  await expect(viewer.locator('.lightbox-image')).toHaveAttribute('src', /^app:\/\/linked\//);
+  await expect
+    .poll(() =>
+      viewer
+        .locator('.lightbox-image')
+        .evaluate((image) => (image as HTMLImageElement).naturalWidth),
+    )
+    .toBeGreaterThan(0);
+  await main.keyboard.press('Escape');
+  await expect(main.locator('.lightbox')).toHaveCount(0);
+  // On that note, in its space.
+  await expect(main.locator('.note-editor .cm-line', { hasText: 'Walls.' })).toBeVisible();
+  await expect(space).toHaveText('Home');
+  // Only Flint's own addresses are ever shown.
+  await mini.evaluate(() =>
+    window.flintMini.open({
+      listId: 'walls',
+      picture: { images: ['https://example.com/a.png'], index: 0 },
+    }),
+  );
+  await main.waitForTimeout(500);
+  await expect(main.locator('.lightbox')).toHaveCount(0);
+  await app.evaluate(() =>
+    (globalThis as { __flintE2E?: { hideMini?: () => void } }).__flintE2E?.hideMini?.(),
+  );
+  // Back for the tests after this one.
+  await main.locator('.space-btn').click();
+  await main.locator('.space-menu .sm-row', { hasText: 'Personal' }).click();
+  await expect(space).toHaveText('Personal');
 });
 
 test('a note that can’t be saved says so until it is: the message, the note’s line, the palette (D-201)', async () => {

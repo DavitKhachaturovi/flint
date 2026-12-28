@@ -500,6 +500,10 @@
   border-radius: var(--fl-radius-tile);
   box-shadow: 0 0 0 1px var(--fl-edge-card);
   object-fit: contain;
+}
+
+/* D-205: only a picture that is there can be seen large. */
+.cm-fl-image img.fl-loaded {
   cursor: zoom-in;
 }
 

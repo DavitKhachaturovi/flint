@@ -1939,3 +1939,8 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Why:** someone pressed Ctrl+Shift+E by accident and their pictures turned into `![](…)`. Nothing on screen said why, and the note stayed so, as the mode is remembered.
 - **Decision:** a quiet line over the note's text while the mode is on, **Source mode · Turn off**, looking like the temporary sort's line. *Not selected:* a toast only (gone when the note is opened later), dropping the shortcut.
 - **Proposed details:** it stays at the top while the note scrolls (the key may be pressed far down) and the caret keeps clear of it; also in mini mode; it eases in and out, and is simply there when a note already in Source mode opens; Turn off leaves the caret where it was.
+
+### D-205 — Pictures in mini mode open large
+- **Date:** 28 Dec 2026 · **Status:** Built; to be tried by Davit.
+- **Davit:** the zoom cursor over a picture in mini’s Note tab promised something a click didn’t do. It opens the main window’s viewer on that note (02, MINI-01). *Not selected:* a viewer in mini itself (too small), or no zoom cursor there.
+- Looking never takes the editing over (D-109): a press on a picture in a locked note doesn’t ask for the note either. Main passes on only Flint’s own addresses.

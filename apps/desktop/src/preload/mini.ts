@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   Channels,
   type MiniAlert,
+  type PictureView,
   type MiniAlertAction,
   type MiniCapture,
   type MiniEdgeState,
@@ -106,7 +107,12 @@ const mini = {
     ipcRenderer.on(Channels.miniHidden, () => listener());
   },
   /** Open, double-click or Enter: the main window at this place (mini stays). */
-  open(place: { readonly listId: string; readonly key?: string }): void {
+  open(place: {
+    readonly listId: string;
+    readonly key?: string;
+    /** D-205: with this picture of the note's in the viewer. */
+    readonly picture?: PictureView;
+  }): void {
     send(Channels.miniOpen, place);
   },
   /** REM-06, D-109: the reminder cards waiting, and acting on one (the toast goes too). */

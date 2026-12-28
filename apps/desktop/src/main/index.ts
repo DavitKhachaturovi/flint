@@ -80,7 +80,7 @@ import {
 } from './capture/selection.js';
 import { UnwrittenFile } from './storage/unwritten.js';
 import { beforeLosing, named, UnsavedNotice, type QuitAnswer } from './unsaved.js';
-import type { RestartState, UnsavedState } from '../shared/ipc.js';
+import type { PictureView, RestartState, UnsavedState } from '../shared/ipc.js';
 import { SnapshotStore } from './storage/snapshots.js';
 import { zipFolder } from './storage/zip.js';
 import { displayAccelerator } from '../shared/accelerator.js';
@@ -343,6 +343,18 @@ schemes.registerSchemesAsPrivileged([
  * recorded, never shown as a box on the screen (the tests fail on it); otherwise the box Electron
  * would show, as before.
  */
+/** D-205: pictures a page asks to see large: only Flint's own addresses. */
+function pictureView(value: unknown): PictureView | null {
+  const { images, index } = (value ?? {}) as { images?: unknown; index?: unknown };
+  if (!Array.isArray(images) || images.length > 5000 || typeof index !== 'number') return null;
+  const own = images.filter(
+    (each): each is string => typeof each === 'string' && each.startsWith(`${APP_SCHEME}://`),
+  );
+  return own.length === images.length && Number.isInteger(index) && index in own
+    ? { images: own, index }
+    : null;
+}
+
 let quittingApp = false;
 app.on('before-quit', () => {
   quittingApp = true;
@@ -4044,10 +4056,19 @@ async function start(): Promise<void> {
   // Open, double-click or Enter in mini: the main window at that place; mini stays.
   ipcMain.on(Channels.miniOpen, (event, place: unknown) => {
     if (!mini.owns(event.sender) || typeof place !== 'object' || place === null) return;
-    const { listId, key } = place as { listId?: unknown; key?: unknown };
+    const { listId, key, picture } = place as {
+      listId?: unknown;
+      key?: unknown;
+      picture?: unknown;
+    };
     if (typeof listId !== 'string') return;
     showMain();
-    const target = { listId, key: typeof key === 'string' ? key : '' };
+    const shown = pictureView(picture);
+    const target = {
+      listId,
+      key: typeof key === 'string' ? key : '',
+      ...(shown && { picture: shown }),
+    };
     const send = (): void => mainWindow.webContents.send(Channels.mainReveal, target);
     if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send);
     else send();

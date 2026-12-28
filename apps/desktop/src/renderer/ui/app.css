@@ -1163,7 +1163,7 @@ textarea:not([readonly], [disabled]) {
 
 /* D-79: images open the lightbox; in an expanded row they are small thumbnails, full size only on
    the task's page. */
-.body-view img {
+.body-view img.fl-loaded {
   cursor: zoom-in;
 }
 

@@ -194,8 +194,10 @@ export function MarkdownEditor(props: {
     };
     // D-201: a press into a note another window has asks for it, also when the keyboard was here all
     // along (then nothing says it came).
-    const onPress = (): void => {
-      if (latest.current.locked) latest.current.onFocus?.();
+    // Not a press on a picture: that only looks at it (D-205).
+    const onPress = (event: MouseEvent): void => {
+      const looking = (event.target as Element).closest('.cm-fl-image img') !== null;
+      if (latest.current.locked && !looking) latest.current.onFocus?.();
     };
     editor.contentDOM.addEventListener('mousedown', onPress, true);
     editor.contentDOM.addEventListener('focusin', onIn);
