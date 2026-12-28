@@ -289,7 +289,10 @@ export function sameMembers(a: readonly string[], b: readonly string[]): boolean
 /** The same, in whatever order: that of a group's lists is each PC's own (D-161 Q3, D-202). */
 function sameLists(a: readonly string[], b: readonly string[]): boolean {
   const all = new Set(a);
-  return all.size === new Set(b).size && b.every((entry) => all.has(entry));
+  // (One there twice isn't the same as once.)
+  return (
+    a.length === b.length && all.size === new Set(b).size && b.every((entry) => all.has(entry))
+  );
 }
 
 /** Three-way merge of group membership: what either side added, minus what either removed. */

@@ -1006,6 +1006,15 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       );
     }, 120_000);
 
+    it('a list that is in a group twice here is there once after a sync', async () => {
+      const { pc, phone } = await start();
+      phone.engine.state.mode = 'everything';
+      await inTurn(phone, pc);
+      phone.groupList = [{ ...work, lists: ['aaaa', 'aaaa'] }, { ...home }];
+      await inTurn(phone, pc, phone);
+      for (const each of [pc, phone]) expect(each.groupList).toEqual([work, home]);
+    });
+
     it('one stopped and synced again before the next sync: what changed elsewhere comes', async () => {
       for (const what of ['renamed', 'a list taken out', 'deleted'] as const) {
         const { pc, phone } = await start();
