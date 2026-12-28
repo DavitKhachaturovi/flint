@@ -50,6 +50,7 @@ import { withSpaceDevice, type SpaceDevice } from './space-compat.js';
 import { readSpaceRemoved, type SpaceRemoval } from './space-removed.js';
 import { withDeletedLists } from './space-revive.js';
 import { sha256 } from './sha256.js';
+import { inOwnOrder } from './space-groups.js';
 import { listIdOf, spaceMerge3 } from './space-merge.js';
 import { SpaceStoreError, type SpaceStore } from './store.js';
 import { windowsKeys } from './untrusted-names.js';
@@ -717,12 +718,13 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
   // The bookkeeping, as merged, unless changed here during the round.
   const metaNow = await local.meta();
   const metaKept = new Set<SpaceMetaName>();
-  for (const [name, text] of merged.meta) {
+  for (const [name, shared] of merged.meta) {
     if (name === 'items.json') continue;
     if (metaNow.get(name) !== metaBefore.get(name)) {
       metaKept.add(name);
       continue;
     }
+    const text = name === 'groups.json' ? inOwnOrder(metaNow.get(name), shared) : shared;
     if (metaNow.get(name) !== text) await local.writeMeta(name, text);
   }
 

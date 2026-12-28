@@ -131,6 +131,6 @@ describe('undo history (DATA-03)', () => {
     history = renameKeys(performed.history, saved.renamed);
     const step = undo(history, documents);
     expect(step?.kind).toBe('applied');
-    expect(step && text(step.documents)).toBe('- [ ] from the CLI [id:: iiii]\n');
+    expect(step && text(step.documents)).toBe('- [ ] from the CLI [id:: iiiiii]\n');
   });
 });

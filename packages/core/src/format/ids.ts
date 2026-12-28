@@ -1,22 +1,20 @@
 const ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
-const ATTEMPTS_PER_LENGTH = 32;
+/** Two devices that make tasks offline rarely pick the same one of 2.2 billion (D-161). */
+const LENGTH = 6;
 
 /**
- * Creates a new ID: `[a-z0-9]{4,6}` (D-21). Starts with 4 characters (1.7 million possibilities)
- * and only grows when random picks keep colliding with IDs already taken.
+ * Creates a new ID: `[a-z0-9]{6}` (D-21, D-161). IDs made before have 4 to 6 characters, and stay.
  */
 export function generateId(
   isTaken: (id: string) => boolean,
   random: () => number = Math.random,
 ): string {
-  for (let length = 4; ; length = Math.min(length + 1, 6)) {
-    for (let attempt = 0; attempt < ATTEMPTS_PER_LENGTH; attempt++) {
-      let id = '';
-      for (let index = 0; index < length; index++) {
-        id += ALPHABET[Math.floor(random() * ALPHABET.length) % ALPHABET.length];
-      }
-      if (!isTaken(id)) return id;
+  for (;;) {
+    let id = '';
+    for (let index = 0; index < LENGTH; index++) {
+      id += ALPHABET[Math.floor(random() * ALPHABET.length) % ALPHABET.length];
     }
+    if (!isTaken(id)) return id;
   }
 }
 

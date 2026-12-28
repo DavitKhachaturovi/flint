@@ -2,6 +2,16 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
+## 1.12.2 (29 Dec 2026)
+
+- **Nothing unsaved without a word:** if a list or note can't be saved, because the disk is full or another program is holding the file, Flint now says so, keeps what you typed and saves it as soon as it can. If you quit before that and text could be lost, it asks first.
+- **Source mode says so:** if a note suddenly shows its raw text instead of pictures and formatting, a line at the top now says Source mode is on, with **Turn off** beside it.
+- **Pictures in mini mode:** click one in the Note tab to see it large in the main window. Pictures you can open now have Flint's own zoom cursor.
+- **Hidden from agents, without gaps:** a list you hide, or add to a hidden group, is hidden on your other PCs before it arrives there.
+- **Less syncing in shared spaces:** after someone reordered a group, two devices could keep syncing over and over. Now each device keeps its own order.
+
+Please update all your PCs, and ask the people in your shared spaces to update too: the last two only work fully once everyone has this version.
+
 ## 1.12.1 (28 Dec 2026)
 
 - **Your groups stay:** a PC set to **Only what I choose** could remove your groups from all your PCs. It no longer does. Your lists were never affected. If a group is gone, make it again and move its lists into it.

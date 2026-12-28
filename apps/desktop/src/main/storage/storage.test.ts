@@ -114,7 +114,7 @@ describe('ListFile save and reload (docs/04 §6)', () => {
     const outcome = await file.save(save);
     expect(outcome.renamed.size).toBe(1);
     expect(await readFile(path, 'utf8')).toMatch(
-      /- \[ \] typed in an editor \[id:: [a-z0-9]{4}\]\n$/,
+      /- \[ \] typed in an editor \[id:: [a-z0-9]{6}\]\n$/,
     );
   });
 

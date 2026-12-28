@@ -2,6 +2,21 @@
 
 Detailed notes for every build handed out (D-64). Newest first. The app's What's new card shows the shorter, plain-language [`whats-new.md`](whats-new.md) instead (D-117).
 
+## 1.12.2 (29 Dec 2026)
+
+Saves that fail are kept, tried again and said; Hidden from agents without gaps; and small things from Davit's use.
+
+- **A write that failed was only half known (DATA-01; D-201; older, in 1.12.1 too):** the change stayed in memory, so saving the same text again answered OK and wrote nothing, and quitting lost it. The workspace now owns what a file couldn't take: it tries again until it is written, keeps it for the next start, and says on the list or note that it isn't saved yet and why. The sidebar, Today's order, tasks' dates, Focus and the recent lists had the same gap. A capture that was saved is no longer said to have failed.
+- **Asked before a quit (APP-03, APP-06; D-201):** when neither the file nor Flint's own copy can be written, with **Keep Flint open**; from the tray, Ctrl+K, Restart to update and a change of folder. Restart to update says when it waits for a save, and why it didn't restart. The Flint folder isn't moved while a list or note waits to be saved.
+- **Two windows on one note (D-109; D-201):** the window being left takes no more keys at once and hands its text over without waiting for the disk.
+- **Hidden from agents (AGENT-06; D-204):** marks go to the cloud before what they hide, also when your lists move to a place in use; lists of a hidden group are hidden on a device from the moment they arrive, also where the group doesn't sync; a mark that couldn't be written is tried again, and a damaged file of marks is never written over.
+- **Source mode says it is on (NOTE-09; D-203),** with Turn off, in the main window and in mini mode's Note tab.
+- **Pictures (MINI-01, MEDIA-02; D-205):** a click in mini mode's Note tab opens the main window's viewer on that note, without taking the editing over. Flint's own zoom cursor, only over pictures that can be opened; with high contrast or a larger cursor set in Windows the system's stays.
+- **A space's groups (SPACE-02, LIST-05; D-206):** the order of the groups and their lists is each device's own and is no longer written for itself, which had two devices write the space in turn without end. Everyone in the space should update for it to stop for good.
+- **New IDs have six characters (D-207, as decided in D-161);** the ones there stay. **A tab at a line's end (SPACE-09)** stays a tab in a shared list.
+- **Known, rare:** a device still on 1.12.1 can show its agents a new list of a hidden group until the group names it; what is saved in the last moment of moving the Flint folder stays in the old one, and a move that is cut off leaves a half-copied folder that looks whole (the old one is never touched; fixed next); with saves of about 5 s and constant switching between two windows on one note, letters can be lost or doubled; a task whose move between two lists was cut off on this PC, its old copy edited before the next sync, loses what was typed in the other copy (fix in review).
+- **Review and tests:** saves by one reviewer in several rounds, against files that really can't be written; Hidden from agents by another in three, with a new device joining before every single request, and 32,000 random sequences in which no hidden list could be read; a space's groups with about 2,100 random sequences of three members, some on 1.12.1. Tried by Davit: a preview with the saves and Source mode.
+
 ## 1.12.1 (28 Dec 2026)
 
 Faults of sync that ordinary use can meet, fixed ahead of everything else (D-202). All are older than 1.12.0; the groups' is in every version with sync, since 1.5.0.
