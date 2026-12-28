@@ -34,8 +34,10 @@ export class SavedText {
   private savedAt = -Infinity;
   /** The last save's own text has come back: whatever comes after it is newer. */
   private echoed = false;
-  /** Texts this editor had: one of them coming back is its own. */
-  private readonly mine = new Set<string>();
+  /** Texts the file had from this editor's view: only these can come back later than they should. */
+  private readonly had = new Set<string>();
+  /** The last one sent was among them already, so its echo can't be told from an older one's. */
+  private again = false;
   private readonly same: (a: string, b: string) => boolean;
   private readonly now: () => number;
   private readonly trims: boolean;
@@ -55,6 +57,7 @@ export class SavedText {
     this.same = options.trims ? (a, b) => a.trim() === b.trim() : (a, b) => a === b;
     this.written = text;
     this.trims = options.trims ?? false;
+    this.had.add(this.key(text));
     this.now = options.now ?? (() => Date.now());
   }
 
@@ -69,9 +72,6 @@ export class SavedText {
 
   /** Typed (or pasted, undone…) here. */
   typed(text: string): void {
-    this.mine.add(this.key(this.value));
-    if (this.mine.size > 3000)
-      for (const key of [...this.mine].slice(0, 1000)) this.mine.delete(key);
     this.value = text;
     this.touched = true;
   }
@@ -87,6 +87,8 @@ export class SavedText {
     this.file = this.value;
     this.saving++;
     this.echoed = false;
+    this.again = this.had.has(this.key(this.value));
+    this.had.add(this.key(this.value));
     return before;
   }
 
@@ -96,7 +98,7 @@ export class SavedText {
     if (ok) {
       this.written = sent;
       this.savedAt = this.now();
-    }
+    } else this.again = true;
     // None of those under way worked: the file has what the last one that did gave it.
     if (this.saving === 0) this.file = this.written;
   }
@@ -106,6 +108,7 @@ export class SavedText {
     this.value = text;
     this.file = text;
     this.written = text;
+    this.had.add(this.key(text));
     this.savedAt = -Infinity;
     this.touched = false;
   }
@@ -120,10 +123,9 @@ export class SavedText {
     state: { composing: boolean; locked: boolean; keys: boolean },
   ): 'same' | 'take' | 'wait' {
     if (this.same(text, this.value)) {
-      // The last save's echo, unless this editor had that very text before (an older echo then
-      // looks the same). Nothing else is learnt about the file from it.
-      if (this.saving === 0 && this.same(text, this.written) && !this.mine.has(this.key(text)))
-        this.echoed = true;
+      // The last save's echo, unless the file had that very text before (an older echo then looks
+      // the same). Nothing else is learnt about the file from it.
+      if (this.saving === 0 && !this.again && this.same(text, this.written)) this.echoed = true;
       return 'same';
     }
     if (state.locked) return 'take';
@@ -137,7 +139,7 @@ export class SavedText {
       this.value !== '' &&
       text.startsWith(this.value) &&
       /^\r?\n/.test(text.slice(this.value.length)) &&
-      !this.mine.has(this.key(text))
+      !this.had.has(this.key(text))
     )
       return 'take';
     if (this.unsaved) return 'wait';

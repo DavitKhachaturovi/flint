@@ -176,6 +176,9 @@ describe('what was typed and what the file has (D-200)', () => {
   it('an undo from outside the editor shows at once when the save’s own text has come back', () => {
     const d = desk('Hello');
     d.type('Hello you');
+    // Also with a letter typed and taken back last.
+    d.type('Hello yous');
+    d.type('Hello you');
     d.wait(1000);
     d.write('Hello');
     d.wait(40);
