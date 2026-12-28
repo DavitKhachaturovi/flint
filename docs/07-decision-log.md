@@ -1911,7 +1911,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **The subtasks’ icon (TASK-04)** is redrawn in the style of the row’s other icons. Two small checkboxes with lines (*not selected:* a tree, a box under a line), and quiet like its neighbours: showing the subtasks is the usual state, not one to light up.
 
 ### D-201 — After 1.12.0: text that couldn’t be saved, two windows on one note
-- **Date:** 28 Dec 2026 · **Status:** Built; the messages as drawn and OK’d by Davit; to be tried by Davit.
+- **Date:** 28 Dec 2026 · **Status:** Built; the messages as drawn and OK’d by Davit. Too rare to try by hand (Davit, 28 Dec 2026): the tests, the review and CI stand for it.
 - **A tab at a line’s end in a shared list (SPACE-09):** it became a space in the shared copy when your pin or reminder had gone in at the very end of the line. Taken out there, a field now takes the space before it, the one it came with (cosmetic; found by CI’s longer fuzz run).
 - **A write that failed was only half known (DATA-01, older, 1.11.0 too).** The change stayed in memory, so saving the same text again answered OK and wrote nothing; quitting lost it. D-200’s retry in the editor therefore did nothing for a note. Now the workspace itself owns what a file couldn’t take: it tries again until it is written, keeps it in `unwritten.json` for the next start, and says so (02, DATA-01).
   - *Not selected:* a retry in each editor (gone with the editor, and blind to task lists); answering “not saved” to the editor (it would send the text again and again: Flint has it, and the message says where it stands).
