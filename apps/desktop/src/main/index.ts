@@ -21,6 +21,7 @@ import {
   safeStorage,
   session,
   shell,
+  webContents,
 } from 'electron';
 import {
   Channels,
@@ -78,6 +79,7 @@ import {
   saveClipboard,
   type Selection,
 } from './capture/selection.js';
+import { keepLargeCursor } from './cursor-size.js';
 import { UnwrittenFile } from './storage/unwritten.js';
 import { beforeLosing, named, UnsavedNotice, type QuitAnswer } from './unsaved.js';
 import type { PictureView, RestartState, UnsavedState } from '../shared/ipc.js';
@@ -2329,6 +2331,8 @@ async function start(): Promise<void> {
     },
     log,
   });
+  // D-205: a larger Windows cursor stays as its user set it.
+  void keepLargeCursor(app, () => webContents.getAllWebContents());
   void agents.start().catch((error: unknown) => log(`agents: start failed: ${String(error)}`));
   // AGENT-04: where Claude Code's skills are; a test run has its own home, never the user's.
   const testHome = testDataDirectory();

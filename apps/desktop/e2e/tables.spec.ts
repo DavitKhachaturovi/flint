@@ -1467,6 +1467,20 @@ test('a picture in mini’s note opens large in the main window; mini keeps the 
   // The zoom cursor only where there is something to open.
   await expect(pictures.first()).toHaveCSS('cursor', /zoom-in/);
   await expect(mini.locator('.fl-media-missing')).not.toHaveCSS('cursor', /zoom-in/);
+  // Flint's own cursor, its hot spot in the lens; the system's only stands in for it.
+  await app.evaluate(({ BrowserWindow }) => {
+    const seen = globalThis as unknown as { cursor?: unknown };
+    BrowserWindow.getAllWindows()
+      .find((each) => each.webContents.getURL().includes('mini'))
+      ?.webContents.on('cursor-changed', (_event, type, _image, scale = 1, _size, spot) => {
+        seen.cursor = [type, (spot?.x ?? 0) / scale, (spot?.y ?? 0) / scale];
+      });
+  });
+  await mini.locator('.cm-line', { hasText: 'Album.' }).hover();
+  await pictures.first().hover();
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as unknown as { cursor?: unknown }).cursor))
+    .toEqual(['custom', 12, 12]);
   // Being edited in mini, the last letters not saved yet.
   await mini.locator('.cm-line', { hasText: 'End.' }).click();
   await mini.keyboard.press('End');
