@@ -79,7 +79,7 @@ import {
   type Selection,
 } from './capture/selection.js';
 import { UnwrittenFile } from './storage/unwritten.js';
-import { beforeLosing, UnsavedNotice, type QuitAnswer } from './unsaved.js';
+import { beforeLosing, named, UnsavedNotice, type QuitAnswer } from './unsaved.js';
 import type { RestartState, UnsavedState } from '../shared/ipc.js';
 import { SnapshotStore } from './storage/snapshots.js';
 import { zipFolder } from './storage/zip.js';
@@ -2043,9 +2043,20 @@ async function start(): Promise<void> {
       return { ok: false, problem: 'That folder has no Flint lists.' };
     if (how !== 'open' && check.state === 'flint')
       return { ok: false, problem: 'That folder already has Flint lists: open them instead.' };
+    // D-201: a move copies the files as they are: what one of them hasn't got would stay behind.
+    const leftBehind = async (): Promise<string | null> => {
+      if (how !== 'move' || (await workspace.retryUnwritten())) return null;
+      const names = workspace.unwrittenLists().map((each) => each.name);
+      return `${named(names)} ${names.length > 1 ? 'aren’t' : 'isn’t'} saved yet, so the folder wasn’t moved. Try again in a moment.`;
+    };
+    const waiting = await leftBehind();
+    if (waiting) return { ok: false, problem: waiting };
     // D-201: Flint restarts on the other folder: not with text that is nowhere on disk.
     if (!(await leaveForAnotherFolder()))
       return { ok: false, problem: 'Something isn’t saved yet, so the folder wasn’t changed.' };
+    // A save still under way before is over now, and may have been refused.
+    const refused = await leftBehind();
+    if (refused) return { ok: false, problem: refused };
     if (how === 'move') {
       const clash = await clashes(folder.folder, path);
       if (clash)
