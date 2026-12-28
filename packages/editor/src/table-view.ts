@@ -80,6 +80,53 @@ export function cellAt(state: EditorState, at: number): CellAt | null {
   return { table, row, column: Math.min(column, Math.max(0, table.columns - 1)) };
 }
 
+/** D-200: goes to a cell its row hasn't got (a row written with fewer cells than the header). */
+const toMissingCell = StateEffect.define<CellPlace & { readonly from: number }>();
+
+/**
+ * D-200: the active cell when its row hasn't got it: drawn, but with no place in the text. The
+ * note's caret then stands at the row's end, which alone would mean the row's last cell. It lasts
+ * until the caret goes elsewhere; typing makes the cell (`setCell`), a visit writes nothing.
+ */
+const missingCell = StateField.define<(CellPlace & { readonly from: number }) | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const effect of tr.effects) if (effect.is(toMissingCell)) return effect.value;
+    if (!value || tr.selection) return null;
+    return tr.docChanged ? { ...value, from: tr.changes.mapPos(value.from, -1) } : value;
+  },
+});
+
+/** The cell the note's caret is in, one its row hasn't got included. */
+export function activeCell(state: EditorState): CellAt | null {
+  const selection = state.selection.main;
+  const here = selection.empty ? cellAt(state, selection.head) : null;
+  const missing = state.field(missingCell, false);
+  if (!here || !missing) return here;
+  const { table, row } = here;
+  return missing.from === table.from &&
+    missing.row === row &&
+    missing.column < table.columns &&
+    !table.rows[row]?.cells[missing.column]
+    ? { ...here, column: missing.column }
+    : here;
+}
+
+/** The caret into a cell, at an offset in its text (one its row hasn't got: remembered). */
+function intoCell(
+  state: EditorState,
+  table: ParsedTable,
+  row: number,
+  column: number,
+  offset: number | 'end',
+): { selection: { anchor: number }; effects?: StateEffect<unknown> } {
+  const cell = table.rows[row]?.cells[column];
+  return {
+    selection: { anchor: cellPosition(state, cell, row, table, offset) },
+    ...(!cell && { effects: toMissingCell.of({ from: table.from, row, column }) }),
+  };
+}
+
 /** The position in the note for an offset into a cell's shown text (`\|` counts as one). */
 export function cellPosition(
   state: { readonly doc: Text },
@@ -194,8 +241,7 @@ const cellRange = StateField.define<CellRange | null>({
     if (!next) return null;
     if (!set && tr.docChanged && !tr.annotation(onRange)) return null;
     if (!set && !tr.docChanged && !tr.selection) return next;
-    const selection = tr.state.selection.main;
-    const here = selection.empty ? cellAt(tr.state, selection.head) : null;
+    const here = activeCell(tr.state);
     const from = set ? next.from : tr.changes.mapPos(next.from, -1);
     if (!here || here.table.from !== from || !samePlace(here, next.anchor)) return null;
     const head = {
@@ -265,7 +311,7 @@ let undoToast: { readonly view: EditorView; readonly hide: () => void } | null =
  * step, so the toast goes as soon as the note changes again (Proposed: it would take back
  * something else); after it, the note has the keys again (the active cell's editor, if any).
  */
-function offerUndo(view: EditorView, text: string): void {
+export function offerUndo(view: EditorView, text: string): void {
   undoToast?.hide();
   const hide = announceUndo(text, () => {
     undoToast = null;
@@ -477,11 +523,10 @@ class TableWidget extends WidgetType {
     if (holder.key === `${row}:${column}`) return;
     event.preventDefault();
     const point = { x: event.clientX, y: event.clientY };
-    const cell = live.rows[row]?.cells[column];
     focusNextCell = true;
     pendingClick = point;
     view.dispatch({
-      selection: { anchor: cellPosition(view.state, cell, row, live, 'end') },
+      ...intoCell(view.state, live, row, column, 'end'),
       userEvent: 'select.pointer',
     });
   }
@@ -1140,10 +1185,9 @@ function goTo(
   column: number,
   at: 'start' | 'end',
 ): void {
-  const cell = table.rows[row]?.cells[column];
   focusNextCell = true;
   view.dispatch({
-    selection: { anchor: cellPosition(view.state, cell, row, table, at === 'start' ? 0 : 'end') },
+    ...intoCell(view.state, table, row, column, at === 'start' ? 0 : 'end'),
     scrollIntoView: true,
     userEvent: 'select',
   });
@@ -1395,19 +1439,35 @@ function cellEditor(
             ?.annotation(Transaction.userEvent);
           const set = view.state.changes(changes);
           const cell = here.table.rows[here.row]?.cells[here.column];
-          const start = cell
-            ? set.mapPos(cell.textFrom === cell.textTo ? cell.from : cell.textFrom, 1)
-            : set.mapPos(here.table.rows[here.row]?.to ?? here.table.to, 1);
           const lead = typed.length - typed.trimStart().length;
           const shown = typed
             .trimStart()
             .slice(0, Math.max(0, update.state.selection.main.head - lead));
           // The caret's place in the note: the text before it as `setCell` writes it (D-154: the
           // same escaping, so a backslash before it, or a pipe, never shifts it).
-          const offset = escapeCell(shown).length + (cell && cell.textFrom === cell.textTo ? 1 : 0);
+          let anchor: number;
+          if (cell) {
+            const empty = cell.textFrom === cell.textTo;
+            const start = set.mapPos(empty ? cell.from : cell.textFrom, 1);
+            anchor = start + escapeCell(shown).length + (empty ? 1 : 0);
+          } else {
+            // D-200: a cell the row has only now: where it stands in the new text.
+            const doc = set.apply(view.state.doc);
+            const { from, to } = here.table;
+            const after = parseTable(doc, set.mapPos(from, -1), set.mapPos(to, 1));
+            anchor = after
+              ? cellPosition(
+                  { doc },
+                  after.rows[here.row]?.cells[here.column],
+                  here.row,
+                  after,
+                  shown.length,
+                )
+              : set.mapPos(here.table.rows[here.row]?.to ?? to, 1);
+          }
           view.dispatch({
             changes: set,
-            selection: { anchor: Math.min(start + offset, set.newLength) },
+            selection: { anchor: Math.min(anchor, set.newLength) },
             userEvent: event ?? 'input',
           });
         }),
@@ -1421,7 +1481,7 @@ function decorate(state: EditorState): DecorationSet {
   const raw = state.field(rawTable, false) ?? null;
   const selected = state.field(cellRange, false) ?? null;
   const selection = state.selection.main;
-  const at = selection.empty ? cellAt(state, selection.head) : null;
+  const at = activeCell(state);
   const ranges: Range<Decoration>[] = [];
   for (const table of tablesIn(state)) {
     if (raw !== null && raw >= table.from && raw <= table.to) continue;
@@ -1860,7 +1920,9 @@ let lastInTable: { view: EditorView; at: number } | null = null;
 export function tablePaletteCommands(): TableCommand[] {
   const last = lastInTable;
   if (!last || !last.view.dom.isConnected) return [];
-  const here = cellAt(last.view.state, last.at);
+  const { state } = last.view;
+  const here =
+    (state.selection.main.head === last.at && activeCell(state)) || cellAt(state, last.at);
   return here ? tableCommands(last.view, here) : [];
 }
 
@@ -1876,6 +1938,7 @@ const trackCaret = EditorView.updateListener.of((update) => {
 export function tables(): Extension {
   return [
     rawTable,
+    missingCell,
     cellRange,
     tableDecorations,
     wholeTables,

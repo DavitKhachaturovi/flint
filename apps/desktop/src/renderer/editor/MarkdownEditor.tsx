@@ -206,7 +206,7 @@ export function MarkdownEditor(props: {
     // D-198: something only added at the end (a capture) shows while the note is typed in, too.
     if (
       pending.current &&
-      editor.hasFocus &&
+      typingIn(editor) &&
       !latest.current.locked &&
       !(current !== '' && next.startsWith(current))
     )
@@ -243,6 +243,13 @@ export function MarkdownEditor(props: {
 
   return <div ref={host} className={`md-editor ${className}`} />;
 }
+
+/**
+ * D-200: whether the keyboard is in the note, a table's cell included: a cell has an editor of its
+ * own, so the note's has no focus then, and a change from outside took back what was being typed.
+ */
+const typingIn = (editor: EditorView): boolean =>
+  editor.hasFocus || (document.hasFocus() && editor.dom.contains(document.activeElement));
 
 /** D-109: a change that came from outside (a save, another window's typing): not typing here. */
 const fromOutside = Annotation.define<boolean>();

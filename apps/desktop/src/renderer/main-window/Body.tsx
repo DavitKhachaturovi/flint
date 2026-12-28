@@ -239,7 +239,10 @@ function BodyView(props: {
                 ]
               : []),
             ...(trash
-              ? ['divider' as const, { label: 'Delete', action: () => trash.click() }]
+              ? [
+                  'divider' as const,
+                  { label: picture ? 'Delete image' : 'Delete', action: () => trash.click() },
+                ]
               : []),
           ],
           { x: event.clientX, y: event.clientY },

@@ -197,6 +197,39 @@ test('a picture stays drawn beside the caret; ← steps into its markdown (D-141
   await expect(picture).not.toContainText('![picture]');
 });
 
+test('Backspace after a picture takes it whole; Delete image in its menu too, with Undo (MEDIA-02, D-200)', async () => {
+  const file = (): Promise<string> => readFile(join(flint, 'Preview.md'), 'utf8');
+  const before = await file();
+  const images = main.locator('.note-editor .cm-fl-image img');
+  await expect(images).toHaveCount(1);
+  // From the next line, ← puts the caret right after the picture.
+  await caretAtEnd('After the picture.');
+  await main.keyboard.press('Home');
+  await main.keyboard.press('ArrowLeft');
+  await main.keyboard.press('Backspace');
+  await expect(images).toHaveCount(0);
+  await expect(editor()).not.toContainText('![picture');
+  await expect.poll(file).toBe(before.replace('![picture](attachments/image-01.png)', ''));
+  await main.keyboard.press('Control+z');
+  await expect(images).toHaveCount(1);
+  await expect.poll(file).toBe(before);
+  // Delete, from right before it.
+  await main.keyboard.press('Home');
+  await main.keyboard.press('Delete');
+  await expect(images).toHaveCount(0);
+  await main.keyboard.press('Control+z');
+  await expect(images).toHaveCount(1);
+  // The menu: its line goes with it; the toast's Undo brings it back.
+  await images.click({ button: 'right' });
+  await main.locator('.fl-menu .fl-menu-item', { hasText: 'Delete image' }).click();
+  await expect(images).toHaveCount(0);
+  await expect.poll(file).not.toContain('![picture]');
+  expect(await file()).not.toMatch(/\n\n\n/);
+  await main.locator('.toast', { hasText: 'Deleted image' }).getByText('Undo').click();
+  await expect(images).toHaveCount(1);
+  await expect.poll(file).toBe(before);
+});
+
 test("a picture's Edit markdown reveals its raw link with the caret in the address (D-141 Q3)", async () => {
   await line('First item').click();
   await main.locator('.note-editor .cm-fl-image img').click({ button: 'right' });

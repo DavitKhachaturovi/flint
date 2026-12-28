@@ -531,6 +531,7 @@ Interaction details (keys, visuals, motion) live in [03](03-ux-and-design-langua
 - Built in 1.2.0 (D-141, D-144, D-149).
 
 ---
+- **D-200 (Davit):** a row written with fewer cells than the header is drawn with all of them, and the ones it hasn’t got work like any other: a click, Tab, the arrows and Shift+click reach them. A visit writes nothing; typing makes the cell (and the empty ones before it).
 
 ## 7. Media
 
@@ -548,6 +549,7 @@ Interaction details (keys, visuals, motion) live in [03](03-ux-and-design-langua
 - **D-87:** a picture's right-click menu (body and note thumbnails, the composer's chips, and the image viewer, which gets one): **Copy image**, **Open in viewer**, **Open in default app**, **Show in folder**.
 - **D-89:** the image viewer's right-click menu works (Copy image, Open in default app, Show in folder); other files' menus have Open in default app and Show in folder.
 - **D-91:** "Open in viewer" in a picture's menu in a note or the panel opens the viewer (it did nothing).
+- **D-200 (Davit):** **Delete image** in a picture’s right-click menu, in notes and task bodies: its markdown goes, with its line when it was alone on it, with Undo; the file stays in `attachments/` (MEDIA-04). **Backspace** right after a picture, or **Delete** right before it, takes the whole picture (it took the last character of its hidden markdown, which then stood there broken).
 
 ### MEDIA-03 — Large files are linked, not copied (v1, D-84)
 - ~~Warn when adding a file above a size threshold.~~ **D-84 (replaces the warning):** no hard size limit. Up to **25 MB** a file is copied into `attachments/`; above it, it is added **as a link to its original location** at once (nothing copied).

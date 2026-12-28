@@ -3,6 +3,7 @@ import {
   defaultKeymap,
   history,
   historyKeymap,
+  isolateHistory,
   indentLess,
   indentMore,
 } from '@codemirror/commands';
@@ -47,7 +48,7 @@ import { slashCommands } from './slash.js';
 import { findInNote } from './find.js';
 import { matchFlash } from './match-flash.js';
 import { blockMarkers, buildPreview } from './preview.js';
-import { keepTextOutOfTables, tables } from './table-view.js';
+import { keepTextOutOfTables, offerUndo, tables } from './table-view.js';
 import { durationMs, reducedMotion } from './motion.js';
 import { checkSvg } from './check.js';
 import { NOTE_SYNTAX } from './syntax.js';
@@ -504,7 +505,7 @@ export const previewMode = new Compartment();
 export const sourceMode = (on: boolean): Extension =>
   on
     ? [keepTextOutOfTables]
-    : [livePreview, previewClicks, clicksDontReveal, pictureCaret, tables()];
+    : [livePreview, previewClicks, clicksDontReveal, pictureCaret, pictureKeys, tables()];
 
 /** Everything the note editor is made of, for a new editor state. */
 export function editorExtensions(options: EditorOptions): Extension[] {
@@ -671,6 +672,12 @@ function formatMenu(host: () => CommandHost & MenuHost): Extension {
                     },
                   ]
                 : []),
+              // D-200.
+              {
+                label: picture ? 'Delete image' : 'Delete',
+                disabled: view.state.readOnly,
+                action: () => deletePicture(view, media, picture ? 'image' : 'attachment'),
+              },
               'divider',
             ]
           : [];
@@ -825,8 +832,7 @@ const clicksDontReveal = EditorState.transactionFilter.of((tr) => {
 /** D-141 Q3: an embedded object's Edit markdown: its raw markdown, the caret where its address
  * starts (**Proposed**). */
 function editMarkdown(view: EditorView, element: HTMLElement): void {
-  let node = syntaxTree(view.state).resolveInner(view.posAtDOM(element), 1) as SyntaxNode | null;
-  while (node && node.name !== 'Image') node = node.parent;
+  const node = imageNode(view, element);
   if (!node) return;
   const address = node.getChild('URL');
   view.focus();
@@ -835,6 +841,83 @@ function editMarkdown(view: EditorView, element: HTMLElement): void {
     scrollIntoView: true,
   });
 }
+
+/** The markdown of a drawn picture, video or file. */
+function imageNode(view: EditorView, element: HTMLElement): SyntaxNode | null {
+  let node = syntaxTree(view.state).resolveInner(view.posAtDOM(element), 1) as SyntaxNode | null;
+  while (node && node.name !== 'Image') node = node.parent;
+  return node;
+}
+
+/**
+ * MEDIA-02, D-200: Delete image in a picture's menu: its markdown goes, with its line when it was
+ * alone on it (one blank line stays where two would meet), as one undo step with an Undo toast.
+ * The file stays in attachments/ (MEDIA-04).
+ */
+function deletePicture(view: EditorView, element: HTMLElement, what: string): void {
+  const node = imageNode(view, element);
+  if (!node || view.state.readOnly) return;
+  const { doc } = view.state;
+  let { from, to } = node;
+  const line = doc.lineAt(from);
+  if (
+    to <= line.to &&
+    doc.sliceString(line.from, from).trim() + doc.sliceString(to, line.to).trim() === ''
+  ) {
+    const before = line.number > 1 ? doc.line(line.number - 1) : null;
+    const after = line.number < doc.lines ? doc.line(line.number + 1) : null;
+    const blank = (each: typeof before): boolean => each !== null && each.text.trim() === '';
+    if (after) {
+      from = line.from;
+      to = blank(before) && blank(after) ? Math.min(after.to + 1, doc.length) : after.from;
+    } else {
+      from = before ? before.to : line.from;
+      to = line.to;
+    }
+  }
+  view.focus();
+  view.dispatch({
+    changes: { from, to },
+    selection: { anchor: from },
+    annotations: isolateHistory.of('full'),
+    userEvent: 'delete.picture',
+  });
+  offerUndo(view, `Deleted ${what}`);
+}
+
+/**
+ * D-200: Backspace right after a drawn picture, or Delete right before it, takes the picture, not
+ * the last character of its hidden markdown (which then stood there, broken). With its markdown
+ * shown (the caret inside it) the keys are the text's.
+ */
+function erasePicture(side: -1 | 1): (view: EditorView) => boolean {
+  return (view) => {
+    const { state } = view;
+    const caret = state.selection.main;
+    if (state.readOnly || state.selection.ranges.length > 1 || !caret.empty) return false;
+    const line = state.doc.lineAt(caret.head);
+    const picture = blockMarkers(state, [{ from: line.from, to: line.to }]).find(
+      (marker) => marker.kind === 'image' && (side < 0 ? marker.to : marker.from) === caret.head,
+    );
+    if (!picture) return false;
+    view.dispatch({
+      changes: { from: picture.from, to: picture.to },
+      annotations: isolateHistory.of('full'),
+      scrollIntoView: true,
+      userEvent: side < 0 ? 'delete.backward' : 'delete.forward',
+    });
+    return true;
+  };
+}
+
+const pictureKeys: Extension = Prec.highest(
+  keymap.of([
+    { key: 'Backspace', run: erasePicture(-1), shift: erasePicture(-1) },
+    { key: 'Mod-Backspace', run: erasePicture(-1) },
+    { key: 'Delete', run: erasePicture(1) },
+    { key: 'Mod-Delete', run: erasePicture(1) },
+  ]),
+);
 
 /** D-84: every `](old)` in the editor's text becomes `](next)` (Copy into Flint); false if none. */
 export function replaceLink(view: EditorView, old: string, next: string): boolean {

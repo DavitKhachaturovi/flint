@@ -1197,6 +1197,68 @@ test('a paste from a cell a short row hasn’t got selects what it filled, the c
   await expect.poll(short).toBe(SHORT);
 });
 
+test('a cell a short row hasn’t got is clicked, tabbed to and typed into like any other (D-200)', async () => {
+  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Short' }).first().click();
+  await expect(cell(0, 0)).toHaveText('a');
+  const text = async (): Promise<string> =>
+    (await readFile(join(flint, 'Short.md'), 'utf8')).split('---\n')[2] ?? '';
+  const active = table().locator('.cm-fl-cell-active');
+  const isActive = async (row: number, column: number): Promise<void> => {
+    await expect(active).toHaveCount(1);
+    await expect(active).toHaveAttribute('data-row', String(row));
+    await expect(active).toHaveAttribute('data-column', String(column));
+    await expect(active.locator('.cm-content')).toBeFocused();
+  };
+  // Row 1 is written `| 1 |`: its cells 2 and 3 are only drawn.
+  const before = await text();
+  await editCell(1, 2);
+  await isActive(1, 2);
+  await editCell(1, 1);
+  await isActive(1, 1);
+  // Only a visit: nothing is written.
+  await main.keyboard.press('Tab');
+  await isActive(1, 2);
+  await main.keyboard.press('Shift+Tab');
+  await main.keyboard.press('Shift+Tab');
+  await isActive(1, 0);
+  await main.keyboard.press('Tab');
+  await isActive(1, 1);
+  await main.keyboard.press('Tab');
+  await isActive(1, 2);
+  await main.keyboard.press('Tab');
+  await isActive(2, 0);
+  await main.keyboard.press('ArrowUp');
+  expect(await text()).toBe(before);
+  // Typed into: the text and the caret stay in that cell, the others as they were.
+  await editCell(1, 2);
+  await main.keyboard.type('new one');
+  await isActive(1, 2);
+  await expect(cell(1, 2)).toHaveText('new one');
+  await expect(cell(1, 0)).toHaveText('1');
+  await expect.poll(text).toContain('| 1 |  | new one |\n| 2 | 3 | 4 |');
+  await main.keyboard.press('Escape');
+});
+
+test('typing in a cell isn’t undone by a change arriving from outside at that moment (D-200)', async () => {
+  const path = join(flint, 'Twice.md');
+  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Twice' }).first().click();
+  await expect(editor()).toContainText('middle');
+  const first = main.locator('.note-editor .cm-fl-table').first();
+  await first.locator('[data-row="1"][data-column="1"]').click();
+  // Another program (or sync) writes the note while the typing goes on (it is saved 600 ms after
+  // the last key, so nothing of it is in the file yet).
+  await main.keyboard.type('one ');
+  await writeFile(path, TWICE.replace('Intro.', 'Intro, changed elsewhere.'));
+  await main.keyboard.type('two three four five six seven', { delay: 60 });
+  await expect(first.locator('[data-row="1"][data-column="1"]')).toHaveText(
+    'one two three four five six seven',
+  );
+  await expect
+    .poll(() => readFile(path, 'utf8'))
+    .toContain('| test | one two three four five six seven |');
+  await main.keyboard.press('Escape');
+});
+
 test('an edge drag in a note just opened from the sidebar: Ctrl+Z undoes it (D-144)', async () => {
   await main.locator('.nav:not(.flip-ghost)', { hasText: 'Tables' }).first().click();
   await expect(cell(1, 0)).toHaveText('Alex');

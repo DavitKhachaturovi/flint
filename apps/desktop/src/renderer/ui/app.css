@@ -1487,8 +1487,7 @@ textarea:not([readonly], [disabled]) {
 
 .body-toggle:hover,
 .body-toggle.open,
-.subtasks-toggle:hover,
-.subtasks-toggle.open {
+.subtasks-toggle:hover {
   color: var(--fl-text-primary);
 }
 

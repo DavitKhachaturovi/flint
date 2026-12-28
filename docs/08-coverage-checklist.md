@@ -1465,3 +1465,6 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 10 | Export as PDF… | DATA-05 · Built (Proposed look) | 02, `note-pdf.test.ts`, `feedback.spec.ts` |
 | 11 | Copy ID; `find` takes an ID | AGENT-01 · Built | 02, `agents.test.ts`, `feedback.spec.ts` |
 | 12 | The space card fits the window, long names end in "…", Add beside an address, scroll bars clear of rounded corners | SPACE-05, SPACE-08 · Built | 02, 09, `feedback.spec.ts` |
+| 13 | Table cells a short row hasn’t got: clicked, tabbed to, typed into | NOTE-10 · Built | 02, D-200, `tables.spec.ts` |
+| 14 | A picture deleted whole by Backspace or Delete, and by Delete image | MEDIA-02 · Built | 02, D-200, `live-preview.spec.ts` |
+| 15 | The popup’s pickers and menus never cut off | CAP-11 · Built | D-200, `feedback.spec.ts` |

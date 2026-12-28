@@ -730,7 +730,11 @@ const room = {
   grow: (height: number): void => {
     document.body.style.paddingBottom = '';
     const margin = parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
-    document.body.style.paddingBottom = `${margin + height}px`;
+    // D-200: `height` is what the window lacks, and the window can still be taller than the page
+    // (its least height, or a line just gone): then the page has that much to catch up first, else
+    // the menu's end is cut off.
+    const spare = Math.max(0, window.innerHeight - document.body.getBoundingClientRect().height);
+    document.body.style.paddingBottom = `${margin + height + spare}px`;
   },
   release: (): void => {
     document.body.style.paddingBottom = '';

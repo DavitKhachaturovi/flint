@@ -402,7 +402,12 @@ test('the capture popup’s Note mode: Ctrl+J, plain text, the latest quick note
           attachments: [],
           notice: null,
           lists: [{ id: 'work', name: 'Work', mode: 'tasks' }],
-          notes: [{ id: 'plan', label: 'Roadmap', quick: false, made: 1 }],
+          notes: ['Roadmap', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'].map((label, index) => ({
+            id: index === 0 ? 'plan' : `none${index}`,
+            label,
+            quick: false,
+            made: 100 - index,
+          })),
           latestNote: null,
           linkPatterns: [],
           builtInLinksOff: [],
@@ -439,6 +444,13 @@ test('the capture popup’s Note mode: Ctrl+J, plain text, the latest quick note
   await popup.locator('.note-mode').click();
   await box.fill('one more thing');
   await target.click();
+  // D-200: the picker is whole: the window grows as far as it needs, also when it was taller than
+  // its page.
+  const picker = popup.locator('.fl-picker');
+  await expect(picker).toBeVisible();
+  await expect
+    .poll(() => picker.evaluate((each) => window.innerHeight - each.getBoundingClientRect().bottom))
+    .toBeGreaterThanOrEqual(8);
   await popup.locator('.fl-picker .fl-picker-row', { hasText: 'Roadmap' }).click();
   await expect(target).toHaveText('Roadmap');
   await expect(box).toBeFocused();
