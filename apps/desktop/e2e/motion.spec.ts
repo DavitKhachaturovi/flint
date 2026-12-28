@@ -477,6 +477,17 @@ test('the motion census: every action moves, or is instant by a decision (UI-10,
     await main.keyboard.press('Control+Shift+E');
     await expect(grid).toHaveCount(1);
   });
+  // D-203: the line that says so eases in and out, its Turn off as the key.
+  const said = main.locator('.main .note-source');
+  await step(main, 'A note: Source mode’s line comes in', 'motion', async () => {
+    await main.keyboard.press('Control+Shift+E');
+    await expect(said).toBeVisible();
+  });
+  await step(main, 'A note: Turn off in Source mode’s line', 'motion', async () => {
+    await said.locator('button').click();
+    await expect(said).toHaveCount(0);
+    await expect(grid).toHaveCount(1);
+  });
   // NOTE-10, D-141 Q12: a table's active cell has a ring that glides; a new row fades in.
   const tableCell = (row: number, column: number) =>
     main.locator(`.main .note-card .cm-fl-table [data-row="${row}"][data-column="${column}"]`);

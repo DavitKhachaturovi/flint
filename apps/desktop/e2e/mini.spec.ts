@@ -588,6 +588,19 @@ test('the Note tab: made on the first keystroke, one window edits it at a time (
   await main.locator('.sidebar > .nav[data-key="@today"]').click();
 });
 
+test('the Note tab: a note in Source mode says so, with Turn off (NOTE-09, D-203)', async () => {
+  const editor = mini.locator('.mini-editor .cm-content');
+  const said = mini.locator('.mini-note .note-source');
+  await editor.click();
+  await expect(editor).toBeFocused();
+  await expect(said).toHaveCount(0);
+  await mini.keyboard.press('Control+Shift+E');
+  await expect(said).toHaveText('Source mode·Turn off');
+  await said.getByRole('button', { name: 'Turn off' }).click();
+  await expect(said).toHaveCount(0);
+  await expect(editor).toBeFocused();
+});
+
 test('the Note tab: a reminder never takes the caret, typing goes on; D/S/O stay text (D-110)', async () => {
   const editor = mini.locator('.mini-editor .cm-content');
   await editor.click();

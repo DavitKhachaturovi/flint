@@ -6,6 +6,7 @@ import { UnsavedLine } from '../ui/Unsaved.js';
 import { MarkdownEditor } from '../editor/MarkdownEditor.js';
 import { useNoteEditing, type EditorWindow } from '../editor/note-editing.js';
 import type { ShowImage } from './Body.js';
+import { SourceLine } from './SourceLine.js';
 
 const SAVE_AFTER_MS = 600;
 const RETRY_SAVE_MS = 3000;
@@ -193,6 +194,10 @@ export function NoteEditor(props: {
           {editing.elsewhere}
         </p>
       )}
+      <SourceLine
+        on={props.source === true && id !== ''}
+        onOff={() => void window.flintMain.noteSource(id, false)}
+      />
       <MarkdownEditor
         text={base}
         className={[

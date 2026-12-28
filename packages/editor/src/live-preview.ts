@@ -500,11 +500,14 @@ export interface EditorOptions {
 /** NOTE-09, D-141: the live preview, or none in Source mode (switched with `sourceMode`). */
 export const previewMode = new Compartment();
 
+/** D-203: Source mode's line stays over the top of a scrolled note: the caret keeps clear of it. */
+const SOURCE_LINE_PX = 26;
+
 /** The live preview's parts: none in Source mode, where every line is its raw markdown (text
  * typed under a table still stays out of it there, D-144). */
 export const sourceMode = (on: boolean): Extension =>
   on
-    ? [keepTextOutOfTables]
+    ? [keepTextOutOfTables, EditorView.scrollMargins.of(() => ({ top: SOURCE_LINE_PX }))]
     : [livePreview, previewClicks, clicksDontReveal, pictureCaret, pictureKeys, tables()];
 
 /** Everything the note editor is made of, for a new editor state. */

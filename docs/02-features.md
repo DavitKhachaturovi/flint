@@ -517,6 +517,7 @@ Interaction details (keys, visuals, motion) live in [03](03-ux-and-design-langua
 - A per-note toggle that shows the whole note as raw markdown in the same editor, with Flint's font: an escape hatch when the live preview gets in the way. The file never changes.
 - In the Ctrl+K palette and as a checked item in the note's right-click menu, next to Monospace; remembered per note on this machine like Monospace (UI state). Also in mini mode's Note tab; Monospace still applies in it; switching crossfades (off with reduce-motion). Not for task bodies.
 - **Shortcut: Ctrl+Shift+E** (grill Q5; pairs with Monospace's Ctrl+Shift+M; Ctrl+E stays inline code, D-106, built with this work). **Built in 1.1.0** (D-141 step 5); the palette has Source mode / Source mode off while a note is open, and Monospace / Monospace off beside it (D-142). Text formatting is not in the palette: a deliberate exception to D-106 (D-142).
+- **It says so (D-203):** while a note is in Source mode, a quiet line over its text reads **Source mode · Turn off**, in the main window and in mini mode's Note tab. It stays at the top while the note scrolls.
 
 ### NOTE-10 — Tables (v1.2, D-141)
 - GFM tables (`| Column | … |`) render as real tables in the note editor, mini mode's Note tab and task bodies (edited and rendered; grill Q9) instead of raw text. Edits write back only the bytes that changed: the alignment row, padding and escaped pipes stay as they were.

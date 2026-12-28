@@ -3239,6 +3239,54 @@ a.auto-link {
   caret-color: transparent;
 }
 
+/* NOTE-09, D-203: a note in Source mode says so over its text, with the way back. It stays at the
+   top while the note scrolls (the key may be pressed far down), on the card's own ground. It takes
+   and gives back its room, the column's gap included, as the temporary sort's line does. */
+.note-source {
+  --note-source-gap: 14px;
+
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  margin: -8px 0;
+  padding: 0 4px;
+  overflow: hidden;
+  background: var(--fl-ground-card);
+  font-size: var(--fl-size-meta);
+  color: var(--fl-text-muted);
+  animation: note-source-in var(--fl-dur-state) cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+.note-source.still {
+  animation: none;
+}
+
+.note-source.leaving {
+  pointer-events: none;
+  animation: note-source-out var(--fl-dur-state) ease-in forwards;
+}
+
+@keyframes note-source-in {
+  from {
+    height: 0;
+    margin-block: calc(-1 * var(--note-source-gap)) 0;
+    opacity: 0;
+  }
+}
+
+@keyframes note-source-out {
+  to {
+    height: 0;
+    margin-block: calc(-1 * var(--note-source-gap)) 0;
+    opacity: 0;
+  }
+}
+
 .panel-back {
   margin-left: -6px;
   margin-right: -4px;
@@ -3596,13 +3644,15 @@ body[data-tour-step='5'] .main .row .pin-hover {
   }
 }
 
-.sort-indicator button {
+.sort-indicator button,
+.note-source button {
   color: var(--fl-text-secondary);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-.sort-indicator button:hover {
+.sort-indicator button:hover,
+.note-source button:hover {
   color: var(--fl-text-primary);
 }
 

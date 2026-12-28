@@ -43,6 +43,14 @@ const NOTE = [
   'After the picture.',
   '',
 ].join('\n');
+/** Longer than the window, a picture at its end. */
+const LONG = [
+  '---\nflint: 1\nid: long\nmode: note\n---',
+  ...Array.from({ length: 80 }, (_, at) => `Paragraph ${at + 1}.\n`),
+  '![last](attachments/image-01.png)',
+  'The end.',
+  '',
+].join('\n');
 
 let dataDirectory: string;
 let flint: string;
@@ -67,6 +75,7 @@ test.beforeAll(async () => {
   await mkdir(join(flint, 'attachments'), { recursive: true });
   await writeFile(join(flint, 'attachments', 'image-01.png'), PIXEL);
   await writeFile(join(flint, 'Preview.md'), NOTE);
+  await writeFile(join(flint, 'Long read.md'), LONG);
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && key !== 'ELECTRON_RUN_AS_NODE') env[key] = value;
@@ -312,6 +321,66 @@ test('Source mode shows the whole note raw (Ctrl+Shift+E, the menu, the palette)
   await main.keyboard.press('Enter');
   await expect(line('First item').locator('.cm-fl-bullet')).toHaveCount(1);
   expect(await readFile(join(flint, 'Preview.md'), 'utf8')).toBe(before);
+});
+
+test('a note in Source mode says so, with Turn off; in view far down a long note (NOTE-09, D-203)', async () => {
+  const open = (name: string): Promise<void> =>
+    main.locator('.nav:not(.flip-ghost)', { hasText: name }).first().click();
+  const said = main.locator('.note-source');
+  const picture = editor().locator('.fl-media img');
+  await main.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { sourceMotion: string[] }).sourceMotion = seen;
+    document.addEventListener('animationstart', (event) => seen.push(event.animationName), true);
+  });
+  const motion = (): Promise<string[]> =>
+    main.evaluate(() => (window as unknown as { sourceMotion: string[] }).sourceMotion);
+  await expect(said).toHaveCount(0);
+  await expect(picture).toHaveCount(1);
+  await caretAtEnd('First item');
+  await main.keyboard.press('Control+Shift+E');
+  await expect(said).toHaveText('Source mode·Turn off');
+  await expect(picture).toHaveCount(0);
+  await expect.poll(motion).toContain('note-source-in');
+  // Turn off: the note formatted again, the line gone, the caret still where it was.
+  await said.getByRole('button', { name: 'Turn off' }).click();
+  await expect(picture).toHaveCount(1);
+  await expect(said).toHaveCount(0);
+  expect(await motion()).toContain('note-source-out');
+  await expect(editor()).toBeFocused();
+
+  // Far down a long note the line is in view, and ↑ never takes the caret under it.
+  await open('Long read');
+  await expect(line('Paragraph 1.')).toBeVisible();
+  await line('Paragraph 1.').click();
+  await main.keyboard.press('Control+End');
+  await expect(line('The end.')).toBeInViewport();
+  await expect(said).toHaveCount(0);
+  await main.keyboard.press('Control+Shift+E');
+  await expect(said).toBeInViewport({ ratio: 1 });
+  await expect(line('![last]')).toHaveText('![last](attachments/image-01.png)');
+  for (let at = 0; at < 60; at++) await main.keyboard.press('ArrowUp');
+  // The editor scrolls with the next frame after the key.
+  const clear = (): Promise<number> =>
+    main.evaluate(() => {
+      const caret = window.getSelection()?.getRangeAt(0).startContainer;
+      const element = caret instanceof Element ? caret : caret?.parentElement;
+      const at = element?.closest('.cm-line')?.getBoundingClientRect().top ?? -1;
+      return at - (document.querySelector('.note-source')?.getBoundingClientRect().bottom ?? 0);
+    });
+  await expect.poll(clear).toBeGreaterThanOrEqual(-1);
+
+  // It is remembered: opened again, the line is simply there; the palette takes it away too.
+  await open('Preview');
+  await expect(picture).toHaveCount(1);
+  await expect(said).toHaveCount(0);
+  await open('Long read');
+  await expect(said).toHaveClass(/still/);
+  await typeInPalette(main, 'Source mode off');
+  await main.keyboard.press('Enter');
+  await expect(said).toHaveCount(0);
+  await open('Preview');
+  await expect(picture).toHaveCount(1);
 });
 
 test('Ctrl+E makes the word at the caret inline code; Ctrl+Z undoes it (D-106, D-141 Q5)', async () => {
