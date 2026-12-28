@@ -1205,8 +1205,17 @@ test('a paste from a cell a short row hasn’t got selects what it filled, the c
   await expect.poll(short).toBe(SHORT);
 });
 
+/** Opens a note and waits until the one before it has left the page: two notes, two tables. */
+const openAlone = async (name: 'Short' | 'Last' | 'Shared' | 'Newer'): Promise<void> => {
+  const first = name === 'Newer' ? 'Intro.' : name;
+  await main.locator('.nav:not(.flip-ghost)', { hasText: name }).first().click();
+  await expect(main.locator('.note-editor .cm-line', { hasText: first }).first()).toBeVisible();
+  await expect(main.locator('.note-editor')).toHaveCount(1);
+  await expect(table()).toHaveCount(1);
+};
+
 test('a cell a short row hasn’t got is clicked, tabbed to and typed into like any other (D-200)', async () => {
-  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Short' }).first().click();
+  await openAlone('Short');
   await expect(cell(0, 0)).toHaveText('a');
   const text = async (): Promise<string> =>
     (await readFile(join(flint, 'Short.md'), 'utf8')).split('---\n')[2] ?? '';
@@ -1269,7 +1278,7 @@ test('typing in a cell isn’t undone by a change arriving from outside at that 
 
 test('a short last row at the note’s end: its missing cell is typed into, undone and typed into again (D-200)', async () => {
   const read = (): Promise<string> => readFile(join(flint, 'Last.md'), 'utf8');
-  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Last' }).first().click();
+  await openAlone('Last');
   await expect(cell(1, 0)).toHaveText('1');
   await editCell(1, 2);
   await main.keyboard.type('xy');
@@ -1284,7 +1293,7 @@ test('a short last row at the note’s end: its missing cell is typed into, undo
 test('a cell with the keyboard: a change from outside shows once nothing waits, the caret in its cell (D-200)', async () => {
   const path = join(flint, 'Shared.md');
   const read = (): Promise<string> => readFile(path, 'utf8');
-  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Shared' }).first().click();
+  await openAlone('Shared');
   await expect(cell(1, 1)).toHaveText('b1');
   await editCell(1, 1);
   // Typed and taken back: nothing to save, and the change made meanwhile isn't written over.
@@ -1317,7 +1326,7 @@ test('a cell takes the editing over from mini mode; one of a note that can’t b
       const hooks = (globalThis as { __flintE2E?: Record<string, () => void> }).__flintE2E;
       return hooks?.[which]?.();
     }, name);
-  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Shared' }).first().click();
+  await openAlone('Shared');
   await call('showMini');
   await expect.poll(() => app.windows().some((page) => page.url().includes('mini'))).toBe(true);
   const mini = app.windows().find((page) => page.url().includes('mini')) as Page;
@@ -1341,7 +1350,7 @@ test('a cell takes the editing over from mini mode; one of a note that can’t b
   await call('hideMini');
   await main.keyboard.press('Escape');
 
-  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Newer' }).first().click();
+  await openAlone('Newer');
   await expect(cell(1, 1)).toHaveText('d');
   await editCell(1, 1);
   await main.keyboard.type('lost?');
@@ -1418,7 +1427,7 @@ test('a task’s notes: a change from elsewhere shows and isn’t written over; 
 test('Backspace at a note’s end just as it saves: the letter doesn’t come back (D-200)', async () => {
   const path = join(flint, 'Shared.md');
   const read = (): Promise<string> => readFile(path, 'utf8');
-  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Shared' }).first().click();
+  await openAlone('Shared');
   await editor().locator('.cm-line', { hasText: 'End.' }).click();
   await main.keyboard.press('Control+End');
   await main.keyboard.type('Hello');
@@ -1473,7 +1482,7 @@ test('the Undo toast goes with its note’s editor: another note opened (D-144)'
 
 test('a click under a read-only note’s table never changes its text: no line is made (D-144)', async () => {
   const read = (): Promise<string> => readFile(join(flint, 'Newer.md'), 'utf8');
-  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Newer' }).first().click();
+  await openAlone('Newer');
   await expect(cell(1, 1)).toHaveText('d');
   await expect(main.locator('.note-editor .cm-content').first()).toHaveAttribute(
     'aria-readonly',
