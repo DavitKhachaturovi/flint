@@ -817,7 +817,7 @@ export class SyncEngine {
    * run begins with it, as the first one does when Flint starts, before anything can be typed.
    * `late`: once aborted, what it finds counts for nothing (a list took too long to read).
    */
-  async look(late?: AbortSignal): Promise<void> {
+  async look(late?: { readonly aborted: boolean }): Promise<void> {
     const { local, state } = this;
     let more = false;
     const looked: Landing[] = [];
