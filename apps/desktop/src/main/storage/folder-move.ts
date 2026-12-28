@@ -316,6 +316,7 @@ export async function copyForMove(
     files: {},
     made: [],
   };
+  let begun = false;
   try {
     const links: Link[] = [];
     const files = await filesIn(from, links);
@@ -327,14 +328,29 @@ export async function copyForMove(
     const before = await readRecord(options.record);
     for (const place of new Set([...(before ? [before.to] : []), to])) {
       const move = await moveFolderIn(place);
-      const earlier: MoveRecord =
+      let earlier: MoveRecord =
         before?.to === place ? before : { ...record, to: place, phase: 'copied' };
+      if (move === 'flint' && earlier.phase === 'placing') {
+        // Names of it are in place already: they go back first. If they can't, it stays as it is,
+        // marked as cut off.
+        const back =
+          (await asPlaced(earlier)) &&
+          (await putBack(earlier, options).then(
+            () => true,
+            () => false,
+          ));
+        if (!back && place === to)
+          throw new MoveProblem('something was changed in the new folder meanwhile');
+        if (!back) continue;
+        earlier = { ...earlier, phase: 'copied' };
+      }
       if (move === 'kept' || (move === 'flint' && !(await stillTheSame({ ...earlier, from }))))
         await keepCopy(earlier, options);
       else if (move === 'flint') await takeBack({ to: place, made: earlier.made }, options);
     }
     record = { ...record, made: await missingFolders(to) };
     await step?.('record the move');
+    begun = true;
     await writeRecord(options.record, record);
     const stage = join(to, MOVE_FOLDER);
     await step?.('make the folder');
@@ -362,7 +378,8 @@ export async function copyForMove(
     return { ok: true, files: files.size };
   } catch (error) {
     const problem = said(error);
-    await takeBack(record, options).catch(() => undefined);
+    // Only what this move made: before it began, what is there is an earlier one's.
+    if (begun) await takeBack(record, options).catch(() => undefined);
     return { ok: false, problem };
   }
 }

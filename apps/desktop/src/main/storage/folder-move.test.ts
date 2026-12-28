@@ -454,6 +454,58 @@ describe('what the review found (D-209)', { timeout: 60_000 }, () => {
     }
   });
 
+  it('fourth look 1: an earlier copy that can’t be put aside is left alone, whatever fails', async () => {
+    for (const how of ['held', 'the folder in use can’t be read', 'the record can’t be written']) {
+      await rm(base, { recursive: true, force: true, maxRetries: 5 });
+      used = from;
+      await fill();
+      const whole = await all(from);
+      expect((await copyForMove(from, to, { record })).ok).toBe(true);
+      await rm(from, { recursive: true });
+      expect(await finish(), how).toMatchObject({ moved: false });
+      if (how !== 'the folder in use can’t be read') {
+        await mkdir(from);
+        await writeFile(join(from, 'Inbox.md'), LIST('inbox', 'New'));
+      }
+      const held = how === 'held' ? await open(copyOf('attachments', 'shot.png')) : null;
+      try {
+        const again = await copyForMove(from, to, {
+          record,
+          step: (step) =>
+            how === 'the record can’t be written' && step === 'keep the copy'
+              ? Promise.reject(Object.assign(new Error('full'), { code: 'ENOSPC' }))
+              : Promise.resolve(),
+        });
+        expect(again.ok, how).toBe(false);
+      } finally {
+        await held?.close();
+      }
+      const left = { ...(await all(copyOf())), ...(await all(join(to, KEPT_COPY))) };
+      expect(left, how).toEqual(whole);
+    }
+  });
+
+  it('fourth look 2: moved elsewhere while an earlier move is half in place: no half folder passes for a whole one', async () => {
+    for (const how of ['untouched', 'something added there']) {
+      await rm(base, { recursive: true, force: true, maxRetries: 5 });
+      used = from;
+      await fill();
+      expect((await copyForMove(from, to, { record })).ok).toBe(true);
+      await stopBefore('place Work.md');
+      if (how !== 'untouched') await writeFile(join(to, 'Mine.md'), 'mine');
+      if (how !== 'untouched') await writeFile(join(to, 'Inbox.md'), 'mine, too');
+      const third = join(base, 'Third');
+      expect((await copyForMove(from, third, { record })).ok, how).toBe(true);
+      if (how === 'untouched') expect(await readdir(to).catch(() => []), how).toEqual([]);
+      else {
+        expect((await checkFolder(to, from, {})).refused, how).toMatch(/cut off/);
+        expect(await readFile(join(to, 'Inbox.md'), 'utf8')).toBe('mine, too');
+      }
+      expect(await finish(), how).toEqual({ moved: true, from, to: third });
+      expect(await all(third), how).toEqual(await all(from));
+    }
+  });
+
   it('third look 3: a small folder made anew with files of the same names is another one', async () => {
     await rm(join(from, 'attachments'), { recursive: true });
     await rm(join(from, 'Spaces'), { recursive: true });
