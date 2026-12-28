@@ -138,6 +138,24 @@ function wholeOf(node: TaskNode): string {
   ].join('\n');
 }
 
+/** One sequence of a list: its keys, and those under the Completed heading (null: it has none). */
+interface Siblings {
+  readonly keys: readonly string[];
+  readonly at: ReadonlyMap<string, number>;
+  readonly heading: number | null;
+}
+
+function siblingsOf(keys: readonly string[]): Siblings {
+  const at = new Map(keys.map((key, index) => [key, index]));
+  return { keys, at, heading: at.get(COMPLETED) ?? null };
+}
+
+/** Whether a key is under the Completed heading there; null when it isn't there, or no heading is. */
+function under({ at, heading }: Siblings, key: string): boolean | null {
+  const index = at.get(key);
+  return index === undefined || heading === null ? null : index > heading;
+}
+
 class Index {
   readonly tasks = new Map<string, Found>();
   readonly docs = new Map<string, FlintDocument>();
@@ -160,6 +178,7 @@ class Index {
       blocks: input.blocks.map((block) => (block.kind === 'task' ? own(block) : block)),
     };
     this.docs.set(list, document);
+    this.tops.delete(list);
     for (const block of document.blocks) {
       if (block.kind !== 'task') continue;
       this.tasks.set(block.key, { list, parent: null, node: block });
@@ -170,13 +189,19 @@ class Index {
     }
   }
 
-  /** The keys of the siblings around a task (top-level blocks, or a parent's subtasks). */
-  siblings(list: string, parent: string | null): string[] {
+  private readonly tops = new Map<string, Siblings>();
+
+  /** The siblings around a task (top-level blocks, or a parent's subtasks). */
+  siblings(list: string, parent: string | null): Siblings {
     const document = this.docs.get(list);
-    if (!document) return [];
-    if (parent === null) return blockKeys(document.blocks);
+    if (!document) return siblingsOf([]);
+    if (parent === null) {
+      const known = this.tops.get(list) ?? siblingsOf(blockKeys(document.blocks));
+      this.tops.set(list, known);
+      return known;
+    }
     const found = this.tasks.get(parent);
-    return found && found.list === list ? subtaskKeys(found.node) : [];
+    return siblingsOf(found && found.list === list ? subtaskKeys(found.node) : []);
   }
 }
 
@@ -185,16 +210,35 @@ class Index {
  * so tasks added or deleted around it don't count as moves.
  */
 function stablePredecessor(
-  sequence: readonly string[],
+  { keys, at }: Siblings,
   key: string,
-  shared: ReadonlySet<string>,
+  shared: (candidate: string) => boolean,
 ): string | null {
-  const index = sequence.indexOf(key);
-  for (let at = index - 1; at >= 0; at--) {
-    const candidate = sequence[at] as string;
-    if (shared.has(candidate)) return candidate;
+  for (let index = (at.get(key) ?? -1) - 1; index >= 0; index--) {
+    const candidate = keys[index] as string;
+    if (shared(candidate)) return candidate;
   }
   return null;
+}
+
+/**
+ * Whether a task of the merged list goes under the Completed heading: where a PC has it; where they
+ * differ, as the one that changed it has it. Null: nobody says.
+ */
+function sidesOf(
+  mine: Siblings,
+  theirs: Siblings,
+  base: Siblings,
+): (key: string) => boolean | null {
+  // (A heading that went with its last task: what was under it no longer is.)
+  const on = (side: Siblings, key: string): boolean | null =>
+    under(side, key) ?? (base.heading !== null && side.at.has(key) ? false : null);
+  return (key) => {
+    const [here, there] = [on(mine, key), on(theirs, key)];
+    if (here === null || there === null || here === there) return here ?? there ?? false;
+    // (Without a heading all of it was above.)
+    return base.at.has(key) ? !(under(base, key) ?? false) : null;
+  };
 }
 
 function moved(index: Index, base: Index, key: string): boolean {
@@ -204,41 +248,32 @@ function moved(index: Index, base: Index, key: string): boolean {
   if (now.list !== was.list || now.parent !== was.parent) return true;
   const here = index.siblings(now.list, now.parent);
   const there = base.siblings(was.list, was.parent);
-  const inHere = new Set(here);
-  const shared = new Set(there.filter((candidate) => inHere.has(candidate)));
+  // Completed or opened again: that task moved, not the one that was beside it.
+  const crossed = (candidate: string): boolean =>
+    (under(here, candidate) ?? false) !== (under(there, candidate) ?? false);
+  if (crossed(key)) return true;
+  const shared = (candidate: string): boolean =>
+    here.at.has(candidate) && there.at.has(candidate) && !crossed(candidate);
   return stablePredecessor(here, key, shared) !== stablePredecessor(there, key, shared);
 }
 
 /**
  * A merged list's top level with its tasks on the right side of the Completed heading, which one PC
- * may have made while the other added tasks beside the one completed: under it goes what a PC has
- * there, above it anything else. Where the PCs differ, the one that changed it counts.
+ * may have made while the other added tasks beside the one completed.
  */
-function besideHeading(
-  merged: readonly string[],
-  mine: readonly string[],
-  theirs: readonly string[],
-  base: readonly string[],
-): string[] {
-  const heading = merged.indexOf(COMPLETED);
-  if (heading < 0) return [...merged];
-  /** Whether that side has the task under the heading; null when it doesn't say. */
-  const under = (side: readonly string[], key: string): boolean | null => {
-    const [at, of] = [side.indexOf(key), side.indexOf(COMPLETED)];
-    return at < 0 || of < 0 ? null : at > of;
-  };
-  const wanted = (key: string, now: boolean): boolean => {
-    const [here, there] = [under(mine, key), under(theirs, key)];
-    if (here === null || there === null || here === there) return here ?? there ?? false;
-    const was = under(base, key);
-    return was === null ? now : !was;
-  };
+function besideHeading(merged: readonly string[], side: (key: string) => boolean | null): string[] {
+  let heading = merged.indexOf(COMPLETED);
+  if (heading < 0) {
+    // One PC took it away with the last task under it, the other put one there meanwhile.
+    if (!merged.some((key) => !key.startsWith(OTHER) && side(key))) return [...merged];
+    heading = merged.length;
+  }
   const [above, below]: [string[], string[]] = [[], []];
   const [up, down]: [string[], string[]] = [[], []];
   merged.forEach((key, at) => {
     if (at === heading) return;
     const now = at > heading;
-    const right = key.startsWith(OTHER) ? now : wanted(key, now);
+    const right = key.startsWith(OTHER) ? now : (side(key) ?? now);
     (right === now ? (now ? below : above) : right ? down : up).push(key);
   });
   // (Blank lines right above the heading stay there.)
@@ -616,6 +651,8 @@ export function mergeTaskLists(
       theirSeq: readonly string[],
       baseSeq: readonly string[],
       parent: string | null,
+      /** Whether a task goes under the Completed heading (top level). */
+      below: (key: string) => boolean | null = () => null,
     ): string[] => {
       const belongs = (key: string, place: 'mine' | 'theirs'): boolean => {
         if (key.startsWith(OTHER)) return false;
@@ -642,9 +679,13 @@ export function mergeTaskLists(
           ? !baseSet.has(key) && !mineSet.has(key)
           : belongs(key, 'theirs') && !result.includes(key);
         if (!incoming) continue;
-        let anchor = -1;
+        // Under the heading at least; and beside a task only on the same side of it.
+        const side = key.startsWith(OTHER) ? null : below(key);
+        let anchor = side ? result.indexOf(COMPLETED) : -1;
         for (let back = at - 1; back >= 0; back--) {
-          const found = result.indexOf(theirSeq[back] as string);
+          const beside = theirSeq[back] as string;
+          if (side !== null && (beside === COMPLETED || below(beside) === !side)) continue;
+          const found = result.indexOf(beside);
           if (found >= 0) {
             anchor = found;
             break;
@@ -675,7 +716,8 @@ export function mergeTaskLists(
     const [mineTop, theirTop, baseTop] = [mineDoc, theirDoc, baseDoc].map((document) =>
       document ? blockKeys(document.blocks) : [],
     ) as [string[], string[], string[]];
-    const top = besideHeading(order(mineTop, theirTop, baseTop, null), mineTop, theirTop, baseTop);
+    const below = sidesOf(siblingsOf(mineTop), siblingsOf(theirTop), siblingsOf(baseTop));
+    const top = besideHeading(order(mineTop, theirTop, baseTop, null, below), below);
     const subtaskSeq = (index: Index, key: string): string[] => {
       const found = index.tasks.get(key);
       return found && found.list === list ? subtaskKeys(found.node) : [];
