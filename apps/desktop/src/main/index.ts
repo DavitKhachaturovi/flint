@@ -79,7 +79,7 @@ import {
   type Selection,
 } from './capture/selection.js';
 import { UnwrittenFile } from './storage/unwritten.js';
-import { beforeLosing, UnsavedNotice } from './unsaved.js';
+import { beforeLosing, UnsavedNotice, type QuitAnswer } from './unsaved.js';
 import type { UnsavedState } from '../shared/ipc.js';
 import { SnapshotStore } from './storage/snapshots.js';
 import { zipFolder } from './storage/zip.js';
@@ -648,6 +648,10 @@ async function start(): Promise<void> {
   // waking up and at the next start.
   const unwrittenFile = new UnwrittenFile(join(app.getPath('userData'), 'unwritten.json'), log);
   const unwrittenBefore = await unwrittenFile.load();
+  /** The ways out of Flint (D-201: each asks first when text would be lost); set below. */
+  let quitFlint = (): void => app.quit();
+  let restartToUpdate = (): void => undefined;
+  let leaveForAnotherFolder = (): Promise<boolean> => Promise.resolve(true);
   /** Told to the windows once they exist. */
   let tellUnsaved: (state: UnsavedState) => void = () => undefined;
   const unsaved = new UnsavedNotice((state) => tellUnsaved(state));
@@ -1331,7 +1335,7 @@ async function start(): Promise<void> {
   });
   // APP-03, D-106: Quit Flint from the palette (explicit, as the tray's).
   ipcMain.on(Channels.mainQuit, (event) => {
-    if (owns(event.sender)) app.quit();
+    if (owns(event.sender)) quitFlint();
   });
   // NAV-01, D-106: the Ctrl+K palette's search.
   ipcMain.handle(Channels.mainSearch, async (event, query: unknown, scope: unknown) => {
@@ -2039,6 +2043,9 @@ async function start(): Promise<void> {
       return { ok: false, problem: 'That folder has no Flint lists.' };
     if (how !== 'open' && check.state === 'flint')
       return { ok: false, problem: 'That folder already has Flint lists: open them instead.' };
+    // D-201: Flint restarts on the other folder: not with text that is nowhere on disk.
+    if (!(await leaveForAnotherFolder()))
+      return { ok: false, problem: 'Something isn’t saved yet, so the folder wasn’t changed.' };
     if (how === 'move') {
       const clash = await clashes(folder.folder, path);
       if (clash)
@@ -2512,21 +2519,95 @@ async function start(): Promise<void> {
     });
   });
 
-  const askBeforeLosing = async (names: string): Promise<'again' | 'copy' | 'quit'> => {
-    // Tests never show a dialog.
-    if (e2eHooks()) return 'quit';
-    const { response } = await dialog.showMessageBox({
-      type: 'warning',
-      message: `${names} ${names.includes(' and ') ? 'aren’t' : 'isn’t'} saved`,
-      detail:
-        'Flint couldn’t write the changes, nor keep a copy of them: the disk may be full. Make some room and try again, or copy the text first. If you quit now, the changes are lost.',
-      buttons: ['Try again', 'Copy text', 'Quit without saving'],
-      defaultId: 0,
-      cancelId: 0,
-      noLink: true,
-    });
-    return response === 1 ? 'copy' : response === 2 ? 'quit' : 'again';
+  /** D-201: the question before text that is nowhere on disk is lost; `staying`: still possible. */
+  const askBeforeLosing = async (names: string, staying: boolean): Promise<QuitAnswer> => {
+    const message = `${names} ${names.includes(' and ') ? 'aren’t' : 'isn’t'} saved`;
+    const answers: readonly QuitAnswer[] = [staying ? 'stay' : 'again', 'copy', 'quit'];
+    const testing = e2eHooks();
+    let answer: QuitAnswer | 'open';
+    if (testing) {
+      // Tests never show a dialog.
+      (testing.quitQuestions ??= []).push(message);
+      answer = testing.quitAnswers?.shift() ?? 'quit';
+    } else {
+      const box: Electron.MessageBoxOptions = {
+        type: 'warning',
+        message,
+        detail: staying
+          ? 'Flint couldn’t write the changes, nor keep a copy of them: the disk may be full. If you quit now, they are lost. Flint keeps trying while it is open.'
+          : 'Flint couldn’t write the changes, nor keep a copy of them: the disk may be full. Make some room and try again, or copy the text first. If you quit now, they are lost.',
+        buttons: [staying ? 'Keep Flint open' : 'Try again', 'Copy text', 'Quit without saving'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      };
+      const { response } =
+        !mainWindow.isDestroyed() && mainWindow.isVisible()
+          ? await dialog.showMessageBox(mainWindow, box)
+          : await dialog.showMessageBox(box);
+      answer = answers[response] ?? 'stay';
+    }
+    log(`asked before quitting: something isn’t saved anywhere; answer: ${answer}`);
+    if (answer === 'open') return new Promise(() => undefined);
+    return answer;
   };
+  /** The lists whose changes may be lost: said to the question, and not asked about again. */
+  let givenUp: ReadonlySet<string> = new Set();
+  const askIfLost = (staying: boolean): Promise<boolean> =>
+    beforeLosing({
+      lost: async () => {
+        // None, or all of them given up already.
+        if (workspace.unwrittenLists().every((each) => givenUp.has(each.path))) return [];
+        await unwrittenFile.settled();
+        if (unwrittenFile.safe) return [];
+        await workspace.retryUnwritten();
+        unwrittenFile.set(workspace.unwrittenAll());
+        await unwrittenFile.settled();
+        if (unwrittenFile.safe) return [];
+        return workspace
+          .unwrittenLists()
+          .filter((each) => !givenUp.has(each.path))
+          .map((each) => each.name);
+      },
+      ask: async (names) => {
+        const answer = await askBeforeLosing(names, staying);
+        if (answer === 'quit')
+          givenUp = new Set(workspace.unwrittenLists().map((each) => each.path));
+        return answer;
+      },
+      copy: () =>
+        copyText(
+          workspace
+            .unwrittenLists()
+            .map((each) => unsaved.text(each.listId) ?? '')
+            .join('\n\n'),
+        ),
+    });
+  let leaving: Promise<boolean> | null = null;
+  /**
+   * D-201: every way out of Flint asks this first, while all of it still runs: whether it may quit.
+   * What is being written is waited for (at most 3 s), as text just typed may be refused only now.
+   */
+  const mayLeave = (): Promise<boolean> => {
+    leaving ??= Promise.race([
+      workspace.settled(),
+      new Promise((resolve) => setTimeout(resolve, 3000)),
+    ])
+      .then(() => askIfLost(true))
+      .catch((error: unknown) => {
+        log(`before quitting: ${String(error)}`);
+        return true;
+      })
+      .finally(() => {
+        leaving = null;
+      });
+    return leaving;
+  };
+  quitFlint = () => void mayLeave().then((may) => may && app.quit());
+  restartToUpdate = () => void mayLeave().then((may) => may && updates?.restart());
+  leaveForAnotherFolder = mayLeave;
+  const quitHooks = e2eHooks();
+  if (quitHooks) quitHooks.quit = quitFlint;
 
   // D-138: a quit waits (at most 3 s) for what is still being written: a capture handed over a
   // moment ago, the draft Esc just sent, a list change, the pins and Today's order.
@@ -2558,25 +2639,8 @@ async function start(): Promise<void> {
     void Promise.race([saved, cap])
       // D-201: a full disk may have refused both the file and Flint's own copy.
       .then(() =>
-        beforeLosing({
-          lost: async () => {
-            if (workspace.unwrittenLists().length === 0) return [];
-            await unwrittenFile.settled();
-            if (unwrittenFile.safe) return [];
-            await workspace.retryUnwritten();
-            unwrittenFile.set(workspace.unwrittenAll());
-            await unwrittenFile.settled();
-            return unwrittenFile.safe ? [] : workspace.unwrittenLists().map((each) => each.name);
-          },
-          ask: askBeforeLosing,
-          copy: () =>
-            copyText(
-              workspace
-                .unwrittenLists()
-                .map((each) => unsaved.text(each.listId) ?? '')
-                .join('\n\n'),
-            ),
-        }),
+        // Nearly always asked already (`mayLeave`); some of Flint has stopped: no way back from here.
+        askIfLost(false),
       )
       .catch((error: unknown) => log(`quitting: ${String(error)}`))
       .then(() => {
@@ -2866,8 +2930,8 @@ async function start(): Promise<void> {
       if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send);
       else send();
     },
-    quit: () => app.quit(),
-    restartToUpdate: () => updates?.restart(),
+    quit: () => quitFlint(),
+    restartToUpdate: () => restartToUpdate(),
   });
   // APP-06, D-136: updates from GitHub Releases. Installed builds only; test runs get a fake that
   // contacts nothing; development and benchmark builds have none (Settings says so).
@@ -3594,7 +3658,7 @@ async function start(): Promise<void> {
     if (owns(event.sender)) void updates?.check();
   });
   ipcMain.handle(Channels.mainUpdatesRestart, (event) => {
-    if (owns(event.sender)) updates?.restart();
+    if (owns(event.sender)) restartToUpdate();
   });
   ipcMain.handle(Channels.mainUpdatesToastSeen, (event) => {
     if (owns(event.sender)) updates?.toastSeen();

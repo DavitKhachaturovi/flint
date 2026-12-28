@@ -100,6 +100,14 @@ export interface E2EHooks {
   miniEdge?: () => { mode: 'card' | 'tab'; view: string; tab: unknown };
   miniStartCollapsed?: () => void;
   miniToggle?: () => void;
+  /**
+   * D-201: quits as the tray's Quit does; the answers to the question about text that is nowhere on
+   * disk, in order (tests never show a dialog; none left: quit; `open`: it stays unanswered), and
+   * the questions asked.
+   */
+  quit?: () => void;
+  quitAnswers?: ('stay' | 'again' | 'copy' | 'quit' | 'open')[];
+  quitQuestions?: string[];
   /** DATA-05, D-198: Export as PDF… writes here instead of asking. */
   savePdfTo?: string;
   /** AGENT-04: Save for claude.ai… writes here instead of asking (tests never show a dialog). */

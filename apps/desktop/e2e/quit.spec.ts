@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { execFile, execFileSync } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -78,6 +78,14 @@ function exitsWithin(ms: number): Promise<boolean> {
   });
 }
 
+/** Flint ends within `ms`; if not, how far its quit got. */
+async function exits(ms: number): Promise<void> {
+  if (await exitsWithin(ms)) return;
+  const log = await readFile(join(dataDirectory, 'logs', 'flint.log'), 'utf8');
+  const quitLines = log.split('\n').filter((each) => /quit|error/i.test(each));
+  throw new Error(`Flint still runs after ${ms} ms. Its quit so far:\n${quitLines.join('\n')}`);
+}
+
 /** Asks Flint to quit, as the tray's Quit does. */
 function quit(running: ElectronApplication): void {
   void running
@@ -99,6 +107,7 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   if (child && child.exitCode === null) child.kill();
   child = undefined;
+  await chmod(tripFile(), 0o666).catch(() => undefined);
   await rm(dataDirectory, { recursive: true, force: true });
 });
 
@@ -131,7 +140,7 @@ test('a quit while the popup fades out (opened from clipboard history, Esc keeps
   await popup.locator('#capture').press('Escape');
   await new Promise((resolve) => setTimeout(resolve, 50));
   quit(running);
-  expect(await exitsWithin(10_000), 'Flint exits').toBe(true);
+  await exits(10_000);
   const drafts = await readFile(join(dataDirectory, 'appdata', 'drafts.json'), 'utf8');
   expect(drafts).toContain('deploy the hotfix tonight');
   // Nothing threw on the way out (D-138: the closed popup's fade timer used to).
@@ -171,7 +180,7 @@ test('Restart to update quits cleanly with a draft in the popup (APP-06, CAP-08,
     .getByRole('button', { name: 'Restart now' })
     .click()
     .catch(() => undefined);
-  expect(await exitsWithin(10_000), 'Flint exits').toBe(true);
+  await exits(10_000);
   const log = await readFile(join(dataDirectory, 'logs', 'flint.log'), 'utf8');
   expect(log).toContain('restarting to install 9.9.9');
   // D-140: Flint hid and said so before the installer started.
@@ -179,6 +188,206 @@ test('Restart to update quits cleanly with a draft in the popup (APP-06, CAP-08,
   expect(log).not.toContain('main process error');
   const drafts = await readFile(join(dataDirectory, 'appdata', 'drafts.json'), 'utf8');
   expect(drafts).toContain('call the bank about the card');
+});
+
+/** What a test reads and sets of the quit question (D-201). */
+interface QuitHooks {
+  quit?: () => void;
+  quitAnswers?: string[];
+  quitQuestions?: string[];
+  copied?: string[];
+  updater?: { installs: number; emit: (event: string, arg?: unknown) => void };
+}
+const hooked = <T>(running: ElectronApplication, what: keyof QuitHooks): Promise<T> =>
+  running.evaluate(
+    (_electron, name) =>
+      (globalThis as { __flintE2E?: Record<string, unknown> }).__flintE2E?.[name] as T,
+    what,
+  );
+const answer = (running: ElectronApplication, answers: string[]): Promise<void> =>
+  running.evaluate((_electron, next) => {
+    const hooks = (globalThis as { __flintE2E?: QuitHooks }).__flintE2E;
+    if (hooks) hooks.quitAnswers = next;
+  }, answers);
+/** The tray's Quit. */
+const trayQuit = (running: ElectronApplication): void =>
+  void running
+    .evaluate(() => {
+      setTimeout(() => (globalThis as { __flintE2E?: QuitHooks }).__flintE2E?.quit?.(), 0);
+    })
+    .catch(() => undefined);
+const asked = async (running: ElectronApplication): Promise<string[]> =>
+  (await hooked<string[] | undefined>(running, 'quitQuestions')) ?? [];
+
+const TRIP = '---\nflint: 1\nid: trip\nmode: note\n---\n';
+const tripFile = (): string => join(dataDirectory, 'Flint', 'Trip.md');
+const ownCopy = (): string => join(dataDirectory, 'appdata', 'unwritten.json');
+const flintLog = (): Promise<string> => readFile(join(dataDirectory, 'logs', 'flint.log'), 'utf8');
+
+/** Text typed in a note that neither its file nor Flint's own copy can take. */
+async function nowhereToSave(): Promise<{ app: ElectronApplication; main: Page }> {
+  await writeFile(tripFile(), `${TRIP}Tickets`);
+  const running = await launch();
+  await running.main.locator('.nav', { hasText: 'Trip' }).click();
+  const note = running.main.locator('.note-editor .cm-content');
+  await expect(note).toHaveText('Tickets');
+  await chmod(tripFile(), 0o444);
+  // A folder that isn't empty, where Flint's copy would be: neither written nor deleted.
+  await mkdir(join(ownCopy(), 'in the way'), { recursive: true });
+  await note.click();
+  await running.main.keyboard.press('Control+End');
+  await running.main.keyboard.type(' for Alex');
+  await expect.poll(flintLog, { timeout: 20_000 }).toContain('not kept for the next start');
+  return running;
+}
+
+test('text that is nowhere on disk: Quit asks first; staying keeps it, and all of Flint; quitting anyway quits (D-201)', async () => {
+  const { app: running, main } = await nowhereToSave();
+  const note = main.locator('.note-editor .cm-content');
+  await answer(running, ['copy', 'stay']);
+  trayQuit(running);
+  await expect.poll(async () => (await asked(running)).length, { timeout: 15_000 }).toBe(2);
+  expect((await asked(running))[0]).toContain('“Trip” isn’t saved');
+  expect((await hooked<string[]>(running, 'copied')).at(-1)).toBe('Tickets for Alex');
+  // Nothing of Flint has stopped: no quit began, and typing, adding and capturing go on.
+  expect(await exitsWithin(1500)).toBe(false);
+  expect(await flintLog()).not.toMatch(/Z quitting/);
+  await expect(note).toHaveText('Tickets for Alex');
+  await note.click();
+  await main.keyboard.press('Control+End');
+  await main.keyboard.type(' and Sam');
+  await main.locator('.nav', { hasText: 'Inbox' }).click();
+  await main.locator('.main .composer-input').click();
+  await main.keyboard.type('Pack');
+  await main.keyboard.press('Enter');
+  await expect
+    .poll(() => readFile(join(dataDirectory, 'Flint', 'Inbox.md'), 'utf8'))
+    .toContain('Pack');
+  // Asked again at the next Quit, with what was typed since; that one quits.
+  await answer(running, ['quit']);
+  trayQuit(running);
+  await exits(15_000);
+  const log = await flintLog();
+  expect(log).toContain('quitting: windows closed');
+  expect(log).not.toContain('main process error');
+  expect(log).not.toMatch(/Trip|Alex/);
+  // Asked once for each Quit but the copy's second look: never again on the way out.
+  expect(log.match(/asked before quitting/g)).toHaveLength(3);
+});
+
+test('stayed: the text is saved by itself once its file can be written, and Quit asks no more (D-201)', async () => {
+  const { app: running } = await nowhereToSave();
+  await answer(running, ['stay']);
+  trayQuit(running);
+  await expect.poll(async () => (await asked(running)).length, { timeout: 15_000 }).toBe(1);
+  await chmod(tripFile(), 0o666);
+  await expect
+    .poll(() => readFile(tripFile(), 'utf8'), { timeout: 20_000 })
+    .toBe(`${TRIP}Tickets for Alex`);
+  await rm(ownCopy(), { recursive: true });
+  trayQuit(running);
+  await exits(15_000);
+  expect((await flintLog()).match(/asked before quitting/g)).toHaveLength(1);
+});
+
+test('text only Flint’s own copy could take: Quit asks nothing, and the next start writes it (D-201)', async () => {
+  await writeFile(tripFile(), `${TRIP}Tickets`);
+  const { app: running, main } = await launch();
+  await main.locator('.nav', { hasText: 'Trip' }).click();
+  const note = main.locator('.note-editor .cm-content');
+  await expect(note).toHaveText('Tickets');
+  await chmod(tripFile(), 0o444);
+  await note.click();
+  await main.keyboard.press('Control+End');
+  await main.keyboard.type(' for Alex');
+  await expect(note).toHaveText('Tickets for Alex');
+  await main.waitForTimeout(700);
+  trayQuit(running);
+  await exits(15_000);
+  expect(await flintLog()).not.toContain('asked before quitting');
+  expect(await readFile(tripFile(), 'utf8')).toBe(`${TRIP}Tickets`);
+  await chmod(tripFile(), 0o666);
+  const next = await launch();
+  await expect
+    .poll(() => readFile(tripFile(), 'utf8'), { timeout: 15_000 })
+    .toBe(`${TRIP}Tickets for Alex`);
+  await expect
+    .poll(async () => (await readdir(join(dataDirectory, 'appdata'))).includes('unwritten.json'))
+    .toBe(false);
+  trayQuit(next.app);
+  await exits(15_000);
+});
+
+test('Restart to update asks before the installer starts; staying starts none and hides nothing (APP-06, D-201)', async () => {
+  const { app: running, main } = await nowhereToSave();
+  await expect
+    .poll(() =>
+      running.evaluate(
+        () => (globalThis as { __flintE2E?: QuitHooks }).__flintE2E?.updater !== undefined,
+      ),
+    )
+    .toBe(true);
+  await running.evaluate(() =>
+    (globalThis as { __flintE2E?: QuitHooks }).__flintE2E?.updater?.emit('update-downloaded', {
+      version: '9.9.9',
+    }),
+  );
+  await answer(running, ['stay']);
+  await main.locator('.toast').getByRole('button', { name: 'Restart now' }).click();
+  await expect.poll(async () => (await asked(running)).length, { timeout: 15_000 }).toBe(1);
+  expect(await exitsWithin(1500)).toBe(false);
+  expect(
+    await running.evaluate(({ BrowserWindow }) => ({
+      installs: (globalThis as { __flintE2E?: QuitHooks }).__flintE2E?.updater?.installs,
+      visible: BrowserWindow.getAllWindows()
+        .find((each) => each.getTitle() === 'Flint')
+        ?.isVisible(),
+    })),
+  ).toEqual({ installs: 0, visible: true });
+  await answer(running, ['quit']);
+  await main.evaluate(() => window.flintMain.updatesRestart());
+  await exits(15_000);
+  expect(await flintLog()).toContain('restarting to install 9.9.9');
+});
+
+test('a quit that didn’t ask first (app.quit) asks on its way out, and ends (D-201)', async () => {
+  const { app: running } = await nowhereToSave();
+  await answer(running, ['again', 'copy', 'quit']);
+  quit(running);
+  await exits(20_000);
+  expect((await flintLog()).match(/asked before quitting/g)).toHaveLength(3);
+});
+
+/** Windows shuts down or signs out: what it sends to every window (WM_QUERYENDSESSION, then END). */
+async function windowsEnds(running: ElectronApplication): Promise<string> {
+  const handle = await running.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((each) => each.getTitle() === 'Flint')
+      ?.getNativeWindowHandle()
+      .readBigUInt64LE()
+      .toString(),
+  );
+  const script = `
+    Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);'
+    $h = [IntPtr]${handle}; $r = [IntPtr]::Zero
+    $asked = [W.U]::SendMessageTimeout($h, 0x11, [IntPtr]::Zero, [IntPtr]::Zero, 2, 5000, [ref]$r)
+    Write-Output "asked $asked answer $r"
+    $null = [W.U]::SendMessageTimeout($h, 0x16, [IntPtr]1, [IntPtr]::Zero, 2, 5000, [ref]$r)`;
+  return new Promise((resolve, reject) =>
+    execFile('powershell.exe', ['-NoProfile', '-Command', script], (error, out) =>
+      error ? reject(new Error(error.message)) : resolve(out),
+    ),
+  );
+}
+
+test('Windows shutting down is never held up: not by unsaved text, nor by the question left open (D-201)', async () => {
+  const { app: running } = await nowhereToSave();
+  await answer(running, ['open']);
+  trayQuit(running);
+  await expect.poll(async () => (await asked(running)).length, { timeout: 15_000 }).toBe(1);
+  // Yes, it may end; and Flint does.
+  expect(await windowsEnds(running)).toMatch(/asked [1-9]\d* answer 1/);
+  await exits(5000);
 });
 
 test('an error while quitting is logged and Flint still exits, with no error box (D-138)', async () => {
@@ -194,7 +403,7 @@ test('an error while quitting is logged and Flint still exits, with no error box
       setTimeout(() => electronApp.quit(), 0);
     })
     .catch(() => undefined);
-  expect(await exitsWithin(10_000), 'Flint exits').toBe(true);
+  await exits(10_000);
   const log = await readFile(join(dataDirectory, 'logs', 'flint.log'), 'utf8');
   expect(log).toContain('main process error');
   expect(log).toContain('thrown while quitting, on purpose');

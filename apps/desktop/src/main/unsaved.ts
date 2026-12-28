@@ -85,22 +85,24 @@ export function named(names: readonly string[]): string {
     : `“${first}” and ${names.length - 1} others`;
 }
 
+export type QuitAnswer = 'stay' | 'again' | 'copy' | 'quit';
+
 /**
- * The last word before quitting with text that is nowhere on disk (the list's file and Flint's own
- * copy both refused: a full disk): try again, copy it, or quit without it. Resolves once Flint may
- * quit.
+ * Before quitting with text that is nowhere on disk (the list's file and Flint's own copy both
+ * refused: a full disk): copy it, stay, or quit without it. Resolves to whether Flint may quit.
  */
 export async function beforeLosing(options: {
   /** The lists whose text is nowhere on disk; tries to write them first. */
   readonly lost: () => Promise<readonly string[]>;
-  readonly ask: (names: string) => Promise<'again' | 'copy' | 'quit'>;
+  readonly ask: (names: string) => Promise<QuitAnswer>;
   readonly copy: () => Promise<void>;
-}): Promise<void> {
+}): Promise<boolean> {
   for (;;) {
     const names = await options.lost();
-    if (names.length === 0) return;
+    if (names.length === 0) return true;
     const answer = await options.ask(named(names));
-    if (answer === 'quit') return;
+    if (answer === 'quit') return true;
+    if (answer === 'stay') return false;
     if (answer === 'copy') await options.copy();
   }
 }
