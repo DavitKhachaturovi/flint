@@ -957,6 +957,20 @@ export function App(): ReactElement {
       { dismiss: { label: 'Later' }, ms: UPDATE_TOAST_MS },
     );
   }, [updates, onScreen, showToast]);
+  // D-201: Restart to update never does nothing without a word.
+  useEffect(() => {
+    window.flintMain.onRestartState((state) => {
+      if (state === 'over') return hideToast();
+      if (state === 'waiting')
+        return showToast('Saving first, then Flint restarts', false, undefined, { ms: 25_000 });
+      showToast(
+        'Flint didn’t restart: something is still being saved',
+        false,
+        { label: 'Try again', run: () => void window.flintMain.updatesRestart() },
+        { dismiss: { label: 'Later' }, ms: UPDATE_TOAST_MS },
+      );
+    });
+  }, [hideToast, showToast]);
   /** Opens the sync card; null while its button isn't on screen. */
   const showSyncCard = useRef<(() => void) | null>(null);
   /** D-199: full drives already told about: again only once there was room in between. */

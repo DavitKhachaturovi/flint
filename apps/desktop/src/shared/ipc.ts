@@ -280,6 +280,8 @@ export const Channels = {
   mainUpdatesCheck: 'main:updates-check',
   /** D-136: "Restart now" / "Restart to update": the downloaded update installs, Flint starts again. */
   mainUpdatesRestart: 'main:updates-restart',
+  /** D-201: main → main window: Restart to update waits for what is being saved (RestartState). */
+  mainRestartState: 'main:restart-state',
   /** D-136: the "Update ready" toast was shown, or Later pressed (not shown again this session). */
   mainUpdatesToastSeen: 'main:updates-toast-seen',
   /** Main → main window: the updater's view changed. */
@@ -1071,6 +1073,12 @@ export type ListChange =
       readonly key: string;
       readonly to: { readonly list: string } | { readonly newList: string };
     };
+
+/**
+ * D-201: Restart to update: `waiting` for what is being saved; `busy`: that took too long, so Flint
+ * didn't restart; `over`: no longer waiting (it restarts, or the user chose to stay).
+ */
+export type RestartState = 'waiting' | 'busy' | 'over';
 
 /** D-201: a list or note whose file couldn't be written for a while: Flint has it, and keeps trying. */
 export interface UnsavedItem {

@@ -80,7 +80,7 @@ import {
 } from './capture/selection.js';
 import { UnwrittenFile } from './storage/unwritten.js';
 import { beforeLosing, UnsavedNotice, type QuitAnswer } from './unsaved.js';
-import type { UnsavedState } from '../shared/ipc.js';
+import type { RestartState, UnsavedState } from '../shared/ipc.js';
 import { SnapshotStore } from './storage/snapshots.js';
 import { zipFolder } from './storage/zip.js';
 import { displayAccelerator } from '../shared/accelerator.js';
@@ -2597,43 +2597,73 @@ async function start(): Promise<void> {
             .join('\n\n'),
         ),
     });
-  let leaving: Promise<boolean> | null = null;
+  /** The question, once for all who want to leave at the same time. */
+  let question: Promise<boolean> | null = null;
   /**
-   * D-201: every way out of Flint asks this first, while all of it still runs: whether it may quit.
-   * What is being written is waited for, as text just typed may be refused only now: at most 3 s for
-   * a quit, which waits and asks once more; `last`: the only chance to ask (an update's installer
-   * starts, another folder is used), so not without knowing.
+   * D-201: every way out of Flint asks this first, while all of it still runs: `go`, `stay` (the
+   * answer), `quitting` (already, by another way), or `busy`. What is being written is waited for, as
+   * text just typed may be refused only now: at most 3 s for a quit, which waits and asks once more;
+   * `last`: the only chance to ask (an update's installer starts, another folder is used), so
+   * `busy` rather than going without knowing. Each waits for itself: a Quit never for an update.
    */
-  const mayLeave = (last = false): Promise<boolean> => {
+  const mayLeave = async (last = false): Promise<'go' | 'stay' | 'busy' | 'quitting'> => {
     // The question is open: to it.
     if (asking && !mainWindow.isDestroyed()) showMain();
     // Quitting already: it goes on by itself, and what was answered isn't asked again.
-    if (quitSaves !== 'no') return Promise.resolve(false);
-    leaving ??= Promise.race([
+    if (quitSaves !== 'no') return 'quitting';
+    const settled = await Promise.race([
       workspace.settled().then(() => true),
       new Promise<boolean>((resolve) => setTimeout(() => resolve(false), last ? 20_000 : 3000)),
-    ])
-      .then((settled) => {
-        // An earlier "Quit without saving" that came to nothing (the folder wasn't changed) is over.
-        givenUp = new Map();
-        if (!settled && last) {
-          log('not leaving: what is being written takes too long');
-          return false;
-        }
-        return askIfLost(true);
-      })
-      .catch((error: unknown) => {
-        log(`before quitting: ${String(error)}`);
-        return true;
+    ]);
+    if (quitSaves !== 'no') return 'quitting';
+    if (!settled && last) {
+      log('not leaving: what is being written takes too long');
+      return 'busy';
+    }
+    if (!question) {
+      // An earlier "Quit without saving" that came to nothing (the folder wasn't changed) is over.
+      givenUp = new Map();
+      question = askIfLost(true)
+        .catch((error: unknown) => {
+          log(`before quitting: ${String(error)}`);
+          return true;
+        })
+        .finally(() => {
+          question = null;
+        });
+    }
+    return (await question) ? 'go' : 'stay';
+  };
+  quitFlint = () => void mayLeave().then((may) => may === 'go' && app.quit());
+  /** Restart to update is waiting (one press or several). */
+  let restarting = false;
+  restartToUpdate = () => {
+    if (restarting) return;
+    restarting = true;
+    const say = (state: RestartState): void => {
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send(Channels.mainRestartState, state);
+    };
+    // Said only when it takes a while.
+    let waiting = false;
+    const timer = setTimeout(() => {
+      waiting = true;
+      say('waiting');
+    }, 1000);
+    void mayLeave(true)
+      .then((may) => {
+        if (may === 'busy') {
+          // Also from the tray, with the window hidden: what was asked for didn't happen.
+          if (!mainWindow.isVisible()) showMain();
+          say('busy');
+        } else if (waiting) say('over');
+        if (may === 'go') updates?.restart();
       })
       .finally(() => {
-        leaving = null;
+        clearTimeout(timer);
+        restarting = false;
       });
-    return leaving;
   };
-  quitFlint = () => void mayLeave().then((may) => may && app.quit());
-  restartToUpdate = () => void mayLeave(true).then((may) => may && updates?.restart());
-  leaveForAnotherFolder = () => mayLeave(true);
+  leaveForAnotherFolder = async () => (await mayLeave(true)) === 'go';
   const quitHooks = e2eHooks();
   if (quitHooks) quitHooks.quit = quitFlint;
 

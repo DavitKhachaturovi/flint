@@ -26,6 +26,7 @@ import {
   type EditCommand,
   type ListAction,
   type ListActionOutcome,
+  type RestartState,
   type UnsavedAction,
   type UnsavedState,
   type ListChange,
@@ -272,6 +273,10 @@ export const main = {
   /** D-136: Check for updates; resolves when the check has started (the view follows). */
   updatesCheck(): Promise<void> {
     return invoke(Channels.mainUpdatesCheck) as Promise<void>;
+  },
+  /** D-201: Restart to update waits, or didn't restart. */
+  onRestartState(listener: (state: RestartState) => void): void {
+    ipcRenderer.on(Channels.mainRestartState, (_event, state: RestartState) => listener(state));
   },
   /** D-136: install the downloaded update and start again. */
   updatesRestart(): Promise<void> {

@@ -108,6 +108,7 @@ test.afterEach(async () => {
   if (child && child.exitCode === null) child.kill();
   child = undefined;
   await chmod(tripFile(), 0o666).catch(() => undefined);
+  for (const id of SLOW) await chmod(slowFile(id), 0o666).catch(() => undefined);
   // An ended app's files stay held for a moment; a temporary folder left behind fails nothing.
   await rm(dataDirectory, {
     recursive: true,
@@ -354,6 +355,83 @@ test('Restart to update asks before the installer starts; staying starts none an
   await main.evaluate(() => window.flintMain.updatesRestart());
   await exits(15_000);
   expect(await flintLog()).toContain('restarting to install 9.9.9');
+});
+
+test('another Quit while Flint is quitting asks nothing again, and it ends (D-201)', async () => {
+  const { app: running } = await nowhereToSave();
+  await answer(running, ['quit']);
+  // The second Quit lands in the first one's last saves; the process then stays 3 s longer than it
+  // would, or it would be gone before a wrong second question.
+  await running.evaluate(({ app: electronApp }) => {
+    electronApp.once('will-quit', (event) => {
+      event.preventDefault();
+      setTimeout(() => electronApp.quit(), 3000);
+    });
+    electronApp.once('before-quit', () => {
+      setTimeout(() => (globalThis as { __flintE2E?: QuitHooks }).__flintE2E?.quit?.(), 0);
+    });
+  });
+  trayQuit(running);
+  await exits(15_000);
+  expect((await flintLog()).match(/asked before quitting/g)).toHaveLength(1);
+});
+
+/** Saves that take a while: each of these notes' files is refused for about 1.6 s, one by one. */
+const SLOW = Array.from({ length: 16 }, (_, index) => `slow${index + 10}`);
+const slowFile = (id: string): string => join(dataDirectory, 'Flint', `${id}.md`);
+async function savesHeldUp(): Promise<{ app: ElectronApplication; main: Page }> {
+  for (const id of SLOW)
+    await writeFile(slowFile(id), `---\nflint: 1\nid: ${id}\nmode: note\n---\nBefore`);
+  const running = await launch();
+  await expect
+    .poll(() =>
+      running.app.evaluate(
+        () => (globalThis as { __flintE2E?: QuitHooks }).__flintE2E?.updater !== undefined,
+      ),
+    )
+    .toBe(true);
+  await running.app.evaluate(() =>
+    (globalThis as { __flintE2E?: QuitHooks }).__flintE2E?.updater?.emit('update-downloaded', {
+      version: '9.9.9',
+    }),
+  );
+  await expect(running.main.locator('.toast')).toContainText('Update ready');
+  for (const id of SLOW) await chmod(slowFile(id), 0o444);
+  await running.main.evaluate((ids) => {
+    for (const id of ids) void window.flintMain.saveNote(id, 'After', 'Before');
+  }, SLOW);
+  return running;
+}
+
+test('Restart to update while saving is stuck: it says so, says that it didn’t restart, and Try again does (APP-06, D-201)', async () => {
+  test.setTimeout(120_000);
+  const { main } = await savesHeldUp();
+  const toast = main.locator('.toast:not(.unsaved):not(.leaving)');
+  await toast.getByRole('button', { name: 'Restart now' }).click();
+  await expect(toast).toContainText('Saving first, then Flint restarts', { timeout: 5000 });
+  await expect(toast).toContainText('Flint didn’t restart: something is still being saved', {
+    timeout: 30_000,
+  });
+  expect(await flintLog()).not.toContain('restarting to install');
+  for (const id of SLOW) await chmod(slowFile(id), 0o666);
+  await toast.getByRole('button', { name: 'Try again' }).click();
+  await exits(40_000);
+  expect(await flintLog()).toContain('restarting to install 9.9.9');
+  for (const id of SLOW) expect(await readFile(slowFile(id), 'utf8')).toContain('After');
+});
+
+test('Quit while Restart to update waits for a stuck save: Flint quits (D-201)', async () => {
+  test.setTimeout(120_000);
+  const { app: running, main } = await savesHeldUp();
+  const toast = main.locator('.toast:not(.unsaved):not(.leaving)');
+  await toast.getByRole('button', { name: 'Restart now' }).click();
+  await expect(toast).toContainText('Saving first', { timeout: 5000 });
+  trayQuit(running);
+  // At most 3 s for the question's sake and 3 s for the last saves; far from the restart's 20 s.
+  await exits(15_000);
+  expect(await flintLog()).not.toContain('restarting to install');
+  // What wasn't written is kept for the next start.
+  expect(await readFile(ownCopy(), 'utf8')).toContain('After');
 });
 
 test('“Quit without saving” to another folder that then isn’t used: the next Quit asks again (DATA-07, D-201)', async () => {
