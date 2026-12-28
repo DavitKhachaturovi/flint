@@ -12,7 +12,9 @@ const COMPAT = 'compat.json';
 /**
  * The files of a place as listed, with one `compat.json`: a mark in another one is taken over by the
  * oldest, unless a device synced there long after it, and then the other one goes to the trash. A
- * claim ("being filled") counts only in the oldest: the device that made it sees that it isn't held.
+ * claim ("being filled") counts only in the oldest: the device that made it sees that it isn't held,
+ * and one left behind goes. All by the provider's clock: a device's may be hours off. An oldest one
+ * of a newer Flint is not for this one to change.
  */
 export async function oneCompat(
   drive: Drive,
@@ -34,15 +36,16 @@ export async function oneCompat(
     }
   };
   const compat = await read(oldest);
-  if (!compat) return [...files];
+  if (!compat || Number(compat.sync) > SYNC_VERSION) return [...files];
   let kept = oldest;
   const gone = new Set<string>();
   for (const file of others) {
     const other = await read(file);
-    if (!other || other.filling || !(Number(other.sync) <= SYNC_VERSION)) continue;
-    const mark = readMoved(other);
-    const seen = Object.values(compat.devices ?? {}).map((each) => Date.parse(each.seen) || 0);
-    const late = mark !== null && mark.at > Math.max(0, ...seen) - LEFT_AFTER_MS;
+    if (!other || !(Number(other.sync) <= SYNC_VERSION)) continue;
+    // (Brought up to date while its device copies.)
+    if (other.filling && file.modifiedTime >= oldest.modifiedTime - LEFT_AFTER_MS) continue;
+    const mark = other.filling ? null : readMoved(other);
+    const late = mark !== null && mark.at > oldest.modifiedTime - LEFT_AFTER_MS;
     if (late && !compat.filling && !readMoved(compat)) {
       const { raisedBy = null } = other;
       Object.assign(compat, { flint: 1, sync: SYNC_VERSION, raisedBy, moved: mark });
