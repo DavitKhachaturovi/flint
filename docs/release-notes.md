@@ -2,6 +2,13 @@
 
 Detailed notes for every build handed out (D-64). Newest first. The app's What's new card shows the shorter, plain-language [`whats-new.md`](whats-new.md) instead (D-117).
 
+## 1.12.1 (28 Dec 2026)
+
+Two faults of sync that ordinary use can meet, fixed ahead of everything else.
+
+- **Groups deleted for everyone (SYNC-01; D-202):** a device on **Only what I choose** noted every group in the cloud as known to it. At its second sync those it doesn't sync weren't there, which read as deleted here, and they went for every device; the lists stayed. A device now only ever deletes a group it syncs itself, and only notes its own. In every version with that setting before this one.
+- **New tasks under Completed (SYNC-01, TASK-06; D-202):** a task added on one PC, while another completed the task beside it, was put next to that one, under the "## Completed" heading, or below tasks it was captured above. Merging now keeps each task on its own side of the heading, as the PC that changed it has it.
+
 ## 1.12.0 (28 Dec 2026)
 
 Sync several times faster and clear about a full drive, two rounds of Davit's feedback, and typing that nothing arriving from elsewhere can disturb.

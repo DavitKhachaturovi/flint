@@ -2,6 +2,13 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
+## 1.12.1 (28 Dec 2026)
+
+- **Groups stay:** a PC set to **Only what I choose** could delete your groups on all your PCs. It no longer does. Your lists were never affected.
+- **New tasks stay in sight:** a task you added on one PC, while another PC completed the one next to it, could end up under **Completed**. Now it stays where you put it.
+
+Please update every PC that syncs with you, first of all one set to **Only what I choose**.
+
 ## 1.12.0 (28 Dec 2026)
 
 - **Much faster sync:** setting up sync on a PC takes about a third of the time it did, and everyday changes reach your other PCs sooner. If your Google Drive or OneDrive is full, Flint now says which lists are waiting. They stay safe on your PC and sync by themselves once there's room.
