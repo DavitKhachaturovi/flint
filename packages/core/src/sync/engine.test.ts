@@ -705,7 +705,7 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       pc.add('bbbb', 'Beta', head('bbbb'));
       pc.groupList = [{ ...work }, { ...home }];
       await pc.sync();
-      return { pc, phone };
+      return { pc: Object.assign(pc, { drive }), phone };
     };
     const inTurn = async (...all: Pc[]): Promise<void> => {
       for (const each of all) await each.sync();
@@ -826,6 +826,75 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
         JSON.stringify({ ...saved, provider: 'microsoft', groups: [null, 1, work] }),
       );
       expect([damaged.groups, damaged.provider]).toEqual([[work], 'microsoft']);
+    });
+
+    it('a list of the group that is stopped and not here stays in it, in its place', async () => {
+      const all = { ...work, lists: ['aaaa', 'bbbb', 'cccc'] };
+      for (const mode of ['chosen', 'everything'] as const)
+        for (const came of [false, true]) {
+          const { pc, phone } = await start();
+          pc.add('cccc', 'Gamma', head('cccc'));
+          pc.groupList = [{ ...all }];
+          await pc.sync();
+          Object.assign(phone.engine.state, { mode, chosen: mode === 'chosen' ? ['work'] : [] });
+          if (came) await inTurn(phone, pc, phone);
+          phone.engine.state.stopped = ['bbbb'];
+          phone.lists.delete('bbbb');
+          phone.groupList = phone.groupList.map((group) => ({
+            ...group,
+            lists: group.lists.filter((id) => id !== 'bbbb'),
+          }));
+          await inTurn(phone, pc, phone, pc);
+          expect(pc.groupList).toEqual([all]);
+          // Taken out here by hand, one that is here goes for all; so does a list deleted here.
+          phone.groupList = [{ ...work, lists: ['cccc'] }];
+          await inTurn(phone, pc, phone, pc);
+          expect(pc.groupList).toEqual([{ ...work, lists: ['bbbb', 'cccc'] }]);
+          phone.lists.delete('cccc');
+          phone.groupList = [{ ...work, lists: [] }];
+          await inTurn(phone, pc, phone, pc);
+          expect(pc.groupList).toEqual([{ ...work, lists: ['bbbb'] }]);
+          expect([...pc.lists.keys()].sort()).toEqual(['aaaa', 'bbbb']);
+        }
+    });
+
+    it('what is hidden from agents stays so in Drive, also of lists that don’t sync here', async () => {
+      const { pc, phone } = await start();
+      const at = '2026-03-10T08:00:00.000Z';
+      const flags = (each: Pc, own: Record<string, AgentFlag>): void => {
+        Object.assign(each, {
+          agentFlags: () => Promise.resolve({ ...own }),
+          applyAgentFlags: (more: Record<string, AgentFlag>) =>
+            Promise.resolve(void Object.assign(own, more)),
+        });
+      };
+      const [here, there]: Record<string, AgentFlag>[] = [
+        { aaaa: { hidden: true, at }, bbbb: { hidden: true, at }, home: { hidden: true, at } },
+        {},
+      ];
+      flags(pc, here ?? {});
+      flags(phone, there ?? {});
+      phone.engine.state.chosen = ['aaaa'];
+      const { drive } = pc;
+      const inDrive = (): unknown =>
+        (JSON.parse(drive.contents('meta').get('items.json') ?? '{}') as { agents?: unknown })
+          .agents;
+      const files = (): string =>
+        drive
+          .list(pc.engine.state.folderId ?? '')
+          .map(({ flintId, revision }) => `${flintId} ${revision}`)
+          .join();
+      await inTurn(pc, phone);
+      const [marks, before] = [inDrive(), files()];
+      expect(marks).toEqual(here);
+      expect(there).toEqual({ aaaa: { hidden: true, at }, home: { hidden: true, at } });
+      await inTurn(phone, pc, phone, pc);
+      // And neither writes the file again and again.
+      expect([inDrive(), files()]).toEqual([marks, before]);
+      // A list deleted takes its mark along.
+      pc.lists.delete('bbbb');
+      await inTurn(pc, phone, pc);
+      expect(Object.keys(inDrive() as object)).toEqual(['aaaa', 'home']);
     });
 
     it('a state from before, that knows them all: nothing is deleted', async () => {

@@ -2340,10 +2340,21 @@ export class SyncEngine {
       }
       if (!m || !t) continue;
       const name = b && m.name === b.name ? t.name : m.name;
+      // One that is in Drive but not on this PC at all (stopped, or not to be read here) wasn't taken
+      // out of the group here: it can't be in it.
+      const absent = t.lists.filter(
+        (list) =>
+          !listsHere.has(list) &&
+          !deleting.has(list) &&
+          remote.has(list) &&
+          local.elsewhere?.(list) !== true,
+      );
+      const lists = mergeMembers(b?.lists ?? [], [...m.lists, ...absent], t.lists);
       const merged: SyncedGroup = {
         id,
         name,
-        lists: mergeMembers(b?.lists ?? [], m.lists, t.lists),
+        // (The same ones: in Drive's order.)
+        lists: sameMembers(lists, t.lists) ? t.lists : lists,
       };
       // SYNC-02: fields a newer Flint added to Drive's group stay in Drive.
       toWrite.push({ ...t, ...merged });
@@ -2448,7 +2459,9 @@ export class SyncEngine {
         if (here && (!there || here.at > there.at)) theirs[id] = here;
         else if (there && (!here || there.at > here.at)) adopt[id] = there;
       }
-      for (const id of Object.keys(theirs)) if (!synced.has(id)) delete theirs[id];
+      // (Of a list that doesn't sync here it stays: only one that is gone from Drive has none.)
+      for (const id of Object.keys(theirs))
+        if (!synced.has(id) && !remote.has(id)) delete theirs[id];
       if (Object.keys(theirs).length > 0 || itemsFile.agents) itemsFile.agents = theirs;
       if (Object.keys(adopt).length > 0) await local.applyAgentFlags(adopt);
     }
