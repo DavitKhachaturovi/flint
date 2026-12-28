@@ -99,11 +99,20 @@ class MoveProblem extends Error {}
 const codeOf = (error: unknown): string =>
   typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : '';
 
+/** Only that says "not there": a drive that fails for a moment must never pass for an empty one. */
+const isAbsent = (error: unknown): boolean => /^(ENOENT|ENOTDIR)$/.test(codeOf(error));
+
 const there = (path: string): Promise<boolean> =>
   lstat(path).then(
     () => true,
-    () => false,
+    (error: unknown) => {
+      if (isAbsent(error)) return false;
+      throw error;
+    },
   );
+
+const same = (a: string, b: string): boolean =>
+  resolve(a).toLowerCase() === resolve(b).toLowerCase();
 
 function said(error: unknown, file?: string): string {
   if (error instanceof MoveProblem) return error.message;
@@ -326,10 +335,10 @@ export async function copyForMove(
     if (old === 'other') return { ok: false, problem: `“${MOVE_FOLDER}” is already there` };
     // The copy of an earlier move, here or elsewhere, may be all that is left of the old folder.
     const before = await readRecord(options.record);
-    for (const place of new Set([...(before ? [before.to] : []), to])) {
+    for (const place of before && !same(before.to, to) ? [before.to, to] : [to]) {
       const move = await moveFolderIn(place);
       let earlier: MoveRecord =
-        before?.to === place ? before : { ...record, to: place, phase: 'copied' };
+        before && same(before.to, place) ? before : { ...record, to: place, phase: 'copied' };
       if (move === 'flint' && earlier.phase === 'placing') {
         // Names of it are in place already: they go back first. If they can't, it stays as it is,
         // marked as cut off.
@@ -558,7 +567,10 @@ async function keepCopy(record: MoveRecord, options: MoveOptions): Promise<strin
 
 /** What is in the copy still, or nothing. */
 const waiting = (folder: string): Promise<string[]> =>
-  readdir(join(folder, MOVE_FOLDER, INSIDE)).catch(() => []);
+  readdir(join(folder, MOVE_FOLDER, INSIDE)).catch((error: unknown) => {
+    if (isAbsent(error)) return [];
+    throw error;
+  });
 
 /** The empty remains of a move go; never a copy with something in it. */
 async function tidy(folder: string): Promise<void> {
@@ -585,8 +597,6 @@ export async function finishMove(
   }
   let record: MoveRecord = read;
   const { from, to } = record;
-  const same = (a: string, b: string): boolean =>
-    resolve(a).toLowerCase() === resolve(b).toLowerCase();
   const done = (): MoveOutcome => ({
     moved: true,
     from,

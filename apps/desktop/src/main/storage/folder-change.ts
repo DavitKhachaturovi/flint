@@ -45,7 +45,7 @@ interface Holds {
 }
 
 async function stateOf(path: string): Promise<Holds> {
-  const move = await moveFolderIn(path);
+  const move = await moveFolderIn(path).catch(() => null);
   let names: string[];
   try {
     // A copy that isn't whole yet is in a folder of its own: what is beside it counts.
