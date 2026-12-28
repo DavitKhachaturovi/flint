@@ -189,6 +189,11 @@ export interface LocalSide {
   taskTimes(listId: string): Promise<ReadonlyMap<string, TaskTimes>>;
   /** Takes newer times from the other PC. */
   applyTaskTimes(listId: string, times: ReadonlyMap<string, TaskTimes>): Promise<void>;
+  /**
+   * AGENT-06 (D-204): lists whose hidden group isn't here (yet, or as it doesn't sync here) are hidden
+   * from agents all the same; of those `looked` at, the others no longer are.
+   */
+  hideWithGroup?(hidden: readonly string[], looked: readonly string[]): Promise<void>;
   /** AGENT-06: this PC's Hidden-from-agents flags (lists, notes, groups), by ID. */
   agentFlags?(): Promise<Readonly<Record<string, AgentFlag>>>;
   /** AGENT-06: flags another PC changed later than this one. */

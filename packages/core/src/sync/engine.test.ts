@@ -1168,6 +1168,189 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
     });
   });
 
+  describe('hidden from agents, on every device from the first moment (AGENT-06, D-204)', () => {
+    const at = '2026-03-10T08:00:00.000Z';
+    const later = '2026-03-10T08:30:00.000Z';
+    /** A device with marks and what agents could read on it, looked at after every step it takes. */
+    class Marked extends Pc {
+      readonly drive: FakeDrive;
+      readonly view: { -readonly [K in keyof Drive]: Drive[K] };
+      constructor(device: string, drive: FakeDrive) {
+        const view = { ...drive.as() };
+        super(device, drive, 'everything', emptyState(), view);
+        [this.drive, this.view] = [drive, view];
+      }
+      readonly marks: Record<string, AgentFlag> = {};
+      readonly withGroup = new Set<string>();
+      override agentFlags = (): Promise<Record<string, AgentFlag>> =>
+        Promise.resolve({ ...this.marks });
+      override applyAgentFlags = (more: Readonly<Record<string, AgentFlag>>): Promise<void> =>
+        Promise.resolve(void Object.assign(this.marks, more));
+      hideWithGroup = (hidden: readonly string[], looked: readonly string[]): Promise<void> => {
+        for (const id of looked) this.withGroup.delete(id);
+        for (const id of hidden) this.withGroup.add(id);
+        return Promise.resolve();
+      };
+      hide(id: string, hidden = true, when = at): void {
+        this.marks[id] = { hidden, at: when };
+      }
+      /** As the agents' API tells it: by its own mark, its group's here, or its group's elsewhere. */
+      readable(id: string): boolean {
+        if (!this.lists.has(id)) return false;
+        const group = this.groupList.find(({ lists }) => lists.includes(id));
+        return !(
+          this.marks[id]?.hidden ||
+          (group && this.marks[group.id]?.hidden) ||
+          this.withGroup.has(id)
+        );
+      }
+    }
+    const devices = (...names: string[]): Marked[] => {
+      const drive = new FakeDrive();
+      return names.map((name) => new Marked(name, drive));
+    };
+    const inTurn = async (...all: Pc[]): Promise<void> => {
+      for (const each of all) await each.sync();
+    };
+    /** `pc` syncs, and before each of its steps in Drive a new device does its first sync. */
+    const joining = async (
+      pc: Marked,
+      secret: readonly string[],
+      stop = false,
+    ): Promise<{ read: string[]; steps: number }> => {
+      const { drive } = pc;
+      const read: string[] = [];
+      let steps = 0;
+      let busy = false;
+      const { view } = pc;
+      const real = { ...view };
+      const look = async (what: string): Promise<void> => {
+        if (busy) return;
+        busy = true;
+        steps++;
+        const next = new Marked(`NEW${steps}`, drive);
+        const write = next.write.bind(next);
+        next.write = async (id, text, name) => {
+          const used = await write(id, text, name);
+          if (next.readable(id) && secret.includes(id)) read.push(`${id} arriving, before ${what}`);
+          return used;
+        };
+        await next.sync();
+        for (const id of secret) if (next.readable(id)) read.push(`${id}, before ${what}`);
+        busy = false;
+      };
+      view.create = async (...args) => {
+        await look(`create ${args[3]}`);
+        if (stop && !busy && args[1] === 'list') throw new DriveError('offline');
+        return real.create(...args);
+      };
+      view.update = async (...args) => {
+        await look(`update ${args[0].flintId}`);
+        return real.update(...args);
+      };
+      await pc.sync();
+      Object.assign(view, real);
+      await look('nothing more');
+      return { read, steps };
+    };
+
+    it('a new list goes up after its mark, whoever looks in between', async () => {
+      const [pc] = devices('PC') as [Marked];
+      pc.add('aaaa', 'Alpha', head('aaaa'));
+      await inTurn(pc, pc);
+      pc.add('ssss', 'Secret', head('ssss'));
+      pc.hide('ssss');
+      const { read, steps } = await joining(pc, ['ssss']);
+      expect(steps).toBeGreaterThan(2);
+      expect(read).toEqual([]);
+    });
+
+    it('a new list in a hidden group, and a new hidden group with old lists', async () => {
+      const [pc] = devices('PC') as [Marked];
+      pc.add('aaaa', 'Alpha', head('aaaa'));
+      pc.groupList = [{ id: 'work', name: 'Work', lists: [] }];
+      pc.hide('work');
+      await inTurn(pc, pc);
+      pc.add('ssss', 'Secret', head('ssss'));
+      pc.groupList = [{ id: 'work', name: 'Work', lists: ['ssss'] }];
+      expect((await joining(pc, ['ssss'])).read).toEqual([]);
+      pc.add('tttt', 'Too', head('tttt'));
+      pc.groupList = [...pc.groupList, { id: 'home', name: 'Home', lists: ['tttt'] }];
+      pc.hide('home');
+      expect((await joining(pc, ['ssss', 'tttt'])).read).toEqual([]);
+      // Nothing of it stays behind once the groups say it.
+      await inTurn(pc, pc);
+      expect(pc.drive.contents('meta').get('items.json')).not.toContain('hiddenWith');
+    });
+
+    it('a first sync of everything, cut off after its marks', async () => {
+      for (const stop of [false, true]) {
+        const [pc] = devices('PC') as [Marked];
+        for (const id of ['aaaa', 'ssss', 'tttt']) pc.add(id, id, head(id));
+        pc.groupList = [{ id: 'work', name: 'Work', lists: ['tttt'] }];
+        pc.hide('ssss');
+        pc.hide('work');
+        expect((await joining(pc, ['ssss', 'tttt'], stop)).read).toEqual([]);
+      }
+    });
+
+    it('a list deleted and put back, its mark with it', async () => {
+      const [pc] = devices('PC') as [Marked];
+      for (const id of ['aaaa', 'ssss']) pc.add(id, id, head(id));
+      pc.hide('ssss');
+      await inTurn(pc, pc);
+      const list = pc.lists.get('ssss') ?? { name: 'ssss', text: head('ssss') };
+      pc.lists.delete('ssss');
+      await inTurn(pc, pc);
+      expect(pc.drive.contents('meta').get('items.json')).not.toContain('ssss');
+      pc.lists.set('ssss', list);
+      expect((await joining(pc, ['ssss'])).read).toEqual([]);
+    });
+
+    it('a device that has the list, but not its hidden group', async () => {
+      const [pc, phone] = devices('PC', 'PHONE') as [Marked, Marked];
+      for (const id of ['aaaa', 'ssss']) pc.add(id, id, head(id));
+      pc.groupList = [{ id: 'work', name: 'Work', lists: ['ssss'] }];
+      pc.hide('work');
+      Object.assign(phone.engine.state, { mode: 'chosen', chosen: ['ssss'] });
+      await inTurn(pc, phone, pc, phone);
+      expect([phone.groupList, phone.readable('ssss')]).toEqual([[], false]);
+      // Its sync stopped: as it was.
+      phone.engine.stop(['ssss'], false, () => []);
+      await inTurn(phone);
+      expect(phone.readable('ssss')).toBe(false);
+      phone.engine.start(['ssss']);
+      // Shown here by hand, or its group shown to agents on the other: it is.
+      phone.hide('ssss', false, later);
+      await inTurn(phone, pc, phone);
+      expect(phone.readable('ssss')).toBe(true);
+      delete phone.marks['ssss'];
+      pc.hide('work', false, later);
+      await inTurn(pc, phone);
+      expect(phone.readable('ssss')).toBe(true);
+    });
+
+    it('marks go with their list or group, and are never cleared for one not there yet', async () => {
+      const [pc, other] = devices('PC', 'OTHER') as [Marked, Marked];
+      for (const id of ['aaaa', 'ssss']) pc.add(id, id, head(id));
+      pc.groupList = [{ id: 'work', name: 'Work', lists: ['aaaa'] }];
+      pc.hide('ssss');
+      pc.hide('work');
+      await inTurn(pc, other, pc, other);
+      const marks = (): string[] => {
+        const { agents = {} } = JSON.parse(pc.drive.contents('meta').get('items.json') ?? '{}') as {
+          agents?: object;
+        };
+        return Object.keys(agents).sort();
+      };
+      expect(marks()).toEqual(['ssss', 'work']);
+      other.lists.delete('ssss');
+      other.groupList = [];
+      await inTurn(other, pc, other);
+      expect([marks(), pc.groupList, [...pc.lists.keys()]]).toEqual([[], [], ['aaaa']]);
+    });
+  });
+
   describe('the review of D-199', () => {
     const line = (word: string, id: string): string => `- [ ] ${word} [id:: ${id}]\n`;
     /** Two lists on both PCs, and room for only a little more. */
