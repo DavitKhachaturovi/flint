@@ -69,14 +69,9 @@ describe('a file that can’t be written (D-201)', { timeout: 20_000 }, () => {
     await workspace.saveNote('trip', 'Tickets for Alex, hotel', now, 'Tickets for Alex');
     expect(await workspace.retryUnwritten(now)).toBe(false);
     await letGo('Trip');
-    await vi.waitFor(
-      async () => expect(await read('Trip')).toBe(`${TRIP}Tickets for Alex, hotel`),
-      {
-        timeout: 12_000,
-        interval: 50,
-      },
-    );
-    await vi.waitFor(() => expect(told.at(-1)).toBe(0));
+    // Not by reading the file until it changes: a read just then refuses Flint's one try (Windows).
+    await vi.waitFor(() => expect(told.at(-1)).toBe(0), { timeout: 12_000, interval: 50 });
+    expect(await read('Trip')).toBe(`${TRIP}Tickets for Alex, hotel`);
     expect(workspace.unwrittenLists()).toEqual([]);
     await workspace.undoLast(now);
     expect(await read('Trip')).toBe(`${TRIP}Tickets for Alex`);
