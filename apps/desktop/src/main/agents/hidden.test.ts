@@ -82,12 +82,16 @@ it('a list whose hidden group isn’t here is hidden, kept so, and shown by hand
   await again.hideWithGroup([], ['aaaa']);
   expect([again.isHidden('aaaa'), again.isHidden('bbbb')]).toEqual([false, true]);
   await again.set('bbbb', false, new Date(later));
-  expect([again.isHidden('bbbb'), again.changedAt('bbbb')]).toEqual([
-    false,
-    { hidden: false, at: later },
-  ]);
+  // On this device alone: its group is hidden still.
+  expect([again.isHidden('bbbb'), again.changedAt('bbbb')]).toEqual([false, undefined]);
   await again.settled();
-  expect((await opened()).ids()).toEqual([]);
+  const last = await opened();
+  await last.hideWithGroup(['bbbb'], ['bbbb']);
+  expect(last.ids()).toEqual([]);
+  // Its group shown and hidden again since: hidden anew.
+  await last.hideWithGroup([], ['bbbb']);
+  await last.hideWithGroup(['bbbb'], ['bbbb']);
+  expect(last.ids()).toEqual(['bbbb']);
 });
 
 it('the later of two marks counts', async () => {

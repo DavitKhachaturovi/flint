@@ -183,21 +183,24 @@ export class WorkspaceSide implements LocalSide {
   }
 
   /** AGENT-06: Hidden from agents, by list, note and group ID, with when each last changed. */
-  agentFlags(): Promise<Readonly<Record<string, AgentFlag>>> {
+  async agentFlags(): Promise<Readonly<Record<string, AgentFlag>> | null> {
     const hidden = this.options.hidden?.();
     const flags: Record<string, AgentFlag> = {};
-    if (!hidden) return Promise.resolve(flags);
+    if (!hidden) return flags;
+    if (!(await hidden.ready())) return null;
     for (const id of hidden.knownIds()) {
       const changed = hidden.changedAt(id);
       if (changed) flags[id] = changed;
     }
-    return Promise.resolve(flags);
+    return flags;
   }
 
-  async applyAgentFlags(flags: Readonly<Record<string, AgentFlag>>): Promise<void> {
+  async applyAgentFlags(flags: Readonly<Record<string, AgentFlag>>): Promise<boolean> {
     const hidden = this.options.hidden?.();
-    if (!hidden) return;
+    if (!hidden) return true;
     for (const [id, flag] of Object.entries(flags)) await hidden.adopt(id, flag.hidden, flag.at);
+    // (While the file can't be read, agents wait.)
+    return hidden.broken || hidden.kept;
   }
 
   async hideWithGroup(hidden: readonly string[], looked: readonly string[]): Promise<void> {

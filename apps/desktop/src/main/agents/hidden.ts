@@ -17,6 +17,8 @@ export class HiddenFile {
   private shown = new Map<string, string>();
   /** Lists hidden by a group that isn't here (yet): of no use to other devices, so not synced. */
   private withGroup = new Set<string>();
+  /** Those of them that the user showed on this device all the same. */
+  private shownHere = new Set<string>();
   private extra: Record<string, unknown> = {};
   private readonly listeners = new Set<() => void>();
   /** Not read yet, or there but unreadable: agents are refused until it reads (L4). */
@@ -59,20 +61,25 @@ export class HiddenFile {
   private take(content: Record<string, unknown> | null, broken: boolean): void {
     if (this.unsaved && !this.broken) return;
     const was = this.damaged;
-    const { hidden, shown, withGroup, flint: _version, ...extra } = content ?? {};
+    const { hidden, shown, withGroup, shownHere, flint: _version, ...extra } = content ?? {};
     void _version;
     this.extra = extra;
     this.hidden = times(hidden);
     this.shown = times(shown);
-    const lists: unknown[] = Array.isArray(withGroup) ? withGroup : [];
-    this.withGroup = new Set(lists.filter((id): id is string => typeof id === 'string'));
+    this.withGroup = idsIn(withGroup);
+    this.shownHere = idsIn(shownHere);
     this.broken = broken;
     this.damaged = broken;
     if (was !== broken) for (const listener of this.listeners) listener();
   }
 
+  /** Whether every mark here is in the file: one that isn't would be gone after a restart. */
+  get kept(): boolean {
+    return !this.unsaved;
+  }
+
   /** Before a mark changes: the file is read (again, if it couldn't be). False: it still can't be. */
-  private async ready(): Promise<boolean> {
+  async ready(): Promise<boolean> {
     if (this.reading || this.broken) await this.load();
     return !this.broken;
   }
@@ -94,7 +101,12 @@ export class HiddenFile {
   async set(id: string, hide: boolean, now: Date): Promise<void> {
     if (!(await this.ready())) throw new Error('.flint/agents.json can’t be read');
     if (hide ? this.hidden.has(id) : !this.isHidden(id)) return;
-    if (!hide) this.withGroup.delete(id);
+    if (hide) this.shownHere.delete(id);
+    else if (this.withGroup.delete(id)) {
+      // Its group is hidden elsewhere, and stays so: it is shown on this device alone.
+      this.shownHere.add(id);
+      if (!this.hidden.has(id)) return this.save();
+    }
     const at = now.toISOString();
     if (hide) {
       this.hidden.set(id, at);
@@ -130,11 +142,15 @@ export class HiddenFile {
   /** SYNC-01 (04 §7): of the lists `looked` at, those hidden by a group that isn't here. */
   async hideWithGroup(hidden: readonly string[], looked: readonly string[]): Promise<void> {
     if (!(await this.ready())) return;
-    const next = new Set([...this.withGroup].filter((id) => !looked.includes(id)));
-    for (const id of hidden) next.add(id);
-    if (next.size === this.withGroup.size && [...next].every((id) => this.withGroup.has(id)))
-      return;
-    this.withGroup = next;
+    const kept = (ids: ReadonlySet<string>): string[] =>
+      [...ids].filter((id) => !looked.includes(id));
+    const shown = new Set([
+      ...kept(this.shownHere),
+      ...hidden.filter((id) => this.shownHere.has(id)),
+    ]);
+    const next = new Set([...kept(this.withGroup), ...hidden.filter((id) => !shown.has(id))]);
+    if (sorted(next) === sorted(this.withGroup) && sorted(shown) === sorted(this.shownHere)) return;
+    [this.withGroup, this.shownHere] = [next, shown];
     await this.save();
   }
 
@@ -169,22 +185,31 @@ export class HiddenFile {
       Map<string, string>,
     ];
     const withGroup = [...this.withGroup].sort();
+    const shownHere = [...this.shownHere].sort();
     await mkdir(dirname(this.path), { recursive: true });
-    const sorted = (map: Map<string, string>): Record<string, string> =>
+    const byId = (map: Map<string, string>): Record<string, string> =>
       Object.fromEntries([...map].sort(([a], [b]) => a.localeCompare(b)));
     await writeFileAtomic(
       this.path,
-      `${JSON.stringify({ ...this.extra, flint: 1, hidden: sorted(hidden), shown: sorted(shown), ...(withGroup.length > 0 && { withGroup }) }, null, 2)}\n`,
+      `${JSON.stringify({ ...this.extra, flint: 1, hidden: byId(hidden), shown: byId(shown), ...(withGroup.length > 0 && { withGroup }), ...(shownHere.length > 0 && { shownHere }) }, null, 2)}\n`,
       { tempDirectory: tempDirectoryFor(this.path) },
     );
     // (Changed while it was written: that is on its way.)
     if (
       same(hidden, this.hidden) &&
       same(shown, this.shown) &&
-      withGroup.join() === [...this.withGroup].sort().join()
+      withGroup.join() === sorted(this.withGroup) &&
+      shownHere.join() === sorted(this.shownHere)
     )
       this.unsaved = false;
   }
+}
+
+const sorted = (ids: ReadonlySet<string>): string => [...ids].sort().join();
+
+function idsIn(value: unknown): Set<string> {
+  const ids: unknown[] = Array.isArray(value) ? value : [];
+  return new Set(ids.filter((id): id is string => typeof id === 'string'));
 }
 
 function same(one: ReadonlyMap<string, string>, other: ReadonlyMap<string, string>): boolean {

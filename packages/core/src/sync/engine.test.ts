@@ -195,11 +195,11 @@ class Pc implements LocalSide {
   /** AGENT-06: Hidden from agents on this PC. */
   flags: Record<string, AgentFlag> = {};
 
-  async agentFlags() {
+  async agentFlags(): Promise<Record<string, AgentFlag> | null> {
     return this.flags;
   }
 
-  async applyAgentFlags(flags: Readonly<Record<string, AgentFlag>>) {
+  async applyAgentFlags(flags: Readonly<Record<string, AgentFlag>>): Promise<boolean | void> {
     this.flags = { ...this.flags, ...flags };
   }
 
@@ -1182,15 +1182,21 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       }
       readonly marks: Record<string, AgentFlag> = {};
       readonly withGroup = new Set<string>();
-      override agentFlags = (): Promise<Record<string, AgentFlag>> =>
-        Promise.resolve({ ...this.marks });
-      override applyAgentFlags = (more: Readonly<Record<string, AgentFlag>>): Promise<void> =>
-        Promise.resolve(void Object.assign(this.marks, more));
+      override agentFlags = (): Promise<Record<string, AgentFlag> | null> =>
+        Promise.resolve(this.damaged ? null : { ...this.marks });
+      override applyAgentFlags = (more: Readonly<Record<string, AgentFlag>>): Promise<boolean> => {
+        if (!this.full) Object.assign(this.marks, more);
+        return Promise.resolve(!this.full);
+      };
       hideWithGroup = (hidden: readonly string[], looked: readonly string[]): Promise<void> => {
         for (const id of looked) this.withGroup.delete(id);
-        for (const id of hidden) this.withGroup.add(id);
+        for (const id of hidden) if (!this.shownHere.has(id)) this.withGroup.add(id);
         return Promise.resolve();
       };
+      readonly shownHere = new Set<string>();
+      /** Its marks are in a file that can’t be read, or can’t be written. */
+      damaged = false;
+      full = false;
       hide(id: string, hidden = true, when = at): void {
         this.marks[id] = { hidden, at: when };
       }
@@ -1320,11 +1326,11 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       await inTurn(phone);
       expect(phone.readable('ssss')).toBe(false);
       phone.engine.start(['ssss']);
-      // Shown here by hand, or its group shown to agents on the other: it is.
-      phone.hide('ssss', false, later);
+      // Shown there by hand, or its group shown to agents on the other: it is.
+      phone.shownHere.add('ssss');
       await inTurn(phone, pc, phone);
-      expect(phone.readable('ssss')).toBe(true);
-      delete phone.marks['ssss'];
+      expect([phone.readable('ssss'), pc.readable('ssss')]).toEqual([true, false]);
+      phone.shownHere.delete('ssss');
       pc.hide('work', false, later);
       await inTurn(pc, phone);
       expect(phone.readable('ssss')).toBe(true);
@@ -1436,6 +1442,166 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
         { numRuns: Number(process.env['FLINT_FUZZ_RUNS'] ?? 300), ...SAME_RUNS },
       );
     }, 120_000);
+
+    /** The next write of items.json is refused, as another device wrote it. */
+    const refuse = (pc: Marked, times = 1): void => {
+      const { update } = pc.view;
+      let left = times;
+      pc.view.update = (...args) =>
+        args[0].flintId === 'items.json' && left-- > 0
+          ? Promise.reject(new DriveError('changed'))
+          : update(...args);
+    };
+
+    it('one held back for its marks: deleted elsewhere and edited here, it still comes back', async () => {
+      const [pc, other] = devices('PC', 'OTHER') as [Marked, Marked];
+      pc.add('aaaa', 'Alpha', head('aaaa'));
+      pc.add('ssss', 'Secret', head('ssss') + '- [ ] one [id:: one001]\n');
+      pc.hide('ssss');
+      await inTurn(pc, other, pc);
+      other.lists.delete('ssss');
+      await inTurn(other);
+      pc.add('ssss', 'Secret', (pc.lists.get('ssss')?.text ?? '').replace('one', 'one typed'));
+      refuse(pc);
+      for (let round = 0; round < 4; round++) {
+        await inTurn(pc, other);
+        pc.drive.clock += 40_000;
+        pc.clock += 40_000;
+      }
+      expect([pc.engine.state.notices, other.lists.get('ssss')?.text]).toEqual([
+        [],
+        expect.stringContaining('one typed'),
+      ]);
+      expect(other.readable('ssss')).toBe(false);
+    });
+
+    it('a task moved into one held back stays where it was for the others until then', async () => {
+      const [pc, other] = devices('PC', 'OTHER') as [Marked, Marked];
+      const task = '- [ ] milk [id:: mil001]\n';
+      pc.add('aaaa', 'Alpha', head('aaaa') + task);
+      await inTurn(pc, other, pc);
+      pc.add('aaaa', 'Alpha', head('aaaa'));
+      pc.add('ssss', 'Secret', head('ssss') + task);
+      pc.hide('ssss');
+      refuse(pc);
+      await inTurn(pc, other);
+      expect(other.trashedTasks).toEqual([]);
+      expect(other.lists.get('aaaa')?.text).toContain('milk');
+      await inTurn(pc, other);
+      expect([other.lists.get('aaaa')?.text, other.lists.get('ssss')?.text]).toEqual([
+        head('aaaa'),
+        head('ssss') + task,
+      ]);
+      expect(other.trashedTasks).toEqual([]);
+    });
+
+    it('taken out of the hidden group before that said so, it is shown everywhere', async () => {
+      const [pc, other] = devices('PC', 'OTHER') as [Marked, Marked];
+      pc.add('aaaa', 'Alpha', head('aaaa'));
+      pc.groupList = [{ id: 'work', name: 'Work', lists: [] }];
+      pc.hide('work');
+      await inTurn(pc, other, pc);
+      pc.add('ssss', 'Secret', head('ssss'));
+      pc.groupList = [{ id: 'work', name: 'Work', lists: ['ssss'] }];
+      const { update } = pc.view;
+      pc.view.update = (...args) =>
+        args[0].flintId === 'groups.json'
+          ? Promise.reject(new DriveError('offline'))
+          : update(...args);
+      await inTurn(pc, other);
+      expect([other.lists.has('ssss'), other.readable('ssss')]).toEqual([true, false]);
+      pc.view.update = update;
+      pc.groupList = [{ id: 'work', name: 'Work', lists: [] }];
+      await inTurn(pc, other, pc, other);
+      expect([pc.readable('ssss'), other.readable('ssss')]).toEqual([true, true]);
+      expect(pc.drive.contents('meta').get('items.json')).not.toContain('hiddenWith');
+    });
+
+    it('a hidden group that doesn’t sync hides its lists on its own device only', async () => {
+      const [pc, other] = devices('PC', 'OTHER') as [Marked, Marked];
+      pc.add('aaaa', 'Alpha', head('aaaa'));
+      pc.groupList = [{ id: 'work', name: 'Work', lists: ['aaaa'] }];
+      pc.hide('work');
+      pc.engine.state.stopped = ['work'];
+      await inTurn(pc, other);
+      expect([pc.readable('aaaa'), other.readable('aaaa')]).toEqual([false, true]);
+      expect(pc.drive.contents('meta').get('items.json')).not.toContain('hiddenWith');
+    });
+
+    it('hidden while the sync that sends it is under way, and cut off after it', async () => {
+      for (const group of [false, true]) {
+        const [pc, other] = devices('PC', 'OTHER') as [Marked, Marked];
+        pc.add('aaaa', 'Alpha', head('aaaa'));
+        pc.groupList = [{ id: 'work', name: 'Work', lists: [] }];
+        if (group) pc.hide('work');
+        await inTurn(pc, other, pc);
+        pc.add('ssss', 'Secret', head('ssss'));
+        const read = pc.read.bind(pc);
+        pc.read = (id) => {
+          // (As late as the lists are read.)
+          if (id === 'ssss' && !group) pc.hide('ssss');
+          else if (id === 'ssss') pc.groupList = [{ id: 'work', name: 'Work', lists: ['ssss'] }];
+          return read(id);
+        };
+        const real = { ...pc.view };
+        let sent = false;
+        pc.view.create = async (...args) => {
+          const file = await real.create(...args);
+          sent ||= args[1] === 'list';
+          return file;
+        };
+        pc.view.update = (...args) =>
+          sent ? Promise.reject(new DriveError('offline')) : real.update(...args);
+        await inTurn(pc, other);
+        expect([group, other.lists.has('ssss'), other.readable('ssss')]).toEqual([
+          group,
+          true,
+          false,
+        ]);
+      }
+    });
+
+    it('shown by itself, but in a hidden group: hidden on the others too', async () => {
+      const [pc, other, phone] = devices('PC', 'OTHER', 'PHONE') as [Marked, Marked, Marked];
+      pc.add('ssss', 'Secret', head('ssss'));
+      pc.groupList = [{ id: 'work', name: 'Work', lists: ['ssss'] }];
+      pc.hide('work');
+      pc.hide('ssss', false, later);
+      Object.assign(phone.engine.state, { mode: 'chosen', chosen: ['ssss'] });
+      const read: string[] = [];
+      for (const each of [other, phone]) {
+        const write = each.write.bind(each);
+        each.write = async (id, text, name) => {
+          const used = await write(id, text, name);
+          if (each.readable(id)) read.push(each.device);
+          return used;
+        };
+      }
+      await inTurn(pc, other, phone, pc, other, phone);
+      expect([read, other.readable('ssss'), phone.readable('ssss')]).toEqual([[], false, false]);
+    });
+
+    it('marks that can’t be read: nothing new goes up; ones that can’t be kept: nothing hidden comes', async () => {
+      const [pc, other] = devices('PC', 'OTHER') as [Marked, Marked];
+      pc.add('aaaa', 'Alpha', head('aaaa'));
+      await inTurn(pc, other, pc);
+      pc.add('ssss', 'Secret', head('ssss'));
+      pc.hide('ssss');
+      pc.damaged = true;
+      pc.add('aaaa', 'Alpha', head('aaaa') + '- [ ] typed [id:: typ001]\n');
+      await inTurn(pc, other);
+      expect([other.lists.has('ssss'), other.lists.get('aaaa')?.text]).toEqual([
+        false,
+        expect.stringContaining('typed'),
+      ]);
+      pc.damaged = false;
+      other.full = true;
+      await inTurn(pc, other);
+      expect(other.lists.has('ssss')).toBe(false);
+      other.full = false;
+      await inTurn(other);
+      expect([other.lists.has('ssss'), other.readable('ssss')]).toEqual([true, false]);
+    });
 
     it('marks go with their list or group, and are never cleared for one not there yet', async () => {
       const [pc, other] = devices('PC', 'OTHER') as [Marked, Marked];

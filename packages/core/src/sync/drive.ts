@@ -195,9 +195,11 @@ export interface LocalSide {
    */
   hideWithGroup?(hidden: readonly string[], looked: readonly string[]): Promise<void>;
   /** AGENT-06: this PC's Hidden-from-agents flags (lists, notes, groups), by ID. */
-  agentFlags?(): Promise<Readonly<Record<string, AgentFlag>>>;
+  /** (Null: they can't be read now, so what is hidden isn't known.) */
+  agentFlags?(): Promise<Readonly<Record<string, AgentFlag>> | null>;
   /** AGENT-06: flags another PC changed later than this one. */
-  applyAgentFlags?(flags: Readonly<Record<string, AgentFlag>>): Promise<void>;
+  /** (False: they couldn’t be kept here, so they would be gone after a restart.) */
+  applyAgentFlags?(flags: Readonly<Record<string, AgentFlag>>): Promise<boolean | void>;
   /** Re-IDed incoming tasks (Today's order and reminder bookkeeping follow them). */
   renamedTasks(renamed: ReadonlyMap<string, string>): Promise<void>;
   readAttachment(name: string): Promise<Uint8Array | null>;

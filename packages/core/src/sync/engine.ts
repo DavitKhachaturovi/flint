@@ -128,9 +128,9 @@ interface ItemsFile {
   agents?: Record<string, AgentFlag>;
   /**
    * AGENT-06 (D-204): lists on their way into a hidden group, until `groups.json` names them: the
-   * group's ID, by list ID.
+   * group's ID and the device they come from, by list ID.
    */
-  hiddenWith?: Record<string, string>;
+  hiddenWith?: Record<string, { readonly group: string; readonly device: string }>;
 }
 interface RemovedFile {
   flint: 1;
@@ -2004,6 +2004,54 @@ export class SyncEngine {
       isTaken: (id) => taken.has(id),
       ...(this.random ? { random: this.random } : {}),
     });
+    /** The marks in Drive (Hidden from agents). D-185 security review L3: only well-formed ones. */
+    const marksThere = (): Record<string, AgentFlag> => {
+      const out: Record<string, AgentFlag> = {};
+      if (!itemsFile.agents || typeof itemsFile.agents !== 'object') return out;
+      for (const [id, flag] of Object.entries(itemsFile.agents as Record<string, unknown>)) {
+        const { hidden, at } = (flag ?? {}) as Record<string, unknown>;
+        if (typeof hidden === 'boolean' && typeof at === 'string' && !Number.isNaN(Date.parse(at)))
+          out[id] = { hidden, at };
+      }
+      return out;
+    };
+    // What is hidden from agents is so before it is here, not only at the end of the run (D-202): a
+    // list by its own mark, or by that of its group, which comes later (D-204).
+    let marksHere = local.agentFlags ? await local.agentFlags() : {};
+    /** The later of this PC's mark and Drive's. */
+    const markOf = (id: string): AgentFlag | undefined => {
+      const [here, there] = [marksHere?.[id], marksThere()[id]];
+      return here && there ? (there.at > here.at ? there : here) : (here ?? there);
+    };
+    /** Whether a list is in a hidden group in Drive, and not in a group here. */
+    const hiddenThere = (listId: string, groupsHere: readonly LocalGroup[]): boolean => {
+      if (groupsHere.some(({ lists }) => lists.includes(listId))) return false;
+      const groups = groupsFile.groups.filter(({ lists }) => lists.includes(listId));
+      return [...groups.map(({ id }) => id), itemsFile.hiddenWith?.[listId]?.group ?? ''].some(
+        (id) => markOf(id)?.hidden === true,
+      );
+    };
+    if (marksHere && local.applyAgentFlags) {
+      const there = marksThere();
+      const arriving = [...versions, ...copied].map(({ listId }) => listId);
+      const hidden: Record<string, AgentFlag> = {};
+      for (const id of [...arriving, ...ownGroups]) {
+        const [here, mark] = [marksHere[id], there[id]];
+        if (mark?.hidden && (!here || mark.at > here.at)) hidden[id] = mark;
+      }
+      const kept =
+        Object.keys(hidden).length === 0 || (await local.applyAgentFlags(hidden)) !== false;
+      const withGroup = arriving.filter((id) => hiddenThere(id, localGroups));
+      await local.hideWithGroup?.(withGroup, arriving);
+      // Nothing hidden comes while its mark can't be kept: after a restart it would be open.
+      if (
+        !kept &&
+        arriving.some((id) => !localById.has(id) && (hidden[id] ?? withGroup.includes(id)))
+      ) {
+        setAgain('what is hidden from agents can’t be written here');
+        return report('synced');
+      }
+    }
     if (merged.reIded.size > 0) await local.renamedTasks(merged.reIded);
     for (const entry of merged.trashed) await local.trashTask(entry.listId, blockText(entry.node));
 
@@ -2024,51 +2072,6 @@ export class SyncEngine {
           : (revived.get(listId) ?? null),
         base: baseMark(await bases.get(listId)),
       });
-    }
-    /** The marks in Drive (Hidden from agents). D-185 security review L3: only well-formed ones. */
-    const marksThere = (): Record<string, AgentFlag> => {
-      const out: Record<string, AgentFlag> = {};
-      if (!itemsFile.agents || typeof itemsFile.agents !== 'object') return out;
-      for (const [id, flag] of Object.entries(itemsFile.agents as Record<string, unknown>)) {
-        const { hidden, at } = (flag ?? {}) as Record<string, unknown>;
-        if (typeof hidden === 'boolean' && typeof at === 'string' && !Number.isNaN(Date.parse(at)))
-          out[id] = { hidden, at };
-      }
-      return out;
-    };
-    // What is hidden from agents is so before it is here, not only at the end of the run (D-202): a
-    // list by its own mark, or by that of its group, which comes later (D-204).
-    const marksHere = (await local.agentFlags?.()) ?? {};
-    /** The later of this PC's mark and Drive's. */
-    const markOf = (id: string): AgentFlag | undefined => {
-      const [here, there] = [marksHere[id], marksThere()[id]];
-      return here && there ? (there.at > here.at ? there : here) : (here ?? there);
-    };
-    /** Whether a list is in a hidden group in Drive, and not in a group here. */
-    const hiddenThere = (listId: string, groupsHere: readonly LocalGroup[]): boolean => {
-      if (groupsHere.some(({ lists }) => lists.includes(listId))) return false;
-      const groups = groupsFile.groups.filter(({ lists }) => lists.includes(listId));
-      const own = markOf(listId);
-      return [...groups.map(({ id }) => id), itemsFile.hiddenWith?.[listId] ?? ''].some((id) => {
-        const mark = markOf(id);
-        // (Shown here by hand since: it is.)
-        return mark?.hidden === true && !(own && !own.hidden && own.at > mark.at);
-      });
-    };
-    if (local.agentFlags && local.applyAgentFlags) {
-      const there = marksThere();
-      const hidden = [...landing.map(({ listId }) => listId), ...ownGroups].flatMap(
-        (id): [string, AgentFlag][] => {
-          const [here, mark] = [marksHere[id], there[id]];
-          return mark?.hidden && (!here || mark.at > here.at) ? [[id, mark]] : [];
-        },
-      );
-      if (hidden.length > 0) await local.applyAgentFlags(Object.fromEntries(hidden));
-      const arriving = landing.map(({ listId }) => listId);
-      await local.hideWithGroup?.(
-        arriving.filter((id) => hiddenThere(id, localGroups)),
-        arriving,
-      );
     }
     state.landing = landing;
     if (!(await this.land(out.downloaded, setAgain, 'arrival'))) return report('synced');
@@ -2222,29 +2225,37 @@ export class SyncEngine {
     };
     // Hidden from agents (AGENT-06, D-204): the marks of what is new there go up first, or a device
     // that syncs in between would have it without. Of a list in a hidden group the group comes later.
-    const hiding = going.filter(({ id }) => {
-      const group = localGroups.find(({ lists }) => lists.includes(id));
-      return isNew(id) && (markOf(id)?.hidden || (group && markOf(group.id)?.hidden));
-    });
-    const knownGroups = new Set(groupsFile.groups.map(({ id }) => id));
-    const newGroups = localGroups.filter(
-      ({ id }) => syncedHere(id) && !knownGroups.has(id) && markOf(id)?.hidden,
+    // (As they are now: hidden since the run began counts as well.)
+    marksHere = local.agentFlags ? await local.agentFlags() : {};
+    const groupsNow = await local.groups();
+    /** The hidden group a list is in here, if that syncs. */
+    const hiddenGroupOf = (listId: string): string | undefined =>
+      groupsNow.find(
+        ({ id, lists }) => lists.includes(listId) && ownGroups.has(id) && markOf(id)?.hidden,
+      )?.id;
+    const hiding = going.filter(
+      ({ id }) => isNew(id) && (!marksHere || markOf(id)?.hidden || hiddenGroupOf(id)),
     );
-    let marked = true;
-    if (local.agentFlags && hiding.length + newGroups.length > 0) {
+    const knownGroups = new Set(groupsFile.groups.map(({ id }) => id));
+    const newGroups = groupsNow.filter(
+      ({ id }) => ownGroups.has(id) && !knownGroups.has(id) && markOf(id)?.hidden,
+    );
+    // (Marks that can't be read: whether what is new is hidden isn't known, and it waits.)
+    let marked = marksHere !== null;
+    if (local.agentFlags && marked && hiding.length + newGroups.length > 0) {
       const marks: Record<string, AgentFlag> = { ...marksThere() };
       const mark = (id: string): void => {
         const flag = markOf(id);
         if (flag) marks[id] = flag;
       };
-      const hiddenWith: Record<string, string> = { ...itemsFile.hiddenWith };
+      const hiddenWith = { ...itemsFile.hiddenWith };
       for (const { id } of newGroups) mark(id);
       for (const { id } of hiding) {
         mark(id);
-        const group = localGroups.find(({ lists }) => lists.includes(id));
-        if (!group || !markOf(group.id)?.hidden) continue;
-        mark(group.id);
-        hiddenWith[id] = group.id;
+        const group = hiddenGroupOf(id);
+        if (group === undefined) continue;
+        mark(group);
+        hiddenWith[id] = { group, device };
       }
       itemsFile.agents = marks;
       if (Object.keys(hiddenWith).length > 0) itemsFile.hiddenWith = hiddenWith;
@@ -2261,14 +2272,26 @@ export class SyncEngine {
         }
       }
       if (marked) itemsBefore = JSON.stringify(itemsFile);
-      // They wait for it (another PC wrote the file meanwhile, or Drive is full).
-      else
-        for (const each of hiding) {
-          going.splice(going.indexOf(each), 1);
-          if (!full) continue;
-          wait(each.id, each.text);
-          notThere.add(each.id);
+    }
+    if (!marked) {
+      // They wait for it (another PC wrote the file meanwhile, or Drive is full), and with them a list
+      // that gives one of them a task: the others would have it nowhere.
+      const held = [...hiding];
+      for (const one of held) {
+        going.splice(going.indexOf(one), 1);
+        const gets = taskIds(one.text);
+        for (const other of full ? [] : [...going]) {
+          const stays = taskIds(other.text);
+          if ([...theirsOf(other.id)].some((task) => gets.has(task) && !stays.has(task)))
+            held.push(other);
         }
+        // Not back there after all: the record of its delete stays.
+        const record = removedAtFirst[one.id];
+        if (record && isNew(one.id)) removedFile.removed[one.id] = record;
+        if (!full || !isNew(one.id)) continue;
+        wait(one.id, one.text);
+        notThere.add(one.id);
+      }
     }
     // D-199: new files go first, side by side, as nothing there depends on them: not one that gets a
     // task from a list there. The others go one after the other, each checked in its versions before
@@ -2491,10 +2514,10 @@ export class SyncEngine {
     if (toApply.length > 0 || toRemove.length > 0) await local.applyGroups(toApply, toRemove);
     groupsFile.groups = toWrite.map((group) => ({ ...group, lists: named(group.id, group.lists) }));
     if (local.hideWithGroup) {
-      const groupsNow = await local.groups();
+      const groupsAfter = await local.groups();
       const all = Object.keys(state.items);
       await local.hideWithGroup(
-        all.filter((id) => hiddenThere(id, groupsNow)),
+        all.filter((id) => hiddenThere(id, groupsAfter)),
         all,
       );
     }
@@ -2564,12 +2587,13 @@ export class SyncEngine {
 
     // AGENT-06 (D-185 Q15): Hidden from agents travels with synced lists, notes and groups; per
     // item, the later change wins, on every PC.
-    if (local.agentFlags && local.applyAgentFlags) {
+    const marksNow = local.agentFlags ? await local.agentFlags() : null;
+    if (marksNow && local.applyAgentFlags) {
       const synced = new Set([
         ...Object.keys(state.items),
         ...groupsFile.groups.map((group) => group.id),
       ]);
-      const mine = await local.agentFlags();
+      const mine = marksNow;
       const theirs = marksThere();
       const adopt: Record<string, AgentFlag> = {};
       for (const id of synced) {
@@ -2600,13 +2624,13 @@ export class SyncEngine {
         .map((group) => ({ ...group, lists: [...group.lists] }));
       for (const file of moreGroups) await drive.trash(file);
     }
-    // Lists on their way into a hidden group: it names them now, or this PC deleted them since. (One
-    // that isn't there may only be on its way still.)
-    if (itemsFile.hiddenWith) {
+    // Lists on their way into a hidden group: until it names them; the device they come from knows
+    // when they left it again, or were deleted.
+    if (itemsFile.hiddenWith && marksNow) {
       const waits = Object.entries(itemsFile.hiddenWith).filter(
-        ([list, id]) =>
-          typeof id === 'string' &&
-          (localById.has(list) || removedFile.removed[list]?.device !== device) &&
+        ([list, entry]) =>
+          typeof entry?.group === 'string' &&
+          (entry.device !== device || (localById.has(list) && hiddenGroupOf(list) !== undefined)) &&
           !(groupsWritten && groupsFile.groups.some(({ lists }) => lists.includes(list))),
       );
       if (waits.length > 0) itemsFile.hiddenWith = Object.fromEntries(waits);
