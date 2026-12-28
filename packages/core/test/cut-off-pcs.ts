@@ -6,6 +6,7 @@ import {
   DriveError,
   type AgentFlag,
   type Drive,
+  type LocalGroup,
   type LocalItem,
   type LocalSide,
 } from '../src/sync/drive.js';
@@ -55,6 +56,8 @@ export class CutPc {
   skew = 0;
   /** Its marks of Hidden from agents (AGENT-06); null: it has none to do with. */
   marks: Record<string, AgentFlag> | null = null;
+  /** Its groups; those that arrive aren't taken over. */
+  groups: LocalGroup[] = [];
   /** Lists sent to Drive. */
   uploads = 0;
 
@@ -159,7 +162,7 @@ export class CutPc {
           lists.delete(id);
         }),
       trashTask: (_id, block) => Promise.resolve(void this.trash.push(block)),
-      groups: () => Promise.resolve([]),
+      groups: () => Promise.resolve(this.groups),
       applyGroups: () => Promise.resolve(),
       taskTimes: () => Promise.resolve(new Map()),
       applyTaskTimes: () => Promise.resolve(),

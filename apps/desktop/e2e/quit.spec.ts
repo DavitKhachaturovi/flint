@@ -466,22 +466,45 @@ test('Quit while Restart to update waits for a stuck save: Flint quits (D-201)',
   expect(await readFile(ownCopy(), 'utf8')).toContain('After');
 });
 
-test('“Quit without saving” to another folder that then isn’t used: the next Quit asks again (DATA-07, D-201)', async () => {
-  const { app: running, main } = await nowhereToSave();
-  // Something of that name is there already: the folder isn't changed after all.
+test('the Flint folder isn’t moved while a note waits to be saved; then the text goes along (DATA-07, D-201)', async () => {
+  await writeFile(tripFile(), `${TRIP}Tickets`);
+  const { app: running, main } = await launch();
+  await main.locator('.nav', { hasText: 'Trip' }).click();
+  await expect(main.locator('.note-editor .cm-content')).toHaveText('Tickets');
+  await chmod(tripFile(), 0o444);
+  await main.evaluate(() => window.flintMain.saveNote('trip', 'Tickets for Alex', 'Tickets'));
   const elsewhere = join(dataDirectory, 'Elsewhere');
-  await mkdir(join(elsewhere, 'Trip.md'), { recursive: true });
-  await answer(running, ['stay', 'quit', 'stay']);
   const move = (): Promise<unknown> =>
     main.evaluate((path) => window.flintMain.changeFolder(path, 'move'), elsewhere);
-  expect(await move()).toMatchObject({
+  expect(await move()).toEqual({
+    ok: false,
+    problem: '“Trip” isn’t saved yet, so the folder wasn’t moved. Try again in a moment.',
+  });
+  expect(await readdir(elsewhere).catch(() => [])).toEqual([]);
+  await chmod(tripFile(), 0o666);
+  expect(await move()).toEqual({ ok: true });
+  expect(await readFile(join(elsewhere, 'Trip.md'), 'utf8')).toBe(`${TRIP}Tickets for Alex`);
+  trayQuit(running);
+  await exits(15_000);
+});
+
+test('“Quit without saving” to another folder that then isn’t used: the next Quit asks again (DATA-07, D-201)', async () => {
+  const { app: running, main } = await nowhereToSave();
+  // The setting can't be written either: the folder isn't changed after all.
+  const settings = join(dataDirectory, 'appdata', 'settings.json');
+  await rm(settings, { force: true });
+  await mkdir(join(settings, 'in the way'), { recursive: true });
+  await answer(running, ['stay', 'quit', 'stay']);
+  const fresh = (): Promise<unknown> =>
+    main.evaluate(
+      (path) => window.flintMain.changeFolder(path, 'fresh').catch(() => 'failed'),
+      join(dataDirectory, 'Elsewhere'),
+    );
+  expect(await fresh()).toEqual({
     ok: false,
     problem: 'Something isn’t saved yet, so the folder wasn’t changed.',
   });
-  expect(await move()).toMatchObject({
-    ok: false,
-    problem: '“Trip.md” is already there. Use a Flint subfolder instead.',
-  });
+  expect(await fresh()).toBe('failed');
   trayQuit(running);
   await expect.poll(async () => (await asked(running)).length, { timeout: 15_000 }).toBe(3);
   expect(await exitsWithin(1500)).toBe(false);

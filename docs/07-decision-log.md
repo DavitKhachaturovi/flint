@@ -1948,3 +1948,9 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **The review found more, all fixed:** a list held back for its marks could stop syncing, or a task that moved into it be missing elsewhere for a moment (both new here); a list hidden while the sync that sends it runs; one shown by itself in a hidden group; marks that can't be read or kept; a move to a place in use.
 - **Known:** a device still on 1.12.1 doesn't know `hiddenWith`: a new list in a hidden group is readable there until the group names it. Hiding a list that is in the cloud already reaches the others with their next sync, as before.
 - **Tests:** a new device joins before every single request of the one that hides something, on both providers' rules; and random sequences in which devices join, choose, are cut off at any request and move hidden lists, looked at after every list written.
+
+### D-205 — Pictures in mini mode open large
+- **Date:** 28 Dec 2026 · **Status:** Built; to be tried by Davit.
+- **Davit:** the zoom cursor over a picture in mini’s Note tab promised something a click didn’t do. It opens the main window’s viewer on that note (02, MINI-01). *Not selected:* a viewer in mini itself (too small), or no zoom cursor there.
+- Looking never takes the editing over (D-109): a press on a picture in a locked note doesn’t ask for the note either. Main passes on only Flint’s own addresses.
+- **The zoom cursor is Flint’s own (seen and chosen by Davit; its look in 09).** Checked with what Electron reports as the cursor really shown, at 100, 125, 150 and 200 %: the picture for that scaling, the hot spot in the lens. Windows never enlarges a program’s own cursor, so with a cursor size set in Windows (read once at the start) or high contrast the system’s stays; a different cursor scheme of normal size can’t be told apart. The viewer has no zoom-out state, so no twin.

@@ -1280,9 +1280,11 @@ export function App(): ReactElement {
     // A reminder's Open (D-91): its list, the task scrolled into view, selected and flashed once
     // the rows are there; the panel shows it on wide screens, the body stays closed.
     // D-109: from mini mode a note (no task) opens as a place.
-    window.flintMain.onReveal(({ listId: id, key }) => {
+    window.flintMain.onReveal(({ listId: id, key, picture }) => {
       if (key) revealRef.current(id, key);
       else goRef.current({ list: id, page: null });
+      // D-205: a picture clicked in mini mode, over its note.
+      if (picture) setLightbox({ images: picture.images, start: picture.index });
     });
     // APP-11, D-100: the tray's Settings; D-67: the animation speed, now and when it changes.
     window.flintMain.onShowSettings((section) => {
@@ -7866,6 +7868,8 @@ export function App(): ReactElement {
           )}
           {lightbox && (
             <Lightbox
+              // Another picture asked for while one shows (from mini): that one, from the start.
+              key={`${lightbox.start}:${lightbox.images.join()}`}
               images={lightbox.images}
               start={lightbox.start}
               onClose={() => setLightbox(null)}

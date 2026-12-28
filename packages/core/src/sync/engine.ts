@@ -130,7 +130,10 @@ interface ItemsFile {
    * AGENT-06 (D-204): lists on their way into a hidden group, until `groups.json` names them: the
    * group's ID and the device they come from, by list ID.
    */
-  hiddenWith?: Record<string, { readonly group: string; readonly device: string }>;
+  hiddenWith?: Record<
+    string,
+    { readonly group: string; readonly device: string; readonly moved?: true }
+  >;
 }
 interface RemovedFile {
   flint: 1;
@@ -2626,11 +2629,12 @@ export class SyncEngine {
     }
     // Lists on their way into a hidden group: until it names them; the device they come from knows
     // when they left it again, or were deleted.
-    /** (Of a move, nobody's own: until its group is there, with the list or without.) */
-    const stillWaits = (list: string, entry: { group: string; device: string }): boolean => {
-      if (entry.device === '') return !groupsFile.groups.some(({ id }) => id === entry.group);
+    type Waiting = NonNullable<ItemsFile['hiddenWith']>[string];
+    const stillWaits = (list: string, entry: Waiting): boolean => {
       if (entry.device !== device) return true;
       if (!localById.has(list)) return removedFile.removed[list]?.device !== device;
+      // (Of a move: this device may never have had the group.)
+      if (entry.moved && !groupsNow.some(({ id }) => id === entry.group)) return true;
       return groupsNow.some(({ id, lists }) => lists.includes(list) && markOf(id)?.hidden);
     };
     if (itemsFile.hiddenWith && marksNow) {

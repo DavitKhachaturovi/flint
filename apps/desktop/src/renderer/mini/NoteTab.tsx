@@ -198,7 +198,10 @@ export function NoteTab(props: {
             if (id !== editorFor.current.id) handover.current = { from, to: id };
             onMade(id);
           }}
-          onImage={() => undefined}
+          // D-205: mini is too small for a picture: large in the main window, on this note.
+          onImage={(images, index) => {
+            if (noteId) window.flintMini.open({ listId: noteId, picture: { images, index } });
+          }}
           onText={setTyped}
           create={make}
           // D-157: only once the note's text is here (or there is no note yet): an insertion into

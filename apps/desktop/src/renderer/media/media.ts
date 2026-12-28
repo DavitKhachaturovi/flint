@@ -166,6 +166,8 @@ if (typeof document !== 'undefined')
     (event) => {
       const image = event.target;
       if (!(image instanceof HTMLImageElement)) return;
+      // D-205: there is something to see large (the zoom cursor).
+      image.classList.toggle('fl-loaded', image.naturalWidth > 0);
       image.classList.toggle('fl-wide', image.naturalWidth >= 64);
       image.classList.toggle('fl-tall', image.naturalHeight >= 64);
     },

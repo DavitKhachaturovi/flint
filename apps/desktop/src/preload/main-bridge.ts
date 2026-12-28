@@ -26,6 +26,7 @@ import {
   type EditCommand,
   type ListAction,
   type ListActionOutcome,
+  type PictureView,
   type RestartState,
   type UnsavedAction,
   type UnsavedState,
@@ -684,9 +685,16 @@ export const main = {
   onZoomed(listener: (factor: number) => void): void {
     ipcRenderer.on(Channels.mainZoomed, (_event, factor: number) => listener(factor));
   },
-  onReveal(listener: (target: { readonly listId: string; readonly key: string }) => void): void {
-    ipcRenderer.on(Channels.mainReveal, (_event, target: { listId: string; key: string }) =>
-      listener(target),
+  onReveal(
+    listener: (target: {
+      readonly listId: string;
+      readonly key: string;
+      readonly picture?: PictureView;
+    }) => void,
+  ): void {
+    ipcRenderer.on(
+      Channels.mainReveal,
+      (_event, target: { listId: string; key: string; picture?: PictureView }) => listener(target),
     );
   },
   /** REM-07, D-94: the missed-reminders toast's Open: show Today's Overdue card. */

@@ -68,17 +68,28 @@ for (const used of [true, false])
     const items = JSON.parse(both.microsoft.contents('meta').get('items.json') ?? '{}') as Marks;
     expect(items.agents).toMatchObject({ ssss: mark, work: mark });
     if (!used) return;
-    // The group comes there with the sync of a device that has it, but no longer the list: shown.
+    // The group is there without the list, as another device had it: hidden still, by whoever syncs.
     const microsoft = both.microsoft;
     const folder = pc.state.folderId ?? '';
-    expect(items.hiddenWith?.['gggg']?.group).toBe('work');
+    const waiting = (): unknown =>
+      (JSON.parse(microsoft.contents('meta').get('items.json') ?? '{}') as Marks).hiddenWith?.[
+        'gggg'
+      ];
+    expect(waiting()).toMatchObject({ group: 'work', device: 'PC' });
     const groups = { flint: 1, groups: [{ id: 'work', name: 'Work', lists: [] }] };
     const file = microsoft.list(folder).find(({ flintId }) => flintId === 'groups.json');
     const content = encodeUtf8(JSON.stringify(groups));
     if (file) microsoft.update(file, content, { device: 'PC' });
     else microsoft.create(folder, 'meta', 'groups.json', 'groups.json', content, 'PC');
-    other.marks = {};
-    other.restart();
-    await other.sync();
-    expect(microsoft.contents('meta').get('items.json')).not.toContain('hiddenWith');
+    for (const each of [other, pc]) {
+      each.marks = {};
+      each.restart();
+      await each.sync();
+      expect([each.device, waiting()]).toMatchObject([each.device, { group: 'work' }]);
+    }
+    // The device they came from has the group, and the list no longer in it: shown.
+    pc.groups = [{ id: 'work', name: 'Work', lists: [] }];
+    pc.restart();
+    await pc.sync();
+    expect(waiting()).toBeUndefined();
   });

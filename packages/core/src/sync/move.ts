@@ -801,7 +801,10 @@ async function stillThere({ drive, folder }: Place, { id, copied }: Moving): Pro
 /** What `items.json` says of Hidden from agents (AGENT-06). */
 interface Marks {
   agents?: Record<string, AgentFlag>;
-  hiddenWith?: Record<string, { readonly group: string; readonly device: string }>;
+  hiddenWith?: Record<
+    string,
+    { readonly group: string; readonly device: string; readonly moved?: true }
+  >;
 }
 
 /**
@@ -839,8 +842,7 @@ async function marksFirst(
     }
     for (const [list, group] of [...lists, ...withGroups(items)]) {
       if (hiddenWith[list]) continue;
-      // (No device's own: gone once a group there has the list.)
-      hiddenWith[list] = { group, device: '' };
+      hiddenWith[list] = { group, device, moved: true };
       more = true;
     }
     if (!more) return null;
