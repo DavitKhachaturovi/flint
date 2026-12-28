@@ -745,6 +745,53 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       expect(phone.groupList).toEqual([]);
     });
 
+    it('chosen while a sync is under way: it comes here with the next one', async () => {
+      for (const everything of [false, true]) {
+        const { pc, phone } = await start();
+        await phone.sync();
+        // (The last thing a run asks this side for, after the groups were merged.)
+        const flags = phone as unknown as LocalSide;
+        flags.agentFlags = async () => {
+          if (everything) phone.engine.state.mode = 'everything';
+          else phone.engine.state.chosen = ['work'];
+          return {};
+        };
+        flags.applyAgentFlags = async () => undefined;
+        await inTurn(phone, phone, phone, pc);
+        expect(pc.groupList).toEqual([work, home]);
+        expect(phone.groupList).toEqual(everything ? [work, home] : [work]);
+      }
+    });
+
+    it('stopped, changed elsewhere, and synced again: what was added there stays', async () => {
+      const { pc, phone } = await start();
+      phone.engine.state.chosen = ['work'];
+      await inTurn(phone, phone);
+      phone.engine.state.stopped = ['work'];
+      pc.add('cccc', 'Gamma', head('cccc'));
+      pc.groupList = [{ ...work, lists: ['aaaa', 'cccc'] }, { ...home }];
+      await inTurn(pc, phone, phone);
+      phone.engine.state.stopped = [];
+      await inTurn(phone, pc, phone, pc);
+      expect(pc.groupList).toEqual([{ ...work, lists: ['aaaa', 'cccc'] }, home]);
+    });
+
+    it('a saved state of 1.12.0 keeps only the groups that sync here', () => {
+      const saved = {
+        flint: 1,
+        mode: 'chosen',
+        chosen: ['work'],
+        stopped: [],
+        groups: [work, home],
+      };
+      const groups = (more: object): string[] =>
+        readState(JSON.stringify({ ...saved, ...more })).groups.map(({ id }) => id);
+      expect(groups({})).toEqual(['work']);
+      expect(groups({ stopped: ['work'] })).toEqual([]);
+      expect(groups({ mode: 'everything', chosen: [] })).toEqual(['work', 'home']);
+      expect(groups({ mode: 'everything', chosen: [], stopped: ['home'] })).toEqual(['work']);
+    });
+
     it('a state from before, that knows them all: nothing is deleted', async () => {
       for (const chosen of [[], ['work']]) {
         const { pc, phone } = await start();

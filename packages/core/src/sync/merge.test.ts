@@ -546,6 +546,38 @@ describe('the Completed heading of a list (SYNC-01, D-202)', () => {
     }
   });
 
+  it('a task moved to another list and completed there: it moves, with its subtask, completed', () => {
+    const sub = '    - [ ] oat [id:: oat01]';
+    const other = (lines: readonly string[]): string => list(lines).replace('id: aaaa', 'id: bbbb');
+    const milk = { base: [open('milk'), sub], done: [heading, done('milk'), sub] };
+    for (const moverIsMine of [true, false])
+      for (const later of ['mine', 'theirs'] as const) {
+        const sides = [
+          { aaaa: list([]), bbbb: other([open('eggs'), open('milk'), sub]) },
+          { aaaa: list(milk.done), bbbb: other([open('eggs')]) },
+        ];
+        const [mine, theirs] = moverIsMine ? sides : [...sides].reverse();
+        const { texts } = mergeLists(
+          (['aaaa', 'bbbb'] as const).map((listId) => ({
+            listId,
+            base: listId === 'aaaa' ? list(milk.base) : other([open('eggs')]),
+            mine: mine?.[listId] ?? null,
+            theirs: theirs?.[listId] ?? null,
+          })),
+          {
+            mineDevice: 'A',
+            theirsDevice: () => 'B',
+            when: () => '10 Mar 09:00',
+            touched: (side) => (side === later ? 2 : 1),
+            isTaken: () => false,
+          },
+        );
+        expect(texts.get('aaaa')).not.toContain('milk');
+        expect(texts.get('aaaa')).not.toContain('oat');
+        expect(texts.get('bbbb')).toContain(`${done('milk')}\n${sub}`);
+      }
+  });
+
   it('whatever two PCs complete, open again, add and move: each task is on its side of it', () => {
     interface Task {
       readonly word: string;

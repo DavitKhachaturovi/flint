@@ -2287,7 +2287,11 @@ export class SyncEngine {
     const baseGroups = new Map(state.groups.map((group) => [group.id, group]));
     const theirGroups = new Map(groupsFile.groups.map((group) => [group.id, group]));
     const hereGroups = new Map(localGroups.map((group) => [group.id, group]));
-    const syncedHere = (id: string): boolean => this.wanted(id, () => []);
+    // (As it is now: chosen while the rest of this run goes on, one counts from the next run.)
+    const ownGroups = new Set(
+      [...theirGroups.keys(), ...hereGroups.keys()].filter((id) => this.wanted(id, () => [])),
+    );
+    const syncedHere = (id: string): boolean => ownGroups.has(id);
     // (With those that arrived in this run: left out, they would read as taken out here by the next.)
     const listsHere = new Set([...localById.keys(), ...out.downloaded]);
     const toWrite: SyncedGroup[] = [];
@@ -2450,7 +2454,7 @@ export class SyncEngine {
     if (await writeMeta('groups.json', groupsBefore, groupsFile, groupsFileRemote)) {
       // Only those of this PC: any other, chosen here later, would read as deleted here (D-202).
       state.groups = groupsFile.groups
-        .filter(({ id }) => syncedHere(id) || hereGroups.has(id))
+        .filter(({ id }) => syncedHere(id))
         .map((group) => ({ ...group, lists: [...group.lists] }));
       for (const file of moreGroups) await drive.trash(file);
     }

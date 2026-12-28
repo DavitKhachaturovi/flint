@@ -241,6 +241,15 @@ function sidesOf(
   };
 }
 
+/** Whether a top-level task is on the other side of the Completed heading than it was. */
+function crossedHeading(index: Index, base: Index, key: string): boolean {
+  const [now, was] = [index.tasks.get(key), base.tasks.get(key)];
+  if (!now || !was || now.list !== was.list || now.parent !== null || was.parent !== null)
+    return false;
+  const [here, there] = [index.siblings(now.list, null), base.siblings(was.list, null)];
+  return (under(here, key) ?? false) !== (under(there, key) ?? false);
+}
+
 function moved(index: Index, base: Index, key: string): boolean {
   const now = index.tasks.get(key);
   const was = base.tasks.get(key);
@@ -572,6 +581,14 @@ export function mergeTaskLists(
     }
     const mineMoved = moved(mine, base, key);
     const theirMoved = moved(theirs, base, key);
+    // Moved to another list or task on one side, only completed or opened again on the other: it moves.
+    const [mineLeft, theirLeft] = [m, t].map(
+      (found) => found.list !== b.list || found.parent !== b.parent,
+    );
+    if (mineLeft !== theirLeft && crossedHeading(mineLeft ? theirs : mine, base, key)) {
+      targets.set(key, mineLeft ? at(m, 'mine') : at(t, 'theirs'));
+      continue;
+    }
     if (theirMoved && (!mineMoved || later(key) === 'theirs')) targets.set(key, at(t, 'theirs'));
     else targets.set(key, at(m, 'mine'));
   }
