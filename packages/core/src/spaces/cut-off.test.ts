@@ -108,6 +108,33 @@ it('a deleted list restored while its return waits to be written: what arrived i
   }
 });
 
+it('a deleted list restored, its delete sent and two rounds cut off: what arrived is there', async () => {
+  const missing: string[] = [];
+  for (const typed of [true, false])
+    for (let first = 1; first <= 9; first++)
+      for (let second = 1; second <= 14; second++) {
+        const [alex, sam] = await pair({ A: taskList('A', eggs, milk), B: noteOf('B', 'one') });
+        const later = (): void => void (sam.cloud.clock += 200_000);
+        alex.edit('A', (text) => text.replace('Milk', 'Milk from Alex'));
+        await alex.round();
+        later();
+        sam.leave('A', 'deleted');
+        sam.edit('B', (text) => `${text}two\n`);
+        await sam.round({ how: 'closed', at: first });
+        sam.back('A');
+        later();
+        if (typed) sam.edit('A', (text) => text.replace(/^- .*Milk.*$/m, ticked));
+        await sam.round({ how: 'closed', at: second });
+        await settleRounds(sam, alex);
+        for (const each of [alex, sam]) {
+          const lines = bodyOf(each.files.get('A')).join('\n');
+          if (!lines.includes('from Alex') || (typed && !lines.includes('[x] Milk')))
+            missing.push(`${first}, ${second}, ${typed ? 'ticked' : 'as it was'}: ${lines}`);
+        }
+      }
+  expect(missing).toEqual([]);
+}, 60_000);
+
 it('a locked list keeps none of the lists after it from being written, round after round', async () => {
   const [alex, sam] = await pair({
     A: noteOf('A', 'one'),
@@ -274,6 +301,12 @@ it(
         }
   },
 );
+
+it('found by random runs: a list back as an old copy between two cut-off rounds', async () => {
+  const outcome = await cutOffMembers(1523950243, { count: 3, leaving: true });
+  expectKept(outcome);
+  expect([outcome.agree, outcome.quiet]).toEqual([true, true]);
+});
 
 const RUNS = Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 300) / 3);
 for (const leaving of [false, true])

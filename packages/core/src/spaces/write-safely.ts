@@ -139,9 +139,14 @@ export interface WriteOptions {
   /**
    * What this device had when it made the write still in the journal. When that write landed with
    * nothing beside it, the file has all of this: it is then the merge's base, and `landed` is called
-   * (its caller keeps it as the base) before anything else is written.
+   * (its caller keeps it as the base) before anything else is written. `older`: the base from before
+   * that write, when it is no longer `base`.
    */
-  readonly sent?: { readonly content: Uint8Array; landed(): Promise<void> };
+  readonly sent?: {
+    readonly content: Uint8Array;
+    readonly older?: Uint8Array;
+    landed(): Promise<void>;
+  };
 }
 
 /** A file's revisions as listed, with their contents read when needed. */
@@ -339,15 +344,17 @@ export async function writeSafely(
       only.last &&
       startedFrom(history.list, only.own) === only.own;
     let from = base;
+    let synced = base;
     if (plain && options.sent) {
       await options.sent.landed();
       from = options.sent.content;
+      synced = options.sent.older ?? base;
       alone = true;
       unsettled = [];
     }
     content = merge(from, mine, await holds(from, mine), current.ref.modifiedTime, {
       ...(written && { known: written }),
-      ...(base && from !== base && { synced: base }),
+      ...(synced && from !== base && { synced }),
       combine: alone ? 'arrival' : 'agreed',
     });
     for (const { from, own } of found) {

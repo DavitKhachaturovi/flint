@@ -123,6 +123,8 @@ interface RoundStage {
   readonly up: boolean;
   /** The merged lists being put in place here, where they differ from what was sent. */
   readonly here: Lists;
+  /** Lists sent as deleted that are here again: as the base had them before it became what was sent. */
+  readonly was?: Lists;
 }
 
 interface RoundState {
@@ -246,10 +248,16 @@ function readLists(value: unknown): Lists | null {
 
 function readStage(value: unknown): RoundStage | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { base, sent, up, here } = value as Record<string, unknown>;
-  const [sentLists, hereLists] = [readLists(sent), readLists(here)];
+  const { base, sent, up, here, was } = value as Record<string, unknown>;
+  const [sentLists, hereLists, wasLists] = [readLists(sent), readLists(here), readLists(was)];
   if (typeof base !== 'string' || !sentLists || !hereLists) return null;
-  return { base, sent: sentLists, up: up === true, here: hereLists };
+  return {
+    base,
+    sent: sentLists,
+    up: up === true,
+    here: hereLists,
+    ...(wasLists && { was: wasLists }),
+  };
 }
 
 /** The lists of `to` that differ from `from`, by ID; those `to` lacks as null. */
@@ -440,6 +448,22 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
         : holdsSent(stage)
           ? baseById
           : null;
+  // One of them sent as deleted and here again is made from the copy before that: noted until this
+  // round's own write, as the base is without it from then on, and the round may stop right there.
+  const wasBefore: Lists = { ...(sentBefore === baseById && stage?.was) };
+  if (stage && sentBefore && sentBefore !== baseById)
+    for (const [id, each] of Object.entries(stage.sent)) {
+      const was = baseById.get(id);
+      if (!each && was && localById.has(id)) wasBefore[id] = was;
+    }
+  const olderCopies = Object.keys(wasBefore).length > 0;
+  const landedBefore = async (by: Map<string, Named>): Promise<void> => {
+    if (stage && olderCopies && by !== baseById) {
+      state.stage = { ...stage, was: wasBefore };
+      await saveState();
+    }
+    await rebase(by);
+  };
   /** Notes how far the round is (saved by the caller); nothing while all is as in the base. */
   const reached = (up: boolean, here: Lists = {}): void => {
     const sent = differing(baseById, sentById);
@@ -482,7 +506,11 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
       // A replaced copy that is no space file at all has nothing to give back.
       unreadable: (error) => error instanceof ZipError || error instanceof SpaceArchiveError,
       ...(sentBefore && {
-        sent: { content: baseOf(sentBefore), landed: () => rebase(sentBefore) },
+        sent: {
+          content: baseOf(sentBefore),
+          ...(olderCopies && { older: baseOf(withLists(baseById, wasBefore)) }),
+          landed: () => landedBefore(sentBefore),
+        },
       }),
     },
   );
