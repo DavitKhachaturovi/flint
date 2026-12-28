@@ -376,6 +376,38 @@ test('another Quit while Flint is quitting asks nothing again, and it ends (D-20
   expect((await flintLog()).match(/asked before quitting/g)).toHaveLength(1);
 });
 
+test('Quit right after Restart to update was answered: not asked again, and the update goes on (APP-06, D-201)', async () => {
+  const { app: running, main } = await nowhereToSave();
+  await expect
+    .poll(() =>
+      running.evaluate(
+        () => (globalThis as { __flintE2E?: QuitHooks }).__flintE2E?.updater !== undefined,
+      ),
+    )
+    .toBe(true);
+  await running.evaluate(({ app: electronApp }) => {
+    const hooks = (globalThis as { __flintE2E?: QuitHooks }).__flintE2E;
+    if (!hooks) return;
+    hooks.updater?.emit('update-downloaded', { version: '9.9.9' });
+    hooks.quitAnswers = ['quit'];
+    // As soon as the question was answered, before the installer starts (0.2 s later).
+    const watch = setInterval(() => {
+      if ((hooks.quitQuestions ?? []).length === 0) return;
+      clearInterval(watch);
+      hooks.quit?.();
+    }, 5);
+    electronApp.once('will-quit', (event) => {
+      event.preventDefault();
+      setTimeout(() => electronApp.quit(), 3000);
+    });
+  });
+  await main.evaluate(() => void window.flintMain.updatesRestart());
+  await exits(20_000);
+  const log = await flintLog();
+  expect(log.match(/asked before quitting/g)).toHaveLength(1);
+  expect(log).toContain('restarting to install 9.9.9');
+});
+
 /** Saves that take a while: each of these notes' files is refused for about 1.6 s, one by one. */
 const SLOW = Array.from({ length: 16 }, (_, index) => `slow${index + 10}`);
 const slowFile = (id: string): string => join(dataDirectory, 'Flint', `${id}.md`);

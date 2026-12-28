@@ -2597,6 +2597,8 @@ async function start(): Promise<void> {
             .join('\n\n'),
         ),
     });
+  /** Until when a way out that may go counts as going (its quit comes a moment later). */
+  let goingUntil = 0;
   /** The question, once for all who want to leave at the same time. */
   let question: Promise<boolean> | null = null;
   /**
@@ -2607,15 +2609,16 @@ async function start(): Promise<void> {
    * `busy` rather than going without knowing. Each waits for itself: a Quit never for an update.
    */
   const mayLeave = async (last = false): Promise<'go' | 'stay' | 'busy' | 'quitting'> => {
+    const under = (): boolean => quitSaves !== 'no' || Date.now() < goingUntil;
     // The question is open: to it.
     if (asking && !mainWindow.isDestroyed()) showMain();
     // Quitting already: it goes on by itself, and what was answered isn't asked again.
-    if (quitSaves !== 'no') return 'quitting';
+    if (under()) return 'quitting';
     const settled = await Promise.race([
       workspace.settled().then(() => true),
       new Promise<boolean>((resolve) => setTimeout(() => resolve(false), last ? 20_000 : 3000)),
     ]);
-    if (quitSaves !== 'no') return 'quitting';
+    if (under()) return 'quitting';
     if (!settled && last) {
       log('not leaving: what is being written takes too long');
       return 'busy';
@@ -2632,13 +2635,20 @@ async function start(): Promise<void> {
           question = null;
         });
     }
-    return (await question) ? 'go' : 'stay';
+    if (!(await question)) return 'stay';
+    // Until it goes; never for good, or an installer that didn't start would leave no way to quit.
+    goingUntil = Date.now() + 10_000;
+    return 'go';
   };
   quitFlint = () => void mayLeave().then((may) => may === 'go' && app.quit());
   /** Restart to update is waiting (one press or several). */
   let restarting = false;
   restartToUpdate = () => {
-    if (restarting) return;
+    if (restarting) {
+      // To the question it waits for.
+      if (asking && !mainWindow.isDestroyed()) showMain();
+      return;
+    }
     restarting = true;
     const say = (state: RestartState): void => {
       if (!mainWindow.isDestroyed()) mainWindow.webContents.send(Channels.mainRestartState, state);
@@ -2646,6 +2656,8 @@ async function start(): Promise<void> {
     // Said only when it takes a while.
     let waiting = false;
     const timer = setTimeout(() => {
+      // Not beside the question: that isn't waiting for a save.
+      if (question) return;
       waiting = true;
       say('waiting');
     }, 1000);
@@ -2663,7 +2675,12 @@ async function start(): Promise<void> {
         restarting = false;
       });
   };
-  leaveForAnotherFolder = async () => (await mayLeave(true)) === 'go';
+  leaveForAnotherFolder = async () => {
+    const may = (await mayLeave(true)) === 'go';
+    // Copying a folder may take minutes: a Quit meanwhile quits (the old folder is still the one).
+    goingUntil = 0;
+    return may;
+  };
   const quitHooks = e2eHooks();
   if (quitHooks) quitHooks.quit = quitFlint;
 
