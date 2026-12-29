@@ -2083,7 +2083,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 
 ### D-219 — The phone asks to sync while it sleeps, and Settings has its permissions in one place (MOB-12, MOB-13)
 - **Date:** 30 Dec 2026 · **Status:** Decided (Davit: most people would miss the battery setting, so Flint must ask, say why, and say that it is optional and only for sync and reminders; a permissions section for whoever missed it).
-- **When (Proposed):** once, after What should sync? is answered and the choosing is done; also at the next start of a phone that syncs already. Never without sync: reminders set on the phone itself ring from exact alarms, asleep or not.
+- **When (Proposed):** once, after What should sync? is answered and the choosing is done (the question about reminders on time waits for that too, it used to open over the list to choose from); also at the next start of a phone that syncs already. Never without sync: reminders set on the phone itself ring from exact alarms, asleep or not.
 - **How:** Android's own question (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`), one tap instead of a walk through its settings; it sets the same as Unrestricted.
 - **Google Play** allows that question to few apps, and syncing now and then isn't among the uses it names. Flint comes from GitHub; a version for the Play Store must drop the permission and open Android's settings page instead.
 - **Permissions in Settings:** notifications, reminders on time, sync while the phone sleeps. The first two left the Reminders card, the third the Sync card.

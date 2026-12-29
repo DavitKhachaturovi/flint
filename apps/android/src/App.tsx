@@ -265,16 +265,17 @@ function Main(): ReactElement {
     phaseBefore.current = phase;
   }, [phase]);
 
+  /** What syncs is being chosen: Android’s questions below wait until that is done. */
+  const choosing = stack.some(({ kind }) => kind === 'chooseSync');
   // The first reminder: Android's two permissions, explained once (MOB-08); after that in Settings.
   const ringing = workspace.reminders(now).length > 0;
   useEffect(() => {
-    if (!started || !ringing || appState().askedReminders) return;
+    if (!started || !ringing || choosing || appState().askedReminders) return;
     setSheet((open) => open ?? { kind: 'allow' });
-  }, [ringing, sheet, started]);
+  }, [choosing, ringing, sheet, started]);
 
-  // Sync is set up: may it go on while the phone sleeps? (MOB-13) Once, and not over the choosing.
+  // Sync is set up: may it go on while the phone sleeps? (MOB-13) Once.
   const syncs = started && syncView.email !== null && syncView.mode !== null;
-  const choosing = stack.some(({ kind }) => kind === 'chooseSync');
   useEffect(() => {
     if (!syncs || choosing || appState().askedAsleep || flintSystem.worksAsleep()) return;
     setSheet((open) => open ?? { kind: 'asleep' });
