@@ -2,13 +2,13 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0. 1.12.3: prepared (29 Dec 2026), waiting for Davit to try its installer
+## 0. 1.12.3: released (29 Dec 2026)
 
-On `next`: moving the Flint folder (D-209), a list brought back by Undo in a space (D-208), the rest of D-202. Release when Davit says so: `main` fast-forwarded to the green commit, Davit tags it.
+`main` and `v1.12.3` are at `f5f5826`: moving the Flint folder (D-209; tried by Davit in a test copy), a list brought back by Undo in a space (D-208), the rest of D-202, node-forge 1.5.0 (D-30).
 
-**After it:** Flint for Android goes on with its own sync (A3), Google Drive first, but only when Davit says so (paused to keep the PC free). Nothing else is under way for the desktop app.
+**Next:** Flint for Android goes on with its own sync (A3), Google Drive first, in its separate development folder; Davit's real lists only with Davit's OK. Nothing is under way for the desktop app; what is known and rare is in docs/06 §0.
 
-## 0. (before) 1.12.2: released (29 Dec 2026)
+## 0-1. 1.12.2: released (29 Dec 2026)
 
 `main` and `v1.12.2` were at `13b8471`: saves that fail (D-201), Source mode (D-203), Hidden from agents (D-204), pictures in mini mode and the zoom cursor (D-205), a space's groups (D-206), IDs of six characters (D-207).
 
