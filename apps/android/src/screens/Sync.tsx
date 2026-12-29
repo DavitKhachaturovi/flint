@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
+import { SLOW_SYNC_MS, settledPhase, shownPhase } from '@flint/core/sync';
 import { flintSystem } from '../../modules/flint-system';
 import { useFlint } from '../flint';
 import type { SyncService, SyncView } from '../sync/service';
@@ -33,15 +34,35 @@ const MARKS: Readonly<Record<SyncMark, IconName>> = {
 const TRASH_URL = 'https://drive.google.com/drive/trash';
 const STORAGE_URL = 'https://one.google.com/storage';
 
+/**
+ * The phase the cloud shows: a run only once it is slow, so that it keeps still while the user types (D-215).
+ */
+function useSteadyPhase<P extends string>(phase: P): P {
+  const [seen, setSeen] = useState({ phase, settled: settledPhase(phase, null), slow: false });
+  // Kept with the phase it belongs to, so the first frame of a new one is right already.
+  const now =
+    seen.phase === phase
+      ? seen
+      : { phase, settled: settledPhase(phase, seen.settled), slow: false };
+  if (now !== seen) setSeen(now);
+  useEffect(() => {
+    if (phase !== 'syncing') return undefined;
+    const timer = setTimeout(() => setSeen((last) => ({ ...last, slow: true })), SLOW_SYNC_MS);
+    return () => clearTimeout(timer);
+  }, [phase]);
+  return shownPhase(phase, now.settled, now.slow);
+}
+
 /** The cloud in a header: how sync is, for a glance. */
 export function SyncButton(props: { readonly onPress: () => void }): ReactElement {
   const { syncView, now } = useFlint();
-  const mark = markOf(syncView);
+  const shown = { ...syncView, phase: useSteadyPhase(syncView.phase) };
+  const mark = markOf(shown);
   return (
     <Animated.View key={mark} entering={FadeIn.duration(duration.base)}>
       <IconButton
         icon={MARKS[mark]}
-        label={mark === 'none' ? 'Sync' : `Sync: ${stateLine(syncView, now.getTime())}`}
+        label={mark === 'none' ? 'Sync' : `Sync: ${stateLine(shown, now.getTime())}`}
         {...(mark === 'alert' && { tint: color.textHighlight })}
         onPress={props.onPress}
       />
@@ -52,8 +73,9 @@ export function SyncButton(props: { readonly onPress: () => void }): ReactElemen
 /** Today's header line: "Synced 2 min ago" (mockup 14); nothing while Drive isn't connected. */
 export function SyncLine(props: { readonly onPress: () => void }): ReactElement | null {
   const { syncView, now } = useFlint();
+  const shown = { ...syncView, phase: useSteadyPhase(syncView.phase) };
   if (syncView.phase === 'disconnected') return null;
-  const mark = markOf(syncView);
+  const mark = markOf(shown);
   return (
     <Animated.View
       entering={FadeIn.duration(duration.state)}
@@ -72,7 +94,7 @@ export function SyncLine(props: { readonly onPress: () => void }): ReactElement 
           weight={1.9}
         />
         <Text numberOfLines={1} style={styles.lineText}>
-          {stateLine(syncView, now.getTime(), true)}
+          {stateLine(shown, now.getTime(), true)}
         </Text>
       </Pressable>
     </Animated.View>

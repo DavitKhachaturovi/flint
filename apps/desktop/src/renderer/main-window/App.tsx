@@ -72,6 +72,7 @@ import {
   ChooseDialog,
   SetupDialog,
   StopDialog,
+  SpaceCloud,
   SyncButton,
   SyncContext,
   SyncQuestion,
@@ -6700,36 +6701,14 @@ export function App(): ReactElement {
                         </button>
                       );
                     if (here.kind !== 'devices' && here.kind !== 'people') return null;
-                    const phase = here.sync?.phase ?? 'syncing';
-                    const mark =
-                      phase === 'synced'
-                        ? 'check'
-                        : phase === 'offline'
-                          ? 'slash'
-                          : phase === 'attention'
-                            ? 'alert'
-                            : 'arrow';
-                    const title =
-                      phase === 'synced'
-                        ? 'Synced'
-                        : phase === 'offline'
-                          ? 'Offline · changes sync when you’re back'
-                          : phase === 'attention'
-                            ? `Needs attention · ${here.sync?.problem ?? ''}`
-                            : 'Syncing…';
                     return (
-                      <button
-                        type="button"
-                        className="sync-button space-cloud"
-                        aria-label={`${here.name}: ${title}`}
-                        title={title}
-                        onClick={(event) => {
-                          const box = event.currentTarget.getBoundingClientRect();
-                          setSpaceCard(spaceCard ? null : box);
-                        }}
-                      >
-                        <CloudIcon size={16} mark={mark} />
-                      </button>
+                      <SpaceCloud
+                        key={here.id}
+                        name={here.name}
+                        phase={here.sync?.phase ?? 'syncing'}
+                        problem={here.sync?.problem ?? ''}
+                        onOpen={(box) => setSpaceCard(spaceCard ? null : box)}
+                      />
                     );
                   })()}
                   <button

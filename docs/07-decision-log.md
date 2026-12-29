@@ -2030,3 +2030,9 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 
 ### D-214 — Triage's Ctrl+Z after Keep only goes back to the card (TASK-14, D-113)
 - **Date:** 29 Dec 2026 · **Status:** Built (Proposed) for the version after 1.12.3. Keep changes nothing, but Ctrl+Z after it also took back the change before it (a move, say) without showing it, and the summary still counted that change. Now it goes back to the kept card and changes nothing; the next Ctrl+Z takes back the change before it.
+
+### D-215 — The sync cloud keeps still while you type (SYNC-01, SPACE-08, MOB-13)
+- **Date:** 29 Dec 2026 · **Status:** Decided (Davit: the cloud changing all the time is distracting); the 10 seconds Proposed. Desktop and phone.
+- **Why:** changes go up a second after they are made, so while the user types the cloud went from the check to the arrow and back every few seconds.
+- **Now** a run leaves the last settled mark (synced, offline, needs attention) as it is. The arrow shows for a run longer than 10 seconds, for the first one and one after connecting, and at once while lists move. What goes wrong still shows at once, and stays while Flint tries again. The popover and the phone's sheet, opened on purpose, say "Syncing…" as before. The same for a shared space's cloud.
+- *Not selected:* no arrow at all (a long first upload would look finished).

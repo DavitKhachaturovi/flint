@@ -7,5 +7,6 @@ export * from './fake-drive.js';
 export * from './merge.js';
 export * from './move.js';
 export * from './state.js';
+export * from './steady.js';
 export * from './text-merge.js';
 export * from './utf8.js';

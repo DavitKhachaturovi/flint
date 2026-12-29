@@ -24,6 +24,7 @@ import {
 } from '../../shared/sync.js';
 import type { ListSummary, SidebarItem } from '../../shared/ipc.js';
 import { PROVIDERS, providerOf } from '../../shared/providers.js';
+import { SLOW_SYNC_MS, settledPhase, shownPhase } from '@flint/core/sync';
 import { createPortal } from 'react-dom';
 import { nudgeElement } from '../ui/motion.js';
 import { CloudIcon, type CloudMark } from './icons.js';
@@ -91,8 +92,8 @@ export function groupSyncs(status: SyncStatusView, id: string): boolean {
 }
 
 /** The status button's mark: synced, syncing, offline, needs attention; plain before connecting. */
-export function cloudMark(status: SyncStatusView): CloudMark {
-  switch (status.phase) {
+export function cloudMark(phase: SyncStatusView['phase']): CloudMark {
+  switch (phase) {
     case 'synced':
       return 'check';
     case 'syncing':
@@ -106,6 +107,25 @@ export function cloudMark(status: SyncStatusView): CloudMark {
     default:
       return 'none';
   }
+}
+
+/**
+ * The phase a cloud shows: a run only once it is slow, so that it keeps still while the user types (D-215).
+ */
+export function useSteadyPhase<P extends string>(phase: P): P {
+  const [seen, setSeen] = useState({ phase, settled: settledPhase(phase, null), slow: false });
+  // Kept with the phase it belongs to, so the first frame of a new one is right already.
+  const now =
+    seen.phase === phase
+      ? seen
+      : { phase, settled: settledPhase(phase, seen.settled), slow: false };
+  if (now !== seen) setSeen(now);
+  useEffect(() => {
+    if (phase !== 'syncing') return undefined;
+    const timer = setTimeout(() => setSeen((last) => ({ ...last, slow: true })), SLOW_SYNC_MS);
+    return () => clearTimeout(timer);
+  }, [phase]);
+  return shownPhase(phase, now.settled, now.slow);
 }
 
 /** A minute's tick, for "2 min ago". */
@@ -200,6 +220,35 @@ export function useDismiss(ref: React.RefObject<HTMLElement | null>, onClose: ()
   }, [ref, onClose]);
 }
 
+/** A space's cloud, in its line's place of the button below: a click opens its people and state. */
+export function SpaceCloud(props: {
+  readonly name: string;
+  readonly phase: 'syncing' | 'synced' | 'offline' | 'attention';
+  readonly problem: string;
+  readonly onOpen: (at: DOMRect) => void;
+}): ReactElement {
+  const phase = useSteadyPhase(props.phase);
+  const title =
+    phase === 'synced'
+      ? 'Synced'
+      : phase === 'offline'
+        ? 'Offline · changes sync when you’re back'
+        : phase === 'attention'
+          ? `Needs attention · ${props.problem}`
+          : 'Syncing…';
+  return (
+    <button
+      type="button"
+      className="sync-button space-cloud"
+      aria-label={`${props.name}: ${title}`}
+      title={title}
+      onClick={(event) => props.onOpen(event.currentTarget.getBoundingClientRect())}
+    >
+      <CloudIcon size={16} mark={cloudMark(phase)} />
+    </button>
+  );
+}
+
 /**
  * The sync status button, left of the sort and + buttons: a click opens the popover; before Drive
  * is connected it opens Settings → Sync & accounts.
@@ -223,18 +272,19 @@ export function SyncButton(props: {
     };
   }, [show]);
   const { cloud } = providerOf(status);
+  const phase = useSteadyPhase(status.phase);
   const label =
-    status.phase === 'synced'
+    phase === 'synced'
       ? `Synced with ${cloud}`
-      : status.phase === 'syncing'
+      : phase === 'syncing'
         ? `Syncing with ${cloud}`
-        : status.phase === 'moving'
+        : phase === 'moving'
           ? `Moving your lists to ${PROVIDERS[status.moving?.to ?? 'google'].cloud}`
-          : status.phase === 'moved'
+          : phase === 'moved'
             ? 'Sync is paused: your lists moved'
-            : status.phase === 'offline'
+            : phase === 'offline'
               ? 'Offline'
-              : status.phase === 'attention'
+              : phase === 'attention'
                 ? 'Sync needs attention'
                 : 'Sync your own lists';
   return (
@@ -242,9 +292,7 @@ export function SyncButton(props: {
       <button
         ref={button}
         type="button"
-        className={
-          open ? `sync-button on phase-${status.phase}` : `sync-button phase-${status.phase}`
-        }
+        className={open ? `sync-button on phase-${phase}` : `sync-button phase-${phase}`}
         aria-label={label}
         title={label}
         onClick={(event) => {
@@ -255,12 +303,10 @@ export function SyncButton(props: {
           setOpen(open ? null : event.currentTarget.getBoundingClientRect());
         }}
       >
-        <span className="sync-cloud" key={status.phase}>
-          <CloudIcon size={16} width={1.9} mark={cloudMark(status)} />
+        <span className="sync-cloud" key={phase}>
+          <CloudIcon size={16} width={1.9} mark={cloudMark(phase)} />
         </span>
-        {(status.phase === 'attention' || status.phase === 'moved') && (
-          <span className="sync-dot" />
-        )}
+        {(phase === 'attention' || phase === 'moved') && <span className="sync-dot" />}
       </button>
       {open &&
         createPortal(
@@ -312,7 +358,7 @@ function SyncPopover(props: {
     >
       <div className="sync-popover-head">
         <span className="tile strong sync-popover-tile">
-          <CloudIcon size={15} mark={cloudMark(status)} />
+          <CloudIcon size={15} mark={cloudMark(status.phase)} />
         </span>
         <div className="sync-popover-state">
           <span className="sync-popover-title">{line.title}</span>
