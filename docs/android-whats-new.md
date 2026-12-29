@@ -2,6 +2,14 @@
 
 The text of each phone release on GitHub (D-165), which Settings → About → What's new opens. The phone has its own version numbers and its own tags, `android-v<version>`. Newest first, 2–5 highlights in plain language, as in [`whats-new.md`](whats-new.md); written with every version bump of `apps/android/package.json`.
 
+## 1.1.0 (30 Dec 2026)
+
+- **Edit, on every list:** tap **Edit** at the top to select several tasks, lists or notes, or drag them by their handles, also into a group. Holding one now only opens its menu.
+- **One + everywhere:** the same button on every tab, with the same menu: a task, a quick note, a new list, note or group.
+- **Settings is a tab now,** with Trash in it and a new part for **Permissions**. If you sync, Flint asks once whether it may go on while the phone sleeps, so that reminders from your PC come on time.
+- **A timeline on Today:** tap the next reminder to see the whole day. Hold a reminder there and drag it to change its time.
+- **Smoother all round:** screens and rows come and go without jumps, a note's name changes with a tap on it, and lists and notes open where you left them.
+
 ## 1.0.0 (30 Dec 2026)
 
 - **Flint on your phone:** write things down with the + button, as a task or into a quick note, see your day on Today, and keep your lists and notes with you, with pictures and files. **Notes** has a tab of its own, as cards or as a list. Hold Flint's icon for **New task**.
