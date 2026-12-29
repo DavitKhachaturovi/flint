@@ -1,11 +1,12 @@
 import { fromDate, describeTime, parseTime, toDate, type LocalDateTime } from '@flint/core/time';
-import { useRef, useState, type ComponentRef, type ReactElement } from 'react';
+import { useRef, useState, type ComponentRef, type ComponentProps, type ReactElement } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { appState } from '../app-state';
 import { useFlint } from '../flint';
 import { color, font, radius } from '../theme';
 import { Button, Chip, PriorityMark, type Priority } from '../ui/parts';
 import type { IconName } from '../ui/icons';
+import { NameField } from '../ui/NameField';
 import { Sheet, SheetRow } from '../ui/Sheet';
 import { TimeWheels } from '../ui/Wheels';
 import { moveTargets } from '../workspace/recent-lists';
@@ -280,53 +281,16 @@ export function ChoiceSheet(props: {
   );
 }
 
-/** A name, for a new list or note or a rename; what is wrong with it is said under it (LIST-01). */
+/** One name to type: a rename, a new group for a list. */
 export function NameSheet(props: {
   readonly title: string;
-  readonly name: string;
-  /** Why it can't be used, or null. */
-  readonly problem: (name: string) => string | null;
-  readonly actions: readonly { readonly label: string; readonly onPress: (name: string) => void }[];
-  readonly extra?: readonly { readonly label: string; readonly onPress: () => void }[];
+  readonly field: ComponentProps<typeof NameField>;
   readonly onClose: () => void;
 }): ReactElement {
-  const [name, setName] = useState(props.name);
-  const [tried, setTried] = useState(false);
-  const problem = props.problem(name);
-  const use = (action: (name: string) => void): void => {
-    setTried(true);
-    if (!problem) action(name.trim());
-  };
   return (
     <Sheet label={props.title} onClose={props.onClose}>
       <Text style={styles.title}>{props.title}</Text>
-      <TextInput
-        autoFocus
-        accessibilityLabel="Name"
-        placeholder="Name"
-        placeholderTextColor={color.textFaint}
-        cursorColor={color.accent}
-        selectionColor={color.accent}
-        returnKeyType="done"
-        value={name}
-        onChangeText={setName}
-        onSubmitEditing={() => {
-          const only = props.actions.length === 1 ? props.actions[0] : undefined;
-          if (only) use(only.onPress);
-        }}
-        style={styles.field}
-      />
-      {problem && (tried || name.trim() !== '') && <Text style={styles.problem}>{problem}</Text>}
-      <View style={styles.line}>
-        {props.actions.map(({ label, onPress }, index) => (
-          <View key={label} style={styles.grow}>
-            <Button label={label} primary={index === 0} onPress={() => use(onPress)} />
-          </View>
-        ))}
-      </View>
-      {props.extra?.map(({ label, onPress }) => (
-        <Button key={label} label={label} onPress={onPress} />
-      ))}
+      <NameField {...props.field} />
     </Sheet>
   );
 }

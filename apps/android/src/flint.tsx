@@ -44,7 +44,7 @@ interface Flint {
   readonly dismiss: () => void;
 }
 
-const FlintContext = createContext<Flint | null>(null);
+export const FlintContext = createContext<Flint | null>(null);
 /** MOB-10: about 5 seconds. */
 const NOTICE_MS = 5_000;
 

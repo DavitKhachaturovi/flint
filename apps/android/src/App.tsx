@@ -3,6 +3,7 @@
  * (MOB-01), the screens that slide in over it, and the sheets that rise over those.
  */
 import {
+  startTransition,
   useCallback,
   useEffect,
   useMemo,
@@ -52,6 +53,7 @@ import { Search } from './screens/Search';
 import { LinkPatterns, saveSnooze, Settings, SNOOZES } from './screens/Settings';
 import { Share } from './screens/Share';
 import { Triage, type TriageMemory } from './screens/Triage';
+import { NewSheet } from './screens/NewSheet';
 import { ChoiceSheet, MoveSheet, NameSheet, PrioritySheet, ReminderSheet } from './screens/Sheets';
 import { TaskDetails, type Picker } from './screens/TaskDetails';
 import { TaskList } from './screens/TaskList';
@@ -63,6 +65,7 @@ import { Icon, type IconName } from './ui/icons';
 import { AddButton, Button } from './ui/parts';
 import { Sheet, SheetRow } from './ui/Sheet';
 import type { RowActions } from './ui/TaskRow';
+import { TabPage } from './ui/TabPage';
 import { UndoBar } from './ui/UndoBar';
 import { Viewer } from './ui/Viewer';
 import { fileName, fileType } from './workspace/note-blocks';
@@ -180,7 +183,14 @@ function Main(): ReactElement {
   const push = useCallback((route: Route) => setStack((before) => [...before, route]), []);
   const pop = useCallback(() => setStack((before) => before.slice(0, -1)), []);
   const close = useCallback(() => setSheet(null), []);
+  // The other pages are made once the first one is up, so that the first change is quick too.
+  const [pages, setPages] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => startTransition(() => setPages(true)), PAGES_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
   const choose = (next: Tab): void => {
+    setPages(true);
     setTab(next);
     saveAppState({ tab: next });
   };
@@ -481,37 +491,49 @@ function Main(): ReactElement {
     <View style={[styles.window, { paddingTop: insets.top }]}>
       <View style={styles.window} importantForAccessibility={top ? 'no-hide-descendants' : 'auto'}>
         <View style={styles.window}>
-          {tab === 'today' ? (
-            <Today actions={actions} onSearch={() => push({ kind: 'search' })} onSync={openSync} />
-          ) : tab === 'inbox' ? (
-            <TaskList
-              id={INBOX}
-              actions={actions}
-              hint={hint}
-              onTriage={() => push({ kind: 'triage' })}
-              onSync={openSync}
-              onMore={() => listMenu(INBOX)}
-              selected={top === undefined ? shownSelected : null}
-              onSelect={setSelected}
-              {...sorting(INBOX)}
-            />
-          ) : (
-            <Lists
-              onOpen={openList}
-              sort={listsSort}
-              onSort={() => setSheet({ kind: 'sortLists' })}
-              onSearch={() => push({ kind: 'search' })}
-              onSync={() =>
-                syncView.phase === 'disconnected'
-                  ? push({ kind: 'settings' })
-                  : setSheet({ kind: 'sync' })
-              }
-              onMenu={(list, group) => setSheet({ kind: 'list', list, group })}
-              onGroupMenu={(group) => setSheet({ kind: 'group', group })}
-              onNew={() => setSheet({ kind: 'new' })}
-              onSettings={() => push({ kind: 'settings' })}
-              onTrash={() => push({ kind: 'trash' })}
-            />
+          {(tab === 'today' || pages) && (
+            <TabPage on={tab === 'today'}>
+              <Today
+                actions={actions}
+                onSearch={() => push({ kind: 'search' })}
+                onSync={openSync}
+              />
+            </TabPage>
+          )}
+          {(tab === 'inbox' || pages) && (
+            <TabPage on={tab === 'inbox'}>
+              <TaskList
+                id={INBOX}
+                actions={actions}
+                hint={hint}
+                onTriage={() => push({ kind: 'triage' })}
+                onSync={openSync}
+                onMore={() => listMenu(INBOX)}
+                selected={top === undefined ? shownSelected : null}
+                onSelect={setSelected}
+                {...sorting(INBOX)}
+              />
+            </TabPage>
+          )}
+          {(tab === 'lists' || pages) && (
+            <TabPage on={tab === 'lists'}>
+              <Lists
+                onOpen={openList}
+                sort={listsSort}
+                onSort={() => setSheet({ kind: 'sortLists' })}
+                onSearch={() => push({ kind: 'search' })}
+                onSync={() =>
+                  syncView.phase === 'disconnected'
+                    ? push({ kind: 'settings' })
+                    : setSheet({ kind: 'sync' })
+                }
+                onMenu={(list, group) => setSheet({ kind: 'list', list, group })}
+                onGroupMenu={(group) => setSheet({ kind: 'group', group })}
+                onNew={() => setSheet({ kind: 'new' })}
+                onSettings={() => push({ kind: 'settings' })}
+                onTrash={() => push({ kind: 'trash' })}
+              />
+            </TabPage>
           )}
         </View>
         <NavBar tab={tab} inbox={workspace.inboxOpen()} bottom={insets.bottom} onTab={choose} />
@@ -728,6 +750,8 @@ const TABS: readonly { readonly tab: Tab; readonly label: string; readonly icon:
   { tab: 'inbox', label: 'Inbox', icon: 'inbox' },
   { tab: 'lists', label: 'Lists', icon: 'lists' },
 ];
+/** How long after the start the pages of the other tabs are made. */
+const PAGES_AFTER_MS = 1_200;
 /** The undo bar's (mockup 14). */
 const UNDO_HEIGHT = 54;
 /** The room beside the three tabs, which share the rest of the width. */
@@ -967,38 +991,29 @@ function Sheets(props: {
         </Sheet>
       );
     }
-    case 'new': {
-      const make = (mode: 'tasks' | 'note') => (name: string) => {
-        onClose();
-        void act((flint, at) => flint.newList(name, mode, at)).then((done) => {
-          if (done) props.openList({ id: done.listId, mode });
-        });
-      };
+    case 'new':
       return (
-        <NameSheet
-          title="New list or note"
-          name=""
-          problem={(name) => workspace.nameProblem(name)}
+        <NewSheet
           onClose={onClose}
-          actions={[
-            { label: 'New list', onPress: make('tasks') },
-            { label: 'New note', onPress: make('note') },
-          ]}
-          extra={[
-            {
-              label: 'Quick note, no name',
-              onPress: () => {
-                onClose();
-                void act((flint, at) => flint.newQuickNote(at), { quiet: true }).then((done) => {
-                  if (done) props.openList({ id: done.listId, mode: 'note' });
-                });
-              },
-            },
-            { label: 'New group', onPress: () => onSheet({ kind: 'newGroup' }) },
-          ]}
+          problem={(kind, name) =>
+            kind === 'group' ? workspace.groupNameProblem(name) : workspace.nameProblem(name)
+          }
+          onMake={(kind, name) => {
+            onClose();
+            if (kind === 'group') void act((flint) => flint.newGroup(name));
+            else
+              void act((flint, at) => flint.newList(name, kind, at)).then((done) => {
+                if (done) props.openList({ id: done.listId, mode: kind });
+              });
+          }}
+          onQuick={() => {
+            onClose();
+            void act((flint, at) => flint.newQuickNote(at), { quiet: true }).then((done) => {
+              if (done) props.openList({ id: done.listId, mode: 'note' });
+            });
+          }}
         />
       );
-    }
     case 'list': {
       const { list } = sheet;
       const named = shownName(list.name, now);
@@ -1140,18 +1155,17 @@ function Sheets(props: {
       return (
         <NameSheet
           title="New group"
-          name=""
-          problem={(name) => workspace.groupNameProblem(name)}
           onClose={onClose}
-          actions={[
-            {
-              label: 'Make the group',
-              onPress: (name) => {
-                onClose();
-                void act((flint) => flint.newGroup(name, sheet.listId));
-              },
+          field={{
+            icon: 'folder',
+            placeholder: 'Group name',
+            action: 'Make the group',
+            problem: (name) => workspace.groupNameProblem(name),
+            onDone: (name) => {
+              onClose();
+              void act((flint) => flint.newGroup(name, sheet.listId));
             },
-          ]}
+          }}
         />
       );
     case 'group': {
@@ -1190,18 +1204,18 @@ function Sheets(props: {
       return (
         <NameSheet
           title="Rename the group"
-          name={sheet.group.name}
-          problem={(name) => workspace.groupNameProblem(name, sheet.group.id)}
           onClose={onClose}
-          actions={[
-            {
-              label: 'Rename',
-              onPress: (name) => {
-                onClose();
-                void act((flint) => flint.renameGroup(sheet.group.id, name));
-              },
+          field={{
+            icon: 'folder',
+            name: sheet.group.name,
+            placeholder: 'Group name',
+            action: 'Rename',
+            problem: (name) => workspace.groupNameProblem(name, sheet.group.id),
+            onDone: (name) => {
+              onClose();
+              void act((flint) => flint.renameGroup(sheet.group.id, name));
             },
-          ]}
+          }}
         />
       );
     case 'sortTasks': {
@@ -1247,18 +1261,18 @@ function Sheets(props: {
       return (
         <NameSheet
           title="Rename"
-          name={sheet.list.name}
-          problem={(name) => workspace.nameProblem(name, sheet.list.id)}
           onClose={onClose}
-          actions={[
-            {
-              label: 'Rename',
-              onPress: (name) => {
-                onClose();
-                void act((flint) => flint.renameList(sheet.list.id, name));
-              },
+          field={{
+            icon: sheet.list.mode === 'note' ? 'note' : 'lists',
+            name: sheet.list.name,
+            placeholder: sheet.list.mode === 'note' ? 'Note name' : 'List name',
+            action: 'Rename',
+            problem: (name) => workspace.nameProblem(name, sheet.list.id),
+            onDone: (name) => {
+              onClose();
+              void act((flint) => flint.renameList(sheet.list.id, name));
             },
-          ]}
+          }}
         />
       );
     case 'snooze':
