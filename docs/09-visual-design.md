@@ -321,4 +321,5 @@ The same tokens, fonts (bundled in the app), grayscale and solid surfaces as the
 - **The note's page:** its name at the top of the text, 28 / 700 in `--fl-text-heading-soft`, scrolling with it, the text 22 px from the edges; headings 19 / 600 white, bullets 6 px squares, checkboxes 20 px (6 px radius). A task's notes have the task's title there instead, 22 / 600 white.
 - **Icons** are the PC's drawings where both apps have the same thing, not the mockup's stand-ins (D-212); a state shows in the icon itself (a pinned pin is filled), and only a tool whose choices are open has the lit square.
 - **Reading the mockup file:** its page has a rule (`.ph button`) that overrides its screens' own button styles, so in a browser the tab labels look larger, some buttons lose their padding and the + button is dark. The styles written for each screen are the design, not that.
+- **Android's own parts are dark too** (29 Dec 2026, Proposed): its dialogs and the three navigation buttons, on a phone with a light theme as well, with nothing drawn behind the buttons.
 - **Notifications** use Android's own layout; Flint's small icon is the app icon's mark in one colour.

@@ -70,15 +70,27 @@ const withAndroid12: ConfigPlugin = (config) =>
     return mod;
   });
 
-/** The status bar's text is light from the first frame: Flint is dark, whatever the phone's theme. */
-const withLightStatusText: ConfigPlugin = (config) =>
+/**
+ * Flint is dark from the first frame, whatever the phone's theme: Android's dialogs, the status bar's
+ * text and its three buttons, without the light strip Android puts behind them on a light phone.
+ */
+const withDarkTheme: ConfigPlugin = (config) =>
   withAndroidStyles(config, (mod) => {
-    mod.modResults = AndroidConfig.Styles.assignStylesValue(mod.modResults, {
-      add: true,
-      parent: AndroidConfig.Styles.getAppThemeGroup(),
-      name: 'android:windowLightStatusBar',
-      value: 'false',
-    });
+    const parent = AndroidConfig.Styles.getAppThemeGroup();
+    for (const name of [
+      'android:windowLightStatusBar',
+      'android:windowLightNavigationBar',
+      'android:enforceNavigationBarContrast',
+    ])
+      mod.modResults = AndroidConfig.Styles.assignStylesValue(mod.modResults, {
+        add: true,
+        parent,
+        name,
+        value: 'false',
+      });
+    const theme = mod.modResults.resources.style?.find(({ $ }) => $.name === parent.name);
+    if (!theme) throw new Error('styles.xml has no AppTheme');
+    theme.$.parent = 'Theme.AppCompat.NoActionBar';
     return mod;
   });
 
@@ -150,4 +162,4 @@ const config: ExpoConfig = {
   },
 };
 
-export default withReleaseKey(withLightStatusText(withAndroid12(withNewestCmake(config))));
+export default withReleaseKey(withDarkTheme(withAndroid12(withNewestCmake(config))));
