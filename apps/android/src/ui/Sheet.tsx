@@ -36,6 +36,8 @@ export function Sheet(props: {
 }): ReactElement {
   const { onClose } = props;
   const insets = useSafeAreaInsets();
+  // Over Android's thin gesture line there is room already; its three buttons need some more.
+  const room = insets.bottom > 32 ? insets.bottom + 8 : Math.max(props.foot ?? 12, insets.bottom);
   const pulled = useSharedValue(0);
 
   useEffect(() => {
@@ -92,13 +94,7 @@ export function Sheet(props: {
           accessibilityLabel={props.label}
         >
           <GestureDetector gesture={pull}>
-            <Animated.View
-              style={[
-                styles.sheet,
-                { paddingBottom: typing ? 12 : Math.max(props.foot ?? 12, insets.bottom) },
-                place,
-              ]}
-            >
+            <Animated.View style={[styles.sheet, { paddingBottom: typing ? 12 : room }, place]}>
               <View style={styles.handle} />
               {props.children}
             </Animated.View>
