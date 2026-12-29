@@ -28,6 +28,29 @@ export function titlePlain(title: string): string {
   return text;
 }
 
+export interface TitleLink {
+  /** As the title shows it: its words, or the short form of an address (TASK-10). */
+  readonly label: string;
+  readonly href: string;
+}
+
+/** The links in a title that Flint opens, in order, each address once (MOB-14). */
+export function titleLinks(title: string): TitleLink[] {
+  const links: TitleLink[] = [];
+  let open: { href: string; label: string } | null = null;
+  for (const token of md.parseInline(title, {})[0]?.children ?? []) {
+    if (token.type === 'link_open') open = { href: String(token.attrGet('href') ?? ''), label: '' };
+    else if (token.type === 'link_close') {
+      const link = open;
+      open = null;
+      if (link && isOpenableLink(link.href) && !links.some(({ href }) => href === link.href))
+        links.push({ href: link.href, label: link.label.trim() || link.href });
+    } else if (open && (token.type === 'text' || token.type === 'code_inline'))
+      open.label += token.content;
+  }
+  return links;
+}
+
 /**
  * D-71: where a point in the shown title lands in its raw markdown, for the caret when a click
  * starts editing. The raw text is walked along with the shown text, skipping what isn't shown:
