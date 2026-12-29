@@ -7,11 +7,13 @@ import type { ExpoConfig } from 'expo/config';
 import {
   AndroidConfig,
   withAndroidStyles,
+  withAppBuildGradle,
   withProjectBuildGradle,
   withGradleProperties,
   type ConfigPlugin,
 } from 'expo/config-plugins';
 import pkg from './package.json';
+import { versionCode } from './src/workspace/version-code.ts';
 
 const release = process.env['FLINT_ANDROID_RELEASE'] === '1';
 /** The development app's stand-in for Drive (scripts/test-drive.mjs); the released app has none. */
@@ -80,6 +82,36 @@ const withLightStatusText: ConfigPlugin = (config) =>
     return mod;
   });
 
+/**
+ * The released app is signed with Flint's own key, given to the build by the release workflow
+ * (docs/05 §8): `FLINT_KEYSTORE` (its file), `FLINT_KEYSTORE_PASSWORD`, `FLINT_KEY_ALIAS`,
+ * `FLINT_KEY_PASSWORD`. Without it the build stops: React Native's debug key is public, and an app
+ * once installed with it could never be updated to the real one.
+ */
+const withReleaseKey: ConfigPlugin = (config) =>
+  withAppBuildGradle(config, (mod) => {
+    if (!release) return mod;
+    const { contents } = mod.modResults;
+    const configs = '    signingConfigs {\n';
+    const debugKey = /(release \{[^}]*?)signingConfig signingConfigs\.debug/;
+    if (!contents.includes(configs) || !debugKey.test(contents))
+      throw new Error('app/build.gradle has no signing to set');
+    const key = [
+      '        flint {',
+      "            def given = { name -> System.getenv(name) ?: { throw new GradleException(name + ' is not set: the released app needs its own key') }() }",
+      "            storeFile file(given('FLINT_KEYSTORE'))",
+      "            storePassword given('FLINT_KEYSTORE_PASSWORD')",
+      "            keyAlias given('FLINT_KEY_ALIAS')",
+      "            keyPassword given('FLINT_KEY_PASSWORD')",
+      '        }',
+      '',
+    ].join('\n');
+    mod.modResults.contents = contents
+      .replace(configs, () => `${configs}${key}`)
+      .replace(debugKey, (_all, before: string) => `${before}signingConfig signingConfigs.flint`);
+    return mod;
+  });
+
 const config: ExpoConfig = {
   name: release ? 'Flint' : 'Flint (development)',
   slug: 'flint',
@@ -92,6 +124,7 @@ const config: ExpoConfig = {
   icon: './assets/icon.png',
   android: {
     package: release ? 'app.flintnotes' : 'app.flintnotes.dev',
+    versionCode: versionCode(pkg.version),
     // D-165 Q4: nothing reaches Google unless the user syncs it.
     allowBackup: false,
     // Flint needs none of these; libraries ask for them.
@@ -117,4 +150,4 @@ const config: ExpoConfig = {
   },
 };
 
-export default withLightStatusText(withAndroid12(withNewestCmake(config)));
+export default withReleaseKey(withLightStatusText(withAndroid12(withNewestCmake(config))));

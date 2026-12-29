@@ -206,7 +206,17 @@ export function NoteScreen(props: {
         look();
         return Promise.resolve();
       },
-      onReady: (from: number): Promise<void> => Promise.resolve(setReady(from)),
+      onReady: (from: number): Promise<void> => {
+        setReady(from);
+        // A new note is there to be written in (NOTE-08).
+        const open = turns.current.get(from);
+        if (from === turn.current && open?.base.trim() === '' && !open.session.readOnly)
+          editor.current?.run('focus');
+        return Promise.resolve();
+      },
+      onFocused: async (): Promise<void> => {
+        await flintSystem.showEditorKeyboard().catch(() => false);
+      },
       onFormats: (now: string): Promise<void> => Promise.resolve(setFormats(now)),
       onOpenLink: async (href: string): Promise<void> => {
         if (/^(https?|mailto|tel):/i.test(href)) await Linking.openURL(href).catch(() => undefined);

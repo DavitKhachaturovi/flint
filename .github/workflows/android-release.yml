@@ -1,0 +1,99 @@
+# Flint for Android's release (D-165, docs/05 §8): a tag android-v<version> builds the app, signed with
+# Flint's own key, and publishes it on GitHub Releases with the version's section of
+# docs/android-whats-new.md as its text. The gate is the desktop's (D-145): CI green on the tagged
+# commit. Never as GitHub's "latest" release: installed desktop Flints look for their update there
+# (electron-updater asks /releases/latest), and would find no installer.
+# Actions are pinned by commit SHA (the tag in the comment).
+name: Android release
+
+on:
+  push:
+    tags:
+      - 'android-v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      # Creating the release and uploading the app.
+      contents: write
+      # Reading CI's runs for the tagged commit (the gate).
+      actions: read
+    steps:
+      - name: CI passed on the tagged commit
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.total_count')
+          if [ "${passed:-0}" -lt 1 ]; then
+            echo "::error::CI has not passed on $GITHUB_SHA. Wait for CI to pass on this commit, then run this release again."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          # No cache on releases: every dependency comes fresh from the lockfile.
+
+      - name: Install
+        run: npm ci
+
+      - name: The tag matches the app's version, and What's new has its section
+        run: node scripts/release-notes.mjs "$TAG" > "$RUNNER_TEMP/release-notes.md"
+        env:
+          TAG: ${{ github.ref_name }}
+
+      - name: npm audit (fails on high or critical)
+        run: npm run audit
+
+      - name: Release-age check (7-day cooldown, D-30)
+        run: node scripts/check-release-age.mjs
+
+      # Only this step has the key's file, and only this and the next its passwords.
+      - name: Flint's key
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::error::The repository secret ANDROID_KEYSTORE is missing (docs/06 §7)."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/flint.keystore"
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+
+      - name: Build and check the app
+        run: JAVA_HOME="$JAVA_HOME_17_X64" sh apps/android/scripts/build-release.sh "$RUNNER_TEMP/out"
+        env:
+          FLINT_CHECK_KEY: '1'
+          FLINT_KEYSTORE: ${{ runner.temp }}/flint.keystore
+          FLINT_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FLINT_KEY_ALIAS: flint
+          FLINT_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
+      - name: The key goes
+        if: always()
+        run: rm -f "$RUNNER_TEMP/flint.keystore"
+
+      - name: Publish the release, not as the latest one
+        run: |
+          gh release create "$TAG" "$RUNNER_TEMP"/out/Flint-Android-*.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --latest=false \
+            --title "Flint for Android ${TAG#android-v}" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}

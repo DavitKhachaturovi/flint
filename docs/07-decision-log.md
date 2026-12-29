@@ -1545,6 +1545,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
   - **Asked every 5 s while Flint is in front** (the desktop: every second): a phone's battery and network; a change made here goes up after a second.
   - **In the background** through Expo's background task (WorkManager, 15 minutes at the shortest, as Android allows). Two packages: expo-background-task 58.0.12 and expo-task-manager 58.0.13.
   - **Not on the phone yet:** OneDrive, spaces (S4), and moving your lists from one place to the other; the phone pauses and says where they went.
+- **A5, the release prepared (29 Dec 2026), Proposed:** a phone release is published on GitHub as not the latest one, or installed desktop Flints would look there for their update and find none. One processor type (arm64) in the APK. The release app never builds with the public debug key: whoever installed such an app could never update to the real one. Its text is `docs/android-whats-new.md`, a file of its own beside the desktop's. The site and the privacy policy get Android with the release itself, as the site is live from `next`.
 
 ### D-166 — Sync checks what each device can read (SYNC-02)
 - **Date:** 11 Nov 2026 · **Status:** Decided (Davit: with separate phone versions, sync must check compatibility and say clearly when versions don't match, for the future; recommended, accepted, Q9 of D-165's grilling).

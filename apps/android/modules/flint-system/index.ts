@@ -36,6 +36,8 @@ interface FlintSystem {
   open(path: string): Promise<void>;
   firstFrame(path: string): Promise<string | null>;
   deviceName(): string;
+  /** The keyboard for the note editor, once its page has the cursor. */
+  showEditorKeyboard(): Promise<boolean>;
 }
 
 /** `root` is the Flint folder's own address, `file:///…/Flint`. */

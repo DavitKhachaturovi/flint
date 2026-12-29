@@ -1,0 +1,57 @@
+# Flint for Android, built as it is released (D-165, docs/05 §8) whenever something it is made of
+# changes: only a release build shrinks its code, and that has broken what every other build and test
+# found fine (28 Dec 2026). Signed with a key made here and thrown away. Not part of the desktop's
+# release gate (D-145). Actions are pinned by commit SHA (the tag in the comment).
+name: Android
+
+on:
+  push:
+    branches: [next]
+    paths:
+      - 'apps/android/**'
+      - 'packages/**'
+      - 'package-lock.json'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: release build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: A key for this run only
+        run: |
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          "$JAVA_HOME_17_X64/bin/keytool" -genkeypair -keystore "$RUNNER_TEMP/try.keystore" \
+            -alias try -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Try' \
+            -storepass "$password" -keypass "$password"
+          {
+            echo "FLINT_KEYSTORE=$RUNNER_TEMP/try.keystore"
+            echo "FLINT_KEYSTORE_PASSWORD=$password"
+            echo "FLINT_KEY_ALIAS=try"
+            echo "FLINT_KEY_PASSWORD=$password"
+          } >> "$GITHUB_ENV"
+
+      - name: Build and check the app
+        run: JAVA_HOME="$JAVA_HOME_17_X64" sh apps/android/scripts/build-release.sh "$RUNNER_TEMP/out"

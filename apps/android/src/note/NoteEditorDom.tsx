@@ -27,6 +27,18 @@ import {
 import { useDOMImperativeHandle, type DOMImperativeFactory, type DOMProps } from 'expo/dom';
 import { memo, useEffect, useRef, type ReactElement, type Ref } from 'react';
 
+/**
+ * What this page may do (docs/05 §8): run its own code and show local fonts and pictures; never ask
+ * the network, whatever a note says. (A development build's page comes from the bundler.)
+ */
+if (!__DEV__) {
+  const policy = document.createElement('meta');
+  policy.httpEquiv = 'Content-Security-Policy';
+  policy.content =
+    "default-src 'none'; script-src file:; style-src file: 'unsafe-inline'; font-src file:; img-src file: data:";
+  document.head.append(policy);
+}
+
 /** Why the text comes to be saved: while typing, on leaving Flint, on leaving the note. */
 export type SaveMoment = 'typing' | 'away' | 'leaving';
 
@@ -34,7 +46,7 @@ export interface NoteEditorHandle extends DOMImperativeFactory {
   /**
    * A keyboard-bar command: an editor command's id, or `indent`, `outdent`, `undo`, `redo`;
    * `insert` with a text for a block of its own; or `flush`: the text goes to be saved now (with
-   * it, why: 'away' or 'leaving').
+   * it, why: 'away' or 'leaving'); or `focus`: the cursor into it.
    */
   run: (...args: unknown[]) => void;
 }
@@ -108,6 +120,8 @@ function NoteEditorDom(props: {
   readonly onStart: () => Promise<void>;
   /** This note's text is on screen, formatted: the native preview over it can go. */
   readonly onReady: (turn: number) => Promise<void>;
+  /** It has the cursor (`focus`): the keyboard can come. */
+  readonly onFocused: () => Promise<void>;
   readonly onFormats: (formats: string) => Promise<void>;
   readonly onOpenLink: (href: string) => Promise<void>;
   readonly onOpenFile: (link: string) => Promise<void>;
@@ -274,6 +288,11 @@ function NoteEditorDom(props: {
           return;
         }
         if (editor.state.readOnly) return;
+        if (id === 'focus') {
+          editor.focus();
+          void latest.current.onFocused();
+          return;
+        }
         if (id === 'indent') indentMore(editor);
         else if (id === 'outdent') indentLess(editor);
         else if (id === 'undo') undo(editor);

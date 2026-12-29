@@ -236,6 +236,7 @@ export function Settings(props: {
           title={`Flint for Android ${VERSION}`}
           detail="No account, no ads, no tracking"
         />
+        <Row title="What’s new" onPress={() => void Linking.openURL(releasePage(VERSION))} />
         <Row title="Privacy" onPress={() => void Linking.openURL(`${SITE}/privacy/`)} />
       </Card>
     </ScrollView>
