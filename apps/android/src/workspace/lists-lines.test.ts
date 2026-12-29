@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dropPlace, linesOf } from './lists-lines';
+import { dropPlace, groupUnder, linesOf } from './lists-lines';
 import { onlyKind } from './notes-view';
 import type { ListSummary, ListsView } from './views';
 
@@ -72,5 +72,42 @@ describe('the Lists screen as lines (LIST-05)', () => {
 
   it('adds it to the end of a folded group', () => {
     expect(dropPlace(VIEW, linesOf(VIEW, ['g']), 'e', 2)).toEqual({ group: 'g', index: 2 });
+  });
+});
+
+describe('dragging into a group (MOB-19)', () => {
+  const FULL: ListsView = {
+    items: [
+      { kind: 'list', list: note('n') },
+      { kind: 'group', id: 'g', name: 'Work', lists: [list('b'), list('c')] },
+      { kind: 'group', id: 'h', name: 'Home', lists: [note('m')] },
+    ],
+    quick: [],
+    trash: 0,
+  };
+
+  it('has every group in the edit mode, also one with only the other kind', () => {
+    expect(linesOf(onlyKind(FULL, 'note'), []).map(({ id }) => id)).toEqual(['n', 'h', 'm']);
+    const lines = linesOf(onlyKind(FULL, 'note', true), []);
+    expect(lines.map(({ id }) => id)).toEqual(['n', 'g', 'h', 'm']);
+    expect(lines[1]).toMatchObject({ count: 0, others: 2 });
+  });
+
+  it('lights up the group it would go into, folded or not, but not its own', () => {
+    for (const folded of [[], ['g', 'h']]) {
+      const lines = linesOf(onlyKind(FULL, 'note', true), folded);
+      expect(groupUnder(FULL, lines, 'n', 0)).toBeNull();
+      expect(groupUnder(FULL, lines, 'n', 1)).toBe('g');
+      expect(groupUnder(FULL, lines, 'n', 2)).toBe('h');
+    }
+    const lines = linesOf(onlyKind(FULL, 'note', true), []);
+    expect(groupUnder(FULL, lines, 'm', 3)).toBeNull();
+    expect(groupUnder(FULL, lines, 'm', 2)).toBe('g');
+    expect(groupUnder(FULL, lines, 'g', 3)).toBeNull();
+  });
+
+  it('puts a note into a folded group at its end', () => {
+    const lines = linesOf(onlyKind(FULL, 'note', true), ['g']);
+    expect(dropPlace(FULL, lines, 'n', 1)).toEqual({ group: 'g', index: 2 });
   });
 });

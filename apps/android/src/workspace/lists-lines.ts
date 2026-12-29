@@ -8,6 +8,8 @@ export type Line = { readonly first: boolean; readonly last: boolean } & (
       readonly id: string;
       readonly name: string;
       readonly count: number;
+      /** What it has of the kind that isn't shown here: "Only lists so far" (MOB-19). */
+      readonly others: number;
       readonly closed: boolean;
     }
   | {
@@ -41,6 +43,7 @@ export function linesOf(view: ListsView, folded: readonly string[]): Line[] {
       id: item.id,
       name: item.name,
       count: item.lists.length,
+      others: item.others ?? 0,
       closed,
       first: true,
       last: lists.length === 0,
@@ -87,4 +90,20 @@ export function dropPlace(
     group: null,
     index: items.findIndex((item) => item.kind === 'list' && item.list.id === above.id) + 1,
   };
+}
+
+/**
+ * The group that lights up while a list is dragged: the one it would go into, if that isn't its own
+ * already (MOB-19). A group can't go into another.
+ */
+export function groupUnder(
+  view: ListsView,
+  lines: readonly Line[],
+  key: string,
+  to: number,
+): string | null {
+  const line = lines.find(({ id }) => id === key);
+  if (line?.kind !== 'list') return null;
+  const { group } = dropPlace(view, lines, key, to);
+  return group === line.group ? null : group;
 }

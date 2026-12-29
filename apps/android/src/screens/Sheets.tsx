@@ -6,6 +6,7 @@ import { useFlint } from '../flint';
 import { color, font, radius } from '../theme';
 import { Button, Chip, PriorityMark, type Priority } from '../ui/parts';
 import type { IconName } from '../ui/icons';
+import { ChoiceRow } from '../ui/ChoiceRow';
 import { NameField } from '../ui/NameField';
 import { Sheet, SheetRow } from '../ui/Sheet';
 import { TimeWheels } from '../ui/Wheels';
@@ -124,11 +125,7 @@ export function DayAndTime(props: {
   const past = toDate(when).getTime() <= now.getTime();
   return (
     <>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.days}
-      >
+      <ChoiceRow>
         {days.map((date, ahead) => (
           <Chip
             key={date.getTime()}
@@ -155,7 +152,7 @@ export function DayAndTime(props: {
             }
           />
         ))}
-      </ScrollView>
+      </ChoiceRow>
       <TimeWheels
         hour={when.hour}
         minute={Math.floor(when.minute / 5) * 5}
@@ -298,7 +295,6 @@ export function NameSheet(props: {
 const styles = StyleSheet.create({
   title: { fontFamily: font.semibold, fontSize: 17, color: color.textHighlight },
   scroll: { maxHeight: 420 },
-  days: { gap: 8 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   grow: { flex: 1 },
   find: { flexGrow: 0 },

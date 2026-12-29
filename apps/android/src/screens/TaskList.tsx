@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useRef, useState, type ReactElement } from 'react';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, {
   FadeIn,
-  FadeOut,
   LinearTransition,
   useAnimatedStyle,
   withTiming,
@@ -12,17 +11,14 @@ import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon } from '../ui/icons';
 import { IconButton } from '../ui/parts';
 import { SyncButton } from './Sync';
+import { Come, Reveal, useGliding, usePresence } from '../ui/presence';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
+import { useSpot } from '../ui/spots';
 import { TaskRow, type RowActions } from '../ui/TaskRow';
 import { sortTasks, type ListItem, type TaskSort } from '../workspace/views';
 
 type Item =
-  | {
-      readonly id: string;
-      readonly part: ListItem;
-      readonly first: boolean;
-      readonly last: boolean;
-    }
+  | { readonly id: string; readonly part: ListItem }
   | { readonly id: 'completed'; readonly count: number };
 
 const SORTED: Readonly<Record<TaskSort, string>> = {
@@ -30,6 +26,9 @@ const SORTED: Readonly<Record<TaskSort, string>> = {
   reminder: 'Sorted by reminder time',
   added: 'Sorted by date added',
 };
+
+/** How many rows reach that far down (the lowest is 56 high); very far down, it opens higher. */
+const firstRows = (to: number): number => Math.min(200, Math.max(14, Math.ceil(to / 56)));
 
 /** A task list as a screen (MOB-05), Inbox too: the open tasks in a card, Completed under them. */
 export function TaskList(props: {
@@ -60,10 +59,12 @@ export function TaskList(props: {
 
   const card = (parts: readonly ListItem[], prefix: string): Item[] =>
     parts.map((part, index) => ({
-      id: part.kind === 'task' ? part.task.key : `${prefix}${index}`,
+      // A completed task's row under Completed is another one than the row that left the list.
+      id:
+        part.kind === 'task'
+          ? `${prefix === 'done' ? 'done:' : ''}${part.task.key}`
+          : `${prefix}${index}`,
       part,
-      first: index === 0,
-      last: index === parts.length - 1,
     }));
   // Sorted, only the tasks show: headings and text have no place in that order (TASK-08).
   const shownItems: readonly ListItem[] = !list
@@ -121,13 +122,16 @@ export function TaskList(props: {
       ]
     : [];
 
-  // Only what is new fades in, not a row that scrolls into view.
-  const ids = items.map(({ id }) => id).join('\n');
-  const known = useRef<ReadonlySet<string> | null>(null);
-  useEffect(() => {
-    known.current = new Set(ids.split('\n'));
-  }, [ids]);
-  const isNew = (id: string): boolean => known.current?.has(id) === false;
+  const { rows, gone } = usePresence(items);
+  const spot = useSpot(`list:${props.id}`);
+  const { height } = useWindowDimensions();
+  const gliding = useGliding(items.map(({ id }) => id));
+  const hasSelected = useRef(false);
+  hasSelected.current ||= selected !== null;
+  const had = useRef(false);
+  const emptied = had.current;
+  had.current ||= items.length > 0;
+  const justDone = new Map(list?.completed.map((task) => [task.key, task]));
 
   const title = (
     <Text
@@ -143,8 +147,9 @@ export function TaskList(props: {
     <View style={styles.screen}>
       {selected ? (
         <Animated.View
+          key="selecting"
           entering={FadeIn.duration(duration.base)}
-          style={[styles.header, styles.headerSelect]}
+          style={[styles.header, styles.headerSelect, !props.onBack && styles.headerSelectTab]}
         >
           <IconButton icon="close" label="Stop selecting" onPress={() => onSelect(null)} />
           <Text accessibilityLiveRegion="polite" accessibilityRole="header" style={styles.selected}>
@@ -160,7 +165,11 @@ export function TaskList(props: {
           </Pressable>
         </Animated.View>
       ) : (
-        <View style={[styles.header, !props.onBack && styles.headerTab]}>
+        <Animated.View
+          key="usual"
+          {...(hasSelected.current && { entering: FadeIn.duration(duration.base) })}
+          style={[styles.header, !props.onBack && styles.headerTab]}
+        >
           {props.onBack ? (
             <>
               <IconButton icon="back" label="Back" size={22} onPress={props.onBack} />
@@ -172,62 +181,62 @@ export function TaskList(props: {
           )}
           <IconButton icon="sort" label="Sort" on={sort !== null} onPress={props.onSortMenu} />
           <IconButton icon="more" label="More" onPress={props.onMore} />
-        </View>
+        </Animated.View>
       )}
       <View ref={reorder.areaRef} collapsable={false} style={styles.grow}>
         <Animated.FlatList
           ref={reorder.scrollRef as never}
           scrollEnabled={reorder.lifted === null}
-          data={items}
-          keyExtractor={(item) => item.id}
-          initialNumToRender={14}
+          data={rows}
+          contentOffset={{ x: 0, y: spot.y }}
+          onScrollEndDrag={spot.keep}
+          onMomentumScrollEnd={spot.keep}
+          keyExtractor={({ item }) => item.id}
+          // As far as it was scrolled: a list can't open at rows it doesn't have yet.
+          initialNumToRender={firstRows(spot.y + height)}
           maxToRenderPerBatch={8}
           windowSize={7}
           // Not while a row is dropped: the rows are in their new places already.
-          {...(reorder.lifted === null && {
-            itemLayoutAnimation: LinearTransition.duration(duration.state),
-          })}
+          {...(reorder.lifted === null &&
+            gliding && {
+              itemLayoutAnimation: LinearTransition.duration(duration.state),
+            })}
           contentContainerStyle={[styles.content, !props.onBack && styles.contentTab]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <View>
-              {props.onBack && !selected && title}
-              {props.onTriage && !selected && list && list.open > 0 && (
-                <Animated.View
-                  entering={FadeIn.duration(duration.state)}
-                  exiting={FadeOut.duration(duration.fast)}
-                >
-                  <Pressable
-                    accessibilityRole="button"
-                    hitSlop={4}
-                    onPress={props.onTriage}
-                    style={({ pressed }) => [styles.triage, pressed && styles.pressed]}
-                  >
-                    <Text style={styles.triageText}>Triage · {list.open}</Text>
-                    <Icon name="chevron" size={12} color={color.textMuted} weight={2.6} />
-                  </Pressable>
-                </Animated.View>
+              {props.onBack && <Reveal on={!selected}>{title}</Reveal>}
+              {props.onBack && (
+                <Reveal on={selected !== null}>
+                  <View style={styles.selectRoom} />
+                </Reveal>
               )}
-              {sort && !selected && (
-                <Animated.View
-                  entering={FadeIn.duration(duration.state)}
-                  exiting={FadeOut.duration(duration.fast)}
+              <Reveal on={props.onTriage !== undefined && !selected && (list?.open ?? 0) > 0}>
+                <Pressable
+                  accessibilityRole="button"
+                  hitSlop={4}
+                  onPress={props.onTriage}
+                  style={({ pressed }) => [styles.triage, pressed && styles.pressed]}
                 >
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => props.onSort(null)}
-                    style={({ pressed }) => [
-                      styles.sorted,
-                      props.onBack && styles.sortedUnder,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={styles.sortedText}>{SORTED[sort]} · </Text>
-                    <Text style={[styles.sortedText, styles.sortedBack]}>Back to manual order</Text>
-                  </Pressable>
-                </Animated.View>
-              )}
+                  <Text style={styles.triageText}>Triage · {list?.open}</Text>
+                  <Icon name="chevron" size={12} color={color.textMuted} weight={2.6} />
+                </Pressable>
+              </Reveal>
+              <Reveal on={sort !== null && !selected}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => props.onSort(null)}
+                  style={({ pressed }) => [
+                    styles.sorted,
+                    props.onBack && styles.sortedUnder,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.sortedText}>{sort && SORTED[sort]} · </Text>
+                  <Text style={[styles.sortedText, styles.sortedBack]}>Back to manual order</Text>
+                </Pressable>
+              </Reveal>
               {list?.readOnly && (
                 <Text style={styles.sortedText}>
                   {list.readOnly === 'newer-format'
@@ -238,52 +247,64 @@ export function TaskList(props: {
             </View>
           }
           ListEmptyComponent={
-            <View style={styles.empty}>
+            <Come on fresh={rows.length === 0 && emptied} style={styles.empty}>
               <Icon name="check" size={20} color={color.textMuted} />
               <Text style={styles.emptyText}>
                 Nothing here. Tap + to write something down before it’s gone.
               </Text>
-            </View>
+            </Come>
           }
           ListFooterComponent={
-            props.hint && !selected && open.length > 0 ? (
-              <Animated.View
-                entering={FadeIn.duration(duration.state)}
-                exiting={FadeOut.duration(duration.state)}
-                style={[styles.empty, styles.hint]}
-              >
+            <Reveal on={props.hint === true && !selected && open.length > 0}>
+              <View style={[styles.empty, styles.hint]}>
                 <Icon name="swipe" size={18} color={color.textSecondary} />
                 <Text style={styles.emptyText}>
                   Swipe right to complete, left to move or delete. Tap a task for its details.
                 </Text>
-              </Animated.View>
-            ) : undefined
+              </View>
+            </Reveal>
           }
-          renderItem={({ item }) => {
+          renderItem={({ item: { item, on, fresh }, index }) => {
             if (item.id === 'completed' && 'count' in item)
               return (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: shown }}
-                  accessibilityLabel={`Completed, ${item.count}`}
-                  onPress={() => setShown(!shown)}
-                  style={({ pressed }) => [styles.completed, pressed && styles.pressed]}
-                >
-                  <Animated.View style={turn}>
-                    <Icon name="chevron" size={12} color={color.textMuted} weight={2.6} />
-                  </Animated.View>
-                  <Text style={styles.completedText}>Completed</Text>
-                  <View style={styles.badge}>
-                    <Text style={styles.badgeText}>{item.count}</Text>
-                  </View>
-                </Pressable>
+                <Reveal on={on} fresh={fresh} onGone={() => gone(item.id)}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: shown }}
+                    accessibilityLabel={`Completed, ${item.count}`}
+                    onPress={() => setShown(!shown)}
+                    style={({ pressed }) => [styles.completed, pressed && styles.pressed]}
+                  >
+                    <Animated.View style={turn}>
+                      <Icon name="chevron" size={12} color={color.textMuted} weight={2.6} />
+                    </Animated.View>
+                    <Text style={styles.completedText}>Completed</Text>
+                    <View style={styles.badge}>
+                      <Text style={styles.badgeText}>{item.count}</Text>
+                    </View>
+                  </Pressable>
+                </Reveal>
               );
             if (!('part' in item)) return null;
-            const { part, first, last } = item;
+            const inCard = (at: number): boolean => 'part' in (rows[at]?.item ?? {});
+            const first = !inCard(index - 1);
+            const last = !inCard(index + 1);
+            // Completed: its check fills first, then it goes to Completed (D-67, D-76).
+            const done =
+              !on && item.part.kind === 'task' && !item.part.task.done
+                ? justDone.get(item.part.task.key)
+                : undefined;
+            const part: ListItem =
+              done && item.part.kind === 'task'
+                ? { kind: 'task', task: { ...item.part.task, done: true } }
+                : item.part;
             return (
-              <Animated.View
-                {...(isNew(item.id) && { entering: FadeIn.duration(duration.state) })}
-                exiting={FadeOut.duration(duration.fast)}
+              <Reveal
+                on={on}
+                fresh={fresh}
+                live
+                {...(done && { wait: duration.fast })}
+                onGone={() => gone(item.id)}
               >
                 {/* The whole piece of the card moves aside, its edges too. */}
                 <ReorderRow
@@ -304,6 +325,7 @@ export function TaskList(props: {
                           task={part.task}
                           actions={props.actions}
                           hold={hold}
+                          leaving={!on}
                           {...(selected && {
                             selected: selected.has(part.task.key),
                             onSelect: select,
@@ -317,7 +339,7 @@ export function TaskList(props: {
                     </View>
                   )}
                 </ReorderRow>
-              </Animated.View>
+              </Reveal>
             );
           }}
         />
@@ -348,7 +370,10 @@ const styles = StyleSheet.create({
   },
   titleTab: { flex: 1, marginHorizontal: 0, marginTop: 0, marginBottom: 0 },
   open: { color: color.textHighlight },
-  headerSelect: { paddingTop: 20, paddingBottom: 12, paddingHorizontal: 8 },
+  // As high as the one it takes the place of, so that the rows stay where they are.
+  headerSelect: { paddingHorizontal: 8 },
+  headerSelectTab: { paddingTop: 20, paddingBottom: 8 },
+  selectRoom: { height: 12 },
   selected: {
     flex: 1,
     marginLeft: 4,

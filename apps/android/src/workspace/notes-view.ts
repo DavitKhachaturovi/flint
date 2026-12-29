@@ -3,16 +3,18 @@ import type { ListsSort, ListSummary, ListsView } from './views';
 
 /**
  * MOB-18: Lists has the task lists, Notes the notes. A group with both is on both tabs, each with
- * its own kind; a group with only the other kind isn't shown, an empty one is on both.
+ * its own kind; a group with only the other kind isn't shown, an empty one is on both. In the edit
+ * mode every group is there, to be dropped into (MOB-19).
  */
-export function onlyKind(view: ListsView, kind: 'tasks' | 'note'): ListsView {
+export function onlyKind(view: ListsView, kind: 'tasks' | 'note', everyGroup = false): ListsView {
   return {
     ...view,
     quick: kind === 'note' ? view.quick : [],
     items: view.items.flatMap((item): ListsView['items'] => {
       if (item.kind === 'list') return item.list.mode === kind ? [item] : [];
       const lists = item.lists.filter(({ mode }) => mode === kind);
-      return lists.length > 0 || item.lists.length === 0 ? [{ ...item, lists }] : [];
+      const others = item.lists.length - lists.length;
+      return everyGroup || lists.length > 0 || others === 0 ? [{ ...item, lists, others }] : [];
     }),
   };
 }

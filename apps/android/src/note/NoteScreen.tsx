@@ -36,6 +36,7 @@ import { IconButton } from '../ui/parts';
 import NoteEditorDom, {
   type LinkSettings,
   type NoteEditorHandle,
+  type NotePlace,
   type OpenNote,
   type OutsideText,
   type SaveMoment,
@@ -71,6 +72,15 @@ export interface NoteSession {
   ) => Promise<{ readonly stored: string } | 'merged' | null>;
   /** What it is now; null when it is gone. */
   readonly current: () => string | null;
+  /** Where it was left (D-218), and where it is now. */
+  readonly place: NotePlace | null;
+  readonly onPlace: (place: NotePlace | null) => void;
+  /** Its name can be typed in place: why one can't be used, and the renaming. */
+  readonly naming?: {
+    readonly untitled: boolean;
+    readonly check: (name: string) => string | null;
+    readonly rename: (name: string) => Promise<boolean>;
+  };
   readonly onTyping: () => void;
   readonly onMore?: () => void;
 }
@@ -104,7 +114,12 @@ export function NoteScreen(props: {
   /** Asks for a photo or a file; its link, or null. */
   readonly onAttach: () => Promise<readonly string[]>;
 }): ReactElement {
-  const { session, links, finding } = props;
+  const { links, finding } = props;
+  const shown = props.session !== null;
+  // Sliding out, it still has its name and buttons.
+  const last = useRef(props.session);
+  if (props.session) last.current = props.session;
+  const session = props.session ?? last.current;
   const editor = useRef<NoteEditorHandle>(null);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -113,6 +128,7 @@ export function NoteScreen(props: {
   const [keyboard, setKeyboard] = useState(false);
   const [formats, setFormats] = useState('');
   const [found, setFound] = useState('');
+  const [naming, setNaming] = useState(false);
   const [note, setNote] = useState<OpenNote | null>(null);
   const [ready, setReady] = useState(0);
   const latest = useRef(props);
@@ -140,13 +156,14 @@ export function NoteScreen(props: {
       mono: next.mono,
       readOnly: next.readOnly,
       line: next.line,
+      place: next.line === null ? next.place : null,
     });
     setFound('');
     setFormats('');
   }, []);
 
   // The text is read when a note opens; what the editor saves never comes back into it.
-  const id = session?.id;
+  const id = props.session?.id;
   useEffect(() => {
     leaving.current = false;
     const next = latest.current.session;
@@ -163,7 +180,7 @@ export function NoteScreen(props: {
     if (text !== null && text !== open.stored)
       setOutside({ turn: turn.current, from: open.base, text });
   }, []);
-  const text = session?.text;
+  const text = props.session?.text;
   useEffect(look, [text, look]);
 
   const back = useCallback((): void => {
@@ -248,6 +265,14 @@ export function NoteScreen(props: {
       onFocused: async (): Promise<void> => {
         await flintSystem.showEditorKeyboard().catch(() => false);
       },
+      onPlace: (from: number, place: NotePlace | null): Promise<void> =>
+        Promise.resolve(turns.current.get(from)?.session.onPlace(place)),
+      onNaming: (on: boolean): Promise<void> => Promise.resolve(setNaming(on)),
+      // As the text: a late name goes to the note it was typed in, never another.
+      onCheckName: (from: number, name: string): Promise<string | null> =>
+        Promise.resolve(turns.current.get(from)?.session.naming?.check(name) ?? null),
+      onRename: (from: number, name: string): Promise<boolean> =>
+        turns.current.get(from)?.session.naming?.rename(name) ?? Promise.resolve(false),
       onFormats: (now: string): Promise<void> => Promise.resolve(setFormats(now)),
       onFound: (count: string): Promise<void> => Promise.resolve(setFound(count)),
       onOpenLink: async (href: string): Promise<void> => {
@@ -280,7 +305,6 @@ export function NoteScreen(props: {
     });
   };
 
-  const shown = session !== null;
   const slide = useAnimatedStyle(() => ({
     transform: [
       {
@@ -353,6 +377,13 @@ export function NoteScreen(props: {
               note={note}
               title={session?.title ?? ''}
               ofTask={session?.ofTask ?? false}
+              naming={
+                session?.naming && !session.readOnly
+                  ? session.naming.untitled
+                    ? 'untitled'
+                    : 'yes'
+                  : 'no'
+              }
               outside={outside}
               device={props.device}
               links={links}
@@ -361,7 +392,7 @@ export function NoteScreen(props: {
             />
           )}
           {/* The text at once, until the web view has it. */}
-          {session && note && note.line === null && ready !== note.turn && (
+          {session && note && note.line === null && note.place === null && ready !== note.turn && (
             <Animated.View
               exiting={FadeOut.duration(duration.fast)}
               pointerEvents="none"
@@ -370,11 +401,11 @@ export function NoteScreen(props: {
               <Text style={[styles.title, session.ofTask && styles.titleTask]}>
                 {session.title}
               </Text>
-              <NotesPreview text={note.text} />
+              <NotesPreview text={note.text} page />
             </Animated.View>
           )}
         </View>
-        {keyboard && session && !session.readOnly && !finding && (
+        {keyboard && shown && session && !session.readOnly && !finding && !naming && (
           <View style={styles.bar} accessibilityRole="toolbar" accessibilityLabel="Formatting">
             <ScrollView
               horizontal

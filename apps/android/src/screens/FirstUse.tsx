@@ -1,9 +1,9 @@
 import { useEffect, type ReactElement } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
+
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import icon from '../../assets/icon.png';
-import { color, duration, font, radius, shadow } from '../theme';
+import { color, font, radius, shadow } from '../theme';
 import { Icon, type IconName } from '../ui/icons';
 import { useFlint } from '../flint';
 import { Button } from '../ui/parts';
@@ -31,11 +31,7 @@ export function FirstUse(props: { readonly onStart: () => void }): ReactElement 
     if (syncView.email !== null) onStart();
   }, [syncView.email, onStart]);
   return (
-    <Animated.View
-      entering={FadeIn.duration(duration.state)}
-      exiting={FadeOut.duration(duration.state)}
-      style={[StyleSheet.absoluteFill, styles.ground]}
-    >
+    <View style={[StyleSheet.absoluteFill, styles.ground]}>
       <ScrollView
         contentContainerStyle={[
           styles.page,
@@ -77,7 +73,7 @@ export function FirstUse(props: { readonly onStart: () => void }): ReactElement 
           <Button size="large" label="Start without sync" disabled={waiting} onPress={onStart} />
         </View>
       </ScrollView>
-    </Animated.View>
+    </View>
   );
 }
 

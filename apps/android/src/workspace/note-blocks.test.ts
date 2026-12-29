@@ -1,6 +1,6 @@
 import { setLinkPatterns } from '@flint/core/links';
 import { afterEach, describe, expect, it } from 'vitest';
-import { noteBlocks, spansOf } from './note-blocks';
+import { noteBlocks, noteParts, spansOf } from './note-blocks';
 
 afterEach(() => setLinkPatterns([]));
 
@@ -49,6 +49,19 @@ describe('a text for the native preview (MOB-06, MOB-09)', () => {
     ]);
     expect(spansOf('[the page](https://acme.example)')).toEqual([
       { text: 'the page', href: 'https://acme.example' },
+    ]);
+  });
+});
+
+describe('a text standing in for the editor (MOB-09, D-218)', () => {
+  it('knows the blank lines before a block and a heading’s level', () => {
+    const parts = noteParts('# One\n\n\ntext\n- item\n\n### Three\n```\n\ncode\n```');
+    expect(parts.map(({ block, blank, level }) => [block.kind, blank, level])).toEqual([
+      ['heading', 0, 1],
+      ['text', 2, 0],
+      ['item', 0, 0],
+      ['heading', 1, 3],
+      ['code', 0, 0],
     ]);
   });
 });

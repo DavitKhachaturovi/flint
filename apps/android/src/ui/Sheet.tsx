@@ -1,4 +1,11 @@
-import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import {
   BackHandler,
   Keyboard,
@@ -6,22 +13,26 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, {
-  FadeIn,
-  FadeOut,
-  SlideInDown,
-  SlideOutDown,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-} from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import { color, duration, font, radius, shadow } from '../theme';
 import { Icon, type IconName } from './icons';
+import { Come } from './presence';
+
+/** Whether the sheet is open, and who to tell when it has gone (App's sheets, in their order). */
+export interface SheetTurnValue {
+  readonly on: boolean;
+  readonly gone: () => void;
+}
+export const SheetTurn = createContext<SheetTurnValue>({
+  on: true,
+  gone: () => undefined,
+});
 
 /**
  * A sheet from the bottom (docs/03 §8): it rises over a dimmed screen; a swipe down, a tap outside
@@ -35,18 +46,21 @@ export function Sheet(props: {
   readonly children: ReactNode;
 }): ReactElement {
   const { onClose } = props;
+  const { on, gone } = useContext(SheetTurn);
+  const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   // Over Android's thin gesture line there is room already; its three buttons need some more.
   const room = insets.bottom > 32 ? insets.bottom + 8 : Math.max(props.foot ?? 12, insets.bottom);
   const pulled = useSharedValue(0);
 
   useEffect(() => {
+    if (!on) return undefined;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       onClose();
       return true;
     });
     return () => back.remove();
-  }, [onClose]);
+  }, [on, onClose]);
 
   // The keyboard covers the phone's own bottom bar: no room is kept for that above it.
   const [typing, setTyping] = useState(false);
@@ -59,7 +73,7 @@ export function Sheet(props: {
   }, []);
 
   // A field in it keeps Android's keyboard up after it is gone, unless told.
-  useEffect(() => () => Keyboard.dismiss(), []);
+  useEffect(() => (on ? () => Keyboard.dismiss() : undefined), [on]);
 
   const pull = Gesture.Pan()
     .activeOffsetY(8)
@@ -74,32 +88,30 @@ export function Sheet(props: {
   const place = useAnimatedStyle(() => ({ transform: [{ translateY: pulled.value }] }));
 
   return (
-    <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
-      <Animated.View
-        entering={FadeIn.duration(duration.base)}
-        exiting={FadeOut.duration(duration.base)}
-        style={[StyleSheet.absoluteFill, styles.scrim]}
-      >
+    <View
+      style={StyleSheet.absoluteFill}
+      pointerEvents={on ? 'auto' : 'none'}
+      accessibilityViewIsModal={on}
+    >
+      <Come on={on} fresh way="dim" style={[StyleSheet.absoluteFill, styles.scrim]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close"
           onPress={onClose}
           style={styles.fill}
         />
-      </Animated.View>
+      </Come>
       <KeyboardAvoidingView behavior="padding" style={styles.bottom} pointerEvents="box-none">
-        <Animated.View
-          entering={SlideInDown.duration(duration.sheet)}
-          exiting={SlideOutDown.duration(duration.base)}
-          accessibilityLabel={props.label}
-        >
-          <GestureDetector gesture={pull}>
-            <Animated.View style={[styles.sheet, { paddingBottom: typing ? 12 : room }, place]}>
-              <View style={styles.handle} />
-              {props.children}
-            </Animated.View>
-          </GestureDetector>
-        </Animated.View>
+        <Come on={on} fresh way="bottom" far={height} onGone={gone}>
+          <View accessibilityLabel={props.label}>
+            <GestureDetector gesture={pull}>
+              <Animated.View style={[styles.sheet, { paddingBottom: typing ? 12 : room }, place]}>
+                <View style={styles.handle} />
+                {props.children}
+              </Animated.View>
+            </GestureDetector>
+          </View>
+        </Come>
       </KeyboardAvoidingView>
     </View>
   );

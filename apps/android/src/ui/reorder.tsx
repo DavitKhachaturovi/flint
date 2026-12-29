@@ -1,6 +1,6 @@
 import {
   useCallback,
-  useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type ReactElement,
@@ -52,6 +52,8 @@ export interface Reorder {
     readonly top: SharedValue<number>;
     /** The copy is on screen: the row itself hides. */
     readonly copied: SharedValue<boolean>;
+    /** The new order is drawn; the lifted row's copy is still on its way out. */
+    readonly landed: SharedValue<boolean>;
   };
   readonly lift: (key: string) => void;
   readonly drop: (key: string, to: number) => void;
@@ -79,14 +81,17 @@ export function useReorder(
   const to = useSharedValue(0);
   const top = useSharedValue(0);
   const copied = useSharedValue(false);
+  const landed = useSharedValue(false);
   const finger = useSharedValue(0);
   const start = useSharedValue(0);
   const startScroll = useSharedValue(0);
 
   const joined = keys.join('\n');
-  useEffect(() => {
+  useLayoutEffect(() => {
     order.value = joined === '' ? [] : joined.split('\n');
-  }, [joined, order]);
+    // Dropped: the rows are drawn in their new order, so none is moved aside any more.
+    if (active.value !== '') landed.value = true;
+  }, [active, joined, landed, order]);
 
   // Near an edge the list goes on under the finger; the lifted row's place follows.
   const edges = useFrameCallback(() => {
@@ -143,7 +148,7 @@ export function useReorder(
     lifted,
     lift,
     drop,
-    shared: { keys: order, heights, active, from, to, top, copied },
+    shared: { keys: order, heights, active, from, to, top, copied, landed },
     move: { finger, start, startScroll, scroll },
   };
 }
@@ -154,12 +159,14 @@ export function ReorderRow(props: {
   readonly id: string;
   /** It can be moved; otherwise holding only opens its menu. */
   readonly movable: boolean;
+  /** Room in it above what is lifted. */
+  readonly above?: number;
   readonly onMenu: () => void;
   readonly children: (hold: GestureType) => ReactNode;
 }): ReactElement {
-  const { reorder, id, movable, onMenu } = props;
+  const { reorder, id, movable, onMenu, above = 0 } = props;
   const { shared, move, areaRef, lift, drop } = reorder;
-  const { keys, heights, active, from, to, top, copied } = shared;
+  const { keys, heights, active, from, to, top, copied, landed } = shared;
   const ref = useAnimatedRef<View>();
 
   const hold = useMemo(
@@ -177,10 +184,11 @@ export function ReorderRow(props: {
           if (!row || !area || index < 0) return;
           from.value = index;
           to.value = index;
-          move.start.value = row.pageY - area.pageY;
+          move.start.value = row.pageY - area.pageY + above;
           move.startScroll.value = move.scroll.value;
           move.finger.value = event.absoluteY;
           top.value = move.start.value;
+          landed.value = false;
           active.value = id;
           scheduleOnRN(lift, id);
         })
@@ -203,13 +211,31 @@ export function ReorderRow(props: {
           top.value = withSpring(end, { duration: duration.base, dampingRatio: 1 });
           scheduleOnRN(drop, id, to.value);
         }),
-    [active, areaRef, drop, from, heights, id, keys, lift, movable, move, onMenu, ref, to, top],
+    [
+      above,
+      active,
+      areaRef,
+      drop,
+      from,
+      heights,
+      id,
+      keys,
+      landed,
+      lift,
+      movable,
+      move,
+      onMenu,
+      ref,
+      to,
+      top,
+    ],
   );
 
   const aside = useAnimatedStyle(() => {
     if (active.value === '') return { opacity: 1, transform: [{ translateY: 0 }] };
     if (active.value === id)
       return { opacity: copied.value ? 0 : 1, transform: [{ translateY: 0 }] };
+    if (landed.value) return { opacity: 1, transform: [{ translateY: 0 }] };
     const index = keys.value.indexOf(id);
     const height = heights.value[active.value] ?? 56;
     const shift =

@@ -7,8 +7,9 @@ import { attachmentBase } from '../attachments';
 import { useFlint } from '../flint';
 import { color, font, radius, shadow } from '../theme';
 import { Icon } from '../ui/icons';
+import { Chip, PriorityMark } from '../ui/parts';
+import { Reveal } from '../ui/presence';
 import { Sheet } from '../ui/Sheet';
-import { Shorthand } from '../ui/Shorthand';
 import { shownName } from '../workspace/names';
 import { LINK, readShare } from '../workspace/share';
 import { INBOX } from '../workspace/workspace';
@@ -128,9 +129,27 @@ export function Share(props: {
             selectionColor={color.accent}
             onChangeText={setTitle}
             style={styles.title}
+            value={title}
+          />
+          <Reveal
+            on={!asNote && (parsed.priority !== null || parsed.reminderLabel !== null)}
+            gap={12}
           >
-            <Shorthand text={title} tokens={asNote ? [] : parsed.tokens} size={14} />
-          </TextInput>
+            <View style={styles.chips}>
+              {parsed.priority && (
+                <Chip
+                  text={parsed.priority[0]?.toUpperCase() + parsed.priority.slice(1)}
+                  mark={<PriorityMark priority={parsed.priority} />}
+                />
+              )}
+              {parsed.reminderLabel !== null && (
+                <Chip
+                  text={parsed.reminderLabel}
+                  mark={<Icon name="bell" size={12} color={color.textIcon} weight={2} />}
+                />
+              )}
+            </View>
+          </Reveal>
           {start.notes !== '' && (
             <View style={styles.well}>
               <Icon name={link ? 'link' : 'text'} size={18} color={color.textSecondary} />
@@ -246,6 +265,7 @@ const styles = StyleSheet.create({
     lineHeight: 24.6,
     color: color.textHighlight,
   },
+  chips: { flexDirection: 'row', gap: 8 },
   well: {
     flexDirection: 'row',
     alignItems: 'center',

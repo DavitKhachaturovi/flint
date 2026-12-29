@@ -2,8 +2,7 @@ import { memo, useEffect, useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector, type GestureType } from 'react-native-gesture-handler';
 import Animated, {
-  FadeIn,
-  FadeOut,
+  LinearTransition,
   interpolate,
   useAnimatedStyle,
   useSharedValue,
@@ -16,7 +15,10 @@ import { color, duration, font, shadow, size } from '../theme';
 import type { TaskRow as Row } from '../workspace/views';
 import { Icon } from './icons';
 import { Check, Chip, Mark, Stripe } from './parts';
+import { Come, Reveal } from './presence';
 
+/** What stands beside something that comes or goes moves over. */
+const ASIDE = LinearTransition.duration(duration.base);
 /** Two actions of 84 px behind a row swiped left (mockup 14). */
 const ACTIONS = 168;
 /** How far right completes. */
@@ -41,6 +43,8 @@ export const TaskRow = memo(function TaskRow(props: {
   readonly actions: RowActions;
   /** Today: the list as a chip, no line under the title (mockup 14). */
   readonly today?: boolean;
+  /** Just completed, on its way to Completed: its line stays with it. */
+  readonly leaving?: boolean;
   /** The copy that is being dragged. */
   readonly lifted?: boolean;
   /** Holding it: lifts it or opens its menu (ReorderRow). */
@@ -189,7 +193,7 @@ export const TaskRow = memo(function TaskRow(props: {
             >
               {task.title}
             </Text>
-            {!today && !task.done && <Meta task={task} />}
+            {!today && <Meta task={task} on={!task.done || props.leaving === true} />}
           </Pressable>
           {today &&
             (task.done ? (
@@ -208,8 +212,12 @@ export const clock = (at: number): string => {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 };
 
-/** The line under a title: only what the task has. */
-export function Meta(props: { readonly task: Row }): ReactElement | null {
+/** The line under a title: only what the task has. It opens its place, and closes it again. */
+export function Meta(props: {
+  readonly task: Row;
+  /** Shown at all: a completed task has none. */
+  readonly on?: boolean;
+}): ReactElement {
   const { pinned, reminder, body, images, subtasks, captured } = props.task;
   const words: string[] = [];
   if (images > 0) words.push(images === 1 ? '1 image' : `${images} images`);
@@ -219,47 +227,43 @@ export function Meta(props: { readonly task: Row }): ReactElement | null {
   if (captured !== null) words.push(captured);
   // SYNC-01: two devices changed the same lines, and nobody chose yet.
   if (/^[ \t]*>[ \t]?\[!conflict\]/im.test(body)) words.push('conflict');
-  if (!pinned && !reminder && words.length === 0) return null;
+  const some = pinned || reminder !== null || words.length > 0;
   return (
-    <Animated.View
-      entering={FadeIn.duration(duration.base)}
-      exiting={FadeOut.duration(duration.fast)}
-      style={styles.meta}
-    >
-      {pinned && (
-        <View style={styles.metaPart}>
+    <Reveal on={some && props.on !== false}>
+      <View style={styles.meta}>
+        <Come on={pinned} style={styles.metaPart}>
           <Icon name="pin" size={13} color={color.textMuted} weight={1.8} />
           <Text style={styles.metaText}>Today</Text>
-        </View>
-      )}
-      {reminder && (
-        <View style={styles.metaPart}>
-          <View>
+        </Come>
+        {reminder && (
+          <Animated.View layout={ASIDE} style={styles.metaPart}>
+            <View>
+              <Icon
+                name="bell"
+                size={13}
+                color={reminder.state === 'off' ? color.textFaint : color.textMuted}
+                weight={1.8}
+              />
+              {reminder.state === 'overdue' && <View style={styles.overdue} />}
+            </View>
+            <Text style={[styles.metaMono, reminder.state === 'off' && styles.off]}>
+              {reminder.label}
+            </Text>
+          </Animated.View>
+        )}
+        {words.length > 0 && (
+          <Animated.View layout={ASIDE} style={styles.metaPart}>
             <Icon
-              name="bell"
+              name={images > 0 ? 'image' : body.trim() !== '' ? 'text' : 'subtasks'}
               size={13}
-              color={reminder.state === 'off' ? color.textFaint : color.textMuted}
+              color={color.textMuted}
               weight={1.8}
             />
-            {reminder.state === 'overdue' && <View style={styles.overdue} />}
-          </View>
-          <Text style={[styles.metaMono, reminder.state === 'off' && styles.off]}>
-            {reminder.label}
-          </Text>
-        </View>
-      )}
-      {words.length > 0 && (
-        <View style={styles.metaPart}>
-          <Icon
-            name={images > 0 ? 'image' : body.trim() !== '' ? 'text' : 'subtasks'}
-            size={13}
-            color={color.textMuted}
-            weight={1.8}
-          />
-          <Text style={styles.metaText}>{words.join(' · ')}</Text>
-        </View>
-      )}
-    </Animated.View>
+            <Text style={styles.metaText}>{words.join(' · ')}</Text>
+          </Animated.View>
+        )}
+      </View>
+    </Reveal>
   );
 }
 

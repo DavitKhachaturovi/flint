@@ -1,41 +1,41 @@
 import { type ReactElement } from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
-import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { useFlint } from '../flint';
 import { color, duration, font, radius, shadow } from '../theme';
+import { Come } from './presence';
 
 /** MOB-10: what was just done, and Undo, for about 5 seconds. */
 export function UndoBar(props: { readonly bottom: number }): ReactElement | null {
   const { notice, undo, dismiss } = useFlint();
-  if (!notice) return null;
   return (
-    <Animated.View
-      key={notice.id}
-      entering={FadeInDown.duration(duration.base)}
-      exiting={FadeOutDown.duration(duration.base)}
-      accessibilityLiveRegion="polite"
-      style={[styles.bar, { bottom: props.bottom }]}
-    >
-      <Text numberOfLines={2} style={styles.text}>
-        {notice.text}
-      </Text>
-      <Pressable
-        accessibilityRole="button"
-        hitSlop={6}
-        onPress={notice.undo ? undo : dismiss}
-        style={({ pressed }) => [styles.action, pressed && styles.pressed]}
-      >
-        <Text style={styles.actionText}>{notice.undo ? 'Undo' : 'OK'}</Text>
-      </Pressable>
-    </Animated.View>
+    <Come on={notice !== null} fresh way="rise" style={[styles.place, { bottom: props.bottom }]}>
+      <View accessibilityLiveRegion="polite" style={styles.bar}>
+        {/* The next one in its place: only the words change. */}
+        <Animated.Text
+          key={notice?.id}
+          entering={FadeIn.duration(duration.fast)}
+          numberOfLines={2}
+          style={styles.text}
+        >
+          {notice?.text}
+        </Animated.Text>
+        <Pressable
+          accessibilityRole="button"
+          hitSlop={6}
+          onPress={notice?.undo ? undo : dismiss}
+          style={({ pressed }) => [styles.action, pressed && styles.pressed]}
+        >
+          <Text style={styles.actionText}>{notice?.undo ? 'Undo' : 'OK'}</Text>
+        </Pressable>
+      </View>
+    </Come>
   );
 }
 
 const styles = StyleSheet.create({
+  place: { position: 'absolute', left: 12, right: 12 },
   bar: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
     minHeight: 54,
     borderRadius: radius.bar,
     flexDirection: 'row',
