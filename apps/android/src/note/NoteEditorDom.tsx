@@ -11,7 +11,7 @@ import '@flint/editor/editor.css';
 import { indentLess, indentMore, redo, undo } from '@codemirror/commands';
 import { forceParsing, syntaxTree } from '@codemirror/language';
 import { EditorState, Transaction } from '@codemirror/state';
-import { EditorView, highlightActiveLine } from '@codemirror/view';
+import { EditorView } from '@codemirror/view';
 import { setBuiltInLinksOff, setLinkPatterns, type LinkPattern } from '@flint/core/links';
 import {
   conflictView,
@@ -263,7 +263,6 @@ function NoteEditorDom(props: {
           handlers: { openLink: (href) => void latest.current.onOpenLink(href) },
         }),
         conflictView,
-        highlightActiveLine(),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && update.state.doc.toString() !== open.current?.saved) {
             if (timer.current === undefined) void latest.current.onTyping(note.turn);
@@ -397,7 +396,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .fl-phone-note.mono .cm-content { font-family: var(--fl-font-mono); font-size: 14px; }
 /* CodeMirror's lines have no side padding, so the text starts at the title's 22 px. */
 /* Only the note's own: a table's cell being edited is an editor inside it (NOTE-10). */
-.fl-phone-note > .cm-editor > .cm-scroller > .cm-content { position: relative; z-index: 0; padding: 0 22px 40vh 22px; }
+.fl-phone-note > .cm-editor > .cm-scroller > .cm-content { padding: 0 22px 40vh 22px; }
 .fl-phone-note .cm-line { padding: 0; }
 .fl-phone-note .cm-fl-h1, .fl-phone-note .cm-fl-h2, .fl-phone-note .cm-fl-h3 { color: var(--fl-text-highlight); }
 .fl-phone-note .cm-fl-h2 { padding-bottom: 4px; font-size: 19px; }
@@ -414,15 +413,6 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   color: var(--fl-text-highlight); text-decoration: underline;
   text-decoration-color: var(--fl-checkbox-border); text-underline-offset: 3px;
 }
-/* The line being written in: a soft strip, 10 px wider than the text, behind it. */
-.fl-phone-note .cm-line { position: relative; }
-.fl-phone-note .cm-focused .cm-activeLine { background: none; }
-.fl-phone-note .cm-focused .cm-activeLine:not(.cm-fl-code)::before {
-  content: ''; position: absolute; inset: 0 -10px; z-index: -1; border-radius: 8px;
-  background: var(--fl-ground-card); animation: fl-phone-line var(--fl-dur-fast) ease-out;
-}
-.fl-phone-note .cm-activeLine { background: none; }
-@keyframes fl-phone-line { from { opacity: 0; } }
 .fl-phone-note .cm-fl-done { color: var(--fl-text-faint); text-decoration-color: var(--fl-checkbox-border); }
 .fl-phone-note .cm-editor.cm-focused { outline: none; }
 /* MOB-15: find's bar is a native one; the matches and a found line's light as on the desktop. */

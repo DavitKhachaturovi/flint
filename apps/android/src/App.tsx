@@ -3,8 +3,10 @@
  * (MOB-01), the screens that slide in over it, and the sheets that rise over those.
  */
 import {
+  startTransition,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,6 +27,8 @@ import {
 import { setBuiltInLinksOff, setLinkPatterns } from '@flint/core/links';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
+  interpolate,
+  type SharedValue,
   SlideInDown,
   SlideInRight,
   SlideOutDown,
@@ -53,6 +57,7 @@ import { Search } from './screens/Search';
 import { LinkPatterns, saveSnooze, Settings, SNOOZES } from './screens/Settings';
 import { Share } from './screens/Share';
 import { Triage, type TriageMemory } from './screens/Triage';
+import { NewSheet } from './screens/NewSheet';
 import { ChoiceSheet, MoveSheet, NameSheet, PrioritySheet, ReminderSheet } from './screens/Sheets';
 import { TaskDetails, type Picker } from './screens/TaskDetails';
 import { TaskList } from './screens/TaskList';
@@ -65,6 +70,7 @@ import { AddButton, Button } from './ui/parts';
 import { Sheet, SheetRow } from './ui/Sheet';
 import type { RowActions } from './ui/TaskRow';
 import type { GroupSummary } from './ui/ListLines';
+import { TabPage, useTabMotion, type TabMotion } from './ui/TabPage';
 import { UndoBar } from './ui/UndoBar';
 import { Viewer } from './ui/Viewer';
 import { fileName, fileType } from './workspace/note-blocks';
@@ -183,7 +189,18 @@ function Main(): ReactElement {
   const push = useCallback((route: Route) => setStack((before) => [...before, route]), []);
   const pop = useCallback(() => setStack((before) => before.slice(0, -1)), []);
   const close = useCallback(() => setSheet(null), []);
+  // The other pages are made once the first one is up, so that the first change is quick too.
+  const [pages, setPages] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => startTransition(() => setPages(true)), PAGES_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const [motion, show] = useTabMotion(tabAt(tab));
+  // A page that isn't made yet shows once it is.
+  useLayoutEffect(() => show(tabAt(tab)), [show, tab]);
   const choose = (next: Tab): void => {
+    if (pages) show(tabAt(next));
+    setPages(true);
     setTab(next);
     saveAppState({ tab: next });
   };
@@ -499,46 +516,67 @@ function Main(): ReactElement {
     <View style={[styles.window, { paddingTop: insets.top }]}>
       <View style={styles.window} importantForAccessibility={top ? 'no-hide-descendants' : 'auto'}>
         <View style={styles.window}>
-          {tab === 'today' ? (
-            <Today actions={actions} onSearch={() => push({ kind: 'search' })} onSync={openSync} />
-          ) : tab === 'inbox' ? (
-            <TaskList
-              id={INBOX}
-              actions={actions}
-              hint={hint}
-              onTriage={() => push({ kind: 'triage' })}
-              onSync={openSync}
-              onMore={() => listMenu(INBOX)}
-              selected={top === undefined ? shownSelected : null}
-              onSelect={setSelected}
-              {...sorting(INBOX)}
-            />
-          ) : tab === 'notes' ? (
-            <Notes
-              onOpen={openList}
-              sort={listsSort}
-              onSort={(cards) => setSheet({ kind: 'sortLists', of: 'notes', cards })}
-              onSearch={() => push({ kind: 'search' })}
-              onSync={listsSync}
-              onMenu={(list, group) => setSheet({ kind: 'list', list, group })}
-              onGroupMenu={(group) => setSheet({ kind: 'group', group })}
-            />
-          ) : (
-            <Lists
-              onOpen={openList}
-              sort={listsSort}
-              onSort={() => setSheet({ kind: 'sortLists', of: 'lists' })}
-              onSearch={() => push({ kind: 'search' })}
-              onSync={listsSync}
-              onMenu={(list, group) => setSheet({ kind: 'list', list, group })}
-              onGroupMenu={(group) => setSheet({ kind: 'group', group })}
-              onNew={() => setSheet({ kind: 'new' })}
-              onSettings={() => push({ kind: 'settings' })}
-              onTrash={() => push({ kind: 'trash' })}
-            />
+          {(tab === 'today' || pages) && (
+            <TabPage on={tab === 'today'} index={0} motion={motion}>
+              <Today
+                actions={actions}
+                onSearch={() => push({ kind: 'search' })}
+                onSync={openSync}
+              />
+            </TabPage>
+          )}
+          {(tab === 'inbox' || pages) && (
+            <TabPage on={tab === 'inbox'} index={1} motion={motion}>
+              <TaskList
+                id={INBOX}
+                actions={actions}
+                hint={hint}
+                onTriage={() => push({ kind: 'triage' })}
+                onSync={openSync}
+                onMore={() => listMenu(INBOX)}
+                selected={top === undefined ? shownSelected : null}
+                onSelect={setSelected}
+                {...sorting(INBOX)}
+              />
+            </TabPage>
+          )}
+          {(tab === 'lists' || pages) && (
+            <TabPage on={tab === 'lists'} index={2} motion={motion}>
+              <Lists
+                onOpen={openList}
+                sort={listsSort}
+                onSort={() => setSheet({ kind: 'sortLists', of: 'lists' })}
+                onSearch={() => push({ kind: 'search' })}
+                onSync={listsSync}
+                onMenu={(list, group) => setSheet({ kind: 'list', list, group })}
+                onGroupMenu={(group) => setSheet({ kind: 'group', group })}
+                onNew={() => setSheet({ kind: 'new' })}
+                onSettings={() => push({ kind: 'settings' })}
+                onTrash={() => push({ kind: 'trash' })}
+              />
+            </TabPage>
+          )}
+          {(tab === 'notes' || pages) && (
+            <TabPage on={tab === 'notes'} index={3} motion={motion}>
+              <Notes
+                onOpen={openList}
+                sort={listsSort}
+                onSort={(cards) => setSheet({ kind: 'sortLists', of: 'notes', cards })}
+                onSearch={() => push({ kind: 'search' })}
+                onSync={listsSync}
+                onMenu={(list, group) => setSheet({ kind: 'list', list, group })}
+                onGroupMenu={(group) => setSheet({ kind: 'group', group })}
+              />
+            </TabPage>
           )}
         </View>
-        <NavBar tab={tab} inbox={workspace.inboxOpen()} bottom={insets.bottom} onTab={choose} />
+        <NavBar
+          tab={tab}
+          inbox={workspace.inboxOpen()}
+          bottom={insets.bottom}
+          motion={motion}
+          onTab={choose}
+        />
       </View>
       {stack.map((route, index) =>
         route.kind === 'note' || route.kind === 'body' ? null : (
@@ -582,26 +620,32 @@ function Main(): ReactElement {
           onDelete={() => forSelected((flint, keys, at) => flint.deleteTasks(keys, at), 'end')}
         />
       )}
-      {canCapture && !selecting && (tab !== 'lists' || top !== undefined) && (
+      {canCapture && !selecting && (
         <Lifted bottom={addBottom} over={bottom + UNDO_HEIGHT + 18}>
-          <AddButton
-            label={
-              onNotes
-                ? 'New quick note'
-                : captureInto === INBOX
-                  ? 'New task'
-                  : 'New task in this list'
-            }
-            onPress={() => {
-              if (onNotes) writeNote();
-              else
-                setSheet({
-                  kind: 'capture',
-                  listId: captureInto,
-                  pinned: top === undefined && tab === 'today',
-                });
-            }}
-          />
+          <NotOnLists
+            motion={motion}
+            onTabs={top === undefined}
+            away={top === undefined && tab === 'lists'}
+          >
+            <AddButton
+              label={
+                onNotes
+                  ? 'New quick note'
+                  : captureInto === INBOX
+                    ? 'New task'
+                    : 'New task in this list'
+              }
+              onPress={() => {
+                if (onNotes) writeNote();
+                else
+                  setSheet({
+                    kind: 'capture',
+                    listId: captureInto,
+                    pinned: top === undefined && tab === 'today',
+                  });
+              }}
+            />
+          </NotOnLists>
         </Lifted>
       )}
       <NoteScreen
@@ -690,6 +734,35 @@ function Main(): ReactElement {
   );
 }
 
+/** Lists has no + button of its own kind: it fades as the tab changes, in the same frame. */
+function NotOnLists(props: {
+  readonly motion: TabMotion;
+  /** No list's own screen is open over the tabs. */
+  readonly onTabs: boolean;
+  readonly away: boolean;
+  readonly children: ReactElement;
+}): ReactElement {
+  const { onTabs, away } = props;
+  const { shown } = props.motion;
+  const lists = tabAt('lists');
+  const here = useAnimatedStyle(() => {
+    const seen = !(onTabs && shown.value === lists);
+    return {
+      opacity: withTiming(seen ? 1 : 0, { duration: duration.fast }),
+      transform: [{ scale: withTiming(seen ? 1 : 0.9, { duration: duration.fast }) }],
+    };
+  });
+  return (
+    <Animated.View
+      pointerEvents={away ? 'none' : 'auto'}
+      importantForAccessibility={away ? 'no-hide-descendants' : 'auto'}
+      style={here}
+    >
+      {props.children}
+    </Animated.View>
+  );
+}
+
 /** The + button's place: up out of the undo bar's way while that shows (docs/03 §8). */
 function Lifted(props: {
   readonly bottom: number;
@@ -761,14 +834,18 @@ const TABS: readonly { readonly tab: Tab; readonly label: string; readonly icon:
   { tab: 'lists', label: 'Lists', icon: 'lists' },
   { tab: 'notes', label: 'Notes', icon: 'note' },
 ];
+const tabAt = (tab: Tab): number => TABS.findIndex((each) => each.tab === tab);
+/** How long after the start the pages of the other tabs are made. */
+const PAGES_AFTER_MS = 1_200;
 /** The undo bar's (mockup 14). */
 const UNDO_HEIGHT = 54;
-/** The room beside the three tabs, which share the rest of the width. */
+/** The room beside the four tabs, which share the rest of the width. */
 const BAR_SIDE = 8;
 const PILL = 60;
 
-/** MOB-01: three tabs; the pill glides to the chosen one (docs/03 §8). */
+/** MOB-01: four tabs; the pill glides to the chosen one (docs/03 §8). */
 function NavBar(props: {
+  readonly motion: TabMotion;
   readonly tab: Tab;
   readonly inbox: number;
   readonly bottom: number;
@@ -776,16 +853,15 @@ function NavBar(props: {
 }): ReactElement {
   const { width } = useWindowDimensions();
   const step = (width - 2 * BAR_SIDE) / TABS.length;
-  const at = TABS.findIndex(({ tab }) => tab === props.tab);
-  const pill = useAnimatedStyle(() => ({
-    transform: [{ translateX: withTiming(at * step, { duration: duration.base }) }],
-  }));
+  const { pill: place } = props.motion;
+  const pill = useAnimatedStyle(() => ({ transform: [{ translateX: place.value * step }] }));
   return (
     <View style={[styles.navbar, { paddingBottom: props.bottom }]}>
       <View style={styles.tabs} accessibilityRole="tablist">
         <Animated.View style={[styles.pill, { left: BAR_SIDE + (step - PILL) / 2 }, pill]} />
-        {TABS.map(({ tab, label, icon }) => {
+        {TABS.map(({ tab, label, icon }, index) => {
           const on = tab === props.tab;
+          const text = tab === 'inbox' && props.inbox > 0 ? `${label} · ${props.inbox}` : label;
           return (
             <Pressable
               key={tab}
@@ -795,17 +871,44 @@ function NavBar(props: {
               style={styles.tab}
             >
               <View style={styles.tabIcon}>
-                <Icon name={icon} color={on ? color.strongFg : color.textSecondary} />
+                <Icon name={icon} color={color.textSecondary} />
+                <UnderPill place={place} index={index}>
+                  <Icon name={icon} color={color.strongFg} />
+                </UnderPill>
               </View>
-              <Text style={[styles.tabLabel, on && styles.tabLabelOn]}>
-                {tab === 'inbox' && props.inbox > 0 ? `${label} · ${props.inbox}` : label}
-              </Text>
+              <View>
+                <UnderPill place={place} index={index} away>
+                  <Text style={styles.tabLabel}>{text}</Text>
+                </UnderPill>
+                <UnderPill place={place} index={index}>
+                  {/* A little wider: the medium weight isn't cut. */}
+                  <Text numberOfLines={1} style={[styles.tabLabel, styles.tabLabelOn]}>
+                    {text}
+                  </Text>
+                </UnderPill>
+              </View>
             </Pressable>
           );
         })}
       </View>
     </View>
   );
+}
+
+/** A tab's icon or label as it is with the pill under it: it changes as the pill comes, not before. */
+function UnderPill(props: {
+  readonly place: SharedValue<number>;
+  readonly index: number;
+  /** The look without the pill, which gives way to it. */
+  readonly away?: boolean;
+  readonly children: ReactElement;
+}): ReactElement {
+  const { place, index, away = false } = props;
+  const seen = useAnimatedStyle(() => {
+    const under = interpolate(Math.abs(place.value - index), [0.04, 0.16], [1, 0], 'clamp');
+    return { opacity: away ? 1 - under : under };
+  });
+  return <Animated.View style={[!away && styles.underPill, seen]}>{props.children}</Animated.View>;
 }
 
 function Sheets(props: {
@@ -1000,38 +1103,29 @@ function Sheets(props: {
         </Sheet>
       );
     }
-    case 'new': {
-      const make = (mode: 'tasks' | 'note') => (name: string) => {
-        onClose();
-        void act((flint, at) => flint.newList(name, mode, at)).then((done) => {
-          if (done) props.openList({ id: done.listId, mode });
-        });
-      };
+    case 'new':
       return (
-        <NameSheet
-          title="New list or note"
-          name=""
-          problem={(name) => workspace.nameProblem(name)}
+        <NewSheet
           onClose={onClose}
-          actions={[
-            { label: 'New list', onPress: make('tasks') },
-            { label: 'New note', onPress: make('note') },
-          ]}
-          extra={[
-            {
-              label: 'Quick note, no name',
-              onPress: () => {
-                onClose();
-                void act((flint, at) => flint.newQuickNote(at), { quiet: true }).then((done) => {
-                  if (done) props.openList({ id: done.listId, mode: 'note' });
-                });
-              },
-            },
-            { label: 'New group', onPress: () => onSheet({ kind: 'newGroup' }) },
-          ]}
+          problem={(kind, name) =>
+            kind === 'group' ? workspace.groupNameProblem(name) : workspace.nameProblem(name)
+          }
+          onMake={(kind, name) => {
+            onClose();
+            if (kind === 'group') void act((flint) => flint.newGroup(name));
+            else
+              void act((flint, at) => flint.newList(name, kind, at)).then((done) => {
+                if (done) props.openList({ id: done.listId, mode: kind });
+              });
+          }}
+          onQuick={() => {
+            onClose();
+            void act((flint, at) => flint.newQuickNote(at), { quiet: true }).then((done) => {
+              if (done) props.openList({ id: done.listId, mode: 'note' });
+            });
+          }}
         />
       );
-    }
     case 'list': {
       const { list } = sheet;
       const named = shownName(list.name, now);
@@ -1173,18 +1267,17 @@ function Sheets(props: {
       return (
         <NameSheet
           title="New group"
-          name=""
-          problem={(name) => workspace.groupNameProblem(name)}
           onClose={onClose}
-          actions={[
-            {
-              label: 'Make the group',
-              onPress: (name) => {
-                onClose();
-                void act((flint) => flint.newGroup(name, sheet.listId));
-              },
+          field={{
+            icon: 'folder',
+            placeholder: 'Group name',
+            action: 'Make the group',
+            problem: (name) => workspace.groupNameProblem(name),
+            onDone: (name) => {
+              onClose();
+              void act((flint) => flint.newGroup(name, sheet.listId));
             },
-          ]}
+          }}
         />
       );
     case 'group': {
@@ -1223,18 +1316,18 @@ function Sheets(props: {
       return (
         <NameSheet
           title="Rename the group"
-          name={sheet.group.name}
-          problem={(name) => workspace.groupNameProblem(name, sheet.group.id)}
           onClose={onClose}
-          actions={[
-            {
-              label: 'Rename',
-              onPress: (name) => {
-                onClose();
-                void act((flint) => flint.renameGroup(sheet.group.id, name));
-              },
+          field={{
+            icon: 'folder',
+            name: sheet.group.name,
+            placeholder: 'Group name',
+            action: 'Rename',
+            problem: (name) => workspace.groupNameProblem(name, sheet.group.id),
+            onDone: (name) => {
+              onClose();
+              void act((flint) => flint.renameGroup(sheet.group.id, name));
             },
-          ]}
+          }}
         />
       );
     case 'sortTasks': {
@@ -1280,18 +1373,18 @@ function Sheets(props: {
       return (
         <NameSheet
           title="Rename"
-          name={sheet.list.name}
-          problem={(name) => workspace.nameProblem(name, sheet.list.id)}
           onClose={onClose}
-          actions={[
-            {
-              label: 'Rename',
-              onPress: (name) => {
-                onClose();
-                void act((flint) => flint.renameList(sheet.list.id, name));
-              },
+          field={{
+            icon: sheet.list.mode === 'note' ? 'note' : 'lists',
+            name: sheet.list.name,
+            placeholder: sheet.list.mode === 'note' ? 'Note name' : 'List name',
+            action: 'Rename',
+            problem: (name) => workspace.nameProblem(name, sheet.list.id),
+            onDone: (name) => {
+              onClose();
+              void act((flint) => flint.renameList(sheet.list.id, name));
             },
-          ]}
+          }}
         />
       );
     case 'snooze':
@@ -1412,6 +1505,15 @@ const styles = StyleSheet.create({
     height: 32,
     borderRadius: 16,
     backgroundColor: color.strongBg,
+  },
+  underPill: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: -8,
+    right: -8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabLabel: {
     fontFamily: font.regular,

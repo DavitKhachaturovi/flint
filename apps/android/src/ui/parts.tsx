@@ -12,27 +12,49 @@ import { Icon, type IconName } from './icons';
 
 /** The small pieces every screen is made of (docs/09 §12, mockup 14). */
 
+/** Icons that show their own state when on, with no lit square behind them. */
+const OWN_STATE: readonly IconName[] = ['pin', 'sort'];
+
 export function IconButton(props: {
   readonly icon: IconName;
   readonly label: string;
   readonly onPress: () => void;
   readonly size?: number;
   readonly tint?: string;
+  /** On: a pin fills, the sort icon gets a dot, a tool whose choices are open is lit. */
   readonly on?: boolean;
 }): ReactElement {
+  const { icon, on = false, size: side = 21 } = props;
+  const own = OWN_STATE.includes(icon);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.label}
       {...(props.on !== undefined && { accessibilityState: { selected: props.on } })}
       onPress={props.onPress}
-      style={({ pressed }) => [styles.icon, props.on && styles.iconOn, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.icon, on && !own && styles.iconOn, pressed && styles.pressed]}
     >
       <Icon
-        name={props.icon}
-        size={props.size ?? 21}
-        color={props.on ? color.textHighlight : (props.tint ?? color.textIcon)}
+        name={icon}
+        size={side}
+        color={on ? color.textHighlight : (props.tint ?? color.textIcon)}
       />
+      {icon === 'pin' && on && (
+        <Animated.View
+          entering={ZoomIn.springify().duration(duration.state)}
+          exiting={FadeOut.duration(duration.fast)}
+          style={styles.iconFill}
+        >
+          <Icon name="pin" size={side} color={color.textHighlight} filled />
+        </Animated.View>
+      )}
+      {icon === 'sort' && on && (
+        <Animated.View
+          entering={ZoomIn.duration(duration.base)}
+          exiting={FadeOut.duration(duration.fast)}
+          style={styles.iconDot}
+        />
+      )}
     </Pressable>
   );
 }
@@ -267,6 +289,16 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.6 },
   icon: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   iconOn: { backgroundColor: color.groundAction },
+  iconFill: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
+  iconDot: {
+    position: 'absolute',
+    right: 9,
+    top: 10,
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: color.textHighlight,
+  },
   check: { borderWidth: 1.5, borderColor: color.checkboxBorder },
   checkOn: {
     ...StyleSheet.absoluteFill,

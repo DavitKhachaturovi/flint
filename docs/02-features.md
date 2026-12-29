@@ -1126,7 +1126,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 ### MOB-01 — Navigation: Today · Inbox · Lists (D-165 Q7)
 - **D-189:** the Lists screen's title is the space switcher, with the Spaces sheet (SPACE-11).
 - A bottom bar with **Today**, **Inbox** (its open count), **Lists** and **Notes** (MOB-18; the notes were on Lists until 29 Dec 2026); the selected tab's icon sits in a light pill. The app opens on the last tab used.
-- **Lists** is the PC's sidebar as a screen: a search field at the top (MOB-11), groups (collapsible), lists and notes with their counts, quick notes (one without a name as "Quick note, 08:55", later "Quick note, 7 March", with "untitled" beside it; D-212), then **Settings** and **Trash** (with its count) at the bottom; + in the header makes a new list or note (LIST-01, NOTE-08); the sort button holds Synced only / Local only while connected (SYNC-01).
+- **Lists** is the PC's sidebar as a screen: a search field at the top (MOB-11), groups (collapsible), the task lists with their counts, then **Settings** and **Trash** (with its count) at the bottom; + in the header opens the PC's menu (New task list, New note, Quick note, New group; the chosen row takes the name, D-212; LIST-01, NOTE-08); the sort button holds Synced only / Local only while connected (SYNC-01).
 - A list or note opens as its own screen; Android's back gesture returns.
 - A synced item carries no mark; an item with a conflict carries the cloud with "!" (D-163). An item only on this phone says "on this phone" in its row while connected.
 
@@ -1159,7 +1159,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - **The keyboard bar** sits on the keyboard while editing: checklist, bulleted list, numbered list, indent, outdent, heading, bold, photo or file (MOB-09), undo (redo on long-press, Proposed). It scrolls sideways if the screen is narrow; the active formatting is highlighted.
 - No right-click or slash menus. Android's own selection handles, spell check and keyboard suggestions work as in any app.
 - **Opening is instant:** the editor's web view is kept warm, so a note opens in the same frame as its screen (R-A2's check, 06 §7).
-- The note's name stands large at the top of its text and scrolls with it (mockup 14, D-212); a task's title over its notes, a little smaller. The line being written in has a soft strip behind it.
+- The note's name stands large at the top of its text and scrolls with it (mockup 14, D-212); a task's title over its notes, a little smaller.
 - The header: back, the sync cloud while it syncs, more (rename, convert, monospace NOTE-06, delete, Open in Google Drive).
 
 ### MOB-08 — Reminders as notifications (REM-*, D-165)
@@ -1218,6 +1218,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - **Groups (Davit):** a group with lists and notes is on both tabs, each with its own kind; one with only the other kind isn't shown, an empty one is on both. It stays one group everywhere, also on the PC. What is dragged lands right after the row above it, whatever of the other kind lies between.
 - **No pinned or recent section (Davit):** the order already puts the notes changed last first. Pinned notes would be new on the PC too (Later).
 - **+** writes a quick note straight away, the cursor in it (Davit); a note with a name comes from renaming it or from + on Lists.
+- A quick note without a name reads "Quick note, 08:55", later "Quick note, 7 March" (D-212); "untitled" beside it went, as its first words are there now.
 - **Details (Proposed):** in Cards the groups and Quick notes are chips that filter; a card starts with its picture if the note does, and shows checkboxes and code small; under it the name and the day (today, yesterday, 28 December), "on this phone" as in Lists. Holding a card opens its menu. Compact says under each name its first sentence, or a checklist's progress ("2 of 5 done"). Both tabs share one sort, as the PC's sidebar has one; Cards has no order of one's own, so My order shows as Recently edited. Settings and Trash stay on Lists.
 
 ---
