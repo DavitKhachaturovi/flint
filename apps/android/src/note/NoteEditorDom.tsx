@@ -396,7 +396,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .fl-phone-note .cm-editor { font-size: 16px; line-height: 1.6; }
 .fl-phone-note.mono .cm-content { font-family: var(--fl-font-mono); font-size: 14px; }
 /* CodeMirror's lines have no side padding, so the text starts at the title's 22 px. */
-.fl-phone-note .cm-content { position: relative; z-index: 0; padding: 0 22px 40vh 22px; }
+/* Only the note's own: a table's cell being edited is an editor inside it (NOTE-10). */
+.fl-phone-note > .cm-editor > .cm-scroller > .cm-content { position: relative; z-index: 0; padding: 0 22px 40vh 22px; }
 .fl-phone-note .cm-line { padding: 0; }
 .fl-phone-note .cm-fl-h1, .fl-phone-note .cm-fl-h2, .fl-phone-note .cm-fl-h3 { color: var(--fl-text-highlight); }
 .fl-phone-note .cm-fl-h2 { padding-bottom: 4px; font-size: 19px; }
