@@ -58,6 +58,11 @@ export interface ListsMergeContext {
    * already. Every list and task of a merge has the same.
    */
   readonly combine?: Combine;
+  /**
+   * SPACE-02 (D-211): another member may have put a task back without ever having seen the copy last
+   * synced here (`synced`): it counts only while the other side has all it says of the task.
+   */
+  readonly syncedUnseen?: boolean;
   /** Whether a task ID is taken anywhere in the Flint folder (for re-IDing a collision). */
   readonly isTaken: (id: string) => boolean;
   readonly random?: () => number;
@@ -128,6 +133,21 @@ function bodyLines(node: TaskNode): Line[] {
 /** The task without its subtasks or place: what "changed" means for its content. */
 function contentOf(node: TaskNode): string {
   return [lineText(node).trim(), ...bodyLines(node).map((line) => line.text)].join('\n');
+}
+
+/** Whether a task still says all that an older copy of it does: its words in order, fields, tick. */
+function holdsAll(now: TaskNode | undefined, older: TaskNode): boolean {
+  if (!now) return false;
+  if (isCompletedStatus(older.line.status) && !isCompletedStatus(now.line.status)) return false;
+  const words = (node: TaskNode): string[] =>
+    contentOf(node)
+      .replace(/^[-*+][ \t]+\[.\]/, '')
+      .split(/\s+/)
+      .filter((word) => word !== '');
+  const wanted = words(older);
+  let found = 0;
+  for (const word of words(now)) if (word === wanted[found]) found++;
+  return found === wanted.length;
 }
 
 /** A task with its subtasks, for "the same task" (an ID collision or not). */
@@ -512,10 +532,18 @@ export function mergeTaskLists(
   // Not in the base, but both sides have it from one history: compared with the copy known.
   const shared = (key: string): boolean =>
     !base.tasks.has(key) && mine.tasks.has(key) && incoming.tasks.has(key);
-  for (const [key, found] of synced.tasks) if (shared(key)) base.tasks.set(key, found);
+  // (What isn't on the other side may never have been seen there, D-211: both stay, as two tasks.)
+  const unseen = new Set<string>();
+  for (const [key, found] of synced.tasks) {
+    if (!shared(key)) continue;
+    if (!context.syncedUnseen || holdsAll(incoming.tasks.get(key)?.node, found.node))
+      base.tasks.set(key, found);
+    else unseen.add(key);
+  }
   // One in another list here doesn't come from that copy: moved here, and perhaps edited there since.
   for (const [key, found] of known.tasks)
-    if (shared(key) && mine.tasks.get(key)?.list === found.list) base.tasks.set(key, found);
+    if (shared(key) && !unseen.has(key) && mine.tasks.get(key)?.list === found.list)
+      base.tasks.set(key, found);
   for (const [listId, input] of incoming.docs) {
     const rename = (node: TaskNode): TaskNode => {
       let next = node;

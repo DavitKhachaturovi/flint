@@ -4,11 +4,12 @@ import { GestureDetector, type GestureType } from 'react-native-gesture-handler'
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { appState, saveAppState } from '../app-state';
 import { useFlint } from '../flint';
-import { color, duration, font, radius, size } from '../theme';
+import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon } from '../ui/icons';
 import { Button, IconButton, Label } from '../ui/parts';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
 import { dropPlace, linesOf } from '../workspace/lists-lines';
+import { isUntitled, shownName } from '../workspace/names';
 import type { ListsSort, ListSummary } from '../workspace/views';
 import { SyncButton } from './Sync';
 
@@ -27,7 +28,7 @@ export function Lists(props: {
   readonly onSettings: () => void;
   readonly onTrash: () => void;
 }): ReactElement {
-  const { workspace, act, syncView } = useFlint();
+  const { workspace, act, now, syncView } = useFlint();
   const { sort } = props;
   const [folded, setFolded] = useState<readonly string[]>(() => appState().folded ?? []);
   const view = workspace.listsView(sort);
@@ -65,12 +66,12 @@ export function Lists(props: {
           : syncView.lastSync === null
             ? null
             : 'on this phone';
+    const name = list.quick ? shownName(list.name, now) : list.name;
+    const untitled = list.quick && isUntitled(list.name);
     const content = (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={
-          list.mode === 'note' ? `${list.name}, note` : `${list.name}, ${list.open} open`
-        }
+        accessibilityLabel={list.mode === 'note' ? `${name}, note` : `${name}, ${list.open} open`}
         accessibilityActions={[{ name: 'longpress', label: 'More' }]}
         onAccessibilityAction={() => props.onMenu(list, null)}
         onPress={() => props.onOpen(list)}
@@ -78,16 +79,20 @@ export function Lists(props: {
       >
         <View style={styles.tile}>
           <Icon
-            name={list.mode === 'note' ? 'note' : 'lists'}
+            name={list.quick ? 'file' : list.mode === 'note' ? 'note' : 'lists'}
             size={16}
             color={color.textHeadingSoft}
             weight={2}
           />
         </View>
         <Text numberOfLines={1} style={styles.name}>
-          {list.name}
+          {name}
         </Text>
-        {words !== null && <Text style={styles.where}>{words}</Text>}
+        {(untitled || words !== null) && (
+          <Text style={styles.where}>
+            {[untitled ? 'untitled' : null, words].filter(Boolean).join(' · ')}
+          </Text>
+        )}
         {syncView.conflicts[list.id] !== undefined && (
           <Icon name="cloudAlert" size={18} color={color.textHighlight} />
         )}
@@ -191,7 +196,7 @@ export function Lists(props: {
             </Animated.View>
           ))}
           {view.quick.length > 0 && (
-            <View style={[styles.card, styles.cardFirst, styles.cardLast]}>
+            <View style={styles.quick}>
               {view.quick.map((list) => (
                 <View key={list.id}>{row(list)}</View>
               ))}
@@ -242,15 +247,16 @@ const styles = StyleSheet.create({
     gap: 12,
     height: 48,
     marginHorizontal: 16,
-    marginBottom: 16,
+    marginBottom: 15,
     paddingHorizontal: 16,
     borderRadius: radius.bar,
-    borderWidth: 1,
-    borderColor: color.edgeCard,
     backgroundColor: color.groundCard,
+    boxShadow: shadow.ring,
   },
   searchText: { fontFamily: font.regular, fontSize: 15.5, color: color.textMuted },
-  content: { paddingHorizontal: 16, paddingBottom: 16 },
+  // The groups' edges are just outside their 16 px (mockup 14).
+  content: { paddingHorizontal: 15, paddingBottom: 16 },
+  quick: { marginTop: 4, marginHorizontal: 1, padding: 4 },
   card: {
     paddingHorizontal: 4,
     backgroundColor: color.groundGroup,
@@ -266,7 +272,7 @@ const styles = StyleSheet.create({
   },
   cardLast: {
     paddingBottom: 4,
-    marginBottom: 12,
+    marginBottom: 10,
     borderBottomWidth: 1,
     borderBottomLeftRadius: radius.card,
     borderBottomRightRadius: radius.card,
@@ -275,7 +281,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    minHeight: 44,
+    minHeight: 40,
     paddingHorizontal: 12,
     borderRadius: radius.row,
   },
@@ -300,14 +306,20 @@ const styles = StyleSheet.create({
     borderColor: color.edgeFloat,
   },
   name: { flex: 1, fontFamily: font.regular, fontSize: 16, color: color.textBody },
-  where: { fontFamily: font.regular, fontSize: 12.5, color: color.textFaint },
+  where: { fontFamily: font.regular, fontSize: 12.5, color: color.textMuted },
   count: { fontFamily: font.mono, fontSize: 13, color: color.textMuted },
   empty: {
-    paddingHorizontal: 4,
+    paddingHorizontal: 5,
     fontFamily: font.regular,
     fontSize: 14.5,
     lineHeight: 21,
     color: color.textMuted,
   },
-  foot: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 12 },
+  foot: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 16,
+  },
 });

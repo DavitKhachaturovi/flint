@@ -134,6 +134,8 @@ interface RoundState {
   /** A round set lists aside under temporary names and may not have finished. */
   moving: boolean;
   pending: PendingWrite | null;
+  /** The tasks of which an old copy came back here since a write in `pending` (D-211). */
+  readonly old: Set<string>;
   /** Rounds in a row that couldn't read the space's older versions, for a list deleted there. */
   refused: number;
 }
@@ -230,6 +232,7 @@ function writeState(state: RoundState): string {
     carried: out,
     moving: state.moving,
     pending: state.pending,
+    ...(state.old.size > 0 && { old: [...state.old] }),
     ...(state.stage && { stage: state.stage }),
     ...(state.refused > 0 && { refused: state.refused }),
   });
@@ -278,6 +281,7 @@ function readState(text: string | null): RoundState {
     carried: out,
     moving: false,
     pending: null,
+    old: new Set(),
     stage: null,
     refused: 0,
   };
@@ -292,6 +296,8 @@ function readState(text: string | null): RoundState {
   const record = data as Record<string, unknown>;
   state.moving = record['moving'] === true;
   state.pending = readPendingWrite(record['pending']);
+  if (state.pending && Array.isArray(record['old']))
+    for (const id of record['old'] as unknown[]) if (typeof id === 'string') state.old.add(id);
   state.stage = readStage(record['stage']);
   if (typeof record['refused'] === 'number') state.refused = record['refused'];
   const carried = record['carried'];
@@ -480,12 +486,13 @@ export async function spaceRound(options: SpaceRoundOptions): Promise<SpaceRound
     fileId,
     before,
     ours,
-    spaceMerge3(codec, context, options.member),
+    spaceMerge3(codec, context, options.member, state.old),
     {
       journal: {
         read: () => Promise.resolve(state.pending),
         write: (pending) => {
           state.pending = pending;
+          if (pending === null) state.old.clear();
           reached(pending === null);
           return saveState();
         },

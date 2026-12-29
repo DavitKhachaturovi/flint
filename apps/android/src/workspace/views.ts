@@ -9,6 +9,7 @@ import {
 import { titlePlain } from '@flint/core/markdown';
 import { taskLabel } from '@flint/core/shorthand';
 import { atDefaultTime, describeTime, toDate } from '@flint/core/time';
+import { capturedLabel } from './names';
 
 /** What the phone's screens show (MOB-04 to MOB-06), made from the files; nothing here is kept. */
 export interface TaskRow {
@@ -32,6 +33,8 @@ export interface TaskRow {
   } | null;
   readonly body: string;
   readonly images: number;
+  /** A picture waiting in Inbox rarely has a telling title: when it was captured, `captured 08:41`. */
+  readonly captured: string | null;
   /** When Flint first saw it, `2026-03-10T11:20`; for sorting by date added (TASK-08). */
   readonly added: string;
   /** A subtask has none of its own (TASK-04: one level). */
@@ -119,6 +122,8 @@ export interface TrashItem {
   readonly kind: 'task' | 'list' | 'note';
   readonly title: string;
   readonly from: string | null;
+  /** How many tasks a list has. */
+  readonly tasks: number | null;
   readonly at: number;
 }
 
@@ -137,6 +142,8 @@ export function taskRow(
   const reminder = line.fields.reminder ? atDefaultTime(line.fields.reminder.value) : null;
   const at = reminder ? toDate(reminder).getTime() : 0;
   const completion = line.fields.completion?.value.value;
+  const images = body.match(IMAGE)?.length ?? 0;
+  const first = added(task.key) ?? '';
   return {
     key: task.key,
     ...home,
@@ -154,8 +161,9 @@ export function taskRow(
         }
       : null,
     body,
-    images: body.match(IMAGE)?.length ?? 0,
-    added: added(task.key) ?? '',
+    images,
+    captured: images > 0 && home.listId === 'inbox' ? capturedLabel(first, now) : null,
+    added: first,
     isSubtask,
     subtasks: task.children.flatMap((child) =>
       child.kind === 'task' ? [taskRow(child, home, now, added, true)] : [],

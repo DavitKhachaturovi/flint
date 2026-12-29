@@ -1,5 +1,6 @@
+import { traceLineKinds } from '@flint/core/shorthand';
 import { useEffect, useState, type ReactElement } from 'react';
-import { Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { flintSystem } from '../../modules/flint-system';
 import { color, font, radius } from '../theme';
 import { noteBlocks, type Block, type Span } from '../workspace/note-blocks';
@@ -12,31 +13,85 @@ export function NotesPreview(props: {
   readonly onOpenFile?: (link: string) => void;
 }): ReactElement {
   return (
-    <View style={styles.blocks}>
-      {noteBlocks(props.text).map((block, index) => (
-        <BlockView key={index} block={block} onOpenFile={props.onOpenFile} />
+    <View>
+      {noteBlocks(props.text).map((block, index, all) => (
+        <View key={index} style={{ marginTop: spaceBefore(all[index - 1], block) }}>
+          <BlockView block={block} onOpenFile={props.onOpenFile} />
+        </View>
       ))}
     </View>
   );
 }
 
+/** The room above a block (mockup 14): parts of a text stand apart, a list stays together. */
+function spaceBefore(before: Block | undefined, { kind }: Block): number {
+  if (!before) return 0;
+  if (kind === 'item') return before.kind === 'item' ? 0 : 6;
+  if (kind === 'text' && (before.kind === 'text' || before.kind === 'heading')) return 6;
+  return 14;
+}
+
+const LOCATION = /[\w@$./\\-]{1,200}\.\w{1,8}:\d+(?::\d+)?/;
+
+/** Code, not wrapped; a stack trace as on the PC (UI-06): its error bright, `file:line` lighter. */
+function Code(props: { readonly text: string }): ReactElement {
+  const lines = props.text.split('\n');
+  const kinds = traceLineKinds(lines);
+  const trace = kinds.includes('frame');
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.code}>
+      <Text style={[styles.codeText, trace && styles.codeFrame]}>
+        {lines.map((line, index) => {
+          const end = index < lines.length - 1 ? '\n' : '';
+          if (trace && kinds[index] === 'exception')
+            return (
+              <Text key={index} style={styles.codeError}>
+                {line + end}
+              </Text>
+            );
+          const place = trace && kinds[index] === 'frame' ? LOCATION.exec(line) : null;
+          if (!place) return line + end;
+          return (
+            <Text key={index}>
+              {line.slice(0, place.index)}
+              <Text style={styles.codePlace}>{place[0]}</Text>
+              {line.slice(place.index + place[0].length) + end}
+            </Text>
+          );
+        })}
+      </Text>
+    </ScrollView>
+  );
+}
+
+/** Inline code this short is a tile of its own; longer, it wraps with the text. */
+const TILE_AT_MOST = 28;
+
 function Spans(props: { readonly spans: readonly Span[]; readonly active: boolean }): ReactElement {
   return (
     <>
-      {props.spans.map(({ text, bold, code, href }, index) => (
-        <Text
-          key={index}
-          style={[bold && styles.bold, code && styles.inline, href !== undefined && styles.link]}
-          {...(href !== undefined &&
-            props.active &&
-            /^(https?|mailto|tel):/i.test(href) && {
-              accessibilityRole: 'link',
-              onPress: () => void Linking.openURL(href).catch(() => undefined),
-            })}
-        >
-          {text}
-        </Text>
-      ))}
+      {props.spans.map(({ text, bold, code, href }, index) =>
+        code && text.length <= TILE_AT_MOST ? (
+          <View key={index} style={styles.tilePlace}>
+            <View style={styles.tile}>
+              <Text style={styles.tileText}>{text}</Text>
+            </View>
+          </View>
+        ) : (
+          <Text
+            key={index}
+            style={[bold && styles.bold, code && styles.inline, href !== undefined && styles.link]}
+            {...(href !== undefined &&
+              props.active &&
+              /^(https?|mailto|tel):/i.test(href) && {
+                accessibilityRole: 'link',
+                onPress: () => void Linking.openURL(href).catch(() => undefined),
+              })}
+          >
+            {text}
+          </Text>
+        ),
+      )}
     </>
   );
 }
@@ -61,19 +116,29 @@ function BlockView(props: {
         </Text>
       );
     case 'code':
-      return <Text style={styles.code}>{block.text}</Text>;
+      return <Code text={block.text} />;
     case 'item': {
       const { mark } = block;
       return (
         <View style={[styles.item, { paddingLeft: block.depth * 18 }]}>
           {typeof mark === 'string' ? (
-            <Text style={styles.bullet}>{mark}</Text>
+            mark === '•' ? (
+              <View style={styles.bullet} />
+            ) : (
+              <Text style={styles.number}>{mark}</Text>
+            )
           ) : (
             <View style={[styles.box, mark.done && styles.boxDone]}>
               {mark.done && <Icon name="check" size={11} color={color.strongFg} weight={3.2} />}
             </View>
           )}
-          <Text style={[styles.text, styles.itemText]}>
+          <Text
+            style={[
+              styles.text,
+              styles.itemText,
+              typeof mark !== 'string' && mark.done && styles.done,
+            ]}
+          >
             <Spans spans={block.spans} active={active} />
           </Text>
         </View>
@@ -153,29 +218,52 @@ export function FileView(props: {
 }
 
 const styles = StyleSheet.create({
-  blocks: { gap: 6 },
   text: { fontFamily: font.regular, fontSize: 16, lineHeight: 25.6, color: color.textBody },
   heading: {
-    marginTop: 8,
     fontFamily: font.semibold,
     fontSize: 16,
-    lineHeight: 24,
+    lineHeight: 25.6,
     color: color.textHighlight,
   },
   bold: { fontFamily: font.semibold, color: color.textHighlight },
+  // A view in a text stands on its line: moved down so that its words do, and low enough that the
+  // line stays as high as the others.
+  tilePlace: { height: 17, justifyContent: 'center', transform: [{ translateY: 4 }] },
+  tile: {
+    height: 21,
+    marginVertical: -2,
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+    borderRadius: 5,
+    backgroundColor: color.groundTile,
+  },
+  tileText: { fontFamily: font.mono, fontSize: 14, lineHeight: 18, color: color.textBody },
   inline: { fontFamily: font.mono, fontSize: 14, backgroundColor: color.groundTile },
   link: {
     color: color.textHighlight,
     textDecorationLine: 'underline',
     textDecorationColor: color.checkboxBorder,
   },
-  item: { flexDirection: 'row', gap: 10 },
+  item: { flexDirection: 'row', gap: 12 },
   itemText: { flex: 1 },
-  bullet: { minWidth: 12, fontSize: 16, lineHeight: 25.6, color: color.accent },
+  done: {
+    color: color.textFaint,
+    textDecorationLine: 'line-through',
+    textDecorationColor: color.checkboxBorder,
+  },
+  bullet: { width: 6, height: 6, marginTop: 10, borderRadius: 2, backgroundColor: color.accent },
+  number: {
+    minWidth: 16,
+    marginTop: 2,
+    fontFamily: font.mono,
+    fontSize: 13,
+    lineHeight: 21,
+    color: color.accent,
+  },
   box: {
-    width: 18,
-    height: 18,
-    marginTop: 4,
+    width: 20,
+    height: 20,
+    marginTop: 3,
     borderRadius: 6,
     borderWidth: 1.5,
     borderColor: color.checkboxBorder,
@@ -184,17 +272,21 @@ const styles = StyleSheet.create({
   },
   boxDone: { backgroundColor: color.accent, borderColor: color.accent },
   code: {
-    marginVertical: 6,
-    padding: 12,
     borderRadius: radius.row,
     borderWidth: 1,
     borderColor: color.edgeCard,
     backgroundColor: color.groundWell,
+  },
+  codeText: {
+    padding: 11,
     fontFamily: font.mono,
     fontSize: 12,
-    lineHeight: 20,
-    color: color.textMuted,
+    lineHeight: 19.8,
+    color: color.textIcon,
   },
+  codeFrame: { color: color.textMuted },
+  codeError: { fontWeight: '600', color: color.textHighlight },
+  codePlace: { color: color.textIcon },
   picture: {
     width: '100%',
     marginVertical: 4,

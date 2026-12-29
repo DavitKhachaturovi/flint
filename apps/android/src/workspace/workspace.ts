@@ -57,6 +57,7 @@ import {
   type LocalItem,
   type TaskTimes,
 } from '@flint/core/sync';
+import { shownName } from './names';
 import { search, type SearchResult } from './search';
 import {
   dayStamp,
@@ -378,7 +379,7 @@ export class Workspace {
     };
   }
 
-  search(query: string): SearchResult {
+  search(query: string, now = new Date()): SearchResult {
     const inbox = this.inboxOrNone();
     const lists = [...this.lists].sort((a, b) => Number(b === inbox) - Number(a === inbox));
     return search(
@@ -387,7 +388,8 @@ export class Workspace {
         const mode = this.modeOf(list);
         const { document } = list.file;
         const noteText = mode === 'note' ? serializeDocument(document).replace(HEADER, '') : '';
-        return { id: listId, name: listName, mode, document, noteText };
+        // A quick note as the Lists screen names it.
+        return { id: listId, name: shownName(listName, now), mode, document, noteText };
       }),
       query,
     );
@@ -1711,8 +1713,16 @@ export class Workspace {
         const name = TRASH_NAME.exec(file)?.[7] ?? file;
         const deleted = deletedTask(text);
         if (!deleted) {
-          const kind = documentMode(parseDocument(text)) === 'tasks' ? 'list' : 'note';
-          return { file, kind, title: name, from: null, at: at.getTime() };
+          const document = parseDocument(text);
+          const list = documentMode(document) === 'tasks';
+          return {
+            file,
+            kind: list ? 'list' : 'note',
+            title: name,
+            from: null,
+            tasks: list ? document.blocks.filter(({ kind }) => kind === 'task').length : null,
+            at: at.getTime(),
+          };
         }
         const { task, listId, listName } = deleted;
         const home = this.lists.find((list) => this.idOf(list) === listId);
@@ -1721,6 +1731,7 @@ export class Workspace {
           kind: 'task',
           title: taskLabel(titlePlain(task.line.title.trim()), getBody(task), 400),
           from: home ? this.nameOf(home) : listName,
+          tasks: null,
           at: at.getTime(),
         };
       }),

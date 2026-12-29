@@ -1,13 +1,15 @@
 import { useState, type ReactElement } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import icon from '../../assets/icon.png';
 import { flintSystem, type Launch } from '../../modules/flint-system';
 import { appState, saveAppState } from '../app-state';
 import { attachmentBase } from '../attachments';
 import { useFlint } from '../flint';
-import { color, font, radius } from '../theme';
+import { color, font, radius, shadow } from '../theme';
 import { Icon } from '../ui/icons';
-import { Button, Chip, PriorityMark } from '../ui/parts';
 import { Sheet } from '../ui/Sheet';
+import { Shorthand } from '../ui/Shorthand';
+import { shownName } from '../workspace/names';
 import { LINK, readShare } from '../workspace/share';
 import { INBOX } from '../workspace/workspace';
 import { ChoiceSheet } from './Sheets';
@@ -32,8 +34,12 @@ export function Share(props: {
     () => notes.find(({ id }) => id === appState().lastSharedNote)?.id ?? notes[0]?.id ?? '',
   );
   const parsed = workspace.parse(title, now);
-  const target = infos.find(({ id }) => id === (asNote ? noteId : listId))?.name;
+  const target = shownName(
+    infos.find(({ id }) => id === (asNote ? noteId : listId))?.name ?? '',
+    now,
+  );
   const link = LINK.exec(start.notes)?.[0];
+  const onlyLink = link !== undefined && start.notes === link;
 
   const save = async (): Promise<void> => {
     if (saving) return;
@@ -77,7 +83,7 @@ export function Share(props: {
         choices={infos
           .filter(({ mode }) => mode === (asNote ? 'note' : 'tasks'))
           .map(({ id, name }) => ({
-            label: name,
+            label: shownName(name, now),
             icon: asNote ? 'note' : id === INBOX ? 'inbox' : 'lists',
             on: id === (asNote ? noteId : listId),
             onPress: () => (asNote ? setNoteId : setListId)(id),
@@ -85,104 +91,151 @@ export function Share(props: {
       />
     );
   return (
-    <Sheet label="Save to Flint" onClose={onClose}>
-      <Text style={styles.head}>Save to Flint</Text>
-      <View style={styles.choice} accessibilityRole="radiogroup">
-        {['New task', 'Add to a note'].map((label, index) => {
-          const on = asNote === (index === 1);
-          const off = index === 1 && notes.length === 0;
-          return (
-            <Pressable
-              key={label}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: on, disabled: off }}
-              disabled={off}
-              onPress={() => setAsNote(index === 1)}
-              style={[styles.option, on && styles.optionOn]}
-            >
-              <Text style={[styles.optionText, on && styles.optionTextOn, off && styles.off]}>
-                {label}
+    <Sheet label="Save to Flint" onClose={onClose} foot={26}>
+      <View style={styles.page}>
+        <View style={styles.head}>
+          <Image accessibilityIgnoresInvertColors source={icon} style={styles.icon} />
+          <Text style={styles.headText}>Save to Flint</Text>
+        </View>
+        <View style={styles.choice} accessibilityRole="radiogroup">
+          {['New task', 'Add to a note'].map((label, index) => {
+            const on = asNote === (index === 1);
+            const off = index === 1 && notes.length === 0;
+            return (
+              <Pressable
+                key={label}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: on, disabled: off }}
+                disabled={off}
+                hitSlop={{ top: 6, bottom: 6 }}
+                onPress={() => setAsNote(index === 1)}
+                style={[styles.option, on && styles.optionOn]}
+              >
+                <Text style={[styles.optionText, on && styles.optionTextOn, off && styles.off]}>
+                  {label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <View style={styles.card}>
+          <TextInput
+            accessibilityLabel={asNote ? 'Text' : 'Title'}
+            multiline
+            placeholder={asNote ? 'Add a line, if you like' : 'What is it about?'}
+            placeholderTextColor={color.textFaint}
+            cursorColor={color.accent}
+            selectionColor={color.accent}
+            onChangeText={setTitle}
+            style={styles.title}
+          >
+            <Shorthand text={title} tokens={asNote ? [] : parsed.tokens} size={14} />
+          </TextInput>
+          {start.notes !== '' && (
+            <View style={styles.well}>
+              <Icon name={link ? 'link' : 'text'} size={18} color={color.textSecondary} />
+              {onlyLink ? (
+                <View style={styles.grow}>
+                  {shared.subject.trim() !== '' && (
+                    <Text numberOfLines={1} style={styles.linkTitle}>
+                      {shared.subject.trim()}
+                    </Text>
+                  )}
+                  <Text numberOfLines={1} style={styles.address}>
+                    {start.notes.replace(/^https?:\/\//, '')}
+                  </Text>
+                </View>
+              ) : (
+                <Text numberOfLines={3} style={styles.wellText}>
+                  {start.notes}
+                </Text>
+              )}
+            </View>
+          )}
+          {shared.files.map(({ uri, name }) => (
+            <View key={uri} style={styles.well}>
+              <Icon name="file" size={18} color={color.textSecondary} />
+              <Text numberOfLines={1} style={styles.wellText}>
+                {name || 'A file'}
               </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      <View style={styles.card}>
-        <TextInput
-          accessibilityLabel={asNote ? 'Text' : 'Title'}
-          multiline
-          placeholder={asNote ? 'Add a line, if you like' : 'What is it about?'}
-          placeholderTextColor={color.textFaint}
-          cursorColor={color.accent}
-          selectionColor={color.accent}
-          value={title}
-          onChangeText={setTitle}
-          style={styles.title}
-        />
-        {!asNote && (parsed.priority || parsed.reminderLabel !== null) && (
-          <View style={styles.chips}>
-            {parsed.priority && (
-              <Chip text={parsed.priority} mark={<PriorityMark priority={parsed.priority} />} />
-            )}
-            {parsed.reminderLabel !== null && <Chip text={parsed.reminderLabel} />}
-          </View>
-        )}
-        {start.notes !== '' && (
-          <View style={styles.well}>
-            <Icon name={link ? 'link' : 'text'} size={18} color={color.textSecondary} />
-            <Text numberOfLines={3} style={styles.wellText}>
-              {link && start.notes === link ? link.replace(/^https?:\/\//, '') : start.notes}
+            </View>
+          ))}
+          {!asNote && (start.notes !== '' || shared.files.length > 0) && (
+            <Text style={styles.small}>
+              {onlyLink
+                ? 'The link goes into the task’s notes.'
+                : 'This goes into the task’s notes.'}
             </Text>
-          </View>
-        )}
-        {shared.files.map(({ uri, name }) => (
-          <View key={uri} style={styles.well}>
-            <Icon name="file" size={18} color={color.textSecondary} />
-            <Text numberOfLines={1} style={styles.wellText}>
-              {name || 'A file'}
+          )}
+        </View>
+        <View style={styles.foot}>
+          <Text style={styles.to}>to</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`To ${target}`}
+            hitSlop={4}
+            onPress={() => setChoosing(true)}
+            style={({ pressed }) => [styles.target, pressed && styles.pressed]}
+          >
+            <Text numberOfLines={1} style={styles.targetText}>
+              {target}
             </Text>
-          </View>
-        ))}
-        {!asNote && (start.notes !== '' || shared.files.length > 0) && (
-          <Text style={styles.small}>This goes into the task’s notes.</Text>
-        )}
-      </View>
-      <View style={styles.foot}>
-        <Text style={styles.to}>to</Text>
-        <Chip large text={target ?? ''} onPress={() => setChoosing(true)} />
-        <View style={styles.grow} />
-        <Button label={saving ? 'Saving…' : 'Save'} primary onPress={() => void save()} />
+            <Icon name="down" size={12} color={color.textPrimary} weight={2.4} />
+          </Pressable>
+          <View style={styles.grow} />
+          <Pressable
+            accessibilityRole="button"
+            disabled={saving}
+            onPress={() => void save()}
+            style={({ pressed }) => [styles.save, (pressed || saving) && styles.pressed]}
+          >
+            <Text style={styles.saveText}>{saving ? 'Saving…' : 'Save'}</Text>
+          </Pressable>
+        </View>
       </View>
     </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
-  head: { fontFamily: font.semibold, fontSize: 18, color: color.textHighlight },
+  page: { marginHorizontal: 2, marginTop: 2, gap: 16 },
+  pressed: { opacity: 0.6 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  icon: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.tile,
+    borderWidth: 1,
+    borderColor: color.edgeFloat,
+  },
+  headText: { fontFamily: font.semibold, fontSize: 18, color: color.textHighlight },
   choice: {
     flexDirection: 'row',
-    padding: 4,
-    borderRadius: radius.bar,
+    gap: 4,
+    padding: 3,
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: color.edgeCard,
     backgroundColor: color.groundWell,
   },
   option: {
     flex: 1,
-    minHeight: 44,
+    height: 38,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.button,
   },
-  optionOn: { backgroundColor: color.groundAction },
-  optionText: { fontFamily: font.regular, fontSize: 15, color: color.textSecondary },
-  optionTextOn: { fontFamily: font.medium, color: color.textHighlight },
+  optionOn: { backgroundColor: color.strongBg },
+  optionText: { fontFamily: font.regular, fontSize: 14.5, color: color.textSecondary },
+  optionTextOn: { fontFamily: font.medium, color: color.strongFg },
   off: { color: color.textFaint },
   card: {
     gap: 12,
-    padding: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
     borderRadius: 16,
-    borderWidth: 1,
-    borderColor: color.edgeCard,
     backgroundColor: color.groundCard,
+    boxShadow: shadow.ring,
   },
   title: {
     maxHeight: 130,
@@ -193,20 +246,49 @@ const styles = StyleSheet.create({
     lineHeight: 24.6,
     color: color.textHighlight,
   },
-  chips: { flexDirection: 'row', gap: 8 },
   well: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    padding: 12,
+    paddingVertical: 9,
+    paddingHorizontal: 11,
     borderRadius: radius.row,
     borderWidth: 1,
     borderColor: color.edgeCard,
     backgroundColor: color.groundWell,
   },
   wellText: { flex: 1, fontFamily: font.regular, fontSize: 13.5, color: color.textSecondary },
+  linkTitle: { fontFamily: font.regular, fontSize: 14, lineHeight: 18, color: color.textBody },
+  address: { fontFamily: font.mono, fontSize: 12, lineHeight: 16, color: color.textMuted },
   small: { fontFamily: font.regular, fontSize: 12.5, color: color.textMuted },
   foot: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   to: { fontFamily: font.regular, fontSize: 14.5, color: color.textSecondary },
+  target: {
+    height: 40,
+    maxWidth: 200,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 13,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: color.edgeChip,
+    backgroundColor: color.groundTile,
+  },
+  targetText: {
+    flexShrink: 1,
+    fontFamily: font.regular,
+    fontSize: 14.5,
+    color: color.textPrimary,
+  },
+  save: {
+    height: 48,
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    borderRadius: radius.bar,
+    backgroundColor: color.strongBg,
+    boxShadow: shadow.primary,
+  },
+  saveText: { fontFamily: font.semibold, fontSize: 15.5, color: color.strongFg },
   grow: { flex: 1 },
 });

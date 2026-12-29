@@ -17,9 +17,8 @@ export function Search(props: {
   const [query, setQuery] = useState('');
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const found = useMemo(() => {
-    // Looked again when a list changed.
-    void now;
-    return workspace.search(query);
+    // Looked again when a list changed (`now`).
+    return workspace.search(query, now);
   }, [workspace, query, now]);
   // Once it has slid in: the keyboard over a moving screen stutters.
   useEffect(() => {

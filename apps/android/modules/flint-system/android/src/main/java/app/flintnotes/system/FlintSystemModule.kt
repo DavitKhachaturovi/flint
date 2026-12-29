@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -371,6 +372,12 @@ class FlintSystemModule : Module() {
       editor.requestFocus()
       activity.getSystemService(InputMethodManager::class.java).showSoftInput(editor, 0)
     }.runOnQueue(Queues.MAIN)
+
+    /** Whether Flint may work while the phone sleeps: its battery use is Unrestricted (MOB-13). */
+    Function("worksAsleep") {
+      context.getSystemService(PowerManager::class.java)
+        .isIgnoringBatteryOptimizations(context.packageName)
+    }
 
     /** The phone's name from Android's settings, for "On this phone". */
     Function("deviceName") {

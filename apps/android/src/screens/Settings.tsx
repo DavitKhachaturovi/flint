@@ -14,7 +14,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -32,9 +31,9 @@ import { flintSystem } from '../../modules/flint-system';
 import { appState, saveAppState } from '../app-state';
 import { useFlint } from '../flint';
 import { syncReminders } from '../reminders';
-import { color, duration, font, radius, size } from '../theme';
+import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon } from '../ui/icons';
-import { Button, IconButton, Label } from '../ui/parts';
+import { Button, IconButton, Label, Switch } from '../ui/parts';
 import { SyncCard } from './Sync';
 import { newestVersion, releasePage } from '../updates';
 import { dayStamp } from '../workspace/side-files';
@@ -49,6 +48,8 @@ function Row(props: {
   readonly detail?: string;
   readonly first?: boolean;
   readonly onPress?: () => void;
+  /** Pressing it opens something: a chevron says so, unless its value is enough. */
+  readonly bare?: boolean;
   readonly children?: ReactNode;
 }): ReactElement {
   const content = (
@@ -58,7 +59,11 @@ function Row(props: {
         {props.detail !== undefined && <Text style={styles.small}>{props.detail}</Text>}
       </View>
       {props.children}
-      {props.onPress && <Icon name="chevron" size={12} color={color.textMuted} weight={2.4} />}
+      {props.onPress && !props.bare && (
+        <View style={styles.chevron}>
+          <Icon name="chevron" size={12} color={color.textSecondary} weight={2.4} />
+        </View>
+      )}
     </>
   );
   const look = [styles.row, !props.first && styles.line];
@@ -71,22 +76,6 @@ function Row(props: {
     >
       {content}
     </Pressable>
-  );
-}
-
-function Toggle(props: {
-  readonly label: string;
-  readonly on: boolean;
-  readonly onChange: (on: boolean) => void;
-}): ReactElement {
-  return (
-    <Switch
-      accessibilityLabel={props.label}
-      value={props.on}
-      onValueChange={props.onChange}
-      trackColor={{ true: color.accent, false: color.groundTile }}
-      thumbColor={props.on ? color.strongBg : color.textMuted}
-    />
   );
 }
 
@@ -129,6 +118,16 @@ export function Settings(props: {
     void newestVersion(Date.now()).then(setNewest);
   }, []);
 
+  /** Android keeps this switch: Flint asks once, after that its own page is the way, also off. */
+  const switchNotifications = (on: boolean): void => {
+    if (!on) openNotificationSettings();
+    else
+      void allowNotifications().then((now) => {
+        setAllowed(now);
+        if (!now) openNotificationSettings();
+      });
+  };
+
   const copy = (): void => {
     setCopying(true);
     flintSystem
@@ -165,41 +164,35 @@ export function Settings(props: {
           detail={
             syncView.email === null
               ? 'Uninstalling Flint deletes what you haven’t exported.'
-              : 'Uninstalling Flint deletes what isn’t synced or exported.'
+              : 'Uninstalling Flint deletes what isn’t synced.'
           }
         />
-        <Row title="Export" detail="Copy everything, as plain files, to a folder you choose">
-          <Button label={copying ? 'Copying…' : 'Export…'} disabled={copying} onPress={copy} />
+        <Row title="Export" detail="Copy everything as markdown to a folder">
+          <Button
+            size="small"
+            label={copying ? 'Copying…' : 'Export…'}
+            disabled={copying}
+            onPress={copy}
+          />
         </Row>
       </Card>
 
       <Card label="Reminders">
-        <Row
-          first
-          title="Notifications"
-          detail={allowed ? 'On' : 'Off: reminders can’t show'}
-          onPress={() => {
-            if (allowed) openNotificationSettings();
-            else
-              void allowNotifications().then((now) => {
-                setAllowed(now);
-                // Refused before, Android asks no more: its own page is the way.
-                if (!now) openNotificationSettings();
-              });
-          }}
-        />
-        <Row
-          title="On time"
-          detail={
-            exact
-              ? 'Notifications come at their minute, also with Flint closed'
-              : 'Android needs your OK (it says “alarms”) for notifications at the exact minute'
-          }
-          {...(!exact && { onPress: openExactAlarmSettings })}
-        />
-        <Row title="Snooze for" detail={`${props.snooze} minutes`} onPress={props.onSnooze} />
+        <Row first title="Notifications" {...(!allowed && { detail: 'Off: reminders can’t show' })}>
+          <Switch label="Notifications" on={allowed} onChange={switchNotifications} />
+        </Row>
+        {!exact && (
+          <Row
+            title="On time"
+            detail="Android needs your OK (it says “alarms”) for notifications at the exact minute"
+            onPress={openExactAlarmSettings}
+          />
+        )}
+        <Row title="Snooze for" bare onPress={props.onSnooze}>
+          <Text style={[styles.value, styles.mono]}>{props.snooze} min</Text>
+        </Row>
         <Row title="Hide the task’s text" detail="A notification says only “Flint reminder”">
-          <Toggle
+          <Switch
             label="Hide the task’s text"
             on={hidden}
             onChange={(on) => {
@@ -212,34 +205,43 @@ export function Settings(props: {
       </Card>
 
       <Card label="Writing">
-        <Row
-          first
-          title="Link patterns"
-          detail="Short forms like AB#42 that open a link"
-          onPress={props.onLinks}
-        >
+        <Row first title="Link patterns" onPress={props.onLinks}>
           <Text style={styles.value}>{props.links.patterns.length}</Text>
         </Row>
       </Card>
 
-      <Card label="About">
-        {newest !== null && isNewer(newest, VERSION) && (
-          <Row
-            first
-            title={`Flint for Android ${newest} is available`}
-            detail="Download it from its page on GitHub"
-            onPress={() => void Linking.openURL(releasePage(newest))}
-          />
-        )}
-        <Row
-          first={newest === null || !isNewer(newest, VERSION)}
-          title={`Flint for Android ${VERSION}`}
-          detail="No account, no ads, no tracking"
-        />
-        <Row title="What’s new" onPress={() => void Linking.openURL(releasePage(VERSION))} />
-        <Row title="Privacy" onPress={() => void Linking.openURL(`${SITE}/privacy/`)} />
-      </Card>
+      {newest !== null && isNewer(newest, VERSION) && (
+        <Animated.View entering={FadeIn.duration(duration.state)}>
+          <Card label="Update">
+            <Row
+              first
+              title={`Flint for Android ${newest} is available`}
+              detail="Download it from its page on GitHub"
+              onPress={() => void Linking.openURL(releasePage(newest))}
+            />
+          </Card>
+        </Animated.View>
+      )}
+      <View style={styles.about}>
+        <Text style={styles.aboutText}>Flint {VERSION} · </Text>
+        <About label="Privacy" url={`${SITE}/privacy/`} />
+        <Text style={styles.aboutText}> · </Text>
+        <About label="What’s new" url={releasePage(VERSION)} />
+      </View>
     </ScrollView>
+  );
+}
+
+function About(props: { readonly label: string; readonly url: string }): ReactElement {
+  return (
+    <Pressable
+      accessibilityRole="link"
+      hitSlop={{ top: 16, bottom: 16, left: 4, right: 4 }}
+      onPress={() => void Linking.openURL(props.url)}
+      style={({ pressed }) => pressed && styles.faded}
+    >
+      <Text style={styles.aboutText}>{props.label}</Text>
+    </Pressable>
   );
 }
 
@@ -372,7 +374,7 @@ export function LinkPatterns(props: {
               title={preset.label}
               detail={`Shows as ${presetSample(preset)}`}
             >
-              <Toggle
+              <Switch
                 label={preset.label}
                 on={on}
                 onChange={(next) =>
@@ -417,24 +419,29 @@ const styles = StyleSheet.create({
     marginHorizontal: 16,
     overflow: 'hidden',
     borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: color.edgeCard,
     backgroundColor: color.groundCard,
+    boxShadow: shadow.ring,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    minHeight: 60,
+    minHeight: 56,
     paddingVertical: 10,
     paddingHorizontal: 16,
   },
   line: { borderTopWidth: 1, borderTopColor: color.edgeDivider },
   pressed: { backgroundColor: color.groundHover },
   words: { flex: 1, gap: 2 },
-  body: { fontFamily: font.regular, fontSize: size.body, color: color.textBody },
-  small: { fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: color.textMuted },
-  value: { fontFamily: font.mono, fontSize: 13, color: color.textSecondary },
+  body: { fontFamily: font.regular, fontSize: 15.5, color: color.textBody },
+  small: { fontFamily: font.regular, fontSize: size.meta, lineHeight: 16, color: color.textMuted },
+  value: { fontFamily: font.regular, fontSize: 14, color: color.textSecondary },
+  /** 8 px after a value (mockup 14), in a row with 12 px between its parts. */
+  chevron: { marginLeft: -4 },
+  mono: { fontFamily: font.mono },
+  about: { flexDirection: 'row', marginHorizontal: 20, marginTop: 18 },
+  aboutText: { fontFamily: font.regular, fontSize: size.meta, color: color.textMuted },
+  faded: { opacity: 0.6 },
   form: { gap: 10, padding: 16 },
   field: {
     height: 48,
