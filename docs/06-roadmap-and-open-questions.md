@@ -284,6 +284,8 @@ Users only sign in with Google; the Cloud project and its client ID are set up o
 
 **A3 status (29 Dec 2026): sync through Google Drive is built** on the engine of desktop 1.12.3 (02 MOB-13, 05 §8). Checked with two phone workspaces on the fake Drive (random changes on both, 25 rounds, always alike), and on the emulator with the standalone app against `scripts/test-drive.mjs` (Drive's stand-in with a pretend PC): choosing what syncs, changes both ways, a note open while the PC changed it, both changing one line, Drive refusing, and a background run with Flint closed that brought a reminder which then rang in its second. Its tests found two faults in the shared engine, fixed in 1.12.1 (D-202). **Not tried yet: a real Google account**, that is Android's account list, Google's consent, tokens in the background, and how often Android really runs the background sync on a Samsung.
 
+**Davit's check (29 Dec 2026):** with his Google account, everything below worked except step 4, tried with a reminder one minute ahead: it came only when Flint was opened (Android runs the background sync 15 minutes after Flint was closed at the earliest) and didn't show as missed, which it does now. **Still to see:** a reminder set well ahead, with Flint closed, on the Samsung.
+
 **Davit's check of A3** (the development app and its own folder, `My Drive › Flint (development)`; the real lists stay out of it):
 1. Settings → Sync → Connect Google Drive: pick the account, allow Flint. Choose Only what I choose, tick two or three things, Sync.
 2. Change a task on the phone and look at it on the PC's development copy, then the other way round; each within some seconds while Flint is in front.
