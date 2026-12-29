@@ -2047,3 +2047,11 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Why:** changes go up a second after they are made, so while the user types the cloud went from the check to the arrow and back every few seconds.
 - **Now** a run leaves the last settled mark (synced, offline, needs attention) as it is. The arrow shows for a run longer than 10 seconds, for the first one and one after connecting, and at once while lists move. What goes wrong still shows at once, and stays while Flint tries again. The popover and the phone's sheet, opened on purpose, say "Syncing…" as before. The same for a shared space's cloud.
 - *Not selected:* no arrow at all (a long first upload would look finished).
+
+### D-216 — Locked notes: hidden in Flint, not encrypted
+- **Date:** 29 Dec 2026 · **Status:** Decided (Davit): locked notes on the PC and the phone, opened with the device's own lock, after the phone's 1.0.0. Not designed yet.
+- **What it is:** a locked note shows only its title until it is opened with Windows Hello (face, fingerprint or PIN) on the PC, or with the fingerprint, face or screen lock on the phone. It protects from someone who sees the screen or borrows the device.
+- **What it isn't, and Flint says so where a note is locked:** the file stays plain markdown in the Flint folder and in Google Drive or OneDrive, readable outside Flint. A password doesn't belong in it.
+- *Not selected:* **encrypting it too.** A fingerprint or Windows Hello key never leaves its device, so a synced note would need a password of its own, and forgetting it would lose the note; the file would no longer be plain markdown (01, 04).
+- **Proposed:** agents can't read a locked note, as with Hidden from agents (AGENT-06); search finds it by its title only; which notes are locked is synced per item, as that is.
+- **To settle with Davit before building:** lists and groups too, or only notes; when a note locks again; a locked note in mini mode; a device with no lock set; notes in shared spaces.
