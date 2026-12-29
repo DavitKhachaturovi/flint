@@ -294,7 +294,7 @@ Users only sign in with Google; the Cloud project and its client ID are set up o
 3. Open a note on the phone and change it on the PC meanwhile: it changes on the screen. Change the same line on both with the phone in flight mode: both versions are there, with the buttons.
 4. Close Flint, set a reminder an hour ahead on the PC: it rings on the phone too.
 
-**A3, the last check failed (29 Dec 2026):** a reminder set on the PC 30 minutes ahead didn't ring on the phone with Flint closed; it showed as missed once Flint was opened. Cause and numbers in 02 MOB-13. **Next:** the same check with Flint's battery use on Unrestricted. If it rings, Proposed: a row in Settings → Sync that says so and opens Android's page for it. If not: an exact alarm that starts the sync.
+**A3, the last check passed (29 Dec 2026):** a reminder set on the PC 30 minutes ahead first didn't ring on the phone with Flint closed (it showed as missed once Flint was opened): Android's sleep mode held the sync back. With Flint's battery use on Unrestricted it rang. Settings → Sync now says so (02 MOB-13). *Not needed:* an exact alarm that starts the sync.
 
 **A5 status (29 Dec 2026):** the release build, its checks and the two workflows are in (05 §8). **Left:** Davit's release key and OAuth client (setup steps 3 and 4 below); then the release commit: version 1.0.0, the site and the privacy policy with Android, What's new dated; CI green; Davit's tag `android-v1.0.0`.
 
