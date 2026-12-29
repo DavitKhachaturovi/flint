@@ -1,7 +1,7 @@
 # Makes Flint for Android's release key, once, and gives it to GitHub (D-165, docs/06 §7). For Davit
 # to run: the password is typed into keytool and gh themselves, and shows nowhere.
 #   powershell -ExecutionPolicy Bypass -File apps\android\scripts\make-release-key.ps1
-# Keep a copy of the key's file and its password somewhere safe outside this PC: without them no
+# Keep a copy of the key's file and its password somewhere safe of your own outside this PC (Documents may be in a work OneDrive): without them no
 # installed Flint can ever be updated again. Neither may ever be in the repository.
 $ErrorActionPreference = 'Stop'
 $repo = 'DavitKhachaturovi/flint'
