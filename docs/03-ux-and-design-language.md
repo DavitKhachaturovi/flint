@@ -297,7 +297,7 @@ The phone follows the same philosophy with touch in place of the keyboard map: o
 - **Gestures, each with a visible alternative:**
   - On a task, swiping right completes it; swiping left reveals Move and Delete.
   - A long-press on a row opens its menu.
-  - Dragging after a long-press reorders.
+  - Dragging after a long-press reorders. **From 1.1.0 (D-217)** a long-press only opens the menu; handles in the edit mode reorder. In Today's timeline, which has no menu, it lifts a reminder to change its time.
   - Android's back gesture leaves a screen.
   - Pull to refresh runs Sync now while connected.
 - **Sheets:** capture, sharing to Flint, pickers and confirmations rise from the bottom with a grab handle; a swipe down or back closes them (capture keeps its draft).

@@ -1312,6 +1312,10 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 30 | Shorthand while a title is edited: live chips, the `##` choices, the old text stays text | MOB-06 · Built (1.0.0) | 02, D-45, D-213 |
 | 31 | Search before typing: recent searches and places | MOB-11 · Built (1.0.0) | 02, NAV-01, D-213 |
 | 32 | The Notes tab, compact and cards | MOB-18 · Built (1.0.0), mockup 21 | 02, D-213 |
+| 33 | Holding only opens the menu; Edit with marks and handles for tasks, lists and notes, also into a group | MOB-19 · Decided (1.1.0), mockup 22 | 02, D-217 |
+| 34 | One + with one menu on every tab and in every list | MOB-19 · Decided (1.1.0), mockup 22 | 02, D-217 |
+| 35 | Settings as the fifth tab, Trash at its foot | MOB-19 · Decided (1.1.0), mockup 22 | 02, D-217 |
+| 36 | A timeline on Today; hold and drag changes a time | MOB-20 · Decided (1.1.0), mockup 22 | 02, TODAY-03, D-217 |
 
 ## CF. Focus: a Pomodoro timer with its own sprint (11 Nov 2026, D-170, grill Q1–Q13, mockup 15)
 

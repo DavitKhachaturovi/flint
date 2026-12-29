@@ -2062,3 +2062,12 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - *Not selected:* **encrypting it too.** A fingerprint or Windows Hello key never leaves its device, so a synced note would need a password of its own, and forgetting it would lose the note; the file would no longer be plain markdown (01, 04).
 - **Proposed:** agents can't read a locked note, as with Hidden from agents (AGENT-06); search finds it by its title only; which notes are locked is synced per item, as that is.
 - **To settle with Davit before building:** lists and groups too, or only notes; when a note locks again; a locked note in mini mode; a device with no lock set; notes in shared spaces.
+
+### D-217 — One way on every tab of the phone, and a timeline on Today (MOB-19, MOB-20)
+- **Date:** 30 Dec 2026 · **Status:** Decided (Davit, from trying 1.0.0 on the phone; mockup 22, one question at a time), for Flint for Android 1.1.0; details Proposed in 02.
+- **Why:** holding a row both dragged it and opened its menu; Lists, Notes and Today each had another +; Settings and Trash were only on Lists; a note could be dragged out of a group but not into one.
+- **Holding (Davit's idea, recommended):** it only opens the menu; Edit in the header brings marks and handles. *Not selected:* holding selects, as in Samsung Notes and Google Keep (the menu would hide behind ⋮, unlike the PC's right-click); holding does both, as before.
+- **The + (Davit):** the same menu everywhere. The recommendation was one sheet that starts with what fits the tab, as the menu costs a tap at every capture; Davit prefers the menu. *Not selected either:* a tap makes the tab's own thing and holding opens the menu (nothing shows it).
+- **Settings and Trash (Davit's idea, then recommended):** a fifth tab named Settings, with Trash at its foot. The first recommendation was a ⋮ on every tab. *Known:* five tabs are the most Android's guidelines advise, so a later feature gets no tab of its own. *Not selected:* a gear in each header, a tab named More, search in Settings.
+- **The timeline (recommended, accepted):** in the next reminder's card, opened by a tap, at one size and scrolling inside (Davit). *Not selected:* a Tasks / Timeline switch, a strip at the top.
+- **Changing a time there (Davit):** hold, then drag, as in Google Calendar. The recommendation was the edit mode's handles, to keep holding the same everywhere; Davit's reason holds: the fault was one action doing two things, and here it does one.

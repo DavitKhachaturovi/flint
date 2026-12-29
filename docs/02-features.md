@@ -1131,6 +1131,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - A synced item carries no mark; an item with a conflict carries the cloud with "!" (D-163). An item only on this phone says "on this phone" in its row while connected.
 
 ### MOB-02 — Capture (D-165 Q1)
+- **From 1.1.0:** the + opens a menu first, on every tab (MOB-19).
 - A round-cornered **+** button (60 px, the strong surface) at the bottom right of Today, Inbox and every list opens **capture**: a sheet over the keyboard, keyboard up, the cursor in the title. From a list it captures into that list; elsewhere into Inbox (CAP-02).
 - **Shorthand while typing** (CAP-03, CAP-04): `!h`, `##list`, `@15:00` turn into chips above the text as on the PC; the `##` list autocomplete (CAP-05). The sheet's tools: priority, list, reminder, photo or file (MOB-09), notes; "to Unicorn" and the save button at the right. The save button (or Enter on the keyboard) saves and closes; the sheet slides away. The shorthand in the text shows in Geist Mono on a tile's colour (Android can't round it inside a field).
 - **Draft kept** (CAP-08): leaving the sheet keeps what was typed for the next open.
@@ -1210,6 +1211,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - **Move to** (TASK-11), here and everywhere on the phone: a field that finds a list by name, the lists last used first with their open counts, and **New list**, also with the name typed; its Undo takes the new list away again.
 
 ### MOB-17 — Selecting several tasks (1.0.0, TASK-07, D-213; built 29 Dec 2026)
+- **From 1.1.0** it is part of the edit mode, with the same marks and bar (MOB-19).
 - **Select** in a task's long-press menu starts it with that task marked; a tap then marks or unmarks a row, and a bar at the bottom has the count, Move, Done, Pin, Priority and Delete. Each action is one change with one Undo. Back or × ends it; dragging and swipes rest meanwhile. Mockup 20 (approved by Davit, 29 Dec 2026): round marks in place of the checkboxes, only while selecting (the PC has none: there the checkbox keeps meaning "done"), All in the header; Move, Done and Delete end the selection, Pin and Priority leave it.
 - **As built (Proposed):** in task lists and Inbox, not on Today (its rows are from several lists) and not for subtasks; All takes the open tasks. When every selected task is pinned, Pin reads **Unpin**; when all are done, Done reads **Reopen**. Unmarking the last one ends it, as does going elsewhere.
 
@@ -1220,6 +1222,21 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - **+** writes a quick note straight away, the cursor in it (Davit); a note with a name comes from renaming it or from + on Lists.
 - A quick note without a name reads "Quick note, 08:55", later "Quick note, 7 March" (D-212); "untitled" beside it went, as its first words are there now.
 - **Details (Proposed):** in Cards the groups and Quick notes are chips that filter; a card starts with its picture if the note does, and shows checkboxes and code small; under it the name and the day (today, yesterday, 28 December), "on this phone" as in Lists. Holding a card opens its menu. Compact says under each name its first sentence, or a checklist's progress ("2 of 5 done"). Both tabs share one sort, as the PC's sidebar has one; Cards has no order of one's own, so My order shows as Recently edited. Settings and Trash stay on Lists.
+
+### MOB-19 — One way on every tab (1.1.0, D-217; mockup 22, chosen by Davit, 30 Dec 2026; not built yet)
+- **Holding opens the menu, nothing else:** a task, list, group or note, in rows and in cards. It never starts a drag, so the two can't be mixed up. **Select** is its first entry and starts the edit mode with that one marked.
+- **Edit** in the header of Today, Inbox, a list, Lists and Notes starts the edit mode: a round mark on the left, a handle on the right, a bar at the bottom (MOB-17's: Move, Done, Pin, Priority, Delete for tasks; Move, Duplicate, Delete for lists and notes). A tap marks, the handle drags at once, holding does nothing. The header has ×, the count ("Edit" while nothing is marked) and All. × or back ends it.
+- **Into a group:** a list or note dragged over a group lights the group up ("Drop to add") and lands in it, also when it is folded (LIST-05, as on the PC). On Notes, groups with only lists show while a note is dragged, and the other way round on Lists; otherwise there would be nothing to drop it on (MOB-18 hides them).
+- **Cards** have the mark in their corner and no handle, as they go by month; Move puts the marked ones into a group.
+- **The + button** is the large one at the bottom right on Today, Inbox, Lists, Notes and in every task list; the small + in Lists' header goes. It always opens the same menu above itself: **Task, Quick note, New list, New note, New group**. Task opens capture (in a list: into that list), Quick note the editor. The app shortcut still opens capture directly.
+- **Settings is the fifth tab.** Sync first, then the settings as they are, **Trash** (with its count) as the last row. Both leave the Lists tab. It has no + and no search: Search stays at the top of the other tabs. Sort and the view stay in the headers, one tap away.
+- **Details (Proposed):** no handles while a sort is on; on Today only the pinned tasks can be marked and dragged; subtasks in a task's details get the same handles through an Edit beside their heading; Inbox gets the search icon Today has.
+
+### MOB-20 — The timeline on Today (1.1.0, TODAY-03, D-217; mockup 22; not built yet)
+- The next reminder's card has a line under it: the number of later reminders today and **Timeline**. A tap opens the card into the day: today's reminders by the hour, a line for now, past ones faded. **Close** folds it back; it stays as it was left, on this phone.
+- **One size:** the card keeps the mockup's height. With more reminders than fit it scrolls inside, opened at the line for now, the last one fading at the edge; when all fit, a swipe on it moves the page.
+- **Changing a time (Davit):** a swipe only ever scrolls. **Holding** a reminder lifts it (a short vibration, a white edge, the others dim) and then dragging changes its time in quarter hours, the new time beside it; the card scrolls along at its edges. One at a time. There is no menu here, so holding still does one thing only; a tap opens the task. Let go in place, nothing changes. Each change has its Undo.
+- **Details (Proposed):** as on the PC (TODAY-03): reminders close together share a place with "+N", done ones are struck through and stay put; an overdue one can be dragged to a later time, and one dropped before now slides back.
 
 ---
 
