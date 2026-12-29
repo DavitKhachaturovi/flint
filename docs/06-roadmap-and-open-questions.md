@@ -266,7 +266,7 @@ Users only sign in with Google; the Cloud project and its client ID are set up o
 
 **After 1.0.0 (D-213, 29 Dec 2026), one feature at a time, each with its tests and motion (D-89).** 1.0.0 itself gets one thing more, the title fix (MOB-14); no feature holds it up.
 - **1.1, everyday things (MOB-14, MOB-15), in this order (Proposed):** subtasks that open and drag; links in titles; search to the line; Today (+ pins, all of today's reminders); capture's pickers; capture into a quick note; find in a note. **Built and tried on the emulator (29 Dec 2026)**; it waits on its branch until 1.0.0 is released. **Not tried there:** the released (shrunk) build, a real phone, Samsung's keyboard.
-- **1.2:** Triage (MOB-16), then selecting several tasks (MOB-17); a mockup of each for Davit while 1.1 is being built.
+- **1.2:** Triage (MOB-16), then selecting several tasks (MOB-17), mockup 20. **Built and tried on the emulator (29 Dec 2026)**, on 1.1's branch after it; the branch `claude/android-1-1` marks where 1.1 ends, so it can be released by itself.
 - **Later, no version yet:** more buttons on the keyboard bar (link, code, quote, strikethrough); Synced only / Local only on Lists; a paste of several lines as several tasks (TASK-09); auto-archive (TASK-06); link patterns synced from the PC (new synced data: 04 first); a note's outline.
 - **Beside these, planned before:** OneDrive (D-165) and shared spaces (SPACE-11).
 - **Tried (29 Dec 2026):** editing a table's cell with a finger works; the cell grew to a third of the screen meanwhile (fixed for 1.0.0). **To try in a release build:** the copy button on code (NOTE-05; its page has another address there than in the development app), dragging a table's edges.

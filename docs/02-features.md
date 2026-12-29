@@ -1204,11 +1204,14 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 ### MOB-15 — Find in a note (1.1, NAV-06, D-213; built 29 Dec 2026)
 - **Find in this note** in an open note's More, and a search button over a task's notes, which have no More (**Proposed**): a bar takes the header's place, with the field, "2 of 7", previous, next and close. The keyboard's search key goes to the next match. Matches are highlighted by the editor's own search; the current one is scrolled into view. Android's back closes the bar first.
 
-### MOB-16 — Triage (1.2, TASK-14, D-213)
+### MOB-16 — Triage (1.2, TASK-14, D-213; built 29 Dec 2026)
 - Inbox's tasks one large card at a time, oldest first, opened from a quiet "Triage · N" line in Inbox. Move, Done and Delete go on to the next; priority, pin and reminder stay on the card; Keep goes on; back to the one before; a summary at the end. The rules are the PC's (D-113 to D-115). Mockup 20 (approved by Davit, 29 Dec 2026): the last three lists used are buttons, so moving is one tap; Undo is in the header; no swipes on the card (in a list, right completes); a tap on the card opens the task.
+- **As built (Proposed):** the list buttons keep their places while Triage is open (one that moved would be pressed by mistake); a list chosen in **All lists…** takes the last one's place. Undo takes back the last thing done, once (D-165 Q5), and is gone when something else was changed since, as in the task's own screen; after Keep it only goes back to the card. Closed half-way, also with Android's back, it goes on there while Flint runs; left at the end, it starts afresh. A long task scrolls inside its card, its subtasks under its notes.
+- **Move to** (TASK-11), here and everywhere on the phone: a field that finds a list by name, the lists last used first with their open counts, and **New list**, also with the name typed; its Undo takes the new list away again.
 
-### MOB-17 — Selecting several tasks (1.2, TASK-07, D-213)
+### MOB-17 — Selecting several tasks (1.2, TASK-07, D-213; built 29 Dec 2026)
 - **Select** in a task's long-press menu starts it with that task marked; a tap then marks or unmarks a row, and a bar at the bottom has the count, Move, Done, Pin, Priority and Delete. Each action is one change with one Undo. Back or × ends it; dragging and swipes rest meanwhile. Mockup 20 (approved by Davit, 29 Dec 2026): round marks in place of the checkboxes, only while selecting (the PC has none: there the checkbox keeps meaning "done"), All in the header; Move, Done and Delete end the selection, Pin and Priority leave it.
+- **As built (Proposed):** in task lists and Inbox, not on Today (its rows are from several lists) and not for subtasks; All takes the open tasks. When every selected task is pinned, Pin reads **Unpin**; when all are done, Done reads **Reopen**. Unmarking the last one ends it, as does going elsewhere.
 
 ---
 

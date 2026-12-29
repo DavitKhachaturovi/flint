@@ -11,6 +11,7 @@ import Animated, {
   useAnimatedStyle,
   withTiming,
 } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { appState, rememberList } from '../app-state';
 import { tick, useFlint } from '../flint';
 import { color, duration, font, radius, shadow, size } from '../theme';
@@ -63,6 +64,7 @@ export function Triage(props: {
 }): ReactElement {
   const { workspace, now, act, say } = useFlint();
   const { memory, onMemory } = props;
+  const insets = useSafeAreaInsets();
   const [sheet, setSheet] = useState<'lists' | 'priority' | 'reminder' | null>(null);
   const [way, setWay] = useState<'next' | 'back'>('next');
   const busy = useRef(false);
@@ -73,7 +75,12 @@ export function Triage(props: {
       .slice(0, BUTTONS)
       .map(({ id }) => id),
   );
-  const lists = buttons.flatMap((id) => infos.find((list) => list.id === id) ?? []);
+  // One that is gone (an undone new list) makes room for the next.
+  const targets = moveTargets(infos, appState().recentLists ?? [], INBOX);
+  const lists = [
+    ...buttons.flatMap((id) => targets.find((list) => list.id === id) ?? []),
+    ...targets.filter(({ id }) => !buttons.includes(id)),
+  ].slice(0, BUTTONS);
 
   const open = openTasks(workspace, now);
   const looked = triage(open, memory?.state ?? null);
@@ -116,9 +123,8 @@ export function Triage(props: {
     void step('moved', (flint, at) => flint.moveTo(task.key, to, at)).then((done) => {
       if (!done) return;
       rememberList(done.listId);
-      setButtons((before) =>
-        before.includes(done.listId) ? before : [...before.slice(0, BUTTONS - 1), done.listId],
-      );
+      if (!lists.some(({ id }) => id === done.listId))
+        setButtons([...lists.slice(0, BUTTONS - 1).map(({ id }) => id), done.listId]);
     });
   };
   const undo = async (): Promise<void> => {
@@ -324,41 +330,50 @@ export function Triage(props: {
           <Act icon="move" label="Keep" onPress={() => void step('kept')} />
         </View>
       </View>
-      {sheet === 'lists' && (
-        <MoveSheet
-          from={INBOX}
-          onClose={() => setSheet(null)}
-          onPick={(to) => {
-            setSheet(null);
-            moveTo(to);
-          }}
-        />
-      )}
-      {sheet === 'priority' && (
-        <PrioritySheet
-          now={priority}
-          onClose={() => setSheet(null)}
-          onPick={(next) => {
-            setSheet(null);
-            if (next !== priority) void step(null, (flint, at) => flint.setPriority(key, next, at));
-          }}
-        />
-      )}
-      {sheet === 'reminder' && (
-        <ReminderSheet
-          has={reminder !== null}
-          off={reminder?.state === 'off'}
-          at={reminder?.at ?? null}
-          onClose={() => setSheet(null)}
-          onPick={(when) => {
-            setSheet(null);
-            void step(null, (flint, at) => flint.setReminder(key, when, at));
-          }}
-          onMute={(off) => {
-            setSheet(null);
-            void step(null, (flint, at) => flint.setMuted(key, off, at));
-          }}
-        />
+      {/* Over the whole window, as the app's other sheets. */}
+      {sheet !== null && (
+        <View
+          pointerEvents="box-none"
+          style={[StyleSheet.absoluteFill, { top: -insets.top, bottom: -insets.bottom }]}
+        >
+          {sheet === 'lists' && (
+            <MoveSheet
+              from={INBOX}
+              onClose={() => setSheet(null)}
+              onPick={(to) => {
+                setSheet(null);
+                moveTo(to);
+              }}
+            />
+          )}
+          {sheet === 'priority' && (
+            <PrioritySheet
+              now={priority}
+              onClose={() => setSheet(null)}
+              onPick={(next) => {
+                setSheet(null);
+                if (next !== priority)
+                  void step(null, (flint, at) => flint.setPriority(key, next, at));
+              }}
+            />
+          )}
+          {sheet === 'reminder' && (
+            <ReminderSheet
+              has={reminder !== null}
+              off={reminder?.state === 'off'}
+              at={reminder?.at ?? null}
+              onClose={() => setSheet(null)}
+              onPick={(when) => {
+                setSheet(null);
+                void step(null, (flint, at) => flint.setReminder(key, when, at));
+              }}
+              onMute={(off) => {
+                setSheet(null);
+                void step(null, (flint, at) => flint.setMuted(key, off, at));
+              }}
+            />
+          )}
+        </View>
       )}
     </View>
   );
