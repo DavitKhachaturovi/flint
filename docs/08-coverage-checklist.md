@@ -1305,8 +1305,8 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 23 | Subtasks open, rename, delete and drag; links in titles open; search opens a note at the line | MOB-14 · Planned (1.1) | 02, 06 §7, D-213 |
 | 24 | Capture's pickers; capture into a quick note; + on Today pins; all of today's reminders | MOB-14 · Planned (1.1) | 02, D-213 |
 | 25 | Find in a note | MOB-15 · Planned (1.1) | 02, NAV-06, D-213 |
-| 26 | Triage | MOB-16 · Planned (1.2), mockup 20 approved | 02, TASK-14, D-213 |
-| 27 | Selecting several tasks | MOB-17 · Planned (1.2), mockup 20 approved | 02, TASK-07, D-213 |
+| 26 | Triage | MOB-16 · The logic built, the screens Planned (1.2), mockup 20 approved | 02, TASK-14, D-213 |
+| 27 | Selecting several tasks | MOB-17 · The logic built, the screens Planned (1.2), mockup 20 approved | 02, TASK-07, D-213 |
 | 28 | Not on the phone: Focus, snapshots, Source mode, PDF export, tips, hiding a list from agents | MOB-* · Decided | 02 §13, D-213 |
 | 29 | Later: more formatting buttons, the Lists filter, several lines as several tasks, auto-archive, synced link patterns, a note's outline | MOB-* · Later | 06 §7, D-213 |
 

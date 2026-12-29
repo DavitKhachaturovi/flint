@@ -743,31 +743,42 @@ export class Workspace {
 
   /** TASK-12: into the Trash first, so it is never only in memory. */
   deleteTask(key: string, now: Date): Promise<Done | null> {
+    return this.deleteTasks([key], now);
+  }
+
+  /** Each into a Trash file of its own, all of them back with one undo (TASK-07). */
+  deleteTasks(keys: readonly string[], now: Date): Promise<Done | null> {
     return this.run(async () => {
-      const listId = this.locate(key);
-      if (listId === null) return null;
-      const list = this.find(listId);
+      const chosen = this.chosen(keys);
+      if (!chosen) return null;
+      const { list, tasks } = chosen;
       const { file } = list;
-      const task = findTask(file.document, key)?.task;
-      if (!task || file.readOnly !== null) return null;
-      const path = `${TRASH}/${stamp(now)}-task-${key.replace(/[^\w-]/g, '')}.md`;
-      const text = this.trashText(task, list, now);
-      await this.files.write(path, text);
+      const kept = tasks.map((task) => ({
+        path: `${TRASH}/${stamp(now)}-task-${task.key.replace(/[^\w-]/g, '')}.md`,
+        text: this.trashText(task, list, now),
+      }));
+      const written: string[] = [];
       let inverse: Op;
       try {
-        inverse = await this.apply(list, deleteTask(file.path, key), now);
+        for (const { path, text } of kept) {
+          written.push(path);
+          await this.files.write(path, text);
+        }
+        const op = bulk(tasks.map(({ key }) => deleteTask(file.path, key)));
+        if (!op) return null;
+        inverse = await this.apply(list, op, now);
       } catch (error) {
-        await this.files.remove(path).catch(() => undefined);
+        for (const path of written) await this.files.remove(path).catch(() => undefined);
         throw error;
       }
-      this.trashCount++;
-      this.remember(text);
+      this.trashCount += kept.length;
+      for (const { text } of kept) this.remember(text);
       this.lastUndo = async (later) => {
         await this.apply(this.at(file), inverse, later);
-        await this.files.remove(path);
-        this.trashCount--;
+        for (const { path } of kept) await this.files.remove(path);
+        this.trashCount -= kept.length;
       };
-      return { label: 'Task deleted', listId, key };
+      return this.said(list, tasks, 'Task deleted', 'deleted');
     });
   }
 
@@ -793,16 +804,21 @@ export class Workspace {
    * a copy, never a loss.
    */
   moveTo(key: string, targetId: string, now: Date): Promise<Done | null> {
+    return this.moveTasks([key], targetId, now);
+  }
+
+  /** Together, in the order they have (D-29), with one undo (TASK-07). */
+  moveTasks(keys: readonly string[], targetId: string, now: Date): Promise<Done | null> {
     return this.run(async () => {
-      const from = this.locate(key);
-      if (from === null || from === targetId) return null;
-      const source = this.find(from);
+      const chosen = this.chosen(keys);
+      if (!chosen || this.idOf(chosen.list) === targetId) return null;
+      const { list: source, tasks } = chosen;
       const target = this.find(targetId);
-      if (this.modeOf(target) === 'note' || source.file.readOnly !== null) return null;
+      if (this.modeOf(target) === 'note') return null;
       const op = moveTasksToList(
         new Map([source, target].map(({ file }) => [file.path, file.document])),
         source.file.path,
-        [key],
+        tasks.map(({ key }) => key),
         target.file.path,
       );
       if (op?.type !== 'batch') return null;
@@ -818,8 +834,132 @@ export class Workspace {
         await this.apply(this.at(sourceFile), removed, later);
         await this.apply(this.at(targetFile), inserted, later);
       };
-      return { label: `Moved to ${this.nameOf(target)}`, listId: targetId, key };
+      const to = `moved to ${this.nameOf(target)}`;
+      return this.said(target, tasks, `M${to.slice(1)}`, to);
     });
+  }
+
+  // ── Several tasks at once (TASK-07, MOB-17): one change, one undo ──
+
+  /** The tasks of one list, in its order; a subtask whose task is chosen too goes with it. */
+  private chosen(
+    keys: readonly string[],
+  ): { readonly list: Loaded; readonly tasks: readonly TaskNode[] } | null {
+    const wanted = new Set(keys);
+    const list = this.taskLists().find(({ file }) =>
+      keys.some((key) => findTask(file.document, key)),
+    );
+    if (!list || list.file.readOnly !== null) return null;
+    const tasks = [...allTasks(list.file.document)]
+      .filter(({ task, parent }) => wanted.has(task.key) && !(parent && wanted.has(parent.key)))
+      .map(({ task }) => task);
+    return { list, tasks };
+  }
+
+  /** `Task deleted` for one, `3 tasks deleted` for more. */
+  private said(list: Loaded, tasks: readonly TaskNode[], one: string, many: string): Done {
+    const single = tasks.length === 1 ? tasks[0] : undefined;
+    return {
+      label: single ? one : `${tasks.length} tasks ${many}`,
+      listId: this.idOf(list),
+      key: single?.key ?? null,
+    };
+  }
+
+  /** `make` runs when its turn comes: it sees the tasks as every change before it left them. */
+  private onChosen(
+    keys: readonly string[],
+    make: (
+      list: Loaded,
+      tasks: readonly TaskNode[],
+    ) => {
+      readonly tasks: readonly TaskNode[];
+      readonly op: (task: TaskNode) => Op | null;
+      readonly said: readonly [one: string, many: string];
+    },
+    now: Date,
+  ): Promise<Done | null> {
+    return this.run(async () => {
+      const chosen = this.chosen(keys);
+      if (!chosen) return null;
+      const { list } = chosen;
+      const { tasks, op: opFor, said } = make(list, chosen.tasks);
+      const op = bulk(tasks.map(opFor));
+      if (!op) return null;
+      await this.change(list, op, '', '', now);
+      return this.said(list, tasks, ...said);
+    });
+  }
+
+  /** Completes the open ones; when none is open, reopens them all (D-77). */
+  toggleTasks(keys: readonly string[], now: Date): Promise<Done | null> {
+    return this.onChosen(
+      keys,
+      ({ file }, tasks) => {
+        const open = tasks.filter(({ line }) => line.status === ' ');
+        if (open.length === 0)
+          return {
+            tasks,
+            op: ({ key }) =>
+              uncompleteTask(
+                file.document,
+                file.path,
+                key,
+                (id) => this.completedAfter.get(id) ?? null,
+              ),
+            said: ['Task reopened', 'reopened'],
+          };
+        return {
+          tasks: open,
+          op: ({ key }) => {
+            const completion = completeTask(file.document, file.path, key, fromDate(now));
+            if (completion) this.completedAfter.set(key, completion.completedAfter);
+            return completion?.op ?? null;
+          },
+          said: ['Task completed', 'completed'],
+        };
+      },
+      now,
+    );
+  }
+
+  /** Only open tasks have a priority to set (TASK-07). */
+  prioritiseTasks(
+    keys: readonly string[],
+    priority: Priority | null,
+    now: Date,
+  ): Promise<Done | null> {
+    return this.onChosen(
+      keys,
+      ({ file }, tasks) => ({
+        tasks: tasks.filter(
+          ({ line }) => line.status === ' ' && (line.fields.priority?.value ?? null) !== priority,
+        ),
+        op: ({ key }) => setPriority(file.path, key, priority),
+        said: [
+          priority ? `Priority ${priority}` : 'No priority',
+          `set to ${priority ?? 'no'} priority`,
+        ],
+      }),
+      now,
+    );
+  }
+
+  pinTasks(keys: readonly string[], pinned: boolean, now: Date): Promise<Done | null> {
+    return this.onChosen(
+      keys,
+      ({ file }, all) => {
+        const tasks = all.filter(({ line }) => (line.fields.pinned !== undefined) !== pinned);
+        // On top of Today, in the order the list has them (D-90).
+        if (pinned) for (const { key } of [...tasks].reverse()) this.today.pinnedNow(key, now);
+        return {
+          tasks,
+          op: ({ key }) => setPinned(file.path, key, pinned),
+          said: pinned ? ['Pinned to Today', 'pinned to Today'] : ['Unpinned', 'unpinned'],
+        };
+      },
+      now,
+    );
   }
 
   // ── Capture (CAP-01 to CAP-05, MOB-02) ──

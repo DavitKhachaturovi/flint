@@ -309,6 +309,101 @@ describe('capture (MOB-02, CAP-02, CAP-03, CAP-05)', () => {
   });
 });
 
+describe('several tasks at once (TASK-07, MOB-17)', () => {
+  const open3 = ['cc11', 'aa11', 'bb11'];
+  /** One more open task, which stays: a list left empty gets a blank line elsewhere (docs/06 §0). */
+  const LIST = UNICORN.replace('\n\n## Completed', '\n- [ ] Stays [id:: ee11]\n\n## Completed');
+  const openList = (more: Record<string, string> = {}): ReturnType<typeof open> =>
+    open({ 'Unicorn.md': LIST, ...more });
+
+  it('moves them together, in their order, subtasks with them; one undo', async () => {
+    const { flint, text } = await openList({
+      'Infra.md': `${head('inf1')}- [ ] Old one [id:: ii11]\n`,
+    });
+    const infra = text('Infra.md');
+    const done = await flint.moveTasks([...open3, 'aa13'], 'inf1', NOW);
+    expect(done).toEqual({ label: '3 tasks moved to Infra', listId: 'inf1', key: null });
+    const list = flint.list('inf1', NOW);
+    expect(
+      titles(list?.items.flatMap((item) => (item.kind === 'task' ? [item.task] : [])) ?? []),
+    ).toEqual([
+      'Fix the login loop',
+      'Review the pull request',
+      'Rotate the storage keys',
+      'Old one',
+    ]);
+    expect(flint.task('aa11', NOW)?.subtasks).toHaveLength(2);
+    expect(flint.list('uni1', NOW)?.open).toBe(1);
+    await flint.undo(NOW);
+    expect(text('Unicorn.md')).toBe(LIST);
+    expect(text('Infra.md')).toBe(infra);
+    expect(await flint.moveTasks(open3, 'uni1', NOW)).toBeNull();
+  });
+
+  it('deletes them, each into the Trash, and brings all back with one undo', async () => {
+    const { files, flint, text } = await openList();
+    expect(await flint.deleteTasks(open3, NOW)).toMatchObject({ label: '3 tasks deleted' });
+    expect(trashFiles(files)).toHaveLength(3);
+    expect(flint.listsView().trash).toBe(3);
+    await flint.undo(NOW);
+    expect(text('Unicorn.md')).toBe(LIST);
+    expect(trashFiles(files)).toEqual([]);
+    expect(flint.listsView().trash).toBe(0);
+  });
+
+  it('leaves the list and the Trash as they were when the phone is full', async () => {
+    const { files, flint, text } = await openList();
+    files.failing.add('Unicorn.md');
+    await expect(flint.deleteTasks(open3, NOW)).rejects.toThrow();
+    files.failing.clear();
+    expect(trashFiles(files)).toEqual([]);
+    expect(text('Unicorn.md')).toBe(LIST);
+    expect(flint.listsView().trash).toBe(0);
+  });
+
+  it('completes the open ones, or reopens all when none is open', async () => {
+    const { flint, text } = await openList();
+    expect(await flint.toggleTasks([...open3, 'dd11'], NOW)).toMatchObject({
+      label: '3 tasks completed',
+    });
+    expect(flint.list('uni1', NOW)?.completed).toHaveLength(4);
+    expect(flint.task('aa13', NOW)?.done).toBe(true);
+    await flint.undo(NOW);
+    expect(text('Unicorn.md')).toBe(LIST);
+    await flint.toggleTasks(open3, NOW);
+    expect(await flint.toggleTasks(open3, NOW)).toMatchObject({ label: '3 tasks reopened' });
+    expect(flint.list('uni1', NOW)?.open).toBe(4);
+  });
+
+  it('decides when its turn comes, after a change still waiting', async () => {
+    const { flint } = await openList();
+    const [, second] = await Promise.all([
+      flint.toggleTasks(open3, NOW),
+      flint.toggleTasks(open3, NOW),
+    ]);
+    expect(second).toMatchObject({ label: '3 tasks reopened' });
+  });
+
+  it('sets the priority of the open ones it changes, and pins on top in the list’s order', async () => {
+    const { flint, text } = await openList();
+    expect(await flint.prioritiseTasks([...open3, 'dd11'], 'high', NOW)).toMatchObject({
+      label: '2 tasks set to high priority',
+    });
+    await flint.undo(NOW);
+    expect(text('Unicorn.md')).toBe(LIST);
+    expect(await flint.prioritiseTasks(['aa11'], 'high', NOW)).toBeNull();
+    expect(await flint.pinTasks(open3, true, NOW)).toMatchObject({
+      label: '2 tasks pinned to Today',
+    });
+    expect(titles(flint.todayView(NOW).pinned).slice(0, 2)).toEqual([
+      'Fix the login loop',
+      'Rotate the storage keys',
+    ]);
+    expect(await flint.pinTasks(open3, false, NOW)).toMatchObject({ label: '3 tasks unpinned' });
+    expect(await flint.pinTasks(['gone'], true, NOW)).toBeNull();
+  });
+});
+
 describe('capture from Today and into a quick note (MOB-14, CAP-12)', () => {
   it('pins what is added on Today, on top, also in another list; undo takes it away', async () => {
     const { flint, text } = await open();
