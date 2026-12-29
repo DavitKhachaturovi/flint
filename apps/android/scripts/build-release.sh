@@ -27,7 +27,10 @@ echo "$badging" | grep -q '^application-debuggable' && fail 'the app can be debu
 
 # Signed, with the key every release has: another one could never update an installed Flint.
 "${tools}apksigner" verify --print-certs "$apk" > "$out/certificate.txt"
-sha1=$(sed -n 's/^Signer #1 certificate SHA-1 digest: //p' "$out/certificate.txt")
+# "Signer #1 certificate…" or "V2 Signer: certificate…", by the tool's version; one key in all.
+sha1=$(sed -n 's/^.*Signer.* certificate SHA-1 digest: //p' "$out/certificate.txt" | sort -u)
+echo "$sha1" | grep -qxE '[0-9a-f]{40}' && [ "$(echo "$sha1" | wc -l)" -eq 1 ] ||
+  fail "can't tell the key it is signed with: $(cat "$out/certificate.txt")"
 known="$app/release-key.sha1"
 if [ -n "${FLINT_CHECK_KEY:-}" ]; then
   [ -f "$known" ] || fail 'apps/android/release-key.sha1 is missing'
