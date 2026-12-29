@@ -129,6 +129,37 @@ describe('two devices through one Drive (SYNC-01, MOB-13)', () => {
     expect(phone.text('Inbox.md')).toBe(pc.text('Inbox.md'));
   });
 
+  it('shows a task captured on one device while the other completes the one below it (D-202)', async () => {
+    const drive = new FakeDrive();
+    const pc = await Device.open('PC', drive);
+    await pc.flint.capture('Water the plants', INBOX, NOW);
+    await pc.flint.capture('Buy oat milk', INBOX, NOW);
+    await pc.run();
+    const phone = await Device.open('PHONE', drive);
+    const top = phone.flint.list(INBOX, NOW)?.items[0];
+    await phone.flint.setDone(top?.kind === 'task' ? top.task.key : '', true, NOW);
+    await pc.flint.capture('Call Alex', INBOX, NOW);
+    await settle(phone, pc);
+    for (const device of [phone, pc])
+      expect(device.titles(INBOX)).toEqual(['Call Alex', 'Water the plants', 'x Buy oat milk']);
+  });
+
+  it('leaves the other devices’ groups alone when only some things sync here (D-202)', async () => {
+    const drive = new FakeDrive();
+    const pc = await Device.open('PC', drive, { 'Trip.md': TRIP });
+    await pc.flint.newGroup('Personal', 'trp1');
+    await pc.run();
+    const phone = await Device.open('PHONE', drive, {}, { mode: 'chosen' });
+    await settle(phone, pc);
+    expect(phone.sync.view.remoteGroups).toMatchObject([{ name: 'Personal', lists: ['trp1'] }]);
+    await phone.sync.choose(['trp1']);
+    await settle(phone, pc);
+    await phone.sync.setMode('everything');
+    await settle(phone, pc);
+    for (const device of [phone, pc])
+      expect(device.flint.syncGroups()).toMatchObject([{ name: 'Personal', lists: ['trp1'] }]);
+  });
+
   it('keeps both versions when both changed the same line, and counts the conflict', async () => {
     const drive = new FakeDrive();
     const pc = await Device.open('PC', drive, { 'Trip.md': TRIP });

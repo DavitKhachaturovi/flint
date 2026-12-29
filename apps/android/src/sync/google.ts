@@ -1,4 +1,4 @@
-import { GoogleDrive, type HttpFetch } from '@flint/core/google';
+import { GoogleDrive, md5, RequestPace, type HttpFetch } from '@flint/core/google';
 import { DriveError } from '@flint/core/sync';
 import Constants from 'expo-constants';
 import { fetch } from 'expo/fetch';
@@ -23,6 +23,9 @@ function problem(error: unknown): DriveError {
   return new DriveError(passing.includes(String(code)) ? 'offline' : 'auth', message);
 }
 
+/** One pace per account, whatever engine asks (D-199): Google counts an account's requests together. */
+const paces = new Map<string, RequestPace>();
+
 /** An account's Drive (MOB-13): the desktop's client, with tokens from Google Play services. */
 export function googleDrive(email: string, signal: AbortSignal): GoogleDrive {
   let current: { readonly token: string; readonly at: number } | null = null;
@@ -44,8 +47,12 @@ export function googleDrive(email: string, signal: AbortSignal): GoogleDrive {
     if (!url.startsWith(HOST)) return Promise.reject(new Error(`not Google Drive: ${url}`));
     return fetch(TEST === null ? url : url.replace(HOST, TEST), { ...init, signal });
   };
+  const pace = paces.get(email) ?? new RequestPace();
+  paces.set(email, pace);
   return new GoogleDrive({
     fetch: guarded,
+    md5,
+    pace,
     token: (fresh) => {
       if (TEST !== null) return Promise.resolve('test');
       if (!fresh && current && Math.abs(Date.now() - current.at) < TOKEN_FOR_MS)

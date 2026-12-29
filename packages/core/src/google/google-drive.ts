@@ -18,7 +18,6 @@ import {
 } from '../sync/index.js';
 import { decodeUtf8, encodeUtf8 } from '../sync/utf8.js';
 import type { HttpFetch, HttpRequest, HttpResponse } from './http.js';
-import { md5 } from './md5.js';
 import { RequestPace, retryAfter } from './request-pace.js';
 
 /** What every platform Flint runs on has beside the language (core has no DOM and no Node types). */
@@ -73,6 +72,11 @@ const olderFirst = (one: ApiFile, other: ApiFile): number =>
 
 export interface GoogleDriveOptions {
   readonly fetch: HttpFetch;
+  /**
+   * A content's MD5, as lower-case hex: each app its fastest, as `holds` asks for whole attachments
+   * and answers at once (D-199).
+   */
+  readonly md5: (content: Uint8Array) => string;
   /** A valid access token (refreshed when needed); `fresh`: the last one was refused. */
   readonly token: (fresh: boolean) => Promise<string>;
   readonly pace?: RequestPace;
@@ -81,6 +85,7 @@ export interface GoogleDriveOptions {
 
 export class GoogleDrive implements Drive {
   private readonly fetch: HttpFetch;
+  private readonly md5: (content: Uint8Array) => string;
   private readonly token: (fresh: boolean) => Promise<string>;
   /** Subfolder IDs per sync folder and kind. */
   private readonly subfolders = new Map<string, string>();
@@ -98,6 +103,7 @@ export class GoogleDrive implements Drive {
 
   constructor(options: GoogleDriveOptions) {
     this.fetch = options.fetch;
+    this.md5 = options.md5;
     this.token = options.token;
     this.pace = options.pace ?? new RequestPace();
     this.wait = options.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -504,7 +510,7 @@ export class GoogleDrive implements Drive {
   /** A list's revision is its content's MD5 (`remote`). */
   holds(file: RemoteFile, content: Uint8Array): boolean {
     if (!/^[0-9a-f]{32}$/.test(file.revision)) return true;
-    return md5(content) === file.revision;
+    return this.md5(content) === file.revision;
   }
 
   private async upload(

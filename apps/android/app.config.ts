@@ -14,6 +14,8 @@ import {
 import pkg from './package.json';
 
 const release = process.env['FLINT_ANDROID_RELEASE'] === '1';
+/** The development app's stand-in for Drive (scripts/test-drive.mjs); the released app has none. */
+const testDrive = release ? undefined : (process.env['FLINT_TEST_DRIVE'] as string | undefined);
 
 const CMAKE_MARK = '// Flint (D-165): newest CMake';
 
@@ -111,9 +113,7 @@ const config: ExpoConfig = {
   },
   extra: {
     driveFolder: release ? 'Flint' : 'Flint (development)',
-    // The development app's stand-in for Drive (scripts/test-drive.mjs); the released app has none.
-    ...(!release &&
-      process.env['FLINT_TEST_DRIVE'] && { testDrive: process.env['FLINT_TEST_DRIVE'] }),
+    ...(testDrive !== undefined && { testDrive }),
   },
 };
 

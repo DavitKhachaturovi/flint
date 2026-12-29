@@ -1,4 +1,7 @@
-/** MD5 (RFC 1321), as lower-case hex: how Google names a file's content. Never for security. */
+/**
+ * MD5 (RFC 1321), as lower-case hex: how Google names a file's content. Never for security. For the
+ * phone, which has none of its own; the desktop uses Node's.
+ */
 const SHIFTS = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
 const SINES = Int32Array.from({ length: 64 }, (_, i) =>
   Math.floor(Math.abs(Math.sin(i + 1)) * 2 ** 32),

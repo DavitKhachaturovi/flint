@@ -196,6 +196,7 @@ const engine = new SyncEngine({
       return new Response(bytes ?? JSON.stringify(json), { status });
     },
     token: async () => 'test',
+    md5,
   }),
   local,
   bases: {
