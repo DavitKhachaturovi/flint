@@ -2,7 +2,11 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0. 1.12.3: released (29 Dec 2026)
+## 0. 1.12.4: prepared (29 Dec 2026), waiting for Davit to try its installer
+
+On `next`: undo in triage (D-214), old and unseen copies of a task in a space (D-211), fields that end with a backslash (D-210), Google Drive's client in core. Release when Davit says so: `main` fast-forwarded to the green commit, Davit tags it. The phone app is on `next` too and has its own release (1.0.0, not out yet): it waits for Davit's release key and OK for the real lists.
+
+## 0-0. 1.12.3: released (29 Dec 2026)
 
 `main` and `v1.12.3` are at `f5f5826`: moving the Flint folder (D-209; tried by Davit in a test copy), a list brought back by Undo in a space (D-208), the rest of D-202, node-forge 1.5.0 (D-30).
 
