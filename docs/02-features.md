@@ -156,6 +156,7 @@ Interaction details (keys, visuals, motion) live in [03](03-ux-and-design-langua
 ### CAP-08 — Draft persistence (v1)
 - If the user presses Esc or the popup loses focus, the title, the selection area and any pasted attachment are kept and restored the next time the popup opens.
 - Drafts survive app restarts (persisted in app data, see 04).
+- **On the phone (Davit, D-220)** closing the sheet sets the draft aside: the next capture starts empty, with **Previous draft · Restore** and × on top while nothing is written. One is kept, for a day. Only when Android stopped Flint in the middle is the draft there by itself.
 - The draft is cleared only on successful capture (after the main process confirms the write, D-27) or by Shift+Esc (D-39). Ctrl+Shift+X on a closed popup sets it aside as the previous draft instead (D-39).
 
 ### CAP-09 — Open on the active monitor (v1)
@@ -451,6 +452,7 @@ Interaction details (keys, visuals, motion) live in [03](03-ux-and-design-langua
 - In Today, overdue items sit at the **top of the Reminders section** (TODAY-03). **D-94:** as the Overdue card, under the rollover card and above the reminder cards (REM-07).
 - Milestones: the row display in M4; the Today grouping and snooze presets in M6. Reminders fire as notifications from M4 step 3 (D-64, REM-05).
 - A reminder turned off (REM-12) is never overdue.
+- **On the phone (Davit, D-220):** the open Overdue card ends with **Roll over**: every overdue reminder goes to the same time, today if that is still to come, else tomorrow, with one Undo.
 
 ### REM-12 — Turn a reminder off without deleting it (v1, D-66)
 - **Clicking the bell** on a task turns its reminder **off**: the time stays, but it won't fire. A quick animation draws a **strike line** through the bell, and the time turns faint. Clicking again turns it back **on**; a time that has already passed then shows as overdue (REM-11). Undoable. Also in the task's right-click menu (**Proposed**: "Turn reminder off" / "Turn reminder on").
@@ -1137,7 +1139,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - A round-cornered **+** button (60 px, the strong surface) at the bottom right of Today, Inbox and every list opens **capture**: a sheet over the keyboard, keyboard up, the cursor in the title. From a list it captures into that list; elsewhere into Inbox (CAP-02).
 - **Shorthand while typing** (CAP-03, CAP-04): `!h`, `##list`, `@15:00` turn into chips above the text as on the PC; the `##` list autocomplete (CAP-05). The sheet's tools: priority, list, reminder, photo or file (MOB-09), notes; "to Unicorn" and the save button at the right. The save button (or Enter on the keyboard) saves and closes; the sheet slides away. The text itself isn't coloured, as on the PC: the chips say what it does (Davit, D-218).
 - **Choices are one line that scrolls sideways** and fades out at the edge where there is more (D-218): lists after `##`, priority, reminder times, files, notes; also the groups on Notes (MOB-18). After `##` the list with exactly that name comes first, then those that start with it, then the rest; "New list …" is never further than third.
-- **Draft kept** (CAP-08): leaving the sheet keeps what was typed for the next open.
+- **Draft kept** (CAP-08, D-220): a closed capture is set aside; the next one starts empty and offers it back with **Restore**.
 - **The app shortcut:** long-pressing Flint's icon offers **New task**, which opens capture straight away. It can be dragged onto the home screen as an icon of its own.
 
 ### MOB-03 — Sharing to Flint (D-165 Q1, Q6)

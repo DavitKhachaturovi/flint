@@ -109,6 +109,15 @@ interface Loaded {
 
 type Undo = (now: Date) => Promise<void>;
 
+/** The same time of day, the next time it comes. */
+function sameTimeNext(at: number, now: Date): Date {
+  const then = new Date(at);
+  const on = (day: number): Date =>
+    new Date(now.getFullYear(), now.getMonth(), day, then.getHours(), then.getMinutes());
+  const today = on(now.getDate());
+  return today > now ? today : on(now.getDate() + 1);
+}
+
 /** Tasks of one list, for a change to several. */
 interface Chosen {
   readonly list: Loaded;
@@ -794,6 +803,35 @@ export class Workspace {
         for (const { file, inverse } of undo) await this.apply(this.at(file), inverse, later);
       };
       return { label: 'Unpinned', listId: INBOX, key: null };
+    });
+  }
+
+  /** REM-11 (D-220): every overdue reminder to the same time, today if that is still to come. */
+  rollOverdue(now: Date): Promise<Done | null> {
+    return this.run(async () => {
+      const due = new Map(
+        this.todayView(now).overdue.map(({ key, reminder }) => [key, reminder?.at ?? 0]),
+      );
+      const chosen = this.taskLists().flatMap((list) => {
+        if (list.file.readOnly !== null) return [];
+        const tasks = [...allTasks(list.file.document)]
+          .map(({ task }) => task)
+          .filter(({ key }) => due.has(key));
+        return tasks.length > 0 ? [{ list, tasks }] : [];
+      });
+      if (chosen.length === 0) return null;
+      this.lastUndo = await this.applyAll(
+        chosen.map(({ list, tasks }) => ({
+          list,
+          op: bulk(
+            tasks.map(({ key }) =>
+              setReminder(list.file.path, key, fromDate(sameTimeNext(due.get(key) ?? 0, now))),
+            ),
+          ),
+        })),
+        now,
+      );
+      return this.said(chosen, 'Rolled over', 'rolled over');
     });
   }
 

@@ -1,5 +1,6 @@
 import type { LinkPattern } from '@flint/core/links';
 import { File, Paths } from 'expo-file-system';
+import type { Draft } from './workspace/drafts';
 import { usedList } from './workspace/recent-lists';
 import { openedPlace, type Place } from './workspace/recent-places';
 import type { Rung } from './workspace/reminder-plan';
@@ -23,6 +24,8 @@ export interface AppState {
   readonly askedAsleep?: boolean;
   /** Which reminders this phone has taken care of (REM-07). */
   readonly rung?: Rung;
+  /** What was being captured when its sheet was closed (D-220). */
+  readonly previousDraft?: Draft | null;
   /** Files added to the draft, `attachments/…`. */
   readonly draftFiles?: readonly string[];
   /** The first-use screen was answered (MOB-12). */

@@ -2087,3 +2087,10 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **How:** Android's own question (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`), one tap instead of a walk through its settings; it sets the same as Unrestricted.
 - **Google Play** allows that question to few apps, and syncing now and then isn't among the uses it names. Flint comes from GitHub; a version for the Play Store must drop the permission and open Android's settings page instead.
 - **Permissions in Settings:** notifications, reminders on time, sync while the phone sleeps. The first two left the Reminders card, the third the Sync card.
+
+### D-220 — After trying 1.1.0 on the phone: overdue tasks roll over, a closed capture starts fresh (REM-11, CAP-08, MOB-20)
+- **Date:** 30 Dec 2026 · **Status:** Decided (Davit, from trying 1.1.0 on the phone); details Proposed.
+- **Roll over on Overdue:** at the foot of the open card, all at once: each reminder to its own time of day, today if that is still to come, else tomorrow; one Undo. The desktop has Done and Snooze on each row and could get the same button.
+- **The rollover card's words** are the desktop's now: "Unfinished from yesterday", Roll over, Clear (it said Keep in Today and Unpin).
+- **A closed capture is set aside** (Davit: it was perhaps closed for a good reason): the next one starts empty, with "Previous draft · Restore" and × until something is written. One is kept, for a day. Android stopping Flint in the middle isn't closing: that draft is there by itself. *Kept different:* on the desktop Esc keeps the draft in place, as a popup often closes by a click elsewhere.
+- **The timeline's lower half lay under Pinned,** so its last reminders couldn't be reached and a dragged one went out of sight: a block that had slid open kept the height it had then, and what opened in it later (the timeline, in a card that had come with the first reminder) got no room.

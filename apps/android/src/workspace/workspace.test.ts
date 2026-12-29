@@ -273,6 +273,27 @@ describe('Today (MOB-04)', () => {
     expect(again.todayView(tomorrow).rollover).toEqual([]);
   });
 
+  it('rolls overdue reminders over to the next time their hour comes, in one undo (D-220)', async () => {
+    const { flint } = await open();
+    const before = flint.todayView(NOW).overdue.map(({ key, reminder }) => [key, reminder?.at]);
+    expect(before.length).toBeGreaterThan(0);
+    const early = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate(), 0, 1);
+    await flint.rollOverdue(NOW);
+    expect(flint.todayView(NOW).overdue).toEqual([]);
+    for (const [key, at] of before) {
+      const was = new Date(Number(at));
+      const now = new Date(flint.task(String(key), NOW)?.reminder?.at ?? 0);
+      expect([now.getHours(), now.getMinutes()]).toEqual([was.getHours(), was.getMinutes()]);
+      expect(now.getTime()).toBeGreaterThan(NOW.getTime());
+      expect(now.getTime() - NOW.getTime()).toBeLessThanOrEqual(24 * 60 * 60_000);
+    }
+    await flint.undo(NOW);
+    expect(flint.todayView(NOW).overdue.map(({ key, reminder }) => [key, reminder?.at])).toEqual(
+      before,
+    );
+    expect(await flint.rollOverdue(early)).toBeNull();
+  });
+
   it('has today’s other reminders after the next one, soonest first (MOB-14)', async () => {
     const { flint } = await open();
     await flint.capture('Second @18:00', INBOX, NOW);

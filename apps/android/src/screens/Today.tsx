@@ -168,6 +168,7 @@ export function Today(props: {
 
         <Reveal on={today.rollover.length > 0} gap={16}>
           <View style={[styles.card, styles.ask]}>
+            <Text style={styles.askTitle}>Unfinished from yesterday</Text>
             <Text style={styles.askText}>
               {today.rollover.length === 1
                 ? `“${today.rollover[0]?.title ?? ''}” is still pinned from before today.`
@@ -176,14 +177,14 @@ export function Today(props: {
             <View style={styles.askButtons}>
               <View style={styles.grow}>
                 <Button
-                  label="Keep in Today"
+                  label="Roll over"
                   primary
                   onPress={() => void act((flint, at) => flint.answerRollover(true, at))}
                 />
               </View>
               <View style={styles.grow}>
                 <Button
-                  label="Unpin"
+                  label="Clear"
                   onPress={() => void act((flint, at) => flint.answerRollover(false, at))}
                 />
               </View>
@@ -198,7 +199,21 @@ export function Today(props: {
               shown={showOverdue}
               onPress={() => setShowOverdue(!showOverdue)}
             />
-            <Reveal on={showOverdue}>{rows(today.overdue, 'overdue')}</Reveal>
+            <Reveal on={showOverdue} live>
+              <View>
+                {rows(today.overdue, 'overdue')}
+                <View style={styles.roll}>
+                  <Text style={[styles.foldText, styles.grow]}>
+                    To the same time, today or tomorrow
+                  </Text>
+                  <Button
+                    size="small"
+                    label="Roll over"
+                    onPress={() => void act((flint, at) => flint.rollOverdue(at))}
+                  />
+                </View>
+              </View>
+            </Reveal>
           </View>
         </Reveal>
 
@@ -387,6 +402,15 @@ const styles = StyleSheet.create({
     boxShadow: shadow.card,
   },
   ask: { padding: 16, gap: 14 },
+  askTitle: { fontFamily: font.medium, fontSize: 16, color: color.textHighlight },
+  roll: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 14,
+  },
   askText: { fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: color.textBody },
   askButtons: { flexDirection: 'row', gap: 10 },
   grow: { flex: 1 },
