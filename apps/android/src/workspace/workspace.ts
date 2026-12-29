@@ -58,6 +58,7 @@ import {
   type TaskTimes,
 } from '@flint/core/sync';
 import { shownName } from './names';
+import { noteStart, type NoteStart } from './notes-view';
 import { search, type SearchResult } from './search';
 import {
   dayStamp,
@@ -379,9 +380,23 @@ export class Workspace {
         const list = loose.shift();
         return list ? [{ kind: 'list', list }] : [];
       }),
-      quick: all.filter(({ quick }) => quick),
+      // The newest first, as on the PC (NOTE-08); made in one minute, the later name is the newer.
+      quick: all
+        .filter(({ quick }) => quick)
+        .sort((a, b) => b.created.localeCompare(a.created) || b.name.localeCompare(a.name)),
       trash: this.trashCount,
     };
+  }
+
+  /** What a note's card or row shows of it (MOB-18). */
+  noteStart(id: string): NoteStart {
+    const list = this.lists.find((each) => this.idOf(each) === id);
+    return noteStart(list ? serializeDocument(list.file.document).replace(HEADER, '') : '');
+  }
+
+  /** Every list and note, quick ones too, for search's recent places (MOB-11). */
+  summaries(): ListSummary[] {
+    return this.lists.map((list) => this.summary(list));
   }
 
   search(query: string, now = new Date()): SearchResult {
@@ -598,25 +613,43 @@ export class Workspace {
     );
   }
 
-  /** The title as typed, with shorthand (CAP-03); emptied without notes, nothing changes. */
+  /**
+   * The title as typed, with shorthand (CAP-03, `title-edit.ts`); emptied without notes, nothing
+   * changes. A `##list` moves the task there, a new one is made for it (D-111): one undo with it.
+   */
   editTitle(key: string, text: string, now: Date): Promise<Done | null> {
-    return this.onTask(
-      key,
-      ({ file }, task) => {
-        const parsed = parseCapture(text, { now, lists: [] });
-        const title = parsed.title.trim();
-        const usable = title !== '' || getBody(task).trim() !== '';
-        return [
-          bulk([
-            usable && title !== task.line.title.trim() ? editTitle(file.path, key, title) : null,
-            parsed.priority ? setPriority(file.path, key, parsed.priority) : null,
-            parsed.reminder ? setReminder(file.path, key, parsed.reminder) : null,
-          ]),
-          'Task changed',
-        ];
-      },
-      now,
-    );
+    return this.run(async () => {
+      const list = this.taskLists().find(({ file }) => findTask(file.document, key));
+      const task = list && findTask(list.file.document, key)?.task;
+      if (!list || !task) return null;
+      const { file } = list;
+      const parsed = this.parse(text, now);
+      const title = parsed.title.trim();
+      const usable = title !== '' || getBody(task).trim() !== '';
+      const op = bulk([
+        usable && title !== task.line.title.trim() ? editTitle(file.path, key, title) : null,
+        parsed.priority ? setPriority(file.path, key, parsed.priority) : null,
+        parsed.reminder ? setReminder(file.path, key, parsed.reminder) : null,
+      ]);
+      const done = op && (await this.change(list, op, 'Task changed', key, now));
+      const { target } = parsed;
+      const to: MoveTarget | null =
+        target.kind === 'new'
+          ? { newList: target.name }
+          : target.kind === 'existing' || target.kind === 'close-match'
+            ? target.list.id
+            : null;
+      if (to === null || to === this.idOf(list)) return done;
+      const undoEdit = done && this.lastUndo;
+      const moved = await this.moveNow([key], to, now);
+      const undoMove = this.lastUndo;
+      if (moved && undoEdit)
+        this.lastUndo = async (later) => {
+          await undoMove?.(later);
+          await undoEdit(later);
+        };
+      return moved ?? done;
+    });
   }
 
   /** A task's notes from the editor (`overlaid`). */
@@ -822,40 +855,42 @@ export class Workspace {
    * the undo removes it again, if nothing else came into it.
    */
   moveTasks(keys: readonly string[], to: MoveTarget, now: Date): Promise<Done | null> {
-    return this.run(async () => {
-      const chosen = this.chosen(keys);
-      if (!chosen || (typeof to === 'string' && this.idOf(chosen.list) === to)) return null;
-      const { list: source, tasks } = chosen;
-      if (typeof to !== 'string') {
-        const problem = this.nameProblem(to.newList);
-        if (problem) throw new NameProblem(problem);
-      }
-      const made = typeof to === 'string' ? null : await this.create(to.newList.trim(), 'tasks');
-      const target = made ?? this.find(to as string);
-      if (this.modeOf(target) === 'note') return null;
-      const op = moveTasksToList(
-        new Map([source, target].map(({ file }) => [file.path, file.document])),
-        source.file.path,
-        tasks.map(({ key }) => key),
-        target.file.path,
-      );
-      if (op?.type !== 'batch') return null;
-      const part = (list: Loaded): Op | null =>
-        bulk(op.ops.filter((each) => 'list' in each && each.list === list.file.path));
-      const insert = part(target);
-      const remove = part(source);
-      if (!insert || !remove) return null;
-      const inserted = await this.apply(target, insert, now);
-      const removed = await this.apply(source, remove, now);
-      const [sourceFile, targetFile] = [source.file, target.file];
-      this.lastUndo = async (later) => {
-        await this.apply(this.at(sourceFile), removed, later);
-        await this.apply(this.at(targetFile), inserted, later);
-        if (made) await this.dropEmpty(made);
-      };
-      const where = `moved to ${this.nameOf(target)}`;
-      return this.said(target, tasks, `M${where.slice(1)}`, where);
-    });
+    return this.run(() => this.moveNow(keys, to, now));
+  }
+
+  private async moveNow(keys: readonly string[], to: MoveTarget, now: Date): Promise<Done | null> {
+    const chosen = this.chosen(keys);
+    if (!chosen || (typeof to === 'string' && this.idOf(chosen.list) === to)) return null;
+    const { list: source, tasks } = chosen;
+    if (typeof to !== 'string') {
+      const problem = this.nameProblem(to.newList);
+      if (problem) throw new NameProblem(problem);
+    }
+    const made = typeof to === 'string' ? null : await this.create(to.newList.trim(), 'tasks');
+    const target = made ?? this.find(to as string);
+    if (this.modeOf(target) === 'note') return null;
+    const op = moveTasksToList(
+      new Map([source, target].map(({ file }) => [file.path, file.document])),
+      source.file.path,
+      tasks.map(({ key }) => key),
+      target.file.path,
+    );
+    if (op?.type !== 'batch') return null;
+    const part = (list: Loaded): Op | null =>
+      bulk(op.ops.filter((each) => 'list' in each && each.list === list.file.path));
+    const insert = part(target);
+    const remove = part(source);
+    if (!insert || !remove) return null;
+    const inserted = await this.apply(target, insert, now);
+    const removed = await this.apply(source, remove, now);
+    const [sourceFile, targetFile] = [source.file, target.file];
+    this.lastUndo = async (later) => {
+      await this.apply(this.at(sourceFile), removed, later);
+      await this.apply(this.at(targetFile), inserted, later);
+      if (made) await this.dropEmpty(made);
+    };
+    const where = `moved to ${this.nameOf(target)}`;
+    return this.said(target, tasks, `M${where.slice(1)}`, where);
   }
 
   // ── Several tasks at once (TASK-07, MOB-17): one change, one undo ──

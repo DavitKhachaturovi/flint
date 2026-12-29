@@ -1,6 +1,7 @@
 import type { LinkPattern } from '@flint/core/links';
 import { File, Paths } from 'expo-file-system';
 import { usedList } from './workspace/recent-lists';
+import { openedPlace, type Place } from './workspace/recent-places';
 import type { Rung } from './workspace/reminder-plan';
 
 /**
@@ -8,7 +9,9 @@ import type { Rung } from './workspace/reminder-plan';
  * were explained. Beside the Flint folder, never in it; harmless to lose.
  */
 export interface AppState {
-  readonly tab?: 'today' | 'inbox' | 'lists';
+  readonly tab?: 'today' | 'inbox' | 'lists' | 'notes';
+  /** Notes as cards, or as the sidebar's rows (MOB-18); cards unless chosen. */
+  readonly notesView?: 'cards' | 'compact';
   readonly draft?: string;
   /** The Lists screen's sort and folded groups (LIST-05, LIST-06). */
   readonly listsSort?: 'manual' | 'edited' | 'created';
@@ -34,6 +37,9 @@ export interface AppState {
   readonly lastSharedNote?: string;
   /** The task lists moved or captured to, last used first (CAP-05). */
   readonly recentLists?: readonly string[];
+  /** Search before anything is typed (MOB-11): the last searches, and the places opened last. */
+  readonly searches?: readonly string[];
+  readonly places?: readonly string[];
   /** The draft is for a note (CAP-12): its ID, `+` for a new one, or null for today's latest. */
   readonly draftNote?: { readonly id: string | null } | null;
   /** The newest release seen, and when it was looked for (MOB-12). */
@@ -66,3 +72,7 @@ export function saveAppState(change: AppState): void {
 /** Something was moved or captured to this list. */
 export const rememberList = (id: string): void =>
   saveAppState({ recentLists: usedList(appState().recentLists ?? [], id) });
+
+/** A list, a note or a task was opened. */
+export const rememberPlace = (place: Place): void =>
+  saveAppState({ places: openedPlace(appState().places ?? [], place) });

@@ -124,6 +124,26 @@ describe('a list (MOB-05)', () => {
     expect(await flint.editTitle('cc11', '  ', NOW)).toBeNull();
   });
 
+  it('moves a task to the ##list typed in its title, one undo with the rest (D-111)', async () => {
+    const { flint, text } = await open({ 'Infra.md': head('inf1') });
+    const done = await flint.editTitle('cc11', 'Rotate the keys !h ##infra', NOW);
+    expect(done).toMatchObject({ label: 'Moved to Infra', listId: 'inf1' });
+    expect(flint.task('cc11', NOW)).toMatchObject({
+      title: 'Rotate the keys',
+      priority: 'high',
+      listName: 'Infra',
+    });
+    await flint.undo(NOW);
+    expect(text('Unicorn.md')).toBe(UNICORN);
+    expect(text('Infra.md')).toBe(head('inf1'));
+    await flint.editTitle('cc11', 'Rotate the storage keys ##Later', NOW);
+    expect(text('Later.md')).toContain('Rotate the storage keys');
+    await flint.undo(NOW);
+    expect(text('Later.md')).toBeUndefined();
+    // Its own list: only the name goes from the title.
+    expect(await flint.editTitle('cc11', 'Rotate the storage keys ##unicorn', NOW)).toBeNull();
+  });
+
   it('edits a title from its source: links and formatting stay (LIST-02, MOB-14)', async () => {
     const line = 'Review [the PR](https://example.com/pr/42) **today**, \\[a::b]';
     const { flint, text } = await open({
@@ -527,8 +547,8 @@ describe('what is added, shared and looked for (MOB-03, MOB-09, MOB-11)', () => 
     const { listId } = await flint.newQuickNote(NOW);
     const second = await flint.newQuickNote(NOW);
     expect(flint.listsView().quick.map(({ name }) => name)).toEqual([
-      'Quick note 2026-03-10 1120',
       'Quick note 2026-03-10 1120 (2)',
+      'Quick note 2026-03-10 1120',
     ]);
     await flint.dropEmptyQuick(second.listId);
     await flint.saveNote(listId, 'Something\n', NOW);
@@ -538,6 +558,19 @@ describe('what is added, shared and looked for (MOB-03, MOB-09, MOB-11)', () => 
     expect(text('Ideas.md')).toBe(`${head(listId, 'note')}Something\n`);
     await flint.undo(NOW);
     expect(flint.listsView().quick).toHaveLength(1);
+  });
+
+  it('shows a found line as it reads, or as it is written when only that matches', async () => {
+    const { flint } = await open({
+      'Plan.md': `${head('pln1', 'note')}- [ ] Ship the **billing page** to [all](https://acme.example/x)\n`,
+    });
+    const shown = (query: string): string | undefined =>
+      flint
+        .search(query)
+        .notes[0]?.detail.map(({ text }) => text)
+        .join('');
+    expect(shown('billing')).toBe('Ship the billing page to all');
+    expect(shown('acme.example')).toContain('](https://acme.example/x)');
   });
 
   it('says which line of a note matched, the one with most of the words (MOB-14)', async () => {

@@ -59,7 +59,11 @@ export function linesOf(view: ListsView, folded: readonly string[]): Line[] {
   return lines;
 }
 
-/** Where a list dropped at a line goes: into the group of the line above it, else among the loose. */
+/**
+ * Where a list dropped at a line goes: into the group of the line above it, else among the loose.
+ * `view` has every list and note, the lines may be only one kind (MOB-18): it lands right after the
+ * line above it, whatever of the other kind is between.
+ */
 export function dropPlace(
   view: ListsView,
   lines: readonly Line[],
@@ -68,7 +72,11 @@ export function dropPlace(
 ): Destination {
   const above = lines.filter(({ id }) => id !== key)[to - 1];
   if (!above) return { group: null, index: 0 };
-  if (above.kind === 'group') return { group: above.id, index: above.closed ? above.count : 0 };
+  if (above.kind === 'group') {
+    const group = view.items.find((item) => item.kind === 'group' && item.id === above.id);
+    const count = group?.kind === 'group' ? group.lists.length : 0;
+    return { group: above.id, index: above.closed ? count : 0 };
+  }
   if (above.group !== null) {
     const group = view.items.find((item) => item.kind === 'group' && item.id === above.group);
     const lists = group?.kind === 'group' ? group.lists.filter(({ id }) => id !== key) : [];

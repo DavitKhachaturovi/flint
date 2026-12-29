@@ -1,4 +1,4 @@
-import { listToken, type TokenKind } from '@flint/core/shorthand';
+import type { TokenKind } from '@flint/core/shorthand';
 import { formatLocalDateTime, fromDate, toDate, type LocalDateTime } from '@flint/core/time';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactElement } from 'react';
 import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -8,13 +8,13 @@ import { pickAttachments } from '../attachments';
 import { tick, useFlint } from '../flint';
 import { color, duration, font, radius, shadow } from '../theme';
 import { Icon } from '../ui/icons';
+import { LIST_TYPED, ListChoices } from '../ui/ListChoices';
 import { Chip, IconButton, PriorityMark } from '../ui/parts';
 import { Sheet } from '../ui/Sheet';
 import { Shorthand } from '../ui/Shorthand';
 import { withToken } from '../workspace/capture-text';
 import { shownName } from '../workspace/names';
 import { fileName } from '../workspace/note-blocks';
-import { moveTargets } from '../workspace/recent-lists';
 import { INBOX } from '../workspace/workspace';
 import { DayAndTime } from './Sheets';
 
@@ -136,25 +136,6 @@ export function Capture(props: {
   };
   const firstLine = text.split('\n', 1)[0] ?? '';
   const typed = asNote ? undefined : LIST_TYPED.exec(firstLine)?.[1];
-  const wanted = typed?.toLowerCase();
-  const lists =
-    wanted === undefined
-      ? []
-      : moveTargets(workspace.listInfos(), appState().recentLists ?? [], '').filter(({ name }) =>
-          listToken(name).toLowerCase().includes(wanted),
-        );
-  // CAP-05: a name that isn't there yet is a new list, and says so before it is saved.
-  const fresh =
-    typed && !lists.some(({ name }) => listToken(name).toLowerCase() === wanted)
-      ? workspace.nameProblem(typed) === null
-      : false;
-  const toList = (name: string): void =>
-    setText(
-      [
-        firstLine.replace(LIST_TYPED, () => ` ##${name} `).trimStart(),
-        ...text.split('\n').slice(1),
-      ].join('\n'),
-    );
 
   return (
     <Sheet label={asNote ? 'Quick note' : 'New task'} onClose={close}>
@@ -215,26 +196,11 @@ export function Capture(props: {
           onPress={switchKind}
         />
       </View>
-      {(lists.length > 0 || fresh) && (
-        <Animated.View entering={FadeIn.duration(duration.fast)}>
-          <ScrollView
-            horizontal
-            keyboardShouldPersistTaps="always"
-            contentContainerStyle={styles.lists}
-          >
-            {lists.map(({ id, name }) => (
-              <Chip key={id} large text={name} onPress={() => toList(listToken(name))} />
-            ))}
-            {fresh && typed && (
-              <Chip
-                large
-                text={`New list ${typed}`}
-                mark={<Icon name="plus" size={13} color={color.textPrimary} weight={2.2} />}
-                onPress={() => toList(typed)}
-              />
-            )}
-          </ScrollView>
-        </Animated.View>
+      {!asNote && (
+        <ListChoices
+          line={firstLine}
+          onLine={(line) => setText([line, ...text.split('\n').slice(1)].join('\n'))}
+        />
       )}
       {files.length > 0 && (
         <ScrollView
@@ -408,9 +374,6 @@ export function Capture(props: {
 }
 
 type Tool = 'priority' | 'reminder' | 'when' | 'files' | 'note';
-
-/** `##` and what is typed after it, at the end of the first line. */
-const LIST_TYPED = /(?:^|\s)##([\p{L}\p{N}_.-]*)$/u;
 
 /** A whole minute, never sooner than asked. */
 const inMinutes = (minutes: number): LocalDateTime =>

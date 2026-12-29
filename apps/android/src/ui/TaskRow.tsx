@@ -251,7 +251,7 @@ export function Meta(props: { readonly task: Row }): ReactElement | null {
       {words.length > 0 && (
         <View style={styles.metaPart}>
           <Icon
-            name={images > 0 ? 'image' : 'text'}
+            name={images > 0 ? 'image' : body.trim() !== '' ? 'text' : 'subtasks'}
             size={13}
             color={color.textMuted}
             weight={1.8}
