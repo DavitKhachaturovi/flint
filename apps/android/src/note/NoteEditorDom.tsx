@@ -15,8 +15,13 @@ import { EditorView, highlightActiveLine } from '@codemirror/view';
 import { setBuiltInLinksOff, setLinkPatterns, type LinkPattern } from '@flint/core/links';
 import {
   conflictView,
+  countText,
   EDITOR_COMMANDS,
   editorExtensions,
+  endFind,
+  findAgain,
+  findText,
+  flashMatches,
   fromEditor,
   lineEndingOf,
   setConflictDevice,
@@ -47,7 +52,8 @@ export interface NoteEditorHandle extends DOMImperativeFactory {
    * A keyboard-bar command: an editor command's id, or `indent`, `outdent`, `undo`, `redo`;
    * `insert` with a text for a block of its own; or `flush`: the text goes to be saved now (with
    * it, why: 'away' or 'leaving'); or `focus`: the cursor into it, `blur`: out of it, and the
-   * keyboard goes.
+   * keyboard goes. Find in the note (MOB-15): `find` with the words, `findNext`,
+   * `findPrevious`, `findEnd`.
    */
   run: (...args: unknown[]) => void;
 }
@@ -58,6 +64,8 @@ export interface OpenNote {
   readonly text: string;
   readonly mono: boolean;
   readonly readOnly: boolean;
+  /** Opens there and lights it once: a line the search found, from 0 (MOB-14). */
+  readonly line: number | null;
 }
 
 /**
@@ -127,6 +135,8 @@ function NoteEditorDom(props: {
   /** It has the cursor (`focus`): the keyboard can come. */
   readonly onFocused: () => Promise<void>;
   readonly onFormats: (formats: string) => Promise<void>;
+  /** While finding: `2 of 7`, `No matches`, or nothing. */
+  readonly onFound: (count: string) => Promise<void>;
   readonly onOpenLink: (href: string) => Promise<void>;
   readonly onOpenFile: (link: string) => Promise<void>;
   /** A video's first frame, as a picture's address. */
@@ -275,6 +285,12 @@ function NoteEditorDom(props: {
     window.scrollTo(0, 0);
     // Parsed as far as it shows, so the first picture has its checkboxes and not their markdown.
     forceParsing(editor, editor.viewport.to, 500);
+    if (note.line !== null && note.line < state.doc.lines) {
+      const { from, to } = state.doc.line(note.line + 1);
+      forceParsing(editor, to, 500);
+      editor.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+      flashMatches(editor, [{ from, to }]);
+    }
     requestAnimationFrame(() =>
       requestAnimationFrame(() => void latest.current.onReady(note.turn)),
     );
@@ -294,6 +310,13 @@ function NoteEditorDom(props: {
         }
         if (id === 'blur') {
           editor.contentDOM.blur();
+          return;
+        }
+        if (id.startsWith('find')) {
+          if (id === 'find') findText(editor, typeof detail === 'string' ? detail : '');
+          else if (id === 'findEnd') endFind(editor);
+          else findAgain(editor, id === 'findNext' ? 'next' : 'previous');
+          void latest.current.onFound(id === 'findEnd' ? '' : countText(editor));
           return;
         }
         if (editor.state.readOnly) return;
@@ -402,6 +425,13 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 @keyframes fl-phone-line { from { opacity: 0; } }
 .fl-phone-note .cm-fl-done { color: var(--fl-text-faint); text-decoration-color: var(--fl-checkbox-border); }
 .fl-phone-note .cm-editor.cm-focused { outline: none; }
+/* MOB-15: find's bar is a native one; the matches and a found line's light as on the desktop. */
+.fl-phone-note .cm-panels { display: none; }
+.fl-phone-note .cm-searchMatch { border-radius: 3px; outline: 0; background: color-mix(in srgb, var(--fl-accent) 22%, transparent); }
+.fl-phone-note .cm-searchMatch.cm-searchMatch-selected { background: color-mix(in srgb, var(--fl-text-primary) 38%, transparent); }
+.fl-phone-note .fl-match-flash { border-radius: 3px; background: color-mix(in srgb, var(--fl-text-primary) var(--fl-match-flash), transparent); }
+.fl-phone-note .fl-match-flash-a { animation: fl-match-flash-a 1600ms ease-out forwards; }
+.fl-phone-note .fl-match-flash-b { animation: fl-match-flash-b 1600ms ease-out forwards; }
 /* The checklist's checkbox (the desktop's .check, app.css), a little larger for a finger. */
 .fl-phone-note .check {
   width: 20px; height: 20px; box-sizing: border-box; display: inline-flex;

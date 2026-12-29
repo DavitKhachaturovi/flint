@@ -1,4 +1,4 @@
-import { memo, useState, type ReactElement } from 'react';
+import { memo, useEffect, useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector, type GestureType } from 'react-native-gesture-handler';
 import Animated, {
@@ -15,7 +15,7 @@ import { tick } from '../flint';
 import { color, duration, font, shadow, size } from '../theme';
 import type { TaskRow as Row } from '../workspace/views';
 import { Icon } from './icons';
-import { Check, Chip, Stripe } from './parts';
+import { Check, Chip, Mark, Stripe } from './parts';
 
 /** Two actions of 84 px behind a row swiped left (mockup 14). */
 const ACTIONS = 168;
@@ -45,8 +45,12 @@ export const TaskRow = memo(function TaskRow(props: {
   readonly lifted?: boolean;
   /** Holding it: lifts it or opens its menu (ReorderRow). */
   readonly hold?: GestureType;
+  /** While selecting (MOB-17): selected or not; a tap changes it, and nothing swipes. */
+  readonly selected?: boolean;
+  readonly onSelect?: (task: Row) => void;
 }): ReactElement {
-  const { task, actions, today, hold } = props;
+  const { task, actions, today, hold, selected } = props;
+  const selecting = selected !== undefined;
   const x = useSharedValue(0);
   const start = useSharedValue(0);
   const armed = useSharedValue(false);
@@ -58,6 +62,7 @@ export const TaskRow = memo(function TaskRow(props: {
     x.value = withSpring(to, { duration: duration.sheet, dampingRatio: 1 });
   };
   const swipe = Gesture.Pan()
+    .enabled(!selecting)
     .activeOffsetX([-16, 16])
     .failOffsetY([-12, 12])
     .onStart(() => {
@@ -94,6 +99,14 @@ export const TaskRow = memo(function TaskRow(props: {
   const mark = useAnimatedStyle(() => ({
     transform: [{ scale: interpolate(x.value, [0, COMPLETE], [0.6, 1], 'clamp') }],
   }));
+  // A row swiped open goes back when selecting starts.
+  useEffect(() => {
+    if (selecting) x.value = withTiming(0, { duration: duration.base });
+  }, [selecting, x]);
+  const select = (): void => {
+    tick();
+    props.onSelect?.(task);
+  };
   const close = (then: (task: Row) => void) => (): void => {
     x.value = withTiming(0, { duration: duration.base });
     then(task);
@@ -137,22 +150,31 @@ export const TaskRow = memo(function TaskRow(props: {
             today && styles.rowToday,
             swiped && styles.rowSwiped,
             props.lifted && styles.rowLifted,
+            selected && styles.rowSelected,
             row,
           ]}
         >
           {task.priority && !task.done && <Stripe priority={task.priority} />}
-          <Check
-            on={task.done}
-            label={task.title}
-            onPress={() => {
-              tick();
-              actions.toggle(task);
-            }}
-          />
+          {selecting ? (
+            <Pressable accessible={false} hitSlop={12} onPress={select}>
+              <Mark on={selected} />
+            </Pressable>
+          ) : (
+            <Check
+              on={task.done}
+              label={task.title}
+              onPress={() => {
+                tick();
+                actions.toggle(task);
+              }}
+            />
+          )}
           <Pressable
-            accessibilityRole="button"
-            accessibilityHint="Opens the task"
-            onPress={() => actions.open(task)}
+            accessibilityRole={selecting ? 'checkbox' : 'button'}
+            {...(selecting
+              ? { accessibilityState: { checked: selected } }
+              : { accessibilityHint: 'Opens the task' })}
+            onPress={() => (selecting ? select() : actions.open(task))}
             accessibilityActions={[{ name: 'longpress', label: 'More' }]}
             onAccessibilityAction={() => actions.menu(task)}
             style={({ pressed }) => [
@@ -187,7 +209,7 @@ export const clock = (at: number): string => {
 };
 
 /** The line under a title: only what the task has. */
-function Meta(props: { readonly task: Row }): ReactElement | null {
+export function Meta(props: { readonly task: Row }): ReactElement | null {
   const { pinned, reminder, body, images, subtasks, captured } = props.task;
   const words: string[] = [];
   if (images > 0) words.push(images === 1 ? '1 image' : `${images} images`);
@@ -270,6 +292,7 @@ const styles = StyleSheet.create({
   },
   rowSwiped: { boxShadow: shadow.swiped },
   rowLifted: { backgroundColor: color.groundFloat },
+  rowSelected: { backgroundColor: color.groundTile },
   text: { flex: 1, minHeight: 24 },
   textToday: { justifyContent: 'center' },
   pressed: { opacity: 0.6 },

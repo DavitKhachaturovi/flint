@@ -18,6 +18,8 @@ const LINES = {
   move: ['M5 12h14M13 6l6 6-6 6'],
   chevron: ['m9 6 6 6-6 6'],
   down: ['m6 9 6 6 6-6'],
+  up: ['m6 15 6-6 6 6'],
+  select: ['m8.5 12.3 2.4 2.4 4.6-5'],
   swipe: ['M4 12h16M14 6l6 6-6 6'],
   trash: ['M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14'],
   bell: ['M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9', 'M10.3 21a1.9 1.9 0 0 0 3.4 0'],
@@ -110,7 +112,7 @@ export function Icon(props: {
       {name === 'camera' && <Circle cx={12} cy={13} r={3.4} />}
       {name === 'bullets' &&
         [6, 12, 18].map((y) => <Circle key={y} cx={4} cy={y} r={1} fill={stroke} stroke="none" />)}
-      {name === 'clock' && <Circle cx={12} cy={12} r={9} />}
+      {(name === 'clock' || name === 'select') && <Circle cx={12} cy={12} r={9} />}
       {name === 'search' && <Circle cx={11} cy={11} r={7} />}
       {name === 'today' && <Circle cx={12} cy={12} r={4} />}
       {name === 'image' && <Rect x={3} y={5} width={18} height={14} rx={2} />}

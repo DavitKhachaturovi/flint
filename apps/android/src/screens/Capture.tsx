@@ -1,8 +1,9 @@
-import { listToken } from '@flint/core/shorthand';
+import { listToken, type TokenKind } from '@flint/core/shorthand';
+import { formatLocalDateTime, fromDate, toDate, type LocalDateTime } from '@flint/core/time';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactElement } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
-import { appState, saveAppState } from '../app-state';
+import { appState, rememberList, saveAppState } from '../app-state';
 import { pickAttachments } from '../attachments';
 import { tick, useFlint } from '../flint';
 import { color, duration, font, radius, shadow } from '../theme';
@@ -10,14 +11,22 @@ import { Icon } from '../ui/icons';
 import { Chip, IconButton, PriorityMark } from '../ui/parts';
 import { Sheet } from '../ui/Sheet';
 import { Shorthand } from '../ui/Shorthand';
+import { withToken } from '../workspace/capture-text';
+import { shownName } from '../workspace/names';
 import { fileName } from '../workspace/note-blocks';
+import { moveTargets } from '../workspace/recent-lists';
+import { INBOX } from '../workspace/workspace';
+import { DayAndTime } from './Sheets';
 
 /**
  * MOB-02: capture over the keyboard, the cursor ready. Shorthand (`!h`, `##list`, `@15:00`) turns
- * into chips above the text as it is typed; the tools write the same shorthand.
+ * into chips above the text as it is typed; the tools' choices write the same shorthand (CAP-11).
+ * The first tool makes it a quick note instead, where nothing is shorthand (CAP-12).
  */
 export function Capture(props: {
   readonly listId: string;
+  /** From Today: what is added is pinned there (MOB-14, TODAY-01). */
+  readonly pinned: boolean;
   readonly onClose: () => void;
 }): ReactElement {
   const { workspace, now, act, say } = useFlint();
@@ -25,8 +34,15 @@ export function Capture(props: {
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const saving = useRef(false);
   const [files, setFiles] = useState<readonly string[]>(() => appState().draftFiles ?? []);
-  const [adding, setAdding] = useState(false);
+  /** What a tool has open under the text: its choices. */
+  const [open, setOpen] = useState<Tool | null>(null);
+  /** CAP-12: for a note, not a task: which one (null: today's latest quick note, `+`: a new one). */
+  const [forNote, setForNote] = useState(() => appState().draftNote ?? null);
+  const asNote = forNote !== null;
   const parsed = useMemo(() => workspace.parse(text, now), [workspace, text, now]);
+  const noteId = asNote ? (forNote.id ?? workspace.latestQuickNote(now)) : null;
+  const notes = asNote ? workspace.listInfos().filter(({ mode }) => mode === 'note') : [];
+  const note = notes.find(({ id }) => id === noteId);
   const home = workspace.list(props.listId, now)?.name ?? 'Inbox';
   const { target } = parsed;
   const goesTo =
@@ -35,6 +51,13 @@ export function Capture(props: {
       : target.kind === 'existing' || target.kind === 'close-match'
         ? target.list.name
         : home;
+  const where = asNote
+    ? note
+      ? shownName(note.name, now)
+      : 'a new quick note'
+    : props.pinned && goesTo === 'Inbox'
+      ? 'Today'
+      : goesTo;
 
   // CAP-08: what was typed is there the next time, also after Android stopped Flint.
   useEffect(() => {
@@ -52,14 +75,22 @@ export function Capture(props: {
   }, []);
 
   const save = async (): Promise<void> => {
-    const empty = parsed.title.trim() === '' && parsed.body.trim() === '' && files.length === 0;
+    const empty = asNote
+      ? text.trim() === '' && files.length === 0
+      : parsed.title.trim() === '' && parsed.body.trim() === '' && files.length === 0;
     if (saving.current || empty) return;
     saving.current = true;
-    const done = await act((flint, at) => flint.capture(text, props.listId, at, files));
+    const done = await act((flint, at) =>
+      forNote
+        ? flint.captureToNote(text, forNote.id, at, files)
+        : flint.capture(text, props.listId, at, files, '', props.pinned),
+    );
     saving.current = false;
     if (!done) return;
     tick();
-    saveAppState({ draft: '', draftFiles: [] });
+    if (!asNote && done.listId !== INBOX) rememberList(done.listId);
+    // The next one starts as a task (CAP-12).
+    saveAppState({ draft: '', draftFiles: [], draftNote: null });
     props.onClose();
   };
   const change = (next: readonly string[]): void => {
@@ -68,7 +99,7 @@ export function Capture(props: {
     saveAppState({ draft: text, draftFiles: next });
   };
   const attach = (kind: 'gallery' | 'camera' | 'file'): void => {
-    setAdding(false);
+    setOpen(null);
     pickAttachments(kind).then(
       (added) => {
         if (added.length > 0) change([...files, ...added]);
@@ -77,29 +108,58 @@ export function Capture(props: {
       () => say('That couldn’t be added'),
     );
   };
-  /** Ends what is typed with a token, a space around it. */
-  const add = (token: string): void => {
+  const toggle = (tool: Tool): void => setOpen(open === tool ? null : tool);
+  /** A picker's choice, as the shorthand typing would give (CAP-11). */
+  const choose = (kind: TokenKind, token: string | null): void => {
+    setText(withToken(text, parsed.tokens, kind, token));
+    setOpen(null);
+    field.current?.focus();
+  };
+  const remindAt = (at: LocalDateTime): void =>
+    choose('reminder', `@${formatLocalDateTime(at).slice(0, 16).replace('T', ' ')}`);
+  /** The # button: `##` at the end of the first line, which the lists below follow; again, away. */
+  const hash = (): void => {
+    setOpen(null);
     const [first = '', ...rest] = text.split('\n');
-    const line = first === '' || first.endsWith(' ') ? first + token : `${first} ${token}`;
+    const line = LIST_TYPED.test(first)
+      ? first.replace(LIST_TYPED, '')
+      : `${withToken(first, parsed.tokens, 'list', null).trimEnd()} ##`.trimStart();
     setText([line, ...rest].join('\n'));
     field.current?.focus();
   };
-  const typed = /(?:^|\s)##([\p{L}\p{N}_.-]*)$/u.exec(text)?.[1];
+  const switchKind = (): void => {
+    const next = asNote ? null : { id: null };
+    setForNote(next);
+    setOpen(null);
+    saveAppState({ draftNote: next });
+    field.current?.focus();
+  };
+  const firstLine = text.split('\n', 1)[0] ?? '';
+  const typed = asNote ? undefined : LIST_TYPED.exec(firstLine)?.[1];
   const wanted = typed?.toLowerCase();
   const lists =
     wanted === undefined
       ? []
-      : workspace
-          .listInfos()
-          .filter(
-            ({ mode, name }) => mode === 'tasks' && listToken(name).toLowerCase().includes(wanted),
-          )
-          .slice(0, 8);
+      : moveTargets(workspace.listInfos(), appState().recentLists ?? [], '').filter(({ name }) =>
+          listToken(name).toLowerCase().includes(wanted),
+        );
+  // CAP-05: a name that isn't there yet is a new list, and says so before it is saved.
+  const fresh =
+    typed && !lists.some(({ name }) => listToken(name).toLowerCase() === wanted)
+      ? workspace.nameProblem(typed) === null
+      : false;
+  const toList = (name: string): void =>
+    setText(
+      [
+        firstLine.replace(LIST_TYPED, () => ` ##${name} `).trimStart(),
+        ...text.split('\n').slice(1),
+      ].join('\n'),
+    );
 
   return (
-    <Sheet label="New task" onClose={close}>
+    <Sheet label={asNote ? 'Quick note' : 'New task'} onClose={close}>
       <Animated.View layout={LinearTransition.duration(duration.fast)} style={styles.chips}>
-        {parsed.priority && (
+        {!asNote && parsed.priority && (
           <Pop key="priority">
             <Chip
               medium
@@ -108,12 +168,15 @@ export function Capture(props: {
             />
           </Pop>
         )}
-        {target.kind !== 'inbox' && target.kind !== 'note' && target.kind !== 'invalid-name' && (
-          <Pop key="list">
-            <Chip medium text={target.kind === 'new' ? `New list ${goesTo}` : `# ${goesTo}`} />
-          </Pop>
-        )}
-        {parsed.reminderLabel !== null && (
+        {!asNote &&
+          target.kind !== 'inbox' &&
+          target.kind !== 'note' &&
+          target.kind !== 'invalid-name' && (
+            <Pop key="list">
+              <Chip medium text={target.kind === 'new' ? `New list ${goesTo}` : `# ${goesTo}`} />
+            </Pop>
+          )}
+        {!asNote && parsed.reminderLabel !== null && (
           <Pop key="reminder">
             <Chip
               medium
@@ -123,23 +186,36 @@ export function Capture(props: {
           </Pop>
         )}
       </Animated.View>
-      <TextInput
-        ref={field}
-        accessibilityLabel="New task"
-        placeholder="What needs doing?"
-        placeholderTextColor={color.textFaint}
-        cursorColor={color.accent}
-        selectionColor={color.accent}
-        multiline
-        submitBehavior="submit"
-        returnKeyType="done"
-        onChangeText={setText}
-        onSubmitEditing={() => void save()}
-        style={styles.field}
-      >
-        <Shorthand text={text} tokens={parsed.tokens} size={15} />
-      </TextInput>
-      {lists.length > 0 && (
+      <View style={styles.write}>
+        <TextInput
+          ref={field}
+          accessibilityLabel={asNote ? 'Quick note' : 'New task'}
+          placeholder={asNote ? 'Write it down' : 'What needs doing?'}
+          placeholderTextColor={color.textFaint}
+          cursorColor={color.accent}
+          selectionColor={color.accent}
+          multiline
+          // In a note Enter is a new line; the button saves.
+          submitBehavior={asNote ? 'newline' : 'submit'}
+          returnKeyType={asNote ? 'default' : 'done'}
+          onChangeText={setText}
+          onSubmitEditing={() => {
+            if (!asNote) void save();
+          }}
+          style={styles.field}
+        >
+          <Shorthand text={text} tokens={asNote ? [] : parsed.tokens} size={15} />
+        </TextInput>
+        <IconButton
+          icon="note"
+          tint={color.textSecondary}
+          label={asNote ? 'Write a task instead' : 'Write a quick note instead'}
+          size={19}
+          on={asNote}
+          onPress={switchKind}
+        />
+      </View>
+      {(lists.length > 0 || fresh) && (
         <Animated.View entering={FadeIn.duration(duration.fast)}>
           <ScrollView
             horizontal
@@ -147,15 +223,16 @@ export function Capture(props: {
             contentContainerStyle={styles.lists}
           >
             {lists.map(({ id, name }) => (
-              <Chip
-                key={id}
-                large
-                text={name}
-                onPress={() =>
-                  setText(text.replace(/##[\p{L}\p{N}_.-]*$/u, () => `##${listToken(name)} `))
-                }
-              />
+              <Chip key={id} large text={name} onPress={() => toList(listToken(name))} />
             ))}
+            {fresh && typed && (
+              <Chip
+                large
+                text={`New list ${typed}`}
+                mark={<Icon name="plus" size={13} color={color.textPrimary} weight={2.2} />}
+                onPress={() => toList(typed)}
+              />
+            )}
           </ScrollView>
         </Animated.View>
       )}
@@ -178,7 +255,76 @@ export function Capture(props: {
           ))}
         </ScrollView>
       )}
-      {adding && (
+      {open === 'priority' && (
+        <Animated.View entering={FadeIn.duration(duration.fast)} style={styles.chips}>
+          {(['high', 'medium', 'low'] as const).map((each) => (
+            <Chip
+              key={each}
+              large
+              empty={parsed.priority !== each}
+              text={each[0]?.toUpperCase() + each.slice(1)}
+              mark={<PriorityMark priority={each} />}
+              onPress={() => choose('priority', `!${each[0] ?? ''}`)}
+            />
+          ))}
+          {parsed.priority && (
+            <Chip large empty text="None" onPress={() => choose('priority', null)} />
+          )}
+        </Animated.View>
+      )}
+      {open === 'reminder' && (
+        <Animated.View entering={FadeIn.duration(duration.fast)} style={styles.chips}>
+          <Chip large empty text="In 10 min" onPress={() => remindAt(inMinutes(10))} />
+          <Chip large empty text="In 1 hour" onPress={() => remindAt(inMinutes(60))} />
+          <Chip large empty text="Tomorrow 10:00" onPress={() => remindAt(tomorrowAtTen(now))} />
+          <Chip
+            large
+            empty
+            text="Pick a time"
+            onPress={() => {
+              // The wheels need the keyboard's room.
+              Keyboard.dismiss();
+              setOpen('when');
+            }}
+          />
+          {parsed.reminder && (
+            <Chip large empty text="None" onPress={() => choose('reminder', null)} />
+          )}
+        </Animated.View>
+      )}
+      {open === 'when' && (
+        <Animated.View entering={FadeIn.duration(duration.fast)} style={styles.when}>
+          <DayAndTime
+            at={parsed.reminder ? toDate(parsed.reminder).getTime() : null}
+            onPick={remindAt}
+          />
+        </Animated.View>
+      )}
+      {open === 'note' && (
+        <Animated.View entering={FadeIn.duration(duration.fast)}>
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="always"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.lists}
+          >
+            {[{ id: '+', name: 'New quick note' }, ...notes].map(({ id, name }) => (
+              <Chip
+                key={id}
+                large
+                empty={id !== (note?.id ?? '+')}
+                text={shownName(name, now)}
+                onPress={() => {
+                  setForNote({ id });
+                  setOpen(null);
+                  saveAppState({ draftNote: { id } });
+                }}
+              />
+            ))}
+          </ScrollView>
+        </Animated.View>
+      )}
+      {open === 'files' && (
         <Animated.View entering={FadeIn.duration(duration.fast)} style={styles.chips}>
           <Chip large text="Photo" label="Choose a photo" onPress={() => attach('gallery')} />
           <Chip large text="Camera" label="Take a photo" onPress={() => attach('camera')} />
@@ -186,51 +332,71 @@ export function Capture(props: {
         </Animated.View>
       )}
       <View style={styles.tools}>
-        <IconButton
-          icon="flag"
-          tint={color.textSecondary}
-          label="High priority"
-          size={19}
-          onPress={() => add('!h ')}
-        />
-        <IconButton
-          icon="hash"
-          tint={color.textSecondary}
-          label="List"
-          size={19}
-          onPress={() => add('##')}
-        />
-        <IconButton
-          icon="bell"
-          tint={color.textSecondary}
-          label="Reminder"
-          size={19}
-          onPress={() => add('@')}
-        />
+        {!asNote && (
+          <Pop>
+            <View style={styles.taskTools}>
+              <IconButton
+                icon="flag"
+                tint={color.textSecondary}
+                label="Priority"
+                size={19}
+                on={open === 'priority'}
+                onPress={() => toggle('priority')}
+              />
+              <IconButton
+                icon="hash"
+                tint={color.textSecondary}
+                label="List"
+                size={19}
+                on={typed !== undefined}
+                onPress={hash}
+              />
+              <IconButton
+                icon="bell"
+                tint={color.textSecondary}
+                label="Reminder"
+                size={19}
+                on={open === 'reminder' || open === 'when'}
+                onPress={() => toggle('reminder')}
+              />
+            </View>
+          </Pop>
+        )}
         <IconButton
           icon="image"
           tint={color.textSecondary}
           label="Photo or file"
           size={19}
-          on={adding}
-          onPress={() => setAdding(!adding)}
+          on={open === 'files'}
+          onPress={() => toggle('files')}
         />
-        <IconButton
-          icon="text"
-          tint={color.textSecondary}
-          label="Notes"
-          size={19}
-          onPress={() => {
-            setText(`${text}\n`);
-            field.current?.focus();
-          }}
-        />
-        <Text numberOfLines={1} style={styles.to}>
-          to {goesTo}
-        </Text>
+        {!asNote && (
+          <IconButton
+            icon="text"
+            tint={color.textSecondary}
+            label="Notes"
+            size={19}
+            onPress={() => {
+              setText(`${text}\n`);
+              field.current?.focus();
+            }}
+          />
+        )}
+        <Pressable
+          disabled={!asNote}
+          accessibilityRole={asNote ? 'button' : 'text'}
+          accessibilityLabel={`Goes to ${where}`}
+          hitSlop={12}
+          onPress={() => toggle('note')}
+          style={styles.grow}
+        >
+          <Text numberOfLines={1} style={styles.to}>
+            to {where}
+          </Text>
+        </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Save task"
+          accessibilityLabel={asNote ? 'Save note' : 'Save task'}
           onPress={() => void save()}
           style={({ pressed }) => [styles.save, pressed && styles.pressed]}
         >
@@ -240,6 +406,17 @@ export function Capture(props: {
     </Sheet>
   );
 }
+
+type Tool = 'priority' | 'reminder' | 'when' | 'files' | 'note';
+
+/** `##` and what is typed after it, at the end of the first line. */
+const LIST_TYPED = /(?:^|\s)##([\p{L}\p{N}_.-]*)$/u;
+
+/** A whole minute, never sooner than asked. */
+const inMinutes = (minutes: number): LocalDateTime =>
+  fromDate(new Date(Math.ceil(Date.now() / 60_000 + minutes) * 60_000));
+const tomorrowAtTen = (now: Date): LocalDateTime =>
+  fromDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 10));
 
 function Pop(props: { readonly children: ReactElement }): ReactElement {
   return (
@@ -255,8 +432,13 @@ function Pop(props: { readonly children: ReactElement }): ReactElement {
 
 const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
+  grow: { flex: 1 },
+  taskTools: { flexDirection: 'row', gap: 2 },
+  when: { gap: 14 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  write: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   field: {
+    flex: 1,
     minHeight: 58,
     maxHeight: 220,
     padding: 0,
@@ -269,7 +451,6 @@ const styles = StyleSheet.create({
   lists: { gap: 8 },
   tools: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   to: {
-    flex: 1,
     textAlign: 'right',
     marginRight: 10,
     fontFamily: font.regular,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isOpenableLink, rawOffset, titleHtml, titlePlain } from './inline-markdown.js';
+import { isOpenableLink, rawOffset, titleHtml, titleLinks, titlePlain } from './inline-markdown.js';
 
 describe('inline markdown in titles (LIST-02, D-52)', () => {
   it('renders bold, italic, strikethrough, code and links', () => {
@@ -36,6 +36,18 @@ describe('inline markdown in titles (LIST-02, D-52)', () => {
       'Call Alex about the PR today',
     );
     expect(titlePlain('use \\[Vec::new]')).toBe('use [Vec::new]');
+  });
+
+  it('lists the links it opens, as the title shows them (MOB-14)', () => {
+    expect(
+      titleLinks(
+        'see [the **PR**](https://x.y/1), https://example.com/a and [again](https://x.y/1)',
+      ),
+    ).toEqual([
+      { label: 'the PR', href: 'https://x.y/1' },
+      { label: 'example.com/a', href: 'https://example.com/a' },
+    ]);
+    expect(titleLinks('[a file](file:///C:/x.exe) `https://x.y/2` nothing')).toEqual([]);
   });
 
   it('opens only web and mail links', () => {

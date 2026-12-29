@@ -14,6 +14,8 @@ export interface Found {
   readonly title: readonly Part[];
   readonly detail: readonly Part[];
   readonly done: boolean;
+  /** In a note's text: the line that matched, from 0; the note opens there. */
+  readonly line: number | null;
 }
 
 export interface Part {
@@ -59,13 +61,22 @@ export function marked(text: string, words: readonly string[]): Part[] {
   return parts;
 }
 
+/** The line that has the most of the words, the first of those; -1 when none has any. */
+function matchingLine(text: string, words: readonly string[]): number {
+  let best = -1;
+  let most = 0;
+  text.split('\n').forEach((line, index) => {
+    const low = fold(line);
+    const count = words.filter((word) => low.includes(word)).length;
+    if (count > most) [best, most] = [index, count];
+  });
+  return best;
+}
+
 /** One line around the first word that matches, short enough for a row. */
 function excerpt(text: string, words: readonly string[]): string {
   const lines = text.split('\n').map((line) => line.trim());
-  const line =
-    lines.find((each) => words.some((word) => fold(each).includes(word))) ??
-    lines.find((each) => each !== '') ??
-    '';
+  const line = lines[matchingLine(text, words)] ?? lines.find((each) => each !== '') ?? '';
   const at = Math.max(
     0,
     Math.min(...words.map((word) => fold(line).indexOf(word)).filter((n) => n >= 0)),
@@ -84,7 +95,7 @@ export function search(lists: readonly Searchable[], query: string): SearchResul
     return words.every((word) => low.includes(word));
   };
   for (const { id, name, mode, document, noteText } of lists) {
-    const base = { listId: id, mode, done: false };
+    const base = { listId: id, mode, done: false, line: null };
     if (all(name)) result.lists.push({ ...base, id, title: marked(name, words), detail: [] });
     if (mode === 'note') {
       if (all(noteText))
@@ -93,6 +104,7 @@ export function search(lists: readonly Searchable[], query: string): SearchResul
           id,
           title: [{ text: name, hit: false }],
           detail: marked(excerpt(noteText, words), words),
+          line: matchingLine(noteText, words),
         });
       continue;
     }

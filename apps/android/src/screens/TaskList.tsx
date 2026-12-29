@@ -44,9 +44,14 @@ export function TaskList(props: {
   readonly onSync: () => void;
   /** Inbox: how rows are swiped, until one was. */
   readonly hint?: boolean;
+  /** Inbox: one task at a time (MOB-16). */
+  readonly onTriage?: () => void;
+  /** The tasks selected (MOB-17); null while not selecting. */
+  readonly selected: ReadonlySet<string> | null;
+  readonly onSelect: (keys: ReadonlySet<string> | null) => void;
 }): ReactElement {
   const { workspace, now, act, syncView } = useFlint();
-  const { sort } = props;
+  const { sort, selected, onSelect } = props;
   const [shown, setShown] = useState(false);
   const list = workspace.list(props.id, now);
   const turn = useAnimatedStyle(() => ({
@@ -94,7 +99,12 @@ export function TaskList(props: {
     [act, joined, tasks],
   );
   const reorder = useReorder(keys, onDrop);
-  const movable = sort === null && list?.readOnly === null;
+  const movable = sort === null && list?.readOnly === null && selected === null;
+  const select = (task: { readonly key: string }): void => {
+    const next = new Set(selected);
+    if (!next.delete(task.key)) next.add(task.key);
+    onSelect(next.size === 0 ? null : next);
+  };
   const copy = open.find(({ id }) => id === reorder.lifted);
   const items: Item[] = list
     ? [
@@ -131,19 +141,39 @@ export function TaskList(props: {
   );
   return (
     <View style={styles.screen}>
-      <View style={[styles.header, !props.onBack && styles.headerTab]}>
-        {props.onBack ? (
-          <>
-            <IconButton icon="back" label="Back" size={22} onPress={props.onBack} />
-            <View style={styles.grow} />
-            {syncView.synced.includes(props.id) && <SyncButton onPress={props.onSync} />}
-          </>
-        ) : (
-          title
-        )}
-        <IconButton icon="sort" label="Sort" on={sort !== null} onPress={props.onSortMenu} />
-        <IconButton icon="more" label="More" onPress={props.onMore} />
-      </View>
+      {selected ? (
+        <Animated.View
+          entering={FadeIn.duration(duration.base)}
+          style={[styles.header, styles.headerSelect]}
+        >
+          <IconButton icon="close" label="Stop selecting" onPress={() => onSelect(null)} />
+          <Text accessibilityLiveRegion="polite" accessibilityRole="header" style={styles.selected}>
+            {selected.size} selected
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Select all open tasks"
+            onPress={() => onSelect(new Set(isTask))}
+            style={({ pressed }) => [styles.selectAll, pressed && styles.pressed]}
+          >
+            <Text style={styles.selectAllText}>All</Text>
+          </Pressable>
+        </Animated.View>
+      ) : (
+        <View style={[styles.header, !props.onBack && styles.headerTab]}>
+          {props.onBack ? (
+            <>
+              <IconButton icon="back" label="Back" size={22} onPress={props.onBack} />
+              <View style={styles.grow} />
+              {syncView.synced.includes(props.id) && <SyncButton onPress={props.onSync} />}
+            </>
+          ) : (
+            title
+          )}
+          <IconButton icon="sort" label="Sort" on={sort !== null} onPress={props.onSortMenu} />
+          <IconButton icon="more" label="More" onPress={props.onMore} />
+        </View>
+      )}
       <View ref={reorder.areaRef} collapsable={false} style={styles.grow}>
         <Animated.FlatList
           ref={reorder.scrollRef as never}
@@ -162,8 +192,24 @@ export function TaskList(props: {
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <View>
-              {props.onBack && title}
-              {sort && (
+              {props.onBack && !selected && title}
+              {props.onTriage && !selected && list && list.open > 0 && (
+                <Animated.View
+                  entering={FadeIn.duration(duration.state)}
+                  exiting={FadeOut.duration(duration.fast)}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    hitSlop={4}
+                    onPress={props.onTriage}
+                    style={({ pressed }) => [styles.triage, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.triageText}>Triage · {list.open}</Text>
+                    <Icon name="chevron" size={12} color={color.textMuted} weight={2.6} />
+                  </Pressable>
+                </Animated.View>
+              )}
+              {sort && !selected && (
                 <Animated.View
                   entering={FadeIn.duration(duration.state)}
                   exiting={FadeOut.duration(duration.fast)}
@@ -200,7 +246,7 @@ export function TaskList(props: {
             </View>
           }
           ListFooterComponent={
-            props.hint && open.length > 0 ? (
+            props.hint && !selected && open.length > 0 ? (
               <Animated.View
                 entering={FadeIn.duration(duration.state)}
                 exiting={FadeOut.duration(duration.state)}
@@ -245,14 +291,24 @@ export function TaskList(props: {
                   id={item.id}
                   movable={movable && isTask.has(item.id)}
                   onMenu={() => {
-                    if (part.kind === 'task') props.actions.menu(part.task);
+                    if (part.kind !== 'task') return;
+                    if (selected) select(part.task);
+                    else props.actions.menu(part.task);
                   }}
                 >
                   {(hold) => (
                     <View style={[styles.card, first && styles.cardFirst, last && styles.cardLast]}>
                       {!first && <View style={styles.line} />}
                       {part.kind === 'task' ? (
-                        <TaskRow task={part.task} actions={props.actions} hold={hold} />
+                        <TaskRow
+                          task={part.task}
+                          actions={props.actions}
+                          hold={hold}
+                          {...(selected && {
+                            selected: selected.has(part.task.key),
+                            onSelect: select,
+                          })}
+                        />
                       ) : (
                         <Text style={part.kind === 'heading' ? styles.heading : styles.other}>
                           {part.text}
@@ -292,6 +348,26 @@ const styles = StyleSheet.create({
   },
   titleTab: { flex: 1, marginHorizontal: 0, marginTop: 0, marginBottom: 0 },
   open: { color: color.textHighlight },
+  headerSelect: { paddingTop: 20, paddingBottom: 12, paddingHorizontal: 8 },
+  selected: {
+    flex: 1,
+    marginLeft: 4,
+    fontFamily: font.semibold,
+    fontSize: 20,
+    color: color.textHighlight,
+  },
+  selectAll: { height: 44, justifyContent: 'center', paddingHorizontal: 12 },
+  selectAllText: { fontFamily: font.semibold, fontSize: 15, color: color.textHighlight },
+  triage: {
+    alignSelf: 'flex-start',
+    height: 40,
+    marginTop: -10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 4,
+  },
+  triageText: { fontFamily: font.regular, fontSize: 15, color: color.textSecondary },
   sorted: { flexDirection: 'row', minHeight: 44, alignItems: 'center' },
   sortedUnder: { marginTop: -12 },
   sortedText: {

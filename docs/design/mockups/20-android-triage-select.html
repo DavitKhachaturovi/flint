@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flint for Android: Triage and selecting tasks — Flint mockup</title>
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<link href="../tokens.css" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#070708;font-family:var(--fl-font-ui);color:var(--fl-text-primary)}
+button{font:inherit;color:inherit;background:none;border:0;padding:0}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+.page{padding:32px 40px 60px;width:max-content}
+.head{display:flex;align-items:baseline;gap:14px}
+.head h1{margin:0;font-size:22px;font-weight:600}
+.head span,.lead{font-size:13px;color:var(--fl-text-muted)}
+.page h2{margin:36px 0 4px;font-size:15px;font-weight:600;color:#C9CCCF}
+.lead{margin:0 0 16px;max-width:900px;line-height:1.5}
+.screens{display:flex;gap:32px}
+figure{margin:0;width:412px}
+figcaption{height:62px;font-size:13px;line-height:1.5;color:var(--fl-text-secondary)}
+figcaption b{display:block;font-weight:600;color:var(--fl-text-primary)}
+
+.ph{position:relative;width:412px;height:915px;overflow:hidden;border-radius:28px;background:var(--fl-ground-window);box-shadow:0 0 0 1px var(--fl-edge-card),0 20px 50px -20px rgba(0,0,0,.8)}
+.mono{font-family:var(--fl-font-mono)}
+.icon{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:#C9CCCF}
+.icon svg{width:21px;height:21px}
+.card{margin:10px 16px 0;padding:2px 0;border-radius:18px;background:var(--fl-ground-card);box-shadow:var(--fl-shadow-card)}
+.lbl{font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--fl-text-muted)}
+
+/* A list's screen (mockup 14) */
+.top{display:flex;align-items:center;justify-content:space-between;padding:26px 8px 8px 20px}
+.top h3{margin:0;font-size:28px;font-weight:700;letter-spacing:-.025em;color:var(--fl-text-heading-soft)}
+.top h3 span{color:#fff}
+.top div{display:flex}
+.triage{display:inline-flex;align-items:center;gap:8px;height:40px;margin:-6px 0 0 20px;font-size:15px;color:var(--fl-text-secondary)}
+.triage svg{width:12px;height:12px;stroke-width:2.6;color:var(--fl-text-muted)}
+.row{position:relative;display:flex;align-items:flex-start;gap:14px;min-height:56px;padding:16px 16px 14px 20px;font-size:16px;color:var(--fl-text-body)}
+.row+.row{border-top:1px solid var(--fl-edge-divider)}
+.row p{flex:1;margin:0;line-height:1.4}
+.sub{display:flex;align-items:center;gap:6px;margin-top:5px;font-size:12.5px;color:var(--fl-text-muted)}
+.sub svg{width:13px;height:13px}
+.row i{position:absolute;left:4px;top:16px;bottom:14px;border-radius:3px}
+.hi{width:4px;background:#fff}.md{width:3px;background:var(--fl-accent)}.lo{width:2px;background:#55585D}
+.box{width:24px;height:24px;border-radius:8px;border:1.5px solid var(--fl-checkbox-border);flex:0 0 auto}
+.nav{position:absolute;left:0;right:0;bottom:0;height:80px;display:flex;padding:0 8px;background:var(--fl-ground-sidebar);border-top:1px solid var(--fl-edge-divider)}
+.nav span{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;padding-top:13px;font-size:12.5px;color:var(--fl-text-secondary)}
+.nav b{width:60px;height:32px;border-radius:16px;display:flex;align-items:center;justify-content:center}
+.nav .on{color:#fff;font-weight:500}.nav .on b{background:var(--fl-strong-bg);color:var(--fl-strong-fg)}
+.fab{position:absolute;right:18px;bottom:98px;width:60px;height:60px;border-radius:18px;background:var(--fl-strong-bg);color:var(--fl-strong-fg);display:flex;align-items:center;justify-content:center;box-shadow:0 6px 16px rgba(0,0,0,.55)}
+.fab svg{width:26px;height:26px;stroke-width:2.2}
+.undo{position:absolute;left:12px;right:12px;bottom:94px;height:54px;padding:0 22px 0 18px;border-radius:14px;background:var(--fl-ground-tile);box-shadow:0 0 0 1px var(--fl-edge-chip),0 10px 24px -6px rgba(0,0,0,.7);display:flex;align-items:center;justify-content:space-between;font-size:15px}
+.undo b{font-weight:600;color:#fff}
+
+/* Triage */
+.bar{display:flex;align-items:center;height:64px;padding:12px 8px 0}
+.bar .n{flex:1;text-align:center;font-size:13.5px;color:#C9CCCF}
+.bar .side{width:88px;display:flex}
+.bar .side:last-child{justify-content:flex-end}
+.text{height:44px;padding:0 12px;font-size:15px;font-weight:600;color:#fff;display:flex;align-items:center}
+.track{height:3px;margin:6px 20px 0;border-radius:2px;background:var(--fl-ground-tile)}
+.track div{height:100%;border-radius:2px;background:var(--fl-strong-bg)}
+.big{position:absolute;left:16px;right:16px;top:92px;bottom:314px;margin:0;padding:22px 20px 16px;display:flex;flex-direction:column;overflow:hidden}
+.big .when{font-size:12.5px;color:var(--fl-text-muted)}
+.big h4{margin:10px 0 0;font-size:22px;line-height:1.3;font-weight:600;letter-spacing:-.01em;color:#fff}
+.big .notes{position:relative;flex:1;min-height:0;margin-top:14px;overflow:hidden;font-size:16px;line-height:1.6;color:var(--fl-text-body)}
+.big .notes p{margin:0 0 10px}
+.big .fade{position:absolute;left:0;right:0;bottom:0;height:56px;background:linear-gradient(transparent,var(--fl-ground-card))}
+.shot{height:150px;border-radius:12px;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);display:flex;align-items:center;justify-content:center;color:var(--fl-text-muted)}
+.shot svg{width:26px;height:26px}
+.chips{display:flex;gap:8px;padding-top:14px}
+.chip{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 13px;border-radius:10px;font-size:14px;color:var(--fl-text-secondary);box-shadow:inset 0 0 0 1px var(--fl-edge-float)}
+.chip svg{width:15px;height:15px}
+.chip.set{background:var(--fl-ground-tile);color:var(--fl-text-primary);box-shadow:inset 0 0 0 1px var(--fl-edge-chip)}
+.chip i{width:4px;height:14px;border-radius:3px}
+.dock{position:absolute;left:0;right:0;bottom:0;height:298px;padding:16px 16px 0;border-top:1px solid var(--fl-edge-divider);background:var(--fl-ground-sidebar)}
+.to{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 16px}
+.to button{height:52px;color:#fff;padding:0 14px;border-radius:12px;display:flex;align-items:center;gap:10px;font-size:15.5px;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip)}
+.to svg{width:17px;height:17px;color:var(--fl-text-muted)}
+.to .all{background:none;color:var(--fl-text-secondary)}
+.acts{display:flex;gap:8px}
+.acts button{flex:1;height:68px;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-size:13px;color:#C9CCCF;background:var(--fl-ground-card);box-shadow:inset 0 0 0 1px var(--fl-edge-card)}
+
+/* Sheets */
+.dim{position:absolute;inset:0;background:var(--fl-spotlight-dim)}
+.sheet{position:absolute;left:0;right:0;bottom:0;padding:10px 12px 22px;border-radius:22px 22px 0 0;background:var(--fl-ground-float);box-shadow:0 0 0 1px var(--fl-edge-float)}
+.grab{width:36px;height:4px;margin:0 auto 14px;border-radius:2px;background:#3A3D42}
+.sheet h5{margin:0 8px 10px;font-size:17px;font-weight:600;color:#fff}
+.find{height:48px;margin:0 4px 8px;padding:0 14px;border-radius:14px;display:flex;align-items:center;gap:10px;font-size:16px;color:var(--fl-text-faint);background:var(--fl-ground-well);box-shadow:inset 0 0 0 1px var(--fl-edge-card)}
+.item{height:52px;padding:0 10px;display:flex;align-items:center;gap:14px;font-size:16px;color:var(--fl-text-body);border-radius:12px}
+.item svg{color:#C9CCCF}
+.item .c{margin-left:auto;font-size:12.5px;color:var(--fl-text-muted)}
+.item.new{box-shadow:inset 0 0 0 1px var(--fl-edge-chip);background:var(--fl-ground-tile);color:#fff}
+
+/* The end */
+.end{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;padding:0 28px 60px}
+.end h4{margin:0;font-size:30px;font-weight:700;letter-spacing:-.03em;color:var(--fl-text-heading-soft)}
+.end h4 span{color:#fff}
+.sum{margin:24px 0 0;padding:4px 0}
+.sum div{display:flex;align-items:center;gap:14px;height:54px;padding:0 18px;font-size:16px;color:var(--fl-text-body)}
+.sum div+div{border-top:1px solid var(--fl-edge-divider)}
+.sum svg{color:var(--fl-text-muted)}
+.sum b{margin-left:auto;font-weight:500;color:#fff}
+.main{position:absolute;left:16px;right:16px;bottom:30px;height:54px;border-radius:14px;background:var(--fl-strong-bg);color:var(--fl-strong-fg);font-size:16px;font-weight:600}
+
+/* Selecting */
+.pickbar{display:flex;align-items:center;padding:20px 8px 6px;height:76px}
+.pickbar h3{flex:1;margin:0 0 0 4px;font-size:20px;font-weight:600;color:#fff}
+.mark{width:24px;height:24px;border-radius:50%;border:1.5px solid var(--fl-checkbox-border);flex:0 0 auto;display:flex;align-items:center;justify-content:center}
+.mark svg{width:14px;height:14px;stroke-width:3}
+.row.sel{background:#1F2124;color:#fff}
+.row.sel .mark{background:var(--fl-strong-bg);border-color:var(--fl-strong-bg);color:var(--fl-strong-fg)}
+.clip{overflow:hidden}
+.tools{position:absolute;left:0;right:0;bottom:0;height:92px;padding:10px 8px 0;display:flex;background:var(--fl-ground-sidebar);border-top:1px solid var(--fl-edge-divider)}
+.tools button{flex:1;height:62px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;font-size:12.5px;color:#C9CCCF}
+.tools svg{width:21px;height:21px}
+</style>
+</head>
+<body>
+<svg style="display:none">
+<symbol id="sort" viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></symbol>
+<symbol id="more" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></g></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+<symbol id="keep" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
+<symbol id="pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7"/></symbol>
+<symbol id="bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4"/></symbol>
+<symbol id="flag" viewBox="0 0 24 24"><path d="M6 21V4h11l-2 4 2 4H6"/></symbol>
+<symbol id="hash" viewBox="0 0 24 24"><path d="M9 4 7 20M17 4l-2 16M4 9h16M4 15h16"/></symbol>
+<symbol id="lists" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5"/></symbol>
+<symbol id="inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+<symbol id="move" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 13h6M12.5 10.5 15 13l-2.5 2.5"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
+<symbol id="note" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM9 12h7M9 16h5"/></symbol>
+<symbol id="image" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m5 18 5-5 3 3 3-3 4 4"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+<symbol id="pick" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.3 2.4 2.4 4.6-5"/></symbol>
+</svg>
+<div class="page">
+<div class="head"><h1>Flint for Android: Triage and selecting tasks</h1><span>D-213 · MOB-16, MOB-17 · planned for 1.2 · 412 × 915</span></div>
+
+<h2>Triage: Inbox, one task at a time</h2>
+<p class="lead">Everything you press is in the lower third, for one thumb. The card has no swipes: in a list a swipe to the right completes, and here it would have to mean something else.</p>
+<div class="screens">
+
+<figure data-name="inbox"><figcaption><b>Inbox</b>“Triage · 8” under the title starts it.</figcaption>
+<div class="ph">
+<div class="top"><h3>Inbox <span>· 8 open</span></h3><div><span class="icon"><svg><use href="#sort"/></svg></span><span class="icon"><svg><use href="#more"/></svg></span></div></div>
+<button class="triage">Triage · 8 <svg><use href="#chev"/></svg></button>
+<div class="card">
+<div class="row"><i class="hi"></i><span class="box"></span><p>Look into the flaky upload test<span class="sub"><svg><use href="#bell"/></svg><span class="mono">15:00</span></span></p></div>
+<div class="row"><span class="box"></span><p>Ask about the staging DNS change</p></div>
+<div class="row"><span class="box"></span><p>Try the new keyboard layout for a week</p></div>
+<div class="row"><span class="box"></span><p>Reply to Alex about the offsite</p></div>
+<div class="row"><i class="lo"></i><span class="box"></span><p>Photo of the whiteboard from the retro<span class="sub"><svg><use href="#image"/></svg>1 image</span></p></div>
+<div class="row"><span class="box"></span><p>Read the post about cache headers<span class="sub"><svg><use href="#note"/></svg>notes</span></p></div>
+<div class="row"><i class="md"></i><span class="box"></span><p>Book the train to the Contoso workshop</p></div>
+<div class="row"><span class="box"></span><p>Buy oat milk and coffee</p></div>
+</div>
+<span class="fab"><svg><use href="#plus"/></svg></span>
+<div class="nav"><span><b><svg><use href="#sun"/></svg></b>Today</span><span class="on"><b><svg><use href="#inbox"/></svg></b>Inbox · 8</span><span><b><svg><use href="#lists"/></svg></b>Lists</span></div>
+</div></figure>
+
+<figure data-name="card"><figcaption><b>A task</b>Oldest first. One tap on a list moves it and brings the next. Priority, Pin and Reminder stay on the card.</figcaption>
+<div class="ph">
+<div class="bar"><span class="side"><span class="icon"><svg><use href="#x"/></svg></span></span><span class="n mono">1 of 8</span><span class="side"></span></div>
+<div class="track"><div style="width:3%"></div></div>
+<div class="card big"><span class="when">Captured 2 March, 18:20</span><h4>Buy oat milk and coffee</h4><div class="notes"></div>
+<div class="chips"><span class="chip"><svg><use href="#flag"/></svg>Priority</span><span class="chip"><svg><use href="#pin"/></svg>Pin</span><span class="chip"><svg><use href="#bell"/></svg>Reminder</span></div></div>
+<div class="dock"><span class="lbl">Move to</span>
+<div class="to"><button><svg><use href="#hash"/></svg>Groceries</button><button><svg><use href="#hash"/></svg>Unicorn</button><button><svg><use href="#hash"/></svg>Home</button><button class="all"><svg><use href="#lists"/></svg>All lists…</button></div>
+<div class="acts"><button><svg><use href="#trash"/></svg>Delete</button><button><svg><use href="#check"/></svg>Done</button><button><svg><use href="#keep"/></svg>Keep</button></div></div>
+</div></figure>
+
+<figure data-name="notes"><figcaption><b>With notes, after a move</b>Undo is in the header, so no bar covers the buttons. The arrow goes back a card; a tap on the card opens the task.</figcaption>
+<div class="ph">
+<div class="bar"><span class="side"><span class="icon"><svg><use href="#x"/></svg></span><span class="icon"><svg><use href="#back"/></svg></span></span><span class="n mono">4 of 8</span><span class="side"><span class="text">Undo</span></span></div>
+<div class="track"><div style="width:36%"></div></div>
+<div class="card big"><span class="when">Captured yesterday, 11:42</span><h4>Photo of the whiteboard from the retro</h4><div class="notes"><p>The three things we want to try in the next sprint, before someone wipes it.</p><div class="shot"><svg><use href="#image"/></svg></div><p style="margin-top:12px">Ask Alex which of them needs a ticket.</p><div class="fade"></div></div>
+<div class="chips"><span class="chip set"><i class="hi"></i>High</span><span class="chip set"><svg><use href="#pin"/></svg>Pinned</span><span class="chip"><svg><use href="#bell"/></svg>Reminder</span></div></div>
+<div class="dock"><span class="lbl">Move to</span>
+<div class="to"><button><svg><use href="#hash"/></svg>Groceries</button><button><svg><use href="#hash"/></svg>Unicorn</button><button><svg><use href="#hash"/></svg>Home</button><button class="all"><svg><use href="#lists"/></svg>All lists…</button></div>
+<div class="acts"><button><svg><use href="#trash"/></svg>Delete</button><button><svg><use href="#check"/></svg>Done</button><button><svg><use href="#keep"/></svg>Keep</button></div></div>
+</div></figure>
+
+<figure data-name="lists"><figcaption><b>All lists…</b>Last used first; a name that isn’t there yet makes a new list.</figcaption>
+<div class="ph">
+<div class="bar"><span class="side"><span class="icon"><svg><use href="#x"/></svg></span></span><span class="n mono">1 of 8</span><span class="side"></span></div>
+<div class="track"><div style="width:3%"></div></div>
+<div class="card big"><span class="when">Captured 2 March, 18:20</span><h4>Buy oat milk and coffee</h4></div>
+<div class="dim"></div>
+<div class="sheet"><div class="grab"></div><h5>Move to</h5><div class="find"><svg><use href="#search"/></svg>Find or name a list</div>
+<div class="item"><svg><use href="#lists"/></svg>Groceries<span class="c mono">4</span></div>
+<div class="item"><svg><use href="#lists"/></svg>Unicorn<span class="c mono">9</span></div>
+<div class="item"><svg><use href="#lists"/></svg>Home<span class="c mono">6</span></div>
+<div class="item"><svg><use href="#lists"/></svg>Reading<span class="c mono">11</span></div>
+<div class="item"><svg><use href="#lists"/></svg>Infra<span class="c mono">3</span></div>
+<div class="item"><svg><use href="#lists"/></svg>Trip to Kazbegi<span class="c mono">7</span></div>
+<div class="item"><svg><use href="#plus"/></svg>New list</div></div>
+</div></figure>
+
+<figure data-name="end"><figcaption><b>The end</b>Each task counted once, by what happened to it last. Closed half-way, it goes on where you stopped.</figcaption>
+<div class="ph"><div class="end"><h4>Inbox is <span>sorted.</span></h4>
+<div class="card sum" style="margin:24px 0 0">
+<div><svg><use href="#move"/></svg>Moved<b class="mono">4</b></div><div><svg><use href="#check"/></svg>Done<b class="mono">2</b></div><div><svg><use href="#trash"/></svg>Deleted<b class="mono">1</b></div><div><svg><use href="#inbox"/></svg>Kept in Inbox<b class="mono">1</b></div></div></div>
+<button class="main">Back to Inbox</button></div></figure>
+</div>
+
+<h2>Selecting several tasks</h2>
+<p class="lead">The same in every list. While selecting, rows don’t swipe or drag, and the + button and the bottom bar make room for the actions.</p>
+<div class="screens">
+
+<figure data-name="menu"><figcaption><b>Holding a task</b>Its menu, as today, with Select at the top.</figcaption>
+<div class="ph">
+<div class="top"><h3>Unicorn <span>· 6 open</span></h3><div><span class="icon"><svg><use href="#sort"/></svg></span><span class="icon"><svg><use href="#more"/></svg></span></div></div>
+<div class="card"><div class="row"><i class="hi"></i><span class="box"></span><p>Fix the login redirect loop on staging</p></div><div class="row"><i class="md"></i><span class="box"></span><p>Review Alex’s pull request</p></div><div class="row"><span class="box"></span><p>Write the release notes for 2.4</p></div></div>
+<div class="dim"></div>
+<div class="sheet"><div class="grab"></div><h5>Review Alex’s pull request</h5>
+<div class="item new"><svg><use href="#pick"/></svg>Select</div>
+<div class="item"><svg><use href="#pin"/></svg>Pin to Today</div>
+<div class="item"><svg><use href="#flag"/></svg>Priority</div>
+<div class="item"><svg><use href="#bell"/></svg>Reminder</div>
+<div class="item"><svg><use href="#move"/></svg>Move to a list</div>
+<div class="item"><svg><use href="#copy"/></svg>Duplicate</div>
+<div class="item"><svg><use href="#note"/></svg>Convert to a note</div>
+<div class="item"><svg><use href="#trash"/></svg>Delete</div></div>
+</div></figure>
+
+<figure data-name="selecting"><figcaption><b>Selecting</b>A tap anywhere on a row marks it. Round marks, so they aren’t taken for “done”. Back or × ends it.</figcaption>
+<div class="ph">
+<div class="pickbar"><span class="icon"><svg><use href="#x"/></svg></span><h3>3 selected</h3><span class="text">All</span></div>
+<div class="card clip">
+<div class="row"><i class="hi"></i><span class="mark"></span><p>Fix the login redirect loop on staging<span class="sub"><svg><use href="#pin"/></svg>Today</span></p></div>
+<div class="row sel"><i class="md"></i><span class="mark"><svg><use href="#check"/></svg></span><p>Review Alex’s pull request<span class="sub"><svg><use href="#bell"/></svg><span class="mono">15:00</span></span></p></div>
+<div class="row"><span class="mark"></span><p>Write the release notes for 2.4</p></div>
+<div class="row sel"><span class="mark"><svg><use href="#check"/></svg></span><p>Clean up the old feature flags</p></div>
+<div class="row sel"><i class="lo"></i><span class="mark"><svg><use href="#check"/></svg></span><p>Rename the build cache folder<span class="sub"><svg><use href="#note"/></svg>notes · 1 of 2 subtasks</span></p></div>
+<div class="row"><span class="mark"></span><p>Ask acme for the test account</p></div>
+</div>
+<div class="tools"><button><svg><use href="#move"/></svg>Move</button><button><svg><use href="#check"/></svg>Done</button><button><svg><use href="#pin"/></svg>Pin</button><button><svg><use href="#flag"/></svg>Priority</button><button><svg><use href="#trash"/></svg>Delete</button></div>
+</div></figure>
+
+<figure data-name="after"><figcaption><b>After Move</b>One Undo for all of them. Move, Done and Delete end the selection; Pin and Priority leave it, for the next action.</figcaption>
+<div class="ph">
+<div class="top"><h3>Unicorn <span>· 3 open</span></h3><div><span class="icon"><svg><use href="#sort"/></svg></span><span class="icon"><svg><use href="#more"/></svg></span></div></div>
+<div class="card">
+<div class="row"><i class="hi"></i><span class="box"></span><p>Fix the login redirect loop on staging<span class="sub"><svg><use href="#pin"/></svg>Today</span></p></div>
+<div class="row"><span class="box"></span><p>Write the release notes for 2.4</p></div>
+<div class="row"><span class="box"></span><p>Ask acme for the test account</p></div></div>
+<span class="fab" style="bottom:98px"><svg><use href="#plus"/></svg></span>
+<div class="undo" style="bottom:26px"><span>3 tasks moved to Infra</span><b>Undo</b></div>
+</div></figure>
+</div>
+</div>
+</body>
+</html>

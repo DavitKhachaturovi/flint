@@ -1,13 +1,15 @@
 import { fromDate, describeTime, parseTime, toDate, type LocalDateTime } from '@flint/core/time';
-import { useState, type ReactElement } from 'react';
+import { useRef, useState, type ComponentRef, type ReactElement } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { appState } from '../app-state';
 import { useFlint } from '../flint';
 import { color, font, radius } from '../theme';
 import { Button, Chip, PriorityMark, type Priority } from '../ui/parts';
 import type { IconName } from '../ui/icons';
 import { Sheet, SheetRow } from '../ui/Sheet';
 import { TimeWheels } from '../ui/Wheels';
-import { INBOX } from '../workspace/workspace';
+import { moveTargets } from '../workspace/recent-lists';
+import { INBOX, type MoveTarget } from '../workspace/workspace';
 
 /** The pickers and menus that rise over a screen (docs/03 §8). */
 
@@ -34,28 +36,64 @@ export function PrioritySheet(props: {
   );
 }
 
+/**
+ * TASK-11, mockup 20: the task lists, last used first, found by what is typed; a name that isn't
+ * there yet makes a new list.
+ */
 export function MoveSheet(props: {
   readonly from: string;
-  readonly onPick: (listId: string) => void;
+  readonly onPick: (to: MoveTarget) => void;
   readonly onClose: () => void;
 }): ReactElement {
   const { workspace } = useFlint();
+  const [typed, setTyped] = useState('');
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const name = typed.trim();
+  const wanted = name.toLowerCase();
+  const infos = workspace.listInfos();
+  const lists = moveTargets(infos, appState().recentLists ?? [], props.from).filter((list) =>
+    list.name.toLowerCase().includes(wanted),
+  );
+  const open = new Map(
+    workspace
+      .listsView()
+      .items.flatMap((item) => (item.kind === 'group' ? item.lists : [item.list]))
+      .map((list) => [list.id, list.open]),
+  );
+  const problem = name === '' ? null : workspace.nameProblem(name);
   return (
     <Sheet label="Move to" onClose={props.onClose}>
       <Text style={styles.title}>Move to</Text>
-      <ScrollView style={styles.scroll}>
-        {workspace
-          .listInfos()
-          .filter(({ mode }) => mode === 'tasks')
-          .map(({ id, name }) => (
-            <SheetRow
-              key={id}
-              text={name}
-              icon={id === INBOX ? 'inbox' : 'lists'}
-              on={id === props.from}
-              onPress={() => (id === props.from ? props.onClose() : props.onPick(id))}
-            />
-          ))}
+      <TextInput
+        ref={field}
+        accessibilityLabel="Find or name a list"
+        placeholder="Find or name a list"
+        placeholderTextColor={color.textFaint}
+        cursorColor={color.accent}
+        selectionColor={color.accent}
+        returnKeyType="done"
+        value={typed}
+        onChangeText={setTyped}
+        style={[styles.field, styles.find]}
+      />
+      <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
+        {lists.map(({ id, name: text }) => (
+          <SheetRow
+            key={id}
+            text={text}
+            icon={id === INBOX ? 'inbox' : 'lists'}
+            {...((open.get(id) ?? 0) > 0 && { detail: String(open.get(id)) })}
+            onPress={() => props.onPick(id)}
+          />
+        ))}
+        {problem === null && (
+          <SheetRow
+            icon="plus"
+            text={name === '' ? 'New list' : `New list “${name}”`}
+            onPress={() => (name === '' ? field.current?.focus() : props.onPick({ newList: name }))}
+          />
+        )}
+        {problem !== null && lists.length === 0 && <Text style={styles.problem}>{problem}</Text>}
       </ScrollView>
     </Sheet>
   );
@@ -64,7 +102,7 @@ export function MoveSheet(props: {
 const DAYS = 21;
 
 /** CAP-11, D-70: a day, then the time with wheels; it starts at the reminder's own time. */
-function DayAndTime(props: {
+export function DayAndTime(props: {
   readonly at: number | null;
   readonly onPick: (at: LocalDateTime) => void;
 }): ReactElement {
@@ -299,6 +337,7 @@ const styles = StyleSheet.create({
   days: { gap: 8 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   grow: { flex: 1 },
+  find: { flexGrow: 0 },
   field: {
     flexGrow: 1,
     flexShrink: 1,

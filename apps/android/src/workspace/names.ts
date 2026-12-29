@@ -24,6 +24,16 @@ export function shownName(name: string, now: Date): string {
     : `Quick note, ${dayName(made, now)}`;
 }
 
+/** On a Triage card: `Captured today, 08:41`, `Captured 7 March, 18:20`; null when not known. */
+export function capturedWhen(added: string, now: Date): string | null {
+  const at = new Date(added);
+  if (Number.isNaN(at.getTime())) return null;
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const days = Math.ceil((midnight - at.getTime()) / 86_400_000);
+  const day = days <= 0 ? 'today' : days === 1 ? 'yesterday' : dayName(at, now);
+  return `Captured ${day}, ${added.slice(11, 16)}`;
+}
+
 /** When a picture was captured, from `2026-03-10T08:41`: `captured 08:41`, `captured 7 March`. */
 export function capturedLabel(added: string, now: Date): string | null {
   const at = new Date(added);

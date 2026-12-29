@@ -10,6 +10,7 @@ import type { Found, Part } from '../workspace/search';
 /** MOB-11: names, tasks and note texts, the words that match shown bright. */
 export function Search(props: {
   readonly onBack: () => void;
+  /** A list or a note; a match in a note's text opens it at that line (`found.line`). */
   readonly onList: (found: Found) => void;
   readonly onTask: (key: string) => void;
 }): ReactElement {

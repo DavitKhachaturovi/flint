@@ -65,6 +65,8 @@ export interface TodayView {
   readonly high: readonly TaskRow[];
   /** The next reminder still to come today. */
   readonly next: TaskRow | null;
+  /** The ones after it, soonest first (MOB-14). */
+  readonly later: readonly TaskRow[];
   readonly remindersLeft: number;
   readonly overdue: readonly TaskRow[];
   readonly progress: { readonly done: number; readonly total: number };

@@ -191,6 +191,36 @@ export function Today(props: {
           </Animated.View>
         )}
 
+        {today.later.length > 0 && (
+          <Animated.View
+            entering={FadeIn.duration(duration.state)}
+            exiting={FadeOut.duration(duration.fast)}
+            layout={LinearTransition.duration(duration.state)}
+            style={styles.card}
+          >
+            {today.later.map((task) => (
+              <Animated.View
+                key={task.key}
+                entering={FadeIn.duration(duration.state)}
+                exiting={FadeOut.duration(duration.fast)}
+                layout={LinearTransition.duration(duration.state)}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => actions.open(task)}
+                  style={({ pressed }) => [styles.laterRow, pressed && styles.pressed]}
+                >
+                  <Text style={styles.laterTime}>{clock(task.reminder?.at ?? 0)}</Text>
+                  <Text numberOfLines={1} style={styles.laterTitle}>
+                    {task.title}
+                  </Text>
+                  <Text style={styles.count}>{untilLabel(task.reminder?.at ?? 0, now)}</Text>
+                </Pressable>
+              </Animated.View>
+            ))}
+          </Animated.View>
+        )}
+
         <Animated.View layout={LinearTransition.duration(duration.state)} style={styles.card}>
           <View style={styles.sectionHead}>
             <Label>Focus · pinned</Label>
@@ -319,6 +349,15 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     color: color.textHighlight,
   },
+  laterRow: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 18,
+  },
+  laterTime: { fontFamily: font.mono, fontSize: 14, color: color.textPrimary },
+  laterTitle: { flex: 1, fontFamily: font.regular, fontSize: 15, color: color.textBody },
   nextFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sectionHead: {
     flexDirection: 'row',

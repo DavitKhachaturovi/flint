@@ -35,6 +35,7 @@ import { titlePlain } from '@flint/core/markdown';
 import {
   isValidListName,
   normalizeListName,
+  paragraphAfter,
   parseCapture,
   taskLabel,
   type CaptureParse,
@@ -106,6 +107,9 @@ interface Loaded {
 }
 
 type Undo = (now: Date) => Promise<void>;
+
+/** A list, or one to make for what is moved. */
+export type MoveTarget = string | { readonly newList: string };
 
 /** What a change did, for the undo bar; `listId` is where it can be seen. */
 export interface Done {
@@ -192,6 +196,8 @@ export class Workspace {
   private readonly ownListeners = new Set<() => void>();
   /** Goes up with every change, so screens know to look again. */
   version = 0;
+  /** Goes up with every change made here: the same as before, and Undo is still for that one. */
+  ownChanges = 0;
   /** This phone's name, for conflict callouts (docs/04 §7). */
   device = 'THIS PHONE';
 
@@ -445,6 +451,7 @@ export class Workspace {
       open: open.length,
       high,
       next: coming[0] ?? null,
+      later: coming.slice(1),
       remindersLeft: coming.length,
       overdue,
       progress: { done: [...counted.values()].filter(Boolean).length, total: counted.size },
@@ -482,7 +489,10 @@ export class Workspace {
   /** One change after another; every one ends with the screens looking again. */
   private run<T>(work: () => Promise<T>, by: 'user' | 'sync' = 'user'): Promise<T> {
     const start = (): Promise<T> => {
-      if (by === 'user') this.undoText = null;
+      if (by === 'user') {
+        this.undoText = null;
+        this.ownChanges++;
+      }
       return work();
     };
     const next = this.queue.then(start, start).finally(async () => {
@@ -743,31 +753,42 @@ export class Workspace {
 
   /** TASK-12: into the Trash first, so it is never only in memory. */
   deleteTask(key: string, now: Date): Promise<Done | null> {
+    return this.deleteTasks([key], now);
+  }
+
+  /** Each into a Trash file of its own, all of them back with one undo (TASK-07). */
+  deleteTasks(keys: readonly string[], now: Date): Promise<Done | null> {
     return this.run(async () => {
-      const listId = this.locate(key);
-      if (listId === null) return null;
-      const list = this.find(listId);
+      const chosen = this.chosen(keys);
+      if (!chosen) return null;
+      const { list, tasks } = chosen;
       const { file } = list;
-      const task = findTask(file.document, key)?.task;
-      if (!task || file.readOnly !== null) return null;
-      const path = `${TRASH}/${stamp(now)}-task-${key.replace(/[^\w-]/g, '')}.md`;
-      const text = this.trashText(task, list, now);
-      await this.files.write(path, text);
+      const kept = tasks.map((task) => ({
+        path: `${TRASH}/${stamp(now)}-task-${task.key.replace(/[^\w-]/g, '')}.md`,
+        text: this.trashText(task, list, now),
+      }));
+      const written: string[] = [];
       let inverse: Op;
       try {
-        inverse = await this.apply(list, deleteTask(file.path, key), now);
+        for (const { path, text } of kept) {
+          written.push(path);
+          await this.files.write(path, text);
+        }
+        const op = bulk(tasks.map(({ key }) => deleteTask(file.path, key)));
+        if (!op) return null;
+        inverse = await this.apply(list, op, now);
       } catch (error) {
-        await this.files.remove(path).catch(() => undefined);
+        for (const path of written) await this.files.remove(path).catch(() => undefined);
         throw error;
       }
-      this.trashCount++;
-      this.remember(text);
+      this.trashCount += kept.length;
+      for (const { text } of kept) this.remember(text);
       this.lastUndo = async (later) => {
         await this.apply(this.at(file), inverse, later);
-        await this.files.remove(path);
-        this.trashCount--;
+        for (const { path } of kept) await this.files.remove(path);
+        this.trashCount -= kept.length;
       };
-      return { label: 'Task deleted', listId, key };
+      return this.said(list, tasks, 'Task deleted', 'deleted');
     });
   }
 
@@ -792,17 +813,30 @@ export class Workspace {
    * TASK-11: to the top of another list. The target is written first: stopped in between, there is
    * a copy, never a loss.
    */
-  moveTo(key: string, targetId: string, now: Date): Promise<Done | null> {
+  moveTo(key: string, to: MoveTarget, now: Date): Promise<Done | null> {
+    return this.moveTasks([key], to, now);
+  }
+
+  /**
+   * Together, in the order they have (D-29), with one undo (TASK-07). A new list is made for them;
+   * the undo removes it again, if nothing else came into it.
+   */
+  moveTasks(keys: readonly string[], to: MoveTarget, now: Date): Promise<Done | null> {
     return this.run(async () => {
-      const from = this.locate(key);
-      if (from === null || from === targetId) return null;
-      const source = this.find(from);
-      const target = this.find(targetId);
-      if (this.modeOf(target) === 'note' || source.file.readOnly !== null) return null;
+      const chosen = this.chosen(keys);
+      if (!chosen || (typeof to === 'string' && this.idOf(chosen.list) === to)) return null;
+      const { list: source, tasks } = chosen;
+      if (typeof to !== 'string') {
+        const problem = this.nameProblem(to.newList);
+        if (problem) throw new NameProblem(problem);
+      }
+      const made = typeof to === 'string' ? null : await this.create(to.newList.trim(), 'tasks');
+      const target = made ?? this.find(to as string);
+      if (this.modeOf(target) === 'note') return null;
       const op = moveTasksToList(
         new Map([source, target].map(({ file }) => [file.path, file.document])),
         source.file.path,
-        [key],
+        tasks.map(({ key }) => key),
         target.file.path,
       );
       if (op?.type !== 'batch') return null;
@@ -817,9 +851,134 @@ export class Workspace {
       this.lastUndo = async (later) => {
         await this.apply(this.at(sourceFile), removed, later);
         await this.apply(this.at(targetFile), inserted, later);
+        if (made) await this.dropEmpty(made);
       };
-      return { label: `Moved to ${this.nameOf(target)}`, listId: targetId, key };
+      const where = `moved to ${this.nameOf(target)}`;
+      return this.said(target, tasks, `M${where.slice(1)}`, where);
     });
+  }
+
+  // ── Several tasks at once (TASK-07, MOB-17): one change, one undo ──
+
+  /** The tasks of one list, in its order; a subtask whose task is chosen too goes with it. */
+  private chosen(
+    keys: readonly string[],
+  ): { readonly list: Loaded; readonly tasks: readonly TaskNode[] } | null {
+    const wanted = new Set(keys);
+    const list = this.taskLists().find(({ file }) =>
+      keys.some((key) => findTask(file.document, key)),
+    );
+    if (!list || list.file.readOnly !== null) return null;
+    const tasks = [...allTasks(list.file.document)]
+      .filter(({ task, parent }) => wanted.has(task.key) && !(parent && wanted.has(parent.key)))
+      .map(({ task }) => task);
+    return { list, tasks };
+  }
+
+  /** `Task deleted` for one, `3 tasks deleted` for more. */
+  private said(list: Loaded, tasks: readonly TaskNode[], one: string, many: string): Done {
+    const single = tasks.length === 1 ? tasks[0] : undefined;
+    return {
+      label: single ? one : `${tasks.length} tasks ${many}`,
+      listId: this.idOf(list),
+      key: single?.key ?? null,
+    };
+  }
+
+  /** `make` runs when its turn comes: it sees the tasks as every change before it left them. */
+  private onChosen(
+    keys: readonly string[],
+    make: (
+      list: Loaded,
+      tasks: readonly TaskNode[],
+    ) => {
+      readonly tasks: readonly TaskNode[];
+      readonly op: (task: TaskNode) => Op | null;
+      readonly said: readonly [one: string, many: string];
+    },
+    now: Date,
+  ): Promise<Done | null> {
+    return this.run(async () => {
+      const chosen = this.chosen(keys);
+      if (!chosen) return null;
+      const { list } = chosen;
+      const { tasks, op: opFor, said } = make(list, chosen.tasks);
+      const op = bulk(tasks.map(opFor));
+      if (!op) return null;
+      await this.change(list, op, '', '', now);
+      return this.said(list, tasks, ...said);
+    });
+  }
+
+  /** Completes the open ones; when none is open, reopens them all (D-77). */
+  toggleTasks(keys: readonly string[], now: Date): Promise<Done | null> {
+    return this.onChosen(
+      keys,
+      ({ file }, tasks) => {
+        const open = tasks.filter(({ line }) => line.status === ' ');
+        if (open.length === 0)
+          return {
+            tasks,
+            op: ({ key }) =>
+              uncompleteTask(
+                file.document,
+                file.path,
+                key,
+                (id) => this.completedAfter.get(id) ?? null,
+              ),
+            said: ['Task reopened', 'reopened'],
+          };
+        return {
+          tasks: open,
+          op: ({ key }) => {
+            const completion = completeTask(file.document, file.path, key, fromDate(now));
+            if (completion) this.completedAfter.set(key, completion.completedAfter);
+            return completion?.op ?? null;
+          },
+          said: ['Task completed', 'completed'],
+        };
+      },
+      now,
+    );
+  }
+
+  /** Only open tasks have a priority to set (TASK-07). */
+  prioritiseTasks(
+    keys: readonly string[],
+    priority: Priority | null,
+    now: Date,
+  ): Promise<Done | null> {
+    return this.onChosen(
+      keys,
+      ({ file }, tasks) => ({
+        tasks: tasks.filter(
+          ({ line }) => line.status === ' ' && (line.fields.priority?.value ?? null) !== priority,
+        ),
+        op: ({ key }) => setPriority(file.path, key, priority),
+        said: [
+          priority ? `Priority ${priority}` : 'No priority',
+          `set to ${priority ?? 'no'} priority`,
+        ],
+      }),
+      now,
+    );
+  }
+
+  pinTasks(keys: readonly string[], pinned: boolean, now: Date): Promise<Done | null> {
+    return this.onChosen(
+      keys,
+      ({ file }, all) => {
+        const tasks = all.filter(({ line }) => (line.fields.pinned !== undefined) !== pinned);
+        // On top of Today, in the order the list has them (D-90).
+        if (pinned) for (const { key } of [...tasks].reverse()) this.today.pinnedNow(key, now);
+        return {
+          tasks,
+          op: ({ key }) => setPinned(file.path, key, pinned),
+          said: pinned ? ['Pinned to Today', 'pinned to Today'] : ['Unpinned', 'unpinned'],
+        };
+      },
+      now,
+    );
   }
 
   // ── Capture (CAP-01 to CAP-05, MOB-02) ──
@@ -839,6 +998,7 @@ export class Workspace {
   /**
    * Saves a capture into the list it was opened from, or the one its `##` names. `links`: what was
    * added to it, `attachments/…`, and what else goes into its notes as it is (a shared text).
+   * `pinned`: added on Today (MOB-14, TODAY-01).
    */
   capture(
     text: string,
@@ -846,6 +1006,7 @@ export class Workspace {
     now: Date,
     links: readonly string[] = [],
     notes = '',
+    pinned = false,
   ): Promise<Done | null> {
     return this.run(async () => {
       const parsed = this.parse(text, now);
@@ -869,9 +1030,11 @@ export class Workspace {
         ...(body === '' ? {} : { body }),
         priority: parsed.priority,
         reminder: parsed.reminder,
+        pinned,
       });
       const done = await this.change(list, op, `Added to ${this.nameOf(list)}`, id, now);
       this.meta.touch([id], now, true);
+      if (pinned) this.today.pinnedNow(id, now);
       const undo = this.lastUndo;
       if (created && undo)
         this.lastUndo = async (later) => {
@@ -879,6 +1042,60 @@ export class Workspace {
           await this.dropEmpty(list);
         };
       return done;
+    });
+  }
+
+  /** CAP-12: today's latest quick note, or null; what a capture into a note goes to. */
+  latestQuickNote(now: Date): string | null {
+    const today = dayStamp(now);
+    let latest: { readonly id: string; readonly at: string } | null = null;
+    for (const list of this.lists) {
+      const id = this.idOf(list);
+      const at = this.isQuick(list) ? (this.meta.created(id) ?? '') : '';
+      // Made in the same minute, the later one in the list was made last.
+      if (at.startsWith(today) && list.file.readOnly === null && at >= (latest?.at ?? ''))
+        latest = { id, at };
+    }
+    return latest?.id ?? null;
+  }
+
+  /**
+   * CAP-12, MOB-14: a capture as a paragraph at the end of a note: `noteId`, today's latest quick
+   * note (`null`), or a new quick one (`'+'`, or when that note can't be written: a capture always
+   * lands somewhere). Nothing in it is shorthand.
+   */
+  captureToNote(
+    typed: string,
+    noteId: string | null,
+    now: Date,
+    links: readonly string[] = [],
+  ): Promise<Done | null> {
+    return this.run(async () => {
+      const text = [
+        typed.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd(),
+        ...links.map((link) => `![](${link})`),
+      ]
+        .filter((part) => part !== '')
+        .join('\n\n');
+      if (text === '') return null;
+      const wanted = noteId ?? this.latestQuickNote(now);
+      const there = this.lists.find((list) => this.idOf(list) === wanted);
+      const usable = there && this.modeOf(there) === 'note' && there.file.readOnly === null;
+      const note = usable ? there : await this.createQuick(now);
+      const before = serializeDocument(note.file.document);
+      const head = HEADER.exec(before)?.[0] ?? '';
+      const added = `${paragraphAfter(before.slice(head.length), text)}\n`;
+      const next = before + added.replace(/\r?\n/g, note.file.document.eol);
+      const label = usable ? `Added to ${shownName(note.name, now)}` : 'Added to a new quick note';
+      const op: Op = { type: 'setText', list: note.file.path, text: next };
+      const done = await this.change(note, op, label, '', now);
+      const undo = this.lastUndo;
+      if (!usable && undo)
+        this.lastUndo = async (later) => {
+          await undo(later);
+          await this.dropUnchanged(note, before);
+        };
+      return { ...done, key: null };
     });
   }
 
@@ -1183,16 +1400,21 @@ export class Workspace {
   /** NOTE-08: an untitled note named after now; left empty, it goes (`dropEmptyQuick`). */
   newQuickNote(now: Date): Promise<Done> {
     return this.run(async () => {
-      const { year, month, day, hour, minute } = fromDate(now);
-      const two = (value: number): string => String(value).padStart(2, '0');
-      const base = `Quick note ${year}-${two(month)}-${two(day)} ${two(hour)}${two(minute)}`;
-      let name = base;
-      for (let count = 2; this.nameProblem(name) !== null; count++) name = `${base} (${count})`;
-      const id = this.newId();
-      const list = await this.create(name, 'note', id, quickHeader(id));
+      const list = await this.createQuick(now);
       this.lastUndo = null;
       return { label: 'Quick note', listId: this.idOf(list), key: null };
     });
+  }
+
+  private async createQuick(now: Date): Promise<Loaded> {
+    const { year, month, day, hour, minute } = fromDate(now);
+    const two = (value: number): string => String(value).padStart(2, '0');
+    const base = `Quick note ${year}-${two(month)}-${two(day)} ${two(hour)}${two(minute)}`;
+    let name = base;
+    for (let count = 2; this.nameProblem(name) !== null; count++) name = `${base} (${count})`;
+    const id = this.newId();
+    this.meta.seen([id], now);
+    return this.create(name, 'note', id, quickHeader(id));
   }
 
   /** An untitled quick note nothing was written in is deleted for good when it is left (D-99). */

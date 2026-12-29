@@ -69,6 +69,23 @@ export function Check(props: {
   );
 }
 
+/** A selected row's mark (MOB-17, mockup 20): round, so that it isn't taken for "done". */
+export function Mark(props: { readonly on: boolean }): ReactElement {
+  return (
+    <Animated.View entering={ZoomIn.duration(duration.base)} style={[styles.check, styles.round]}>
+      {props.on && (
+        <Animated.View
+          entering={ZoomIn.springify().duration(duration.state)}
+          exiting={FadeOut.duration(duration.fast)}
+          style={[styles.checkOn, styles.round, styles.markOn]}
+        >
+          <Icon name="check" size={14} color={color.strongFg} weight={3} />
+        </Animated.View>
+      )}
+    </Animated.View>
+  );
+}
+
 const STRIPE = {
   high: { width: 4, backgroundColor: color.textHighlight },
   medium: { width: 3, backgroundColor: color.accent },
@@ -258,6 +275,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  round: { width: 24, height: 24, borderRadius: 12 },
+  markOn: { backgroundColor: color.strongBg },
   stripe: { position: 'absolute', left: 4, top: 14, bottom: 14, borderRadius: 3 },
   mark: { height: 14, borderRadius: 2 },
   label: {
