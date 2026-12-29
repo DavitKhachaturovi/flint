@@ -2,6 +2,17 @@
 
 Detailed notes for every build handed out (D-64). Newest first. The app's What's new card shows the shorter, plain-language [`whats-new.md`](whats-new.md) instead (D-117).
 
+## 1.12.4 (29 Dec 2026)
+
+Three small fixes for the desktop app, and the Google Drive client shared with the phone app.
+
+- **Triage (TASK-14; D-214):** Ctrl+Z after Keep only goes back to the card and changes nothing; it also took back the change before it, unseen, and the summary still counted that one. The next Ctrl+Z takes back the change before it.
+- **Old and unseen copies of a task in a space (SPACE-02; D-211; older):** two losses that only random runs had shown, both with Flint closed in the seconds in which a space is sent and a deleted list restored before the next sync: a new title nobody else had seen, and a tick from before the old copy. The copy last synced counts for a task only while the other side still has all its words, fields and its tick; where that can't be told, both versions stay as two tasks, which can now also happen without Flint having been closed. Your own lists merge as before.
+- **Fields (D-21; D-210; older):** a field whose value ends with a backslash, or has a bracket inside inline code, is written so that Flint reads it back as the same field. Fields that read back before are written exactly as before. A line already written the old way stays as it is: the field shows in the title, and a space before its closing bracket makes it a field again.
+- **Google Drive's client (MOB-13; D-165)** is in `packages/core` now, so that the phone app uses the same one; the desktop app sends the same requests as before.
+- **Known, rare:** three cases in spaces (docs/06 §0), one of which loses something for good: two members writing within about a second of each other, just after a deleted list was restored.
+- **Review and tests:** the spaces fix by one reviewer (six findings, all fixed or written down), stopped before and after every step of a round; the fields with 10,961 random lines, of which the old writer changed 138 and the new one none.
+
 ## 1.12.3 (29 Dec 2026)
 
 Moving the Flint folder leaves nothing behind, and the rest of the rare losses in sync that the last reviews found.
