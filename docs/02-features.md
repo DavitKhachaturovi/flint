@@ -1191,8 +1191,8 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - **Where it shows (Proposed):** the cloud on Lists and "Synced 2 min ago" on Today open a sheet with the state, what syncs, unresolved conflicts, what to do about a problem and Sync now. In Lists only what doesn't sync says so ("on this phone", "no longer synced"); a list with an unresolved conflict has the cloud with "!", and a task with one says "conflict". A list's, note's or group's menu has Sync with Google Drive or Stop syncing (on this phone, or everywhere). Settings → Sync has the account, What syncs, Chosen items, the other devices and Disconnect.
 - **A note open on the phone** takes another device's change where it differs, the cursor staying put. What is typed is saved over the text the editor started from: if another device's change came in between, both are kept, by the rules for two devices.
 
-### MOB-14 — Everyday things from the PC (1.1, D-213; built 29 Dec 2026)
-- **A title being edited shows its markdown** (LIST-02, D-52), as on the PC; otherwise it reads without it. In **1.0.0**: until then an edited title lost its links' addresses and its formatting.
+### MOB-14 — Everyday things from the PC (1.0.0, D-213; built 29 Dec 2026)
+- **A title being edited shows its markdown** (LIST-02, D-52), as on the PC; otherwise it reads without it. (Until 29 Dec 2026 an edited title lost its links' addresses and its formatting.)
 - **Subtasks** (TASK-04): a tap on one in a task's details opens its own details: title, notes, priority, reminder, delete; its row there shows its priority, reminder and notes as a task's row does. Holding one drags it among its siblings or, let go in place, opens its menu, as a task's row does (MOB-05).
 - **Links in a title** open: as chips under the title in the details, each with its short form (TASK-10) (**Proposed**: the title itself is a field, so a tap there edits). A task deleted or made a note from its own screen closes that screen.
 - **Search** opens a note at the line that matched, which flashes once (MOB-11 said so; it opened at the top).
@@ -1201,15 +1201,15 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - **Today's reminders:** under the next one, the others still to come today, quieter, a tap opening the task (TODAY-03).
 - **Capture into a quick note** (CAP-12): a note button beside the text switches it from a task to a quick note and back; what is typed stays, and the draft remembers it. It goes to the end of today's latest quick note, or into a new one; a tap on "to …" chooses another note. Nothing is shorthand then, and the keyboard's Enter is a new line (**Proposed**).
 
-### MOB-15 — Find in a note (1.1, NAV-06, D-213; built 29 Dec 2026)
+### MOB-15 — Find in a note (1.0.0, NAV-06, D-213; built 29 Dec 2026)
 - **Find in this note** in an open note's More, and a search button over a task's notes, which have no More (**Proposed**): a bar takes the header's place, with the field, "2 of 7", previous, next and close. The keyboard's search key goes to the next match. Matches are highlighted by the editor's own search; the current one is scrolled into view. Android's back closes the bar first.
 
-### MOB-16 — Triage (1.2, TASK-14, D-213; built 29 Dec 2026)
+### MOB-16 — Triage (1.0.0, TASK-14, D-213; built 29 Dec 2026)
 - Inbox's tasks one large card at a time, oldest first, opened from a quiet "Triage · N" line in Inbox. Move, Done and Delete go on to the next; priority, pin and reminder stay on the card; Keep goes on; back to the one before; a summary at the end. The rules are the PC's (D-113 to D-115). Mockup 20 (approved by Davit, 29 Dec 2026): the last three lists used are buttons, so moving is one tap; Undo is in the header; no swipes on the card (in a list, right completes); a tap on the card opens the task.
 - **As built (Proposed):** the list buttons keep their places while Triage is open (one that moved would be pressed by mistake); a list chosen in **All lists…** takes the last one's place. Undo takes back the last thing done, once (D-165 Q5), and is gone when something else was changed since, as in the task's own screen; after Keep it only goes back to the card. Closed half-way, also with Android's back, it goes on there while Flint runs; left at the end, it starts afresh. A long task scrolls inside its card, its subtasks under its notes.
 - **Move to** (TASK-11), here and everywhere on the phone: a field that finds a list by name, the lists last used first with their open counts, and **New list**, also with the name typed; its Undo takes the new list away again.
 
-### MOB-17 — Selecting several tasks (1.2, TASK-07, D-213; built 29 Dec 2026)
+### MOB-17 — Selecting several tasks (1.0.0, TASK-07, D-213; built 29 Dec 2026)
 - **Select** in a task's long-press menu starts it with that task marked; a tap then marks or unmarks a row, and a bar at the bottom has the count, Move, Done, Pin, Priority and Delete. Each action is one change with one Undo. Back or × ends it; dragging and swipes rest meanwhile. Mockup 20 (approved by Davit, 29 Dec 2026): round marks in place of the checkboxes, only while selecting (the PC has none: there the checkbox keeps meaning "done"), All in the header; Move, Done and Delete end the selection, Pin and Priority leave it.
 - **As built (Proposed):** in task lists and Inbox, not on Today (its rows are from several lists) and not for subtasks; All takes the open tasks. When every selected task is pinned, Pin reads **Unpin**; when all are done, Done reads **Reopen**. Unmarking the last one ends it, as does going elsewhere.
 
