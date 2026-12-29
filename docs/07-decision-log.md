@@ -2008,3 +2008,6 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Now** each field is written in the first form that Flint's own reader reads back with the same key and value: as before, else with a space before the closing bracket (as D-154 does before a table's pipe; Dataview reads it the same), else in the other kind of bracket. Fields that read back before are written exactly as before, and lines nobody edits stay byte for byte.
 - **Not repaired:** a line already written as `[path:: C:\dir\]` can't be told from text meant that way. Nothing in it is lost: it shows in the title, and a space before the bracket makes it a field again.
 - **Tests:** the example and its neighbours; a property test over values made of backslashes, brackets, code and spaces. Of 10,961 random lines with unknown fields, the old writer changed 138, the new one none.
+
+### D-214 — Triage's Ctrl+Z after Keep only goes back to the card (TASK-14, D-113)
+- **Date:** 29 Dec 2026 · **Status:** Built (Proposed) for the version after 1.12.3. Keep changes nothing, but Ctrl+Z after it also took back the change before it (a move, say) without showing it, and the summary still counted that change. Now it goes back to the kept card and changes nothing; the next Ctrl+Z takes back the change before it.
