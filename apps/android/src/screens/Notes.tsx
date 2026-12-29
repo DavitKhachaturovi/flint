@@ -1,13 +1,14 @@
 import { useMemo, useState, type ReactElement } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { appState, saveAppState } from '../app-state';
 import { useFlint } from '../flint';
-import { color, duration, font, radius } from '../theme';
+import { color, font, radius } from '../theme';
 import { ListLines, type GroupSummary } from '../ui/ListLines';
 import { NoteCard } from '../ui/NoteCard';
 import { PageTop } from '../ui/PageTop';
+import { ChoiceRow } from '../ui/ChoiceRow';
 import { IconButton } from '../ui/parts';
+import { Come } from '../ui/presence';
 import { shownName } from '../workspace/names';
 import {
   cardRows,
@@ -54,11 +55,7 @@ export function Notes(props: {
           onPress={() => props.onSort(cards)}
         />
       </PageTop>
-      <Animated.View
-        key={cards ? 'cards' : 'compact'}
-        entering={FadeIn.duration(duration.state)}
-        style={styles.screen}
-      >
+      <Come key={cards ? 'cards' : 'compact'} on fresh way="swap" style={styles.screen}>
         {cards ? (
           <Cards {...props} />
         ) : (
@@ -72,7 +69,7 @@ export function Notes(props: {
             foot={FOOT}
           />
         )}
-      </Animated.View>
+      </Come>
     </View>
   );
 }
@@ -121,11 +118,7 @@ function Cards(props: {
       contentContainerStyle={styles.cards}
       ListHeaderComponent={
         choices.length > 1 ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.filter}
-          >
+          <ChoiceRow bleed={0} ground={color.groundWindow}>
             {choices.map(([key, name, next]) => (
               <Pressable
                 key={key}
@@ -142,7 +135,7 @@ function Cards(props: {
                 <Text style={[styles.choiceText, key === on && styles.choiceTextOn]}>{name}</Text>
               </Pressable>
             ))}
-          </ScrollView>
+          </ChoiceRow>
         ) : undefined
       }
       ListEmptyComponent={<Text style={styles.empty}>{EMPTY}</Text>}
@@ -152,7 +145,7 @@ function Cards(props: {
             {item.name}
           </Text>
         ) : (
-          <Animated.View entering={FadeIn.duration(duration.base)} style={styles.pair}>
+          <Come on fresh way="swap" style={styles.pair}>
             {item.notes.map((note) => (
               <Card
                 key={note.list.id}
@@ -165,7 +158,7 @@ function Cards(props: {
               />
             ))}
             {item.notes.length === 1 && <View style={styles.screen} />}
-          </Animated.View>
+          </Come>
         )
       }
     />
@@ -205,7 +198,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   pressed: { opacity: 0.6 },
   cards: { paddingBottom: FOOT },
-  filter: { gap: 8, paddingHorizontal: 16 },
   choice: {
     height: 36,
     justifyContent: 'center',

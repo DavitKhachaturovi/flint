@@ -7,8 +7,8 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import { FlintContext, useFlint } from '../flint';
 import { duration } from '../theme';
+import { Held } from './Held';
 
 /** How far a page rises as it comes, as on the PC (docs/03 §5). */
 const RISE = 8;
@@ -59,10 +59,6 @@ export function TabPage(props: {
 }): ReactElement {
   const { on, index } = props;
   const { shown, come } = props.motion;
-  const flint = useFlint();
-  // Out of sight it keeps what it showed: a change elsewhere doesn't draw it until it is wanted.
-  const held = useRef({ flint, children: props.children });
-  if (on) held.current = { flint, children: props.children };
   const place = useAnimatedStyle(() =>
     shown.value === index
       ? {
@@ -77,9 +73,7 @@ export function TabPage(props: {
       importantForAccessibility={on ? 'auto' : 'no-hide-descendants'}
       style={[StyleSheet.absoluteFill, place]}
     >
-      <FlintContext.Provider value={held.current.flint}>
-        {held.current.children}
-      </FlintContext.Provider>
+      <Held on={on}>{props.children}</Held>
     </Animated.View>
   );
 }

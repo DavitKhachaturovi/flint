@@ -30,7 +30,7 @@ import {
   toEditor,
 } from '@flint/editor';
 import { useDOMImperativeHandle, type DOMImperativeFactory, type DOMProps } from 'expo/dom';
-import { memo, useEffect, useRef, type ReactElement, type Ref } from 'react';
+import { memo, useEffect, useRef, useState, type ReactElement, type Ref } from 'react';
 
 /**
  * What this page may do (docs/05 §8): run its own code and show local fonts and pictures; never ask
@@ -58,6 +58,12 @@ export interface NoteEditorHandle extends DOMImperativeFactory {
   run: (...args: unknown[]) => void;
 }
 
+/** Where a note was left: the line at the top of the screen, and how much of it was scrolled by. */
+export interface NotePlace {
+  readonly line: number;
+  readonly offset: number;
+}
+
 /** A note to show. A new `turn` opens it again, whatever the editor has. */
 export interface OpenNote {
   readonly turn: number;
@@ -66,6 +72,8 @@ export interface OpenNote {
   readonly readOnly: boolean;
   /** Opens there and lights it once: a line the search found, from 0 (MOB-14). */
   readonly line: number | null;
+  /** Where it was left (D-218). */
+  readonly place: NotePlace | null;
 }
 
 /**
@@ -111,6 +119,21 @@ function formatsAt(state: EditorState): string {
   return found.join(' ');
 }
 
+/** Scrolled by no more than its name and a line or two, a note is still at its start. */
+const AT_START = 60;
+
+/** The line at the top of the screen; null at the start, and for a text that is all on screen. */
+function placeOf(editor: EditorView): NotePlace | null {
+  const above = -editor.documentTop;
+  const end = editor.lineBlockAt(editor.state.doc.length).bottom;
+  if (above <= AT_START || end < window.innerHeight) return null;
+  const block = editor.lineBlockAtHeight(above);
+  return {
+    line: editor.state.doc.lineAt(block.from).number - 1,
+    offset: Math.max(0, Math.round(above - block.top)),
+  };
+}
+
 function NoteEditorDom(props: {
   readonly ref: Ref<NoteEditorHandle>;
   /** The Flint folder's address, for its pictures. */
@@ -123,6 +146,16 @@ function NoteEditorDom(props: {
   /** The note's name, large above its text (mockup 14); a task's title over its notes, smaller. */
   readonly title: string;
   readonly ofTask: boolean;
+  /** Its name can be typed in place (a note, not a task's notes); an untitled one starts empty. */
+  readonly naming: 'no' | 'yes' | 'untitled';
+  /** The cursor is in the name, or no more. */
+  readonly onNaming: (on: boolean) => Promise<void>;
+  /** Why a name can't be used, or null. */
+  readonly onCheckName: (turn: number, name: string) => Promise<string | null>;
+  /** Renamed, or not: then the old name is back. */
+  readonly onRename: (turn: number, name: string) => Promise<boolean>;
+  /** Where it is as it is left; null at its top. */
+  readonly onPlace: (turn: number, place: NotePlace | null) => Promise<void>;
   readonly onChange: (turn: number, text: string, moment: SaveMoment) => Promise<void>;
   /** Something is being typed: a sync leaves the note alone meanwhile. */
   readonly onTyping: (turn: number) => Promise<void>;
@@ -282,6 +315,12 @@ function NoteEditorDom(props: {
     const editor = view.current;
     host.current.classList.toggle('mono', note.mono);
     window.scrollTo(0, 0);
+    const { place } = note;
+    const back = place && place.line < state.doc.lines ? state.doc.line(place.line + 1) : null;
+    if (back) {
+      forceParsing(editor, back.to, 500);
+      editor.dispatch({ effects: EditorView.scrollIntoView(back.from, { y: 'start' }) });
+    }
     // Parsed as far as it shows, so the first picture has its checkboxes and not their markdown.
     forceParsing(editor, editor.viewport.to, 500);
     if (note.line !== null && note.line < state.doc.lines) {
@@ -290,9 +329,12 @@ function NoteEditorDom(props: {
       editor.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'center' }) });
       flashMatches(editor, [{ from, to }]);
     }
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => void latest.current.onReady(note.turn)),
-    );
+    requestAnimationFrame(() => {
+      // The lines above it have their true heights now.
+      if (back && place)
+        window.scrollBy(0, editor.documentTop + editor.lineBlockAt(back.from).top + place.offset);
+      requestAnimationFrame(() => void latest.current.onReady(note.turn));
+    });
   }, [turn]);
 
   useDOMImperativeHandle(
@@ -303,7 +345,11 @@ function NoteEditorDom(props: {
         const [id, detail] = args;
         if (!editor || typeof id !== 'string') return;
         if (id === 'flush') {
+          if (open.current) void latest.current.onPlace(open.current.turn, placeOf(editor));
           save(detail === 'leaving' ? 'leaving' : 'away');
+          // A name being typed is finished: hiding the keyboard doesn't take it out of its field.
+          const active = document.activeElement;
+          if (active instanceof HTMLElement && active.matches('.fl-phone-title')) active.blur();
           if (detail === 'leaving') editor.contentDOM.blur();
           return;
         }
@@ -348,9 +394,96 @@ function NoteEditorDom(props: {
       <style>{PAGE_CSS}</style>
       {/* One box: Expo's page lays out what is in it side by side. */}
       <div className="fl-phone-page">
-        <h1 className={props.ofTask ? 'fl-phone-title task' : 'fl-phone-title'}>{props.title}</h1>
+        {props.naming === 'no' ? (
+          <h1 className={props.ofTask ? 'fl-phone-title task' : 'fl-phone-title'}>{props.title}</h1>
+        ) : (
+          <NoteName
+            // Another note's name is another field: what was typed in this one never shows there.
+            key={props.note?.turn ?? 0}
+            turn={props.note?.turn ?? 0}
+            title={props.title}
+            untitled={props.naming === 'untitled'}
+            onNaming={props.onNaming}
+            onFocused={props.onFocused}
+            onCheck={props.onCheckName}
+            onRename={props.onRename}
+          />
+        )}
         <div ref={host} className="fl-phone-note" />
       </div>
+    </>
+  );
+}
+
+/** The note's name, typed where it stands (D-218); what is wrong with it is said under it. */
+function NoteName(props: {
+  readonly turn: number;
+  readonly title: string;
+  readonly untitled: boolean;
+  readonly onNaming: (on: boolean) => Promise<void>;
+  /** The keyboard can come: a page just opened doesn't bring it by itself. */
+  readonly onFocused: () => Promise<void>;
+  readonly onCheck: (turn: number, name: string) => Promise<string | null>;
+  readonly onRename: (turn: number, name: string) => Promise<boolean>;
+}): ReactElement {
+  const { title, untitled } = props;
+  const name = useRef<HTMLHeadingElement>(null);
+  const latest = useRef(props);
+  latest.current = props;
+  const [wrong, setWrong] = useState<string | null>(null);
+  const typed = (): string => (name.current?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  // React leaves the text of a field that is typed in alone: it is set here.
+  useEffect(() => {
+    if (name.current && document.activeElement !== name.current) name.current.textContent = title;
+  }, [title]);
+  // It is one line: Enter, however a keyboard sends it, is done with it.
+  useEffect(() => {
+    const field = name.current;
+    const enter = (event: InputEvent): void => {
+      if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') return;
+      event.preventDefault();
+      field?.blur();
+    };
+    field?.addEventListener('beforeinput', enter);
+    return () => field?.removeEventListener('beforeinput', enter);
+  }, []);
+  const leave = (): void => {
+    const to = typed();
+    const back = (): void => {
+      if (name.current && document.activeElement !== name.current)
+        name.current.textContent = latest.current.title;
+    };
+    setWrong(null);
+    void latest.current.onNaming(false);
+    if (to === '' || to === latest.current.title) back();
+    else void latest.current.onRename(props.turn, to).then((done) => (done ? undefined : back()));
+  };
+  return (
+    <>
+      <h1
+        ref={name}
+        className="fl-phone-title"
+        contentEditable="plaintext-only"
+        suppressContentEditableWarning
+        aria-label="The note’s name"
+        enterKeyHint="done"
+        data-placeholder="Note name"
+        onFocus={() => {
+          if (untitled && name.current) name.current.textContent = '';
+          void latest.current.onNaming(true);
+          void latest.current.onFocused();
+        }}
+        onInput={() => {
+          const now = typed();
+          if (now === '') setWrong(null);
+          else
+            void latest.current
+              .onCheck(props.turn, now)
+              .then((said) => typed() === now && setWrong(said));
+        }}
+        onBlur={leave}
+      />
+      {wrong !== null && <p className="fl-phone-wrong">{wrong}</p>}
     </>
   );
 }
@@ -391,6 +524,13 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   padding-bottom: 14px; font-size: 22px; font-weight: 600; line-height: 1.3;
   letter-spacing: -0.01em; color: var(--fl-text-highlight);
 }
+.fl-phone-title:focus { outline: none; }
+.fl-phone-title:empty::before { content: attr(data-placeholder); color: var(--fl-text-faint); }
+.fl-phone-wrong {
+  margin: -6px 22px 10px; font-size: 13.5px; line-height: 1.4; color: var(--fl-text-secondary);
+  animation: fl-phone-in var(--fl-dur-fast) ease-out;
+}
+@keyframes fl-phone-in { from { opacity: 0; } }
 .fl-phone-note { min-height: 100vh; }
 .fl-phone-note .cm-editor { font-size: 16px; line-height: 1.6; }
 .fl-phone-note.mono .cm-content { font-family: var(--fl-font-mono); font-size: 14px; }

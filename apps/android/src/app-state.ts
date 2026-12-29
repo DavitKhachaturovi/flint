@@ -42,6 +42,8 @@ export interface AppState {
   readonly places?: readonly string[];
   /** The draft is for a note (CAP-12): its ID, `+` for a new one, or null for today's latest. */
   readonly draftNote?: { readonly id: string | null } | null;
+  /** Where notes and tasks' notes were left, the last one last (D-218). */
+  readonly spots?: readonly (readonly [key: string, line: number, offset: number])[];
   /** The newest release seen, and when it was looked for (MOB-12). */
   readonly newest?: { readonly version: string; readonly at: number };
 }
@@ -76,3 +78,25 @@ export const rememberList = (id: string): void =>
 /** A list, a note or a task was opened. */
 export const rememberPlace = (place: Place): void =>
   saveAppState({ places: openedPlace(appState().places ?? [], place) });
+
+/** How many notes' places are kept. */
+const SPOTS = 100;
+
+export const spotOf = (key: string): { readonly line: number; readonly offset: number } | null => {
+  const spot = appState().spots?.find(([each]) => each === key);
+  return spot ? { line: spot[1], offset: spot[2] } : null;
+};
+
+/** Left here; null: at its top, which needs no keeping. */
+export function keepSpot(
+  key: string,
+  spot: { readonly line: number; readonly offset: number } | null,
+): void {
+  const before = appState().spots ?? [];
+  const known = before.find(([each]) => each === key);
+  if (known ? known[1] === spot?.line && known[2] === spot.offset : spot === null) return;
+  const rest = before.filter(([each]) => each !== key);
+  saveAppState({
+    spots: (spot ? [...rest, [key, spot.line, spot.offset] as const] : rest).slice(-SPOTS),
+  });
+}

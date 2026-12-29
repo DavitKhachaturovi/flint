@@ -1,9 +1,18 @@
 import { traceLineKinds } from '@flint/core/shorthand';
 import { useEffect, useState, type ReactElement } from 'react';
-import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Image,
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import { flintSystem } from '../../modules/flint-system';
 import { color, font, radius } from '../theme';
-import { noteBlocks, type Block, type Span } from '../workspace/note-blocks';
+import { noteParts, type Block, type Part, type Span } from '../workspace/note-blocks';
 import { Icon } from './icons';
 
 /** A text as it reads (TASK-05): headings, lists, code, links and files; the editor has the rest. */
@@ -11,16 +20,46 @@ export function NotesPreview(props: {
   readonly text: string;
   /** Opens a picture in the viewer, another file in its app; without it nothing can be pressed. */
   readonly onOpenFile?: (link: string) => void;
+  /** It stands in for the editor until that shows: every line where the editor has it. */
+  readonly page?: boolean;
 }): ReactElement {
   return (
     <View>
-      {noteBlocks(props.text).map((block, index, all) => (
-        <View key={index} style={{ marginTop: spaceBefore(all[index - 1], block) }}>
-          <BlockView block={block} onOpenFile={props.onOpenFile} />
+      {noteParts(props.text).map((part, index, all) => (
+        <View
+          key={index}
+          style={
+            props.page
+              ? pageSpace(part, index === 0)
+              : { marginTop: spaceBefore(all[index - 1]?.block, part.block) }
+          }
+        >
+          <BlockView
+            block={part.block}
+            level={props.page ? part.level : 0}
+            onOpenFile={props.onOpenFile}
+          />
         </View>
       ))}
     </View>
   );
+}
+
+const LINE = 25.6;
+/** Headings as the editor has them on the phone (NoteEditorDom); the others are as its text. */
+const HEADINGS = [
+  null,
+  { fontSize: 23.2, lineHeight: 37.12 },
+  { fontSize: 19, lineHeight: 30.4 },
+  { fontSize: 16.8, lineHeight: 26.88 },
+];
+
+function pageSpace({ blank, level }: Part, first: boolean): ViewStyle {
+  return {
+    marginTop: blank * LINE,
+    paddingTop: first && blank === 0 && (level === 1 || level === 2) ? 8 : 0,
+    paddingBottom: level === 2 ? 4 : 0,
+  };
 }
 
 /** The room above a block (mockup 14): parts of a text stand apart, a list stays together. */
@@ -98,6 +137,7 @@ function Spans(props: { readonly spans: readonly Span[]; readonly active: boolea
 
 function BlockView(props: {
   readonly block: Block;
+  readonly level: number;
   readonly onOpenFile: ((link: string) => void) | undefined;
 }): ReactElement {
   const { block, onOpenFile } = props;
@@ -105,7 +145,7 @@ function BlockView(props: {
   switch (block.kind) {
     case 'heading':
       return (
-        <Text style={styles.heading}>
+        <Text style={[styles.heading, HEADINGS[props.level]]}>
           <Spans spans={block.spans} active={active} />
         </Text>
       );

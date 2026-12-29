@@ -1,16 +1,17 @@
 import { useCallback, useMemo, useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, type GestureType } from 'react-native-gesture-handler';
-import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import { appState, saveAppState } from '../app-state';
 import { useFlint } from '../flint';
-import { color, duration, font, radius } from '../theme';
+import { color, font, radius } from '../theme';
 import { dropPlace, linesOf } from '../workspace/lists-lines';
 import { shownName } from '../workspace/names';
 import { dayLabel, noteLine, onlyKind } from '../workspace/notes-view';
 import type { ListsSort, ListSummary } from '../workspace/views';
 import { Icon } from './icons';
 import { Label } from './parts';
+import { Reveal, Rows } from './presence';
 import { ReorderCopy, ReorderRow, useReorder } from './reorder';
 
 export type GroupSummary = { readonly id: string; readonly name: string };
@@ -125,85 +126,78 @@ export function ListLines(props: {
         scrollEnabled={reorder.lifted === null}
         contentContainerStyle={[
           styles.content,
-          props.foot !== undefined && { paddingBottom: props.foot },
+          props.foot !== undefined && { paddingBottom: props.foot + GAP },
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {view.quick.length > 0 && (
-          <Animated.View
-            layout={LinearTransition.duration(duration.state)}
-            style={[styles.card, styles.cardFirst, styles.cardLast]}
-          >
-            <View style={styles.quickHead}>
-              <Label>Quick notes</Label>
+        <View style={styles.ungap} />
+        <Reveal on={view.quick.length > 0}>
+          <View style={styles.gap}>
+            <View style={[styles.card, styles.cardFirst, styles.cardLast]}>
+              <View style={styles.quickHead}>
+                <Label>Quick notes</Label>
+              </View>
+              <Rows items={view.quick}>{({ item }) => row(item)}</Rows>
             </View>
-            {view.quick.map((list) => (
-              <Animated.View
-                key={list.id}
-                entering={FadeIn.duration(duration.state)}
-                exiting={FadeOut.duration(duration.fast)}
+          </View>
+        </Reveal>
+        <Rows items={lines} still={reorder.lifted !== null}>
+          {({ item: line }, index, all) => {
+            // A group that folds keeps its edges until its rows are gone.
+            const [before, after] = [all[index - 1], all[index + 1]];
+            const first = line.first && (before === undefined || before.on || before.item.last);
+            const last = line.last && (after === undefined || after.on || after.item.first);
+            return (
+              <ReorderRow
+                reorder={reorder}
+                id={line.id}
+                movable={line.kind === 'list' && sort === 'manual'}
+                above={line.first ? GAP + CARD_EDGE : 0}
+                onMenu={() =>
+                  line.kind === 'list'
+                    ? props.onMenu(line.list, line.group)
+                    : props.onGroupMenu(line)
+                }
               >
-                {row(list)}
-              </Animated.View>
-            ))}
-          </Animated.View>
-        )}
-        {lines.map((line) => (
-          <Animated.View
-            key={line.id}
-            entering={FadeIn.duration(duration.state)}
-            exiting={FadeOut.duration(duration.fast)}
-            {...(reorder.lifted === null && {
-              layout: LinearTransition.duration(duration.state),
-            })}
-          >
-            <ReorderRow
-              reorder={reorder}
-              id={line.id}
-              movable={line.kind === 'list' && sort === 'manual'}
-              onMenu={() =>
-                line.kind === 'list' ? props.onMenu(line.list, line.group) : props.onGroupMenu(line)
-              }
-            >
-              {(hold) => (
-                <View
-                  style={[
-                    styles.card,
-                    line.first && styles.cardFirst,
-                    line.last && styles.cardLast,
-                  ]}
-                >
-                  {line.kind === 'list' ? (
-                    row(line.list, hold)
-                  ) : (
-                    <GestureDetector gesture={hold}>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`${line.name}, group, ${line.count} ${kind === 'note' ? 'notes' : 'lists'}`}
-                        accessibilityState={{ expanded: !line.closed }}
-                        accessibilityActions={[{ name: 'longpress', label: 'More' }]}
-                        onAccessibilityAction={() => props.onGroupMenu(line)}
-                        onPress={() => fold(line.id)}
-                        style={({ pressed }) => [styles.groupHead, pressed && styles.itemPressed]}
-                      >
-                        <View style={!line.closed && styles.turned}>
-                          <Icon name="chevron" size={12} color={color.textMuted} weight={2.6} />
-                        </View>
-                        <View style={styles.grow}>
-                          <Label>{line.name}</Label>
-                        </View>
-                        {line.closed && <Text style={styles.count}>{line.count}</Text>}
-                      </Pressable>
-                    </GestureDetector>
-                  )}
-                </View>
-              )}
-            </ReorderRow>
-          </Animated.View>
-        ))}
-        {lines.length === 0 && view.quick.length === 0 && (
+                {(hold) => (
+                  <View style={line.first && styles.gap}>
+                    <View style={[styles.card, first && styles.cardFirst, last && styles.cardLast]}>
+                      {line.kind === 'list' ? (
+                        row(line.list, hold)
+                      ) : (
+                        <GestureDetector gesture={hold}>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`${line.name}, group, ${line.count} ${kind === 'note' ? 'notes' : 'lists'}`}
+                            accessibilityState={{ expanded: !line.closed }}
+                            accessibilityActions={[{ name: 'longpress', label: 'More' }]}
+                            onAccessibilityAction={() => props.onGroupMenu(line)}
+                            onPress={() => fold(line.id)}
+                            style={({ pressed }) => [
+                              styles.groupHead,
+                              pressed && styles.itemPressed,
+                            ]}
+                          >
+                            <View style={!line.closed && styles.turned}>
+                              <Icon name="chevron" size={12} color={color.textMuted} weight={2.6} />
+                            </View>
+                            <View style={styles.grow}>
+                              <Label>{line.name}</Label>
+                            </View>
+                            {line.closed && <Text style={styles.count}>{line.count}</Text>}
+                          </Pressable>
+                        </GestureDetector>
+                      )}
+                    </View>
+                  </View>
+                )}
+              </ReorderRow>
+            );
+          }}
+        </Rows>
+        <Reveal on={lines.length === 0 && view.quick.length === 0}>
           <Text style={styles.empty}>{props.empty}</Text>
-        )}
+        </Reveal>
       </Animated.ScrollView>
       <ReorderCopy reorder={reorder}>{copy?.kind === 'list' && row(copy.list)}</ReorderCopy>
     </View>
@@ -225,9 +219,16 @@ function FirstLine(props: { readonly list: ListSummary }): ReactElement {
   );
 }
 
+/** Above every card: a group that folds closes its rows, never the room before the next one. */
+const GAP = 10;
+/** A card's border and the room inside it, before its first row. */
+const CARD_EDGE = 5;
+
 const styles = StyleSheet.create({
   grow: { flex: 1 },
-  content: { paddingHorizontal: 15, paddingBottom: 16 },
+  content: { paddingHorizontal: 15, paddingBottom: 16 + GAP },
+  gap: { paddingTop: GAP },
+  ungap: { marginTop: -GAP },
   quickHead: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 12 },
   card: {
     paddingHorizontal: 4,
@@ -244,7 +245,6 @@ const styles = StyleSheet.create({
   },
   cardLast: {
     paddingBottom: 4,
-    marginBottom: 10,
     borderBottomWidth: 1,
     borderBottomLeftRadius: radius.card,
     borderBottomRightRadius: radius.card,

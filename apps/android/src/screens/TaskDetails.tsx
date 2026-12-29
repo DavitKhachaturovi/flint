@@ -1,17 +1,27 @@
 import { titleLinks } from '@flint/core/markdown';
 import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { rememberList } from '../app-state';
 import { tick, useFlint } from '../flint';
 import { color, duration, font, shadow } from '../theme';
 import { Icon } from '../ui/icons';
-import { ListChoices } from '../ui/ListChoices';
+import { LIST_TYPED, ListChoices } from '../ui/ListChoices';
 import { Check, Chip, IconButton, Label, PriorityMark, Stripe } from '../ui/parts';
 import { NotesPreview } from '../ui/NotesPreview';
+import { Reveal, Rows } from '../ui/presence';
+import { FadeDown } from '../ui/ChoiceRow';
+import { useSpot } from '../ui/spots';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
-import { Shorthand } from '../ui/Shorthand';
 import { Meta } from '../ui/TaskRow';
 import { readEdit, startEdit, toSave, typed, type TitleEdit } from '../workspace/title-edit';
 import type { TaskRow } from '../workspace/views';
@@ -37,6 +47,12 @@ export function TaskDetails(props: {
     [editing, now, workspace],
   );
   const edit = useRef(0);
+  const spot = useSpot(`task:${props.taskKey}`);
+  const { height } = useWindowDimensions();
+  /** How high the notes are; past the most of it they fade out, and the subtasks stay near. */
+  const [notesHeight, setNotesHeight] = useState(0);
+  const most = Math.round(height * NOTES_AT_MOST);
+  const cut = notesHeight > most;
   const [subtask, setSubtask] = useState('');
   // Subtasks drag among their own, as rows do in a list (TASK-01, MOB-14).
   const joined = task?.subtasks.map((each) => each.key).join('\n') ?? '';
@@ -126,6 +142,9 @@ export function TaskDetails(props: {
       <View ref={reorder.areaRef} collapsable={false} style={styles.grow}>
         <Animated.ScrollView
           ref={reorder.scrollRef}
+          contentOffset={{ x: 0, y: spot.y }}
+          onScrollEndDrag={spot.keep}
+          onMomentumScrollEnd={spot.keep}
           scrollEnabled={reorder.lifted === null}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
@@ -151,18 +170,18 @@ export function TaskDetails(props: {
               cursorColor={color.accent}
               selectionColor={color.accent}
               style={[styles.title, task.done && styles.titleDone]}
-            >
-              <Shorthand text={editing?.text ?? task.title} tokens={read?.tokens ?? []} size={17} />
-            </TextInput>
+              value={editing?.text ?? task.title}
+            />
           </View>
-          {editing && (
+          <Reveal on={editing !== null && LIST_TYPED.test(editing.text)}>
             <View style={styles.choices}>
               <ListChoices
-                line={editing.text}
+                lead={60}
+                line={editing?.text ?? ''}
                 onLine={(line) => setEditing((now) => now && typed(now, line, true))}
               />
             </View>
-          )}
+          </Reveal>
           <View style={styles.chips}>
             <Fresh words={priority ?? ''}>
               <Chip
@@ -228,7 +247,15 @@ export function TaskDetails(props: {
             {task.body.trim() === '' ? (
               <Text style={styles.none}>No notes yet.</Text>
             ) : (
-              <NotesPreview text={task.body} onOpenFile={props.onOpenFile} />
+              <View style={cut && [styles.notesCut, { height: most }]}>
+                <View
+                  collapsable={false}
+                  onLayout={({ nativeEvent }) => setNotesHeight(nativeEvent.layout.height)}
+                >
+                  <NotesPreview text={task.body} onOpenFile={props.onOpenFile} />
+                </View>
+                {cut && <FadeDown ground={color.groundCard} />}
+              </View>
             )}
             <View style={styles.edit}>
               <Icon name="pencil" size={13} color={color.textMuted} weight={2} />
@@ -245,15 +272,11 @@ export function TaskDetails(props: {
                 </Label>
               </View>
               <View style={styles.subtasksCard}>
-                {subtasks.map((each, index) => (
-                  <Animated.View
-                    key={each.key}
-                    entering={FadeIn.duration(duration.state)}
-                    exiting={FadeOut.duration(duration.fast)}
-                    {...(reorder.lifted === null && {
-                      layout: LinearTransition.duration(duration.state),
-                    })}
-                  >
+                <Rows
+                  items={subtasks.map((each) => ({ id: each.key, each }))}
+                  still={reorder.lifted !== null}
+                >
+                  {({ item: { each } }, index) => (
                     <ReorderRow
                       reorder={reorder}
                       id={each.key}
@@ -273,8 +296,8 @@ export function TaskDetails(props: {
                         </GestureDetector>
                       )}
                     </ReorderRow>
-                  </Animated.View>
-                ))}
+                  )}
+                </Rows>
                 <View style={[styles.subtask, subtasks.length > 0 && styles.subtaskLine]}>
                   <Icon name="plus" size={22} color={color.textMuted} weight={1.8} />
                   <TextInput
@@ -303,6 +326,9 @@ export function TaskDetails(props: {
     </View>
   );
 }
+
+/** The most of the screen's height that a task's notes take in its details. */
+const NOTES_AT_MOST = 0.42;
 
 /** A chip whose words change while the title is typed fades into the new ones. */
 function Fresh(props: { readonly words: string; readonly children: ReactElement }): ReactElement {
@@ -340,7 +366,7 @@ function Subtask(props: {
         style={({ pressed }) => [styles.grow, pressed && styles.pressed]}
       >
         <Text style={[styles.subtaskText, task.done && styles.subtaskDone]}>{task.title}</Text>
-        {!task.done && <Meta task={task} />}
+        <Meta task={task} on={!task.done} />
       </Pressable>
     </View>
   );
@@ -359,7 +385,7 @@ const styles = StyleSheet.create({
   },
   content: { flexGrow: 1, paddingBottom: 90 },
   head: { flexDirection: 'row', gap: 14, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 14 },
-  choices: { paddingLeft: 60, paddingBottom: 12 },
+  choices: { paddingBottom: 12 },
   headCheck: { marginTop: 3 },
   title: {
     flex: 1,
@@ -379,6 +405,7 @@ const styles = StyleSheet.create({
     paddingRight: 20,
     paddingBottom: 18,
   },
+  notesCut: { overflow: 'hidden' },
   notes: {
     flexGrow: 1,
     minHeight: 240,

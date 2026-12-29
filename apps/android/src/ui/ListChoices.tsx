@@ -1,11 +1,11 @@
 import { listToken } from '@flint/core/shorthand';
 import { type ReactElement } from 'react';
-import { ScrollView, StyleSheet } from 'react-native';
-import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
+
 import { appState } from '../app-state';
 import { useFlint } from '../flint';
-import { color, duration } from '../theme';
+import { color } from '../theme';
 import { moveTargets } from '../workspace/recent-lists';
+import { ChoiceRow } from './ChoiceRow';
 import { Icon } from './icons';
 import { Chip } from './parts';
 
@@ -21,6 +21,8 @@ export function ListChoices(props: {
   readonly line: string;
   /** The line with the chosen list in it. */
   readonly onLine: (line: string) => void;
+  /** In a page rather than a sheet: as wide as the screen, its first choice this far in. */
+  readonly lead?: number;
 }): ReactElement | null {
   const { workspace } = useFlint();
   const { line, onLine } = props;
@@ -30,6 +32,12 @@ export function ListChoices(props: {
   const lists = moveTargets(workspace.listInfos(), appState().recentLists ?? [], '').filter(
     ({ name }) => listToken(name).toLowerCase().includes(wanted),
   );
+  // The very name first (it is the one that is used), then what starts with it, then the rest.
+  const rank = ({ name }: { readonly name: string }): number => {
+    const token = listToken(name).toLowerCase();
+    return token === wanted ? 0 : token.startsWith(wanted) ? 1 : 2;
+  };
+  const best = [0, 1, 2].flatMap((at) => lists.filter((list) => rank(list) === at));
   // A name that isn't there yet is a new list, and says so before it is saved.
   const fresh =
     typed !== '' &&
@@ -38,31 +46,30 @@ export function ListChoices(props: {
   const choose = (name: string): void =>
     onLine(line.replace(LIST_TYPED, () => ` ##${name} `).trimStart());
   if (lists.length === 0 && !fresh) return null;
+  // The new list never waits behind a long row of others.
+  const place = Math.min(2, best.length);
+  const chip = ({ id, name }: (typeof best)[number]): ReactElement => (
+    <Chip key={id} large text={name} onPress={() => choose(listToken(name))} />
+  );
   return (
-    <Animated.View
-      entering={FadeIn.duration(duration.fast)}
-      exiting={FadeOut.duration(duration.fast)}
+    <ChoiceRow
+      start={wanted}
+      {...(props.lead !== undefined && {
+        bleed: 0,
+        lead: props.lead,
+        ground: color.groundWindow,
+      })}
     >
-      <ScrollView
-        horizontal
-        keyboardShouldPersistTaps="always"
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.lists}
-      >
-        {lists.map(({ id, name }) => (
-          <Chip key={id} large text={name} onPress={() => choose(listToken(name))} />
-        ))}
-        {fresh && (
-          <Chip
-            large
-            text={`New list ${typed}`}
-            mark={<Icon name="plus" size={13} color={color.textPrimary} weight={2.2} />}
-            onPress={() => choose(typed)}
-          />
-        )}
-      </ScrollView>
-    </Animated.View>
+      {best.slice(0, place).map(chip)}
+      {fresh && (
+        <Chip
+          large
+          text={`New list ${typed}`}
+          mark={<Icon name="plus" size={13} color={color.textPrimary} weight={2.2} />}
+          onPress={() => choose(typed)}
+        />
+      )}
+      {best.slice(place).map(chip)}
+    </ChoiceRow>
   );
 }
-
-const styles = StyleSheet.create({ lists: { gap: 8 } });

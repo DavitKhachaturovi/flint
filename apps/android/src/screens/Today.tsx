@@ -1,16 +1,11 @@
 import { useCallback, useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, {
-  FadeIn,
-  FadeOut,
-  LinearTransition,
-  useAnimatedStyle,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { FadeIn, useAnimatedStyle, withTiming } from 'react-native-reanimated';
 import { useFlint } from '../flint';
 import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon } from '../ui/icons';
 import { Button, Chip, IconButton, Label } from '../ui/parts';
+import { Come, Reveal, Rows } from '../ui/presence';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
 import { clock, TaskRow, type RowActions } from '../ui/TaskRow';
 import type { TaskRow as Row } from '../workspace/views';
@@ -59,27 +54,39 @@ export function Today(props: {
   );
   const reorder = useReorder(joined === '' ? [] : joined.split('\n'), onDrop);
   const copy = pinned.find(({ key }) => key === reorder.lifted);
-  const rows = (tasks: readonly Row[], part: string): ReactElement[] =>
-    tasks.map((task) => {
-      const movable = part === 'pinned' && !task.done;
-      return (
-        <Animated.View
-          key={task.key}
-          entering={FadeIn.duration(duration.state)}
-          exiting={FadeOut.duration(duration.fast)}
-          {...(reorder.lifted === null && { layout: LinearTransition.duration(duration.state) })}
-        >
+  const rows = (tasks: readonly Row[], part: string): ReactElement => (
+    <Rows
+      items={tasks.map((task) => ({
+        // Completed, it goes from its place and comes in among the done ones.
+        id: `${part}:${task.done ? 'done:' : ''}${task.key}`,
+        task,
+      }))}
+      still={reorder.lifted !== null}
+      wait={({ task }) => workspace.task(task.key, now)?.done === true}
+    >
+      {({ item: { task }, on }) => {
+        const movable = part === 'pinned' && !task.done && on;
+        const done = !on && workspace.task(task.key, now)?.done === true;
+        return (
           <ReorderRow
             reorder={reorder}
             id={movable ? task.key : `${part}:${task.key}`}
             movable={movable}
             onMenu={() => actions.menu(task)}
           >
-            {(hold) => <TaskRow task={task} actions={actions} hold={hold} today />}
+            {(hold) => (
+              <TaskRow
+                task={done ? { ...task, done: true, doneAt: null } : task}
+                actions={actions}
+                hold={hold}
+                today
+              />
+            )}
           </ReorderRow>
-        </Animated.View>
-      );
-    });
+        );
+      }}
+    </Rows>
+  );
 
   return (
     <View ref={reorder.areaRef} collapsable={false} style={styles.grow}>
@@ -108,7 +115,7 @@ export function Today(props: {
             {now.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}
             {left > 0 ? ` · ${left} ${left === 1 ? 'reminder' : 'reminders'} left today` : ''}
           </Text>
-          {progress.total > 0 && (
+          <Reveal on={progress.total > 0} gap={10}>
             <View style={styles.progress}>
               <View style={styles.track}>
                 <View style={styles.trackEdge} />
@@ -118,14 +125,11 @@ export function Today(props: {
                 {progress.done} of {progress.total} done
               </Text>
             </View>
-          )}
+          </Reveal>
         </View>
 
-        {today.rollover.length > 0 && (
-          <Animated.View
-            exiting={FadeOut.duration(duration.base)}
-            style={[styles.card, styles.ask]}
-          >
+        <Reveal on={today.rollover.length > 0} gap={16}>
+          <View style={[styles.card, styles.ask]}>
             <Text style={styles.askText}>
               {today.rollover.length === 1
                 ? `“${today.rollover[0]?.title ?? ''}” is still pinned from before today.`
@@ -146,65 +150,53 @@ export function Today(props: {
                 />
               </View>
             </View>
-          </Animated.View>
-        )}
+          </View>
+        </Reveal>
 
-        {today.overdue.length > 0 && (
+        <Reveal on={today.overdue.length > 0} gap={16}>
           <View style={styles.card}>
             <Fold
               label={`Overdue · ${today.overdue.length}`}
               shown={showOverdue}
               onPress={() => setShowOverdue(!showOverdue)}
             />
-            {showOverdue && rows(today.overdue, 'overdue')}
+            <Reveal on={showOverdue}>{rows(today.overdue, 'overdue')}</Reveal>
           </View>
-        )}
+        </Reveal>
 
-        {next?.reminder && (
-          <Animated.View
-            key={next.key}
-            entering={FadeIn.duration(duration.state)}
-            layout={LinearTransition.duration(duration.state)}
-          >
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => actions.open(next)}
-              style={({ pressed }) => [styles.card, styles.next, pressed && styles.pressed]}
-            >
-              <View style={styles.nextTop}>
-                <View style={styles.bell}>
-                  <Icon name="bell" size={16} color={color.strongFg} weight={2} />
-                </View>
-                <Text style={styles.nextTime}>{clock(next.reminder.at)}</Text>
-                <View style={styles.push}>
-                  <Label bright>Next</Label>
-                </View>
-              </View>
-              <Text numberOfLines={2} style={styles.nextTitle}>
-                {next.title}
-              </Text>
-              <View style={styles.nextFoot}>
-                <Chip text={next.listName === 'Inbox' ? 'Inbox' : `# ${next.listName}`} />
-                <Text style={styles.count}>{untilLabel(next.reminder.at, now)}</Text>
-              </View>
-            </Pressable>
-          </Animated.View>
-        )}
-
-        {today.later.length > 0 && (
-          <Animated.View
-            entering={FadeIn.duration(duration.state)}
-            exiting={FadeOut.duration(duration.fast)}
-            layout={LinearTransition.duration(duration.state)}
-            style={styles.card}
-          >
-            {today.later.map((task) => (
-              <Animated.View
-                key={task.key}
-                entering={FadeIn.duration(duration.state)}
-                exiting={FadeOut.duration(duration.fast)}
-                layout={LinearTransition.duration(duration.state)}
+        <Reveal on={next?.reminder != null} gap={16}>
+          {next?.reminder && (
+            <Animated.View key={next.key} entering={FadeIn.duration(duration.state)}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => actions.open(next)}
+                style={({ pressed }) => [styles.card, styles.next, pressed && styles.pressed]}
               >
+                <View style={styles.nextTop}>
+                  <View style={styles.bell}>
+                    <Icon name="bell" size={16} color={color.strongFg} weight={2} />
+                  </View>
+                  <Text style={styles.nextTime}>{clock(next.reminder.at)}</Text>
+                  <View style={styles.push}>
+                    <Label bright>Next</Label>
+                  </View>
+                </View>
+                <Text numberOfLines={2} style={styles.nextTitle}>
+                  {next.title}
+                </Text>
+                <View style={styles.nextFoot}>
+                  <Chip text={next.listName === 'Inbox' ? 'Inbox' : `# ${next.listName}`} />
+                  <Text style={styles.count}>{untilLabel(next.reminder.at, now)}</Text>
+                </View>
+              </Pressable>
+            </Animated.View>
+          )}
+        </Reveal>
+
+        <Reveal on={today.later.length > 0} gap={16}>
+          <View style={styles.card}>
+            <Rows items={today.later.map((task) => ({ id: task.key, task }))}>
+              {({ item: { task } }) => (
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => actions.open(task)}
@@ -216,37 +208,36 @@ export function Today(props: {
                   </Text>
                   <Text style={styles.count}>{untilLabel(task.reminder?.at ?? 0, now)}</Text>
                 </Pressable>
-              </Animated.View>
-            ))}
-          </Animated.View>
-        )}
+              )}
+            </Rows>
+          </View>
+        </Reveal>
 
-        <Animated.View layout={LinearTransition.duration(duration.state)} style={styles.card}>
+        <View style={styles.card}>
           <View style={styles.sectionHead}>
             <Label>Focus · pinned</Label>
-            {pinned.length > 1 && <Text style={styles.hold}>hold to reorder</Text>}
+            <Come on={pinned.length > 1}>
+              <Text style={styles.hold}>hold to reorder</Text>
+            </Come>
           </View>
-          {today.pinned.length === 0 ? (
+          <Reveal on={today.pinned.length === 0}>
             <Text style={styles.empty}>
               Pin a task to see it here: hold it in its list, then Pin to Today.
             </Text>
-          ) : (
-            rows(today.pinned, 'pinned')
-          )}
-          {today.high.length > 0 && (
-            <>
-              <View style={styles.line} />
-              <Fold
-                label="High priority · not pinned"
-                count={today.high.length}
-                close
-                shown={showHigh}
-                onPress={() => setShowHigh(!showHigh)}
-              />
-              {showHigh && rows(today.high, 'high')}
-            </>
-          )}
-        </Animated.View>
+          </Reveal>
+          {rows(today.pinned, 'pinned')}
+          <Reveal on={today.high.length > 0}>
+            <View style={styles.line} />
+            <Fold
+              label="High priority · not pinned"
+              count={today.high.length}
+              close
+              shown={showHigh}
+              onPress={() => setShowHigh(!showHigh)}
+            />
+            <Reveal on={showHigh}>{rows(today.high, 'high')}</Reveal>
+          </Reveal>
+        </View>
       </Animated.ScrollView>
       <ReorderCopy reorder={reorder}>
         {copy && <TaskRow task={copy} actions={actions} today lifted />}

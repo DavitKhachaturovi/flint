@@ -18,7 +18,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import {
   allowNotifications,
   canScheduleExact,
@@ -33,6 +33,7 @@ import { useFlint } from '../flint';
 import { syncReminders } from '../reminders';
 import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon } from '../ui/icons';
+import { Reveal, Rows } from '../ui/presence';
 import { Button, IconButton, Label, Switch } from '../ui/parts';
 import { SyncCard } from './Sync';
 import { newestVersion, releasePage } from '../updates';
@@ -338,15 +339,10 @@ export function LinkPatterns(props: {
           />
         </View>
       </Card>
-      {links.patterns.length > 0 && (
+      <Reveal on={links.patterns.length > 0}>
         <Card label="Yours">
-          {links.patterns.map((each, index) => (
-            <Animated.View
-              key={each.short}
-              entering={FadeIn.duration(duration.state)}
-              exiting={FadeOut.duration(duration.fast)}
-              layout={LinearTransition.duration(duration.state)}
-            >
+          <Rows items={links.patterns.map((each) => ({ id: each.short, each }))}>
+            {({ item: { each } }, index) => (
               <Row first={index === 0} title={each.short} detail={each.url}>
                 <IconButton
                   icon="trash"
@@ -360,10 +356,10 @@ export function LinkPatterns(props: {
                   }
                 />
               </Row>
-            </Animated.View>
-          ))}
+            )}
+          </Rows>
         </Card>
-      )}
+      </Reveal>
       <Card label="Built in">
         {LINK_PRESETS.map((preset, index) => {
           const on = !links.builtInOff.includes(preset.id);

@@ -1050,3 +1050,18 @@ describe('lists, notes and the Trash (LIST-01, MOB-10)', () => {
     expect(quick).toMatchObject([{ id: 'qck1' }]);
   });
 });
+
+describe('a note renamed while it is open (MOB-07, D-218)', () => {
+  it('is still found by its ID after Undo when it had none before', async () => {
+    const { flint, text } = await open({ 'Hand.md': 'Text\n' });
+    // What the note's screen does: an ID first, then the name.
+    const id = await flint.saveNote('file:Hand', 'Text\n', NOW);
+    await flint.renameList(id, 'By the sea');
+    expect(flint.list(id, NOW)).toMatchObject({ name: 'By the sea', noteText: 'Text\n' });
+    await flint.undo(NOW);
+    expect(flint.list(id, NOW)).toMatchObject({ name: 'Hand', noteText: 'Text\n' });
+    expect(await flint.saveNote(id, 'Text, longer\n', NOW)).toBe(id);
+    expect(text('Hand.md')).toContain('Text, longer');
+    expect(text('By the sea.md')).toBeUndefined();
+  });
+});

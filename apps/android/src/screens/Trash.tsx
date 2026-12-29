@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
+
 import { useFlint } from '../flint';
-import { color, duration, font, radius, shadow, size } from '../theme';
+import { color, font, radius, shadow, size } from '../theme';
 import { Icon } from '../ui/icons';
 import { Button, IconButton, Label } from '../ui/parts';
+import { Come, Rows } from '../ui/presence';
 import { clock } from '../ui/TaskRow';
 import { shownName } from '../workspace/names';
 import type { TrashItem } from '../workspace/views';
@@ -59,21 +60,21 @@ export function Trash(props: { readonly onBack: () => void }): ReactElement {
       <View style={styles.header}>
         <IconButton icon="back" label="Back" size={22} onPress={props.onBack} />
         <View style={styles.grow} />
-        {items !== null && items.length > 0 && (
+        <Come on={items !== null && items.length > 0}>
           <Pressable
             accessibilityRole="button"
             hitSlop={4}
             onPress={() =>
               forever(
                 'Empty Trash?',
-                items.map(({ file }) => file),
+                (items ?? []).map(({ file }) => file),
               )
             }
             style={({ pressed }) => [styles.empty, pressed && styles.pressed]}
           >
             <Text style={styles.emptyText}>Empty Trash</Text>
           </Pressable>
-        )}
+        </Come>
       </View>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text accessibilityRole="header" style={styles.title}>
@@ -84,58 +85,62 @@ export function Trash(props: { readonly onBack: () => void }): ReactElement {
             ? 'Empty. What you delete is kept here for 30 days.'
             : 'Kept for 30 days, then deleted for good.'}
         </Text>
-        {[...days].map(([day, group], place) => (
-          <View key={day}>
-            <View style={[styles.day, place > 0 && styles.dayNext]}>
-              <Label>{day}</Label>
-            </View>
-            <View style={styles.card}>
-              {group.map((item, index) => {
-                const title = item.kind === 'note' ? shownName(item.title, now) : item.title;
-                return (
-                  <Animated.View
-                    key={item.file}
-                    entering={FadeIn.duration(duration.state)}
-                    exiting={FadeOut.duration(duration.fast)}
-                    layout={LinearTransition.duration(duration.state)}
-                  >
-                    <Pressable
-                      onLongPress={() => forever(`Delete “${title}” now?`, [item.file])}
-                      accessibilityHint="Hold to delete it now"
-                      style={[styles.item, index > 0 && styles.itemLine]}
-                    >
-                      <View style={styles.kind}>
-                        <Icon
-                          name={
-                            item.kind === 'task' ? 'task' : item.kind === 'list' ? 'lists' : 'file'
-                          }
-                          size={15}
-                          color={color.textHeadingSoft}
-                          weight={2}
-                        />
-                      </View>
-                      <View style={styles.grow}>
-                        <Text numberOfLines={1} style={styles.name}>
-                          {title}
-                        </Text>
-                        <Text numberOfLines={1} style={styles.meta}>
-                          {about(item)}
-                        </Text>
-                      </View>
-                      <Button
-                        size="small"
-                        tight
-                        label="Restore"
-                        hint={`Restore ${title}`}
-                        onPress={() => void act((flint, at) => flint.restore(item.file, at))}
-                      />
-                    </Pressable>
-                  </Animated.View>
-                );
-              })}
-            </View>
-          </View>
-        ))}
+        {/* Once they are known: what loads isn't new. */}
+        {items !== null && (
+          <Rows items={[...days].map(([id, group]) => ({ id, group }))}>
+            {({ item: { id: day, group } }, place) => (
+              <View>
+                <View style={[styles.day, place > 0 && styles.dayNext]}>
+                  <Label>{day}</Label>
+                </View>
+                <View style={styles.card}>
+                  <Rows items={group.map((item) => ({ id: item.file, item }))}>
+                    {({ item: { item } }, index) => {
+                      const title = item.kind === 'note' ? shownName(item.title, now) : item.title;
+                      return (
+                        <Pressable
+                          onLongPress={() => forever(`Delete “${title}” now?`, [item.file])}
+                          accessibilityHint="Hold to delete it now"
+                          style={[styles.item, index > 0 && styles.itemLine]}
+                        >
+                          <View style={styles.kind}>
+                            <Icon
+                              name={
+                                item.kind === 'task'
+                                  ? 'task'
+                                  : item.kind === 'list'
+                                    ? 'lists'
+                                    : 'file'
+                              }
+                              size={15}
+                              color={color.textHeadingSoft}
+                              weight={2}
+                            />
+                          </View>
+                          <View style={styles.grow}>
+                            <Text numberOfLines={1} style={styles.name}>
+                              {title}
+                            </Text>
+                            <Text numberOfLines={1} style={styles.meta}>
+                              {about(item)}
+                            </Text>
+                          </View>
+                          <Button
+                            size="small"
+                            tight
+                            label="Restore"
+                            hint={`Restore ${title}`}
+                            onPress={() => void act((flint, at) => flint.restore(item.file, at))}
+                          />
+                        </Pressable>
+                      );
+                    }}
+                  </Rows>
+                </View>
+              </View>
+            )}
+          </Rows>
+        )}
         {days.size > 0 && (
           <Text style={styles.foot}>
             Long-press an item for Delete now. Things deleted on a PC show here when they were

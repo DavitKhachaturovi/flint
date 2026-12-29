@@ -2071,3 +2071,12 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Settings and Trash (Davit's idea, then recommended):** a fifth tab named Settings, with Trash at its foot. The first recommendation was a ⋮ on every tab. *Known:* five tabs are the most Android's guidelines advise, so a later feature gets no tab of its own. *Not selected:* a gear in each header, a tab named More, search in Settings.
 - **The timeline (recommended, accepted):** in the next reminder's card, opened by a tap, at one size and scrolling inside (Davit). *Not selected:* a Tasks / Timeline switch, a strip at the top.
 - **Changing a time there (Davit):** hold, then drag, as in Google Calendar. The recommendation was the edit mode's handles, to keep holding the same everywhere; Davit's reason holds: the fault was one action doing two things, and here it does one.
+
+### D-218 — The phone's movements, choices and places (MOB-01, MOB-02, MOB-05 to MOB-07, MOB-18)
+- **Date:** 30 Dec 2026 · **Status:** Decided (Davit, from trying 1.0.0 on the phone), for Flint for Android 1.1.0; details Proposed in 02 and 03 §8.
+- **Shorthand in a title isn't coloured** while typing, in capture, sharing and task details: the PC doesn't either, and its chips already say what it does.
+- **Rows of choices** that can grow are one scrolling line with a fade at its edge, the best match first; tried with 30 lists and long names. *Not selected:* wrapping onto more lines (it pushes the sheet up under the finger).
+- **A note's name is edited where it stands**, by tapping it.
+- **Coming and going:** Reanimated's own exit and layout animations lose rows that a list recycles and move what is in a flattened view against the whole screen, and its entering ones leave a view at its first place when what is above it goes meanwhile (Search). Flint keeps what leaves drawn until it has left (`ui/presence.tsx`, its rules tested in `workspace/presence.ts`).
+- **A long notes preview** in task details is cut with a fade; the whole card opens the notes, as before.
+- **Places:** what the PC remembers for as long as it runs (D-91), and for notes also after a restart, as Android closes apps by itself.

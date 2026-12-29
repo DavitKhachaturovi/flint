@@ -1,7 +1,7 @@
 import type { TokenKind } from '@flint/core/shorthand';
 import { formatLocalDateTime, fromDate, toDate, type LocalDateTime } from '@flint/core/time';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactElement } from 'react';
-import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { appState, rememberList, saveAppState } from '../app-state';
 import { pickAttachments } from '../attachments';
@@ -10,8 +10,9 @@ import { color, duration, font, radius, shadow } from '../theme';
 import { Icon } from '../ui/icons';
 import { LIST_TYPED, ListChoices } from '../ui/ListChoices';
 import { Chip, IconButton, PriorityMark } from '../ui/parts';
+import { ChoiceRow } from '../ui/ChoiceRow';
+import { Reveal } from '../ui/presence';
 import { Sheet } from '../ui/Sheet';
-import { Shorthand } from '../ui/Shorthand';
 import { withToken } from '../workspace/capture-text';
 import { shownName } from '../workspace/names';
 import { fileName } from '../workspace/note-blocks';
@@ -139,34 +140,44 @@ export function Capture(props: {
 
   return (
     <Sheet label={asNote ? 'Quick note' : 'New task'} onClose={close}>
-      <Animated.View layout={LinearTransition.duration(duration.fast)} style={styles.chips}>
-        {!asNote && parsed.priority && (
-          <Pop key="priority">
-            <Chip
-              medium
-              text={parsed.priority[0]?.toUpperCase() + parsed.priority.slice(1)}
-              mark={<PriorityMark priority={parsed.priority} />}
-            />
-          </Pop>
-        )}
-        {!asNote &&
-          target.kind !== 'inbox' &&
-          target.kind !== 'note' &&
-          target.kind !== 'invalid-name' && (
-            <Pop key="list">
-              <Chip medium text={target.kind === 'new' ? `New list ${goesTo}` : `# ${goesTo}`} />
+      <Reveal
+        on={
+          !asNote &&
+          (parsed.priority !== null ||
+            parsed.reminderLabel !== null ||
+            !['inbox', 'note', 'invalid-name'].includes(target.kind))
+        }
+        gap={GAP}
+      >
+        <View style={styles.chips}>
+          {!asNote && parsed.priority && (
+            <Pop key="priority">
+              <Chip
+                medium
+                text={parsed.priority[0]?.toUpperCase() + parsed.priority.slice(1)}
+                mark={<PriorityMark priority={parsed.priority} />}
+              />
             </Pop>
           )}
-        {!asNote && parsed.reminderLabel !== null && (
-          <Pop key="reminder">
-            <Chip
-              medium
-              text={parsed.reminderLabel}
-              mark={<Icon name="bell" size={13} color={color.textPrimary} weight={2} />}
-            />
-          </Pop>
-        )}
-      </Animated.View>
+          {!asNote &&
+            target.kind !== 'inbox' &&
+            target.kind !== 'note' &&
+            target.kind !== 'invalid-name' && (
+              <Pop key="list">
+                <Chip medium text={target.kind === 'new' ? `New list ${goesTo}` : `# ${goesTo}`} />
+              </Pop>
+            )}
+          {!asNote && parsed.reminderLabel !== null && (
+            <Pop key="reminder">
+              <Chip
+                medium
+                text={parsed.reminderLabel}
+                mark={<Icon name="bell" size={13} color={color.textPrimary} weight={2} />}
+              />
+            </Pop>
+          )}
+        </View>
+      </Reveal>
       <View style={styles.write}>
         <TextInput
           ref={field}
@@ -179,14 +190,13 @@ export function Capture(props: {
           // In a note Enter is a new line; the button saves.
           submitBehavior={asNote ? 'newline' : 'submit'}
           returnKeyType={asNote ? 'default' : 'done'}
+          value={text}
           onChangeText={setText}
           onSubmitEditing={() => {
             if (!asNote) void save();
           }}
           style={styles.field}
-        >
-          <Shorthand text={text} tokens={asNote ? [] : parsed.tokens} size={15} />
-        </TextInput>
+        />
         <IconButton
           icon="note"
           tint={color.textSecondary}
@@ -196,18 +206,14 @@ export function Capture(props: {
           onPress={switchKind}
         />
       </View>
-      {!asNote && (
+      <Reveal on={typed !== undefined} gap={GAP}>
         <ListChoices
           line={firstLine}
           onLine={(line) => setText([line, ...text.split('\n').slice(1)].join('\n'))}
         />
-      )}
-      {files.length > 0 && (
-        <ScrollView
-          horizontal
-          keyboardShouldPersistTaps="always"
-          contentContainerStyle={styles.lists}
-        >
+      </Reveal>
+      <Reveal on={files.length > 0} gap={GAP}>
+        <ChoiceRow>
           {files.map((file) => (
             <Pop key={file}>
               <Chip
@@ -219,10 +225,10 @@ export function Capture(props: {
               />
             </Pop>
           ))}
-        </ScrollView>
-      )}
-      {open === 'priority' && (
-        <Animated.View entering={FadeIn.duration(duration.fast)} style={styles.chips}>
+        </ChoiceRow>
+      </Reveal>
+      <Reveal on={open === 'priority'} gap={GAP}>
+        <ChoiceRow>
           {(['high', 'medium', 'low'] as const).map((each) => (
             <Chip
               key={each}
@@ -236,10 +242,10 @@ export function Capture(props: {
           {parsed.priority && (
             <Chip large empty text="None" onPress={() => choose('priority', null)} />
           )}
-        </Animated.View>
-      )}
-      {open === 'reminder' && (
-        <Animated.View entering={FadeIn.duration(duration.fast)} style={styles.chips}>
+        </ChoiceRow>
+      </Reveal>
+      <Reveal on={open === 'reminder'} gap={GAP}>
+        <ChoiceRow>
           <Chip large empty text="In 10 min" onPress={() => remindAt(inMinutes(10))} />
           <Chip large empty text="In 1 hour" onPress={() => remindAt(inMinutes(60))} />
           <Chip large empty text="Tomorrow 10:00" onPress={() => remindAt(tomorrowAtTen(now))} />
@@ -256,24 +262,19 @@ export function Capture(props: {
           {parsed.reminder && (
             <Chip large empty text="None" onPress={() => choose('reminder', null)} />
           )}
-        </Animated.View>
-      )}
-      {open === 'when' && (
-        <Animated.View entering={FadeIn.duration(duration.fast)} style={styles.when}>
+        </ChoiceRow>
+      </Reveal>
+      <Reveal on={open === 'when'} gap={GAP}>
+        <View style={styles.when}>
           <DayAndTime
             at={parsed.reminder ? toDate(parsed.reminder).getTime() : null}
             onPick={remindAt}
           />
-        </Animated.View>
-      )}
-      {open === 'note' && (
-        <Animated.View entering={FadeIn.duration(duration.fast)}>
-          <ScrollView
-            horizontal
-            keyboardShouldPersistTaps="always"
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.lists}
-          >
+        </View>
+      </Reveal>
+      <Reveal on={open === 'note'} gap={GAP}>
+        <View>
+          <ChoiceRow>
             {[{ id: '+', name: 'New quick note' }, ...notes].map(({ id, name }) => (
               <Chip
                 key={id}
@@ -287,17 +288,18 @@ export function Capture(props: {
                 }}
               />
             ))}
-          </ScrollView>
-        </Animated.View>
-      )}
-      {open === 'files' && (
-        <Animated.View entering={FadeIn.duration(duration.fast)} style={styles.chips}>
+          </ChoiceRow>
+        </View>
+      </Reveal>
+      <Reveal on={open === 'files'} gap={GAP}>
+        <ChoiceRow>
           <Chip large text="Photo" label="Choose a photo" onPress={() => attach('gallery')} />
           <Chip large text="Camera" label="Take a photo" onPress={() => attach('camera')} />
           <Chip large text="File" label="Choose a file" onPress={() => attach('file')} />
-        </Animated.View>
-      )}
-      <View style={styles.tools}>
+        </ChoiceRow>
+      </Reveal>
+      {/* Kept as a view, or what is in it would move against the whole sheet. */}
+      <View collapsable={false} style={styles.tools}>
         {!asNote && (
           <Pop>
             <View style={styles.taskTools}>
@@ -381,6 +383,9 @@ const inMinutes = (minutes: number): LocalDateTime =>
 const tomorrowAtTen = (now: Date): LocalDateTime =>
   fromDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 10));
 
+/** The sheet's own gap between its parts. */
+const GAP = 14;
+
 function Pop(props: { readonly children: ReactElement }): ReactElement {
   return (
     <Animated.View
@@ -411,7 +416,6 @@ const styles = StyleSheet.create({
     lineHeight: 29,
     color: color.textHighlight,
   },
-  lists: { gap: 8 },
   tools: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   to: {
     textAlign: 'right',

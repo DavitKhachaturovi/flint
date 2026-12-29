@@ -17,6 +17,7 @@ import {
   Alert,
   AppState,
   BackHandler,
+  Keyboard,
   Pressable,
   StatusBar,
   StyleSheet,
@@ -27,12 +28,9 @@ import {
 import { setBuiltInLinksOff, setLinkPatterns } from '@flint/core/links';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
+  Easing,
   interpolate,
   type SharedValue,
-  SlideInDown,
-  SlideInRight,
-  SlideOutDown,
-  SlideOutRight,
   useAnimatedStyle,
   withTiming,
 } from 'react-native-reanimated';
@@ -43,7 +41,7 @@ import {
   openExactAlarmSettings,
   takeOpenedReminder,
 } from '../modules/flint-reminders';
-import { appState, rememberList, rememberPlace, saveAppState } from './app-state';
+import { keepSpot, spotOf, appState, rememberList, rememberPlace, saveAppState } from './app-state';
 import { FlintProvider, tick, useFlint } from './flint';
 import { flintSystem, type Launch } from '../modules/flint-system';
 import { pickAttachments } from './attachments';
@@ -67,7 +65,9 @@ import { Trash } from './screens/Trash';
 import { color, duration, font } from './theme';
 import { Icon, type IconName } from './ui/icons';
 import { AddButton, Button } from './ui/parts';
-import { Sheet, SheetRow } from './ui/Sheet';
+import { Held } from './ui/Held';
+import { Come, usePresence } from './ui/presence';
+import { Sheet, SheetRow, SheetTurn, type SheetTurnValue } from './ui/Sheet';
 import type { RowActions } from './ui/TaskRow';
 import type { GroupSummary } from './ui/ListLines';
 import { TabPage, useTabMotion, type TabMotion } from './ui/TabPage';
@@ -76,7 +76,7 @@ import { Viewer } from './ui/Viewer';
 import { fileName, fileType } from './workspace/note-blocks';
 import type { ListsSort, ListSummary, TaskRow, TaskSort } from './workspace/views';
 import { typingIn } from './sync/typing';
-import { shownName } from './workspace/names';
+import { isUntitled, shownName } from './workspace/names';
 import { INBOX, type Done, type Workspace } from './workspace/workspace';
 
 type Tab = 'today' | 'inbox' | 'lists' | 'notes';
@@ -186,7 +186,12 @@ function Main(): ReactElement {
   /** A note without Flint's header gets its ID on the first save (D-23), while it is open. */
   const noteIds = useRef(new Map<string, string>());
 
-  const push = useCallback((route: Route) => setStack((before) => [...before, route]), []);
+  const push = useCallback((route: Route) => {
+    // Search's keyboard would stay over the note it found.
+    Keyboard.dismiss();
+    // Tapped twice, it opens once.
+    setStack((before) => (sameRoute(before.at(-1), route) ? before : [...before, route]));
+  }, []);
   const pop = useCallback(() => setStack((before) => before.slice(0, -1)), []);
   const close = useCallback(() => setSheet(null), []);
   // The other pages are made once the first one is up, so that the first change is quick too.
@@ -296,6 +301,23 @@ function Main(): ReactElement {
   };
 
   const top = stack.at(-1);
+  const { width } = useWindowDimensions();
+  /** The screens over the tabs, with the one that is sliding out. */
+  const layers = usePresence(
+    stack.flatMap((route, index) =>
+      // Shown by the one editor that is always there.
+      route.kind === 'note' || route.kind === 'body'
+        ? []
+        : [
+            {
+              id: `${index}:${route.kind}:${'id' in route ? route.id : 'key' in route ? route.key : ''}`,
+              route,
+            },
+          ],
+    ),
+  );
+  /** The open sheet, with the one it took the place of. */
+  const sheets = usePresence(sheet ? [turnOf(sheet)] : []);
   /** The task list on screen. */
   const listOnTop =
     top === undefined ? (tab === 'inbox' ? INBOX : null) : top.kind === 'list' ? top.id : null;
@@ -341,6 +363,27 @@ function Main(): ReactElement {
         mono: mono.includes(id),
         readOnly: note.readOnly !== null,
         line: top.line ?? null,
+        place: spotOf(id),
+        onPlace: (place) => keepSpot(noteIds.current.get(top.id) ?? top.id, place),
+        naming: {
+          untitled: isUntitled(note.name),
+          check: (name) => workspace.nameProblem(name, noteIds.current.get(top.id) ?? top.id),
+          rename: async (name) => {
+            const done = await act(async (flint, at) => {
+              const known = noteIds.current.get(top.id) ?? top.id;
+              // A file without Flint's header is known by its name (D-23): it gets an ID first, as
+              // its first edit gives it one, so that the open note is found by it, also after Undo.
+              const text = known.startsWith('file:') ? flint.list(known, at)?.noteText : null;
+              const from = typeof text === 'string' ? await flint.saveNote(known, text, at) : known;
+              noteIds.current.set(top.id, from);
+              return flint.renameList(from, name);
+            }).catch((problem: unknown) => {
+              say(problem instanceof Error ? problem.message : 'That name can’t be used');
+              return null;
+            });
+            return done !== null;
+          },
+        },
         onMore: () => listMenu(id),
         current: () => workspace.list(noteIds.current.get(top.id) ?? top.id, now)?.noteText ?? null,
         onTyping: () => typingIn(noteIds.current.get(top.id) ?? top.id),
@@ -370,6 +413,8 @@ function Main(): ReactElement {
         mono: false,
         readOnly: false,
         line: null,
+        place: spotOf(`body:${top.key}`),
+        onPlace: (place) => keepSpot(`body:${top.key}`, place),
         current: () => workspace.task(top.key, now)?.body ?? null,
         onTyping: () => typingIn(workspace.locate(top.key)),
         onSave: async (text, moment, base) => {
@@ -514,7 +559,12 @@ function Main(): ReactElement {
 
   return (
     <View style={[styles.window, { paddingTop: insets.top }]}>
-      <View style={styles.window} importantForAccessibility={top ? 'no-hide-descendants' : 'auto'}>
+      {/* Kept as a view, or TalkBack would still read the tab that a screen covers. */}
+      <View
+        collapsable={false}
+        style={styles.window}
+        importantForAccessibility={top ? 'no-hide-descendants' : 'auto'}
+      >
         <View style={styles.window}>
           {(tab === 'today' || pages) && (
             <TabPage on={tab === 'today'} index={0} motion={motion}>
@@ -578,20 +628,26 @@ function Main(): ReactElement {
           onTab={choose}
         />
       </View>
-      {stack.map((route, index) =>
-        route.kind === 'note' || route.kind === 'body' ? null : (
-          <Animated.View
-            key={`${index}:${route.kind}:${'id' in route ? route.id : 'key' in route ? route.key : ''}`}
-            entering={SlideInRight.duration(duration.page)}
-            exiting={SlideOutRight.duration(duration.state)}
-            importantForAccessibility={index === stack.length - 1 ? 'auto' : 'no-hide-descendants'}
-            style={[styles.over, { top: insets.top, paddingBottom: insets.bottom }]}
-          >
-            {screen(route)}
-          </Animated.View>
-        ),
-      )}
-      {selecting && (
+      {layers.rows.map(({ item, on, fresh }) => (
+        <Come
+          key={item.id}
+          on={on}
+          fresh={fresh}
+          way="right"
+          far={width}
+          front={item.route === top}
+          onGone={() => layers.gone(item.id)}
+          style={[styles.over, { top: insets.top, paddingBottom: insets.bottom }]}
+        >
+          <Held on={on}>{screen(item.route)}</Held>
+        </Come>
+      ))}
+      <Come
+        on={selecting}
+        way="bottom"
+        far={SELECTION_BAR + insets.bottom}
+        style={styles.selectionPlace}
+      >
         <SelectionBar
           bottom={insets.bottom}
           pinned={selectedRows.length > 0 && selectedRows.every((row) => row.pinned)}
@@ -619,9 +675,9 @@ function Main(): ReactElement {
           }
           onDelete={() => forSelected((flint, keys, at) => flint.deleteTasks(keys, at), 'end')}
         />
-      )}
-      {canCapture && !selecting && (
-        <Lifted bottom={addBottom} over={bottom + UNDO_HEIGHT + 18}>
+      </Come>
+      <Lifted bottom={addBottom} over={bottom + UNDO_HEIGHT + 18}>
+        <Come on={canCapture && !selecting} way="pop">
           <NotOnLists
             motion={motion}
             onTabs={top === undefined}
@@ -646,8 +702,8 @@ function Main(): ReactElement {
               }}
             />
           </NotOnLists>
-        </Lifted>
-      )}
+        </Come>
+      </Lifted>
       <NoteScreen
         session={session}
         links={links}
@@ -660,76 +716,84 @@ function Main(): ReactElement {
         onAttach={() => new Promise((done) => setSheet({ kind: 'attach', done }))}
       />
       <UndoBar bottom={bottom} />
-      {sheet && (
-        <Sheets
-          sheet={sheet}
-          onSheet={setSheet}
-          onClose={close}
-          openList={openList}
-          onSettings={() => push({ kind: 'settings' })}
-          onChooseSync={() => push({ kind: 'chooseSync' })}
-          listsSort={listsSort}
-          onListsSort={(sort) => {
-            setListsSort(sort);
-            saveAppState({ listsSort: sort });
-          }}
-          mono={mono}
-          onMono={(id, on) => {
-            const next = on ? [...mono, id] : mono.filter((other) => other !== id);
-            setMono(next);
-            saveAppState({ monoNotes: next });
-          }}
-          snooze={snooze}
-          onSnooze={(minutes) => {
-            setSnooze(minutes);
-            saveSnooze(minutes);
-          }}
-          tempSort={tempSort}
-          onTempSort={setTempSort}
-          // A list that became a note (or the other way) opens as what it is now.
-          onConverted={(id, mode) =>
-            setStack((before) =>
-              before.map((route) =>
-                'id' in route && route.id === id
-                  ? { kind: mode === 'note' ? 'note' : 'list', id }
-                  : route,
-              ),
-            )
-          }
-          onSelect={
-            // From a row's menu, not a task's own screen or Today.
-            listOnTop !== null ? (key) => setSelected(new Set([key])) : undefined
-          }
-          onMoved={() => setSelected(null)}
-          onFind={top?.kind === 'note' ? () => setFinding(true) : undefined}
-          onTaskGone={(key) =>
-            setStack((before) => before.filter((route) => !('key' in route) || route.key !== key))
-          }
-          onGone={(id) =>
-            setStack((before) => before.filter((route) => !('id' in route) || route.id !== id))
-          }
-        />
-      )}
-      {picture !== null && (
-        <Viewer
-          source={`${flintSystem.root}/${picture}`}
-          name={fileName(picture)}
-          onClose={() => setPicture(null)}
-          onOpenWith={() => {
-            flintSystem
-              .open(decodeURIComponent(picture))
-              .catch(() => say('That file couldn’t be opened'));
-          }}
-        />
-      )}
-      {!started && (
+      {sheets.rows.map(({ item, on }) => (
+        <SheetTurn.Provider key={item.id} value={item.turn(on, sheets.gone)}>
+          <Held on={on}>
+            <Sheets
+              sheet={item.sheet}
+              onSheet={setSheet}
+              onClose={close}
+              openList={openList}
+              onSettings={() => push({ kind: 'settings' })}
+              onChooseSync={() => push({ kind: 'chooseSync' })}
+              listsSort={listsSort}
+              onListsSort={(sort) => {
+                setListsSort(sort);
+                saveAppState({ listsSort: sort });
+              }}
+              mono={mono}
+              onMono={(id, on) => {
+                const next = on ? [...mono, id] : mono.filter((other) => other !== id);
+                setMono(next);
+                saveAppState({ monoNotes: next });
+              }}
+              snooze={snooze}
+              onSnooze={(minutes) => {
+                setSnooze(minutes);
+                saveSnooze(minutes);
+              }}
+              tempSort={tempSort}
+              onTempSort={setTempSort}
+              // A list that became a note (or the other way) opens as what it is now.
+              onConverted={(id, mode) =>
+                setStack((before) =>
+                  before.map((route) =>
+                    'id' in route && route.id === id
+                      ? { kind: mode === 'note' ? 'note' : 'list', id }
+                      : route,
+                  ),
+                )
+              }
+              onSelect={
+                // From a row's menu, not a task's own screen or Today.
+                listOnTop !== null ? (key) => setSelected(new Set([key])) : undefined
+              }
+              onMoved={() => setSelected(null)}
+              onFind={top?.kind === 'note' ? () => setFinding(true) : undefined}
+              onTaskGone={(key) =>
+                setStack((before) =>
+                  before.filter((route) => !('key' in route) || route.key !== key),
+                )
+              }
+              onGone={(id) =>
+                setStack((before) => before.filter((route) => !('id' in route) || route.id !== id))
+              }
+            />
+          </Held>
+        </SheetTurn.Provider>
+      ))}
+      <Come on={picture !== null} fresh style={StyleSheet.absoluteFill}>
+        {picture !== null && (
+          <Viewer
+            source={`${flintSystem.root}/${picture}`}
+            name={fileName(picture)}
+            onClose={() => setPicture(null)}
+            onOpenWith={() => {
+              flintSystem
+                .open(decodeURIComponent(picture))
+                .catch(() => say('That file couldn’t be opened'));
+            }}
+          />
+        )}
+      </Come>
+      <Come on={!started} way="dim" style={StyleSheet.absoluteFill}>
         <FirstUse
           onStart={() => {
             setStarted(true);
             saveAppState({ started: true });
           }}
         />
-      )}
+      </Come>
     </View>
   );
 }
@@ -771,15 +835,38 @@ function Lifted(props: {
   readonly children: ReactElement;
 }): ReactElement {
   const { notice } = useFlint();
-  const up = notice === null ? 0 : props.bottom - props.over;
+  const up = notice === null ? props.bottom : props.over;
+  // Also from over the bottom bar to a list's own screen, where there is none.
   const lift = useAnimatedStyle(() => ({
-    transform: [{ translateY: withTiming(up, { duration: duration.base }) }],
+    transform: [
+      {
+        translateY: withTiming(-up, { duration: duration.base, easing: Easing.out(Easing.cubic) }),
+      },
+    ],
   }));
-  return (
-    <Animated.View style={[styles.add, { bottom: props.bottom }, lift]}>
-      {props.children}
-    </Animated.View>
-  );
+  // Lifted as a whole: a button lifted out of a view around it has no place for TalkBack.
+  return <Animated.View style={[styles.addPlace, lift]}>{props.children}</Animated.View>;
+}
+
+/** Each sheet that is opened is one of its own, though two be of a kind. */
+interface SheetItem {
+  readonly id: string;
+  readonly sheet: SheetState;
+  /** What the sheet is told; the same thing while nothing changed. */
+  readonly turn: (on: boolean, gone: (id: string) => void) => SheetTurnValue;
+}
+const turns = new WeakMap<SheetState, SheetItem>();
+let turnCount = 0;
+function turnOf(sheet: SheetState): SheetItem {
+  const known = turns.get(sheet);
+  if (known) return known;
+  const id = String((turnCount += 1));
+  let last: SheetTurnValue | null = null;
+  const turn: SheetItem['turn'] = (on, gone) =>
+    last?.on === on ? last : (last = { on, gone: () => gone(id) });
+  const item = { id, sheet, turn };
+  turns.set(sheet, item);
+  return item;
 }
 
 /** The bar's own height, without Android's (mockup 20). */
@@ -804,9 +891,7 @@ function SelectionBar(props: {
     ['trash', 'Delete', props.onDelete],
   ];
   return (
-    <Animated.View
-      entering={SlideInDown.duration(duration.sheet)}
-      exiting={SlideOutDown.duration(duration.base)}
+    <View
       accessibilityRole="toolbar"
       style={[
         styles.selection,
@@ -824,7 +909,7 @@ function SelectionBar(props: {
           <Text style={styles.selectionText}>{label}</Text>
         </Pressable>
       ))}
-    </Animated.View>
+    </View>
   );
 }
 
@@ -834,6 +919,9 @@ const TABS: readonly { readonly tab: Tab; readonly label: string; readonly icon:
   { tab: 'lists', label: 'Lists', icon: 'lists' },
   { tab: 'notes', label: 'Notes', icon: 'note' },
 ];
+const sameRoute = (a: Route | undefined, b: Route): boolean =>
+  a?.kind === b.kind &&
+  ('id' in a ? 'id' in b && a.id === b.id : 'key' in a ? 'key' in b && a.key === b.key : true);
 const tabAt = (tab: Tab): number => TABS.findIndex((each) => each.tab === tab);
 /** How long after the start the pages of the other tabs are made. */
 const PAGES_AFTER_MS = 1_200;
@@ -1474,12 +1562,9 @@ const styles = StyleSheet.create({
     bottom: 0,
     backgroundColor: color.groundWindow,
   },
-  add: { position: 'absolute', right: 18 },
+  addPlace: { position: 'absolute', right: 18, bottom: 0 },
+  selectionPlace: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   selection: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 8,

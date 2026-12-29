@@ -3,8 +3,6 @@ import { BackHandler, StyleSheet, useWindowDimensions, View } from 'react-native
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   clamp,
-  FadeIn,
-  FadeOut,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -88,12 +86,7 @@ export function Viewer(props: {
   }));
 
   return (
-    <Animated.View
-      entering={FadeIn.duration(duration.base)}
-      exiting={FadeOut.duration(duration.base)}
-      accessibilityViewIsModal
-      style={[StyleSheet.absoluteFill, styles.ground]}
-    >
+    <Animated.View accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.ground]}>
       <GestureDetector gesture={Gesture.Simultaneous(pinch, pan, twice)}>
         <View collapsable={false} style={StyleSheet.absoluteFill}>
           <Animated.Image

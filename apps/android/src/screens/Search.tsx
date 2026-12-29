@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactElement } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { appState, saveAppState } from '../app-state';
 import { useFlint } from '../flint';
 import { color, duration, font, radius } from '../theme';
 import { Icon } from '../ui/icons';
 import { IconButton, Label } from '../ui/parts';
+import { Come, Reveal, Rows } from '../ui/presence';
 import { shownName } from '../workspace/names';
 import { forgotten, recentPlaces, searched } from '../workspace/recent-places';
 import type { Found, Part } from '../workspace/search';
@@ -88,148 +88,150 @@ export function Search(props: {
         keyboardDismissMode="on-drag"
         contentContainerStyle={styles.content}
       >
-        {empty && searches.length > 0 && (
-          <Animated.View
-            entering={FadeIn.duration(duration.state)}
-            exiting={FadeOut.duration(duration.fast)}
-            layout={LinearTransition.duration(duration.state)}
-          >
-            <View style={styles.label}>
-              <Label>Recent searches</Label>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Clear recent searches"
-                hitSlop={14}
-                onPress={() => keep([])}
-              >
-                <Text style={styles.clear}>Clear</Text>
-              </Pressable>
-            </View>
-            <View style={styles.card}>
-              {searches.map((words, index) => (
-                <Animated.View
-                  key={words}
-                  exiting={FadeOut.duration(duration.fast)}
-                  layout={LinearTransition.duration(duration.state)}
-                  style={[styles.again, index > 0 && styles.line]}
-                >
+        {empty && (
+          <Come key="before" on fresh way="swap">
+            <Reveal on={searches.length > 0}>
+              <View>
+                <View style={styles.label}>
+                  <Label>Recent searches</Label>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`Search for ${words}`}
-                    onPress={() => setQuery(words)}
-                    style={({ pressed }) => [styles.row, styles.grow, pressed && styles.pressed]}
+                    accessibilityLabel="Clear recent searches"
+                    hitSlop={14}
+                    onPress={() => keep([])}
                   >
-                    <Icon name="clock" size={17} color={color.textMuted} />
-                    <Text numberOfLines={1} style={[styles.title, styles.grow]}>
-                      {words}
-                    </Text>
+                    <Text style={styles.clear}>Clear</Text>
                   </Pressable>
-                  <IconButton
-                    icon="close"
-                    size={14}
-                    tint={color.textMuted}
-                    label={`Forget ${words}`}
-                    onPress={() => keep(forgotten(searches, words))}
-                  />
-                </Animated.View>
-              ))}
-            </View>
-          </Animated.View>
-        )}
-        {empty && places.length > 0 && (
-          <Animated.View
-            entering={FadeIn.duration(duration.state)}
-            exiting={FadeOut.duration(duration.fast)}
-            layout={LinearTransition.duration(duration.state)}
-          >
-            <View style={styles.label}>
-              <Label>Recent</Label>
-            </View>
-            <View style={styles.card}>
-              {places.map(({ id, kind, name, detail }, index) => (
-                <Pressable
-                  key={`${kind}:${id}`}
-                  accessibilityRole="button"
-                  onPress={() =>
-                    kind === 'task'
-                      ? props.onTask(id)
-                      : props.onList({ listId: id, mode: kind, line: null })
-                  }
-                  style={({ pressed }) => [
-                    styles.row,
-                    index > 0 && styles.line,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Icon
-                    name={
-                      id === INBOX
-                        ? 'inbox'
-                        : kind === 'tasks'
-                          ? 'lists'
-                          : kind === 'note'
-                            ? 'note'
-                            : 'task'
-                    }
-                    size={17}
-                    color={color.textMuted}
-                  />
-                  <View style={styles.words}>
-                    <Text numberOfLines={1} style={[styles.title, styles.place]}>
-                      {name}
-                    </Text>
-                    {detail !== null && <Text style={styles.detail}>{detail}</Text>}
-                  </View>
-                </Pressable>
-              ))}
-            </View>
-          </Animated.View>
-        )}
-        {groups.map(({ label, items, icon }) => (
-          <Animated.View key={label} entering={FadeIn.duration(duration.fast)}>
-            <View style={styles.label}>
-              <Label>{label}</Label>
-            </View>
-            <View style={styles.card}>
-              {items.map((item, index) => (
-                <Pressable
-                  key={`${item.listId}:${item.id}`}
-                  accessibilityRole="button"
-                  onPress={() => {
-                    keep(searched(searches, query));
-                    if (icon === 'task') props.onTask(item.id);
-                    else props.onList(item);
-                  }}
-                  style={({ pressed }) => [
-                    styles.row,
-                    index > 0 && styles.line,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Icon
-                    name={icon === 'lists' && item.mode === 'note' ? 'note' : icon}
-                    size={17}
-                    color={color.textMuted}
-                  />
-                  <View style={styles.words}>
-                    <Text numberOfLines={2} style={[styles.title, item.done && styles.done]}>
-                      <Marked parts={item.title} />
-                    </Text>
-                    {item.detail.length > 0 && (
-                      <Text numberOfLines={2} style={styles.detail}>
-                        <Marked parts={item.detail} />
-                      </Text>
+                </View>
+                <View style={styles.card}>
+                  <Rows items={searches.map((words) => ({ id: words }))}>
+                    {({ item: { id: words } }, index) => (
+                      <View style={[styles.again, index > 0 && styles.line]}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Search for ${words}`}
+                          onPress={() => setQuery(words)}
+                          style={({ pressed }) => [
+                            styles.row,
+                            styles.grow,
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <Icon name="clock" size={17} color={color.textMuted} />
+                          <Text numberOfLines={1} style={[styles.title, styles.grow]}>
+                            {words}
+                          </Text>
+                        </Pressable>
+                        <IconButton
+                          icon="close"
+                          size={14}
+                          tint={color.textMuted}
+                          label={`Forget ${words}`}
+                          onPress={() => keep(forgotten(searches, words))}
+                        />
+                      </View>
                     )}
-                  </View>
-                </Pressable>
-              ))}
-            </View>
-          </Animated.View>
-        ))}
-        {query.trim() !== '' && groups.length === 0 && (
-          <Text style={styles.none}>Nothing has all of these words.</Text>
+                  </Rows>
+                </View>
+              </View>
+            </Reveal>
+            {places.length > 0 && (
+              <View>
+                <View style={styles.label}>
+                  <Label>Recent</Label>
+                </View>
+                <View style={styles.card}>
+                  {places.map(({ id, kind, name, detail }, index) => (
+                    <Pressable
+                      key={`${kind}:${id}`}
+                      accessibilityRole="button"
+                      onPress={() =>
+                        kind === 'task'
+                          ? props.onTask(id)
+                          : props.onList({ listId: id, mode: kind, line: null })
+                      }
+                      style={({ pressed }) => [
+                        styles.row,
+                        index > 0 && styles.line,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Icon
+                        name={
+                          id === INBOX
+                            ? 'inbox'
+                            : kind === 'tasks'
+                              ? 'lists'
+                              : kind === 'note'
+                                ? 'note'
+                                : 'task'
+                        }
+                        size={17}
+                        color={color.textMuted}
+                      />
+                      <View style={styles.words}>
+                        <Text numberOfLines={1} style={[styles.title, styles.place]}>
+                          {name}
+                        </Text>
+                        {detail !== null && <Text style={styles.detail}>{detail}</Text>}
+                      </View>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            )}
+          </Come>
         )}
-        {found.more && <Text style={styles.none}>More were found: add a word.</Text>}
+        {/* Together: each group's place changes with every letter. */}
+        {!empty && (
+          <Come key="found" on fresh way="swap">
+            {groups.map(({ label, items, icon }) => (
+              <View key={label}>
+                <View style={styles.label}>
+                  <Label>{label}</Label>
+                </View>
+                <View style={styles.card}>
+                  {items.map((item, index) => (
+                    <Pressable
+                      key={`${item.listId}:${item.id}`}
+                      accessibilityRole="button"
+                      onPress={() => {
+                        keep(searched(searches, query));
+                        if (icon === 'task') props.onTask(item.id);
+                        else props.onList(item);
+                      }}
+                      style={({ pressed }) => [
+                        styles.row,
+                        index > 0 && styles.line,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Icon
+                        name={icon === 'lists' && item.mode === 'note' ? 'note' : icon}
+                        size={17}
+                        color={color.textMuted}
+                      />
+                      <View style={styles.words}>
+                        <Text numberOfLines={2} style={[styles.title, item.done && styles.done]}>
+                          <Marked parts={item.title} />
+                        </Text>
+                        {item.detail.length > 0 && (
+                          <Text numberOfLines={2} style={styles.detail}>
+                            <Marked parts={item.detail} />
+                          </Text>
+                        )}
+                      </View>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ))}
+            {query.trim() !== '' && groups.length === 0 && (
+              <Text style={styles.none}>Nothing has all of these words.</Text>
+            )}
+            {found.more && <Text style={styles.none}>More were found: add a word.</Text>}
+          </Come>
+        )}
       </ScrollView>
     </View>
   );

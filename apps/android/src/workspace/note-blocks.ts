@@ -102,14 +102,28 @@ export function spansOf(text: string): Span[] {
 
 const FILE = /!\[[^\]\n]*\]\(<?([^)\n>]+?)>?\)/g;
 
-export function noteBlocks(text: string): Block[] {
-  const blocks: Block[] = [];
+/** A block with what the editor also shows of it: the blank lines before it, a heading's level. */
+export interface Part {
+  readonly block: Block;
+  readonly blank: number;
+  readonly level: number;
+}
+
+export const noteBlocks = (text: string): Block[] => noteParts(text).map(({ block }) => block);
+
+export function noteParts(text: string): Part[] {
+  const parts: Part[] = [];
+  let blank = 0;
+  const add = (block: Block, level = 0): void => {
+    parts.push({ block, blank, level });
+    blank = 0;
+  };
   let fence: { readonly mark: string; readonly lines: string[] } | null = null;
   for (const line of text.split(/\r?\n/)) {
     const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence) {
       if (mark?.startsWith(fence.mark) && line.trim() === mark) {
-        blocks.push({ kind: 'code', text: fence.lines.join('\n') });
+        add({ kind: 'code', text: fence.lines.join('\n') });
         fence = null;
       } else fence.lines.push(line);
       continue;
@@ -120,22 +134,23 @@ export function noteBlocks(text: string): Block[] {
     }
     const files = [...line.matchAll(FILE)].map((match) => match[1]?.trim() ?? '');
     const rest = files.length > 0 ? line.replace(FILE, '').trimEnd() : line;
-    const heading = /^ {0,3}#{1,6}\s+(.*)$/.exec(rest)?.[1];
+    const [, marks, heading] = /^ {0,3}(#{1,6})\s+(.*)$/.exec(rest) ?? [];
     const item = /^(\s*)(?:[-*+]|(\d+)[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/.exec(rest);
-    if (heading !== undefined) blocks.push({ kind: 'heading', spans: spansOf(heading) });
+    if (heading !== undefined) add({ kind: 'heading', spans: spansOf(heading) }, marks?.length);
     else if (item)
-      blocks.push({
+      add({
         kind: 'item',
         depth: Math.floor((item[1] ?? '').replace(/\t/g, '  ').length / 2),
         mark: item[3] !== undefined ? { done: item[3] !== ' ' } : item[2] ? `${item[2]}.` : '•',
         spans: spansOf(item[4] ?? ''),
       });
-    else if (rest.trim() !== '') blocks.push({ kind: 'text', spans: spansOf(rest.trim()) });
+    else if (rest.trim() !== '') add({ kind: 'text', spans: spansOf(rest.trim()) });
+    else if (files.length === 0) blank += 1;
     for (const link of files)
       if (!/^[a-z][a-z0-9+.-]*:/i.test(link) || /^file:/i.test(link))
-        blocks.push({ kind: 'file', link, name: fileName(link), type: fileType(link) });
-      else blocks.push({ kind: 'text', spans: [{ text: linkTitle(link, []), href: link }] });
+        add({ kind: 'file', link, name: fileName(link), type: fileType(link) });
+      else add({ kind: 'text', spans: [{ text: linkTitle(link, []), href: link }] });
   }
-  if (fence) blocks.push({ kind: 'code', text: fence.lines.join('\n') });
-  return blocks;
+  if (fence) add({ kind: 'code', text: fence.lines.join('\n') });
+  return parts;
 }
