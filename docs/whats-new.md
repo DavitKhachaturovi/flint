@@ -2,6 +2,13 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
+## 1.12.3 (29 Dec 2026)
+
+- **Moving your Flint folder is safe, even if something interrupts it:** what you write during the move comes along. If your PC shuts down halfway, Flint finishes the move at the next start or goes back to your old folder, and tells you.
+- **Shared spaces:** if someone deletes a list and brings it back with Undo while another person is typing in it, both keep their changes. Everyone in the space should update for this.
+- **Sync after an interruption:** what you type right after Flint was closed in the middle of a sync is kept.
+- **Switching between Google Drive and OneDrive:** a PC no longer misses that your lists have moved because two PCs had started syncing at the same moment.
+
 ## 1.12.2 (29 Dec 2026)
 
 - **Nothing unsaved without a word:** if a list or note can't be saved, because the disk is full or another program is holding the file, Flint now says so, keeps what you typed and saves it as soon as it can. If you quit before that and text could be lost, it asks first.

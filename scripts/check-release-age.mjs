@@ -10,6 +10,8 @@ const MIN_DAYS = 7;
 const EXCEPTIONS = {
   // Electron 45.1.0 (27 Oct 2026) embeds Node 24.22.1, the fix for CVE-2026-111497 "Node2Shell".
   electron: '45.1.0',
+  // node-forge 1.5.0 (27 Dec 2026): GHSA-9qhm-wq3j-j774 and GHSA-q5xr-2c22-5qfr; Expo's build tool only.
+  'node-forge': '1.5.0',
 };
 
 const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));

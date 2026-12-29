@@ -2,11 +2,15 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0. 1.12.2: released (29 Dec 2026)
+## 0. 1.12.3: prepared (29 Dec 2026), waiting for Davit to try its installer
 
-`main` and `v1.12.2` are at `13b8471`: saves that fail (D-201), Source mode (D-203), Hidden from agents (D-204), pictures in mini mode and the zoom cursor (D-205), a space's groups (D-206), IDs of six characters (D-207).
+On `next`: moving the Flint folder (D-209), a list brought back by Undo in a space (D-208), the rest of D-202. Release when Davit says so: `main` fast-forwarded to the green commit, Davit tags it.
 
-**Under way for the version after it:** (1) the rest of D-202 and edits lost when a list's delete is undone in a space (D-208): branch `claude/space-undone-delete`, reviewed; goes to `next` after its long random runs. (2) The two gaps in moving the Flint folder (docs/06 §0; Davit: right after 1.12.2), with a review round. (3) Then Flint for Android goes on with its own sync (A3), Google Drive first; Davit paused it to keep the PC free.
+**After it:** Flint for Android goes on with its own sync (A3), Google Drive first, but only when Davit says so (paused to keep the PC free). Nothing else is under way for the desktop app.
+
+## 0. (before) 1.12.2: released (29 Dec 2026)
+
+`main` and `v1.12.2` were at `13b8471`: saves that fail (D-201), Source mode (D-203), Hidden from agents (D-204), pictures in mini mode and the zoom cursor (D-205), a space's groups (D-206), IDs of six characters (D-207).
 
 ## 0a. 1.12.1: released (28 Dec 2026)
 

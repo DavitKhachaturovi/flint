@@ -2,6 +2,19 @@
 
 Detailed notes for every build handed out (D-64). Newest first. The app's What's new card shows the shorter, plain-language [`whats-new.md`](whats-new.md) instead (D-117).
 
+## 1.12.3 (29 Dec 2026)
+
+Moving the Flint folder leaves nothing behind, and the rest of the rare losses in sync that the last reviews found.
+
+- **Moving the Flint folder (DATA-07; D-209; both gaps older):** what was saved after a file had been copied stayed in the old folder, and a move that was cut off left a half folder that looked whole. The copy now waits in a folder of its own (`.flint-move`) in the new one; at the next start, before anything is opened, Flint brings along what changed meanwhile, puts it in place and only then uses the new folder. A move that was cut off is finished or taken back then. The old folder is only read. If it was emptied or lost meanwhile, the copy stays as "Copy of the Flint folder". Flint says when a move didn't work and why, names folders that are only linked to, and refuses a folder in which a move was cut off.
+- **A list brought back by Undo in a space (SPACE-02; D-208; older):** what another member typed in it at that moment, or what was typed right after the Undo, could be lost everywhere. Both are kept; at worst a task is there twice.
+- **Lists written just before Flint was closed (SYNC-01; D-202; older):** words typed in an old copy of a moved task before the next sync could be lost. Flint looks at those lists as it starts, before any sync or move; a list that can't be read delays that by ten seconds at most.
+- **Two `compat.json` on Google Drive (SYNC-01, SYNC-02; D-202):** made by two first syncs at once, they could hide from a PC that your lists had moved. One is left now, told by the provider's clock, and one of a newer Flint is never changed.
+- **A list deleted, its delete sent, and back between two cut-off rounds in a space (D-202)** keeps what the others wrote, and a list that got a new file is never taken for the one this PC knew.
+- **Dependencies (D-30):** `node-forge` 1.5.0 (two high advisories); only the phone app’s build tool uses it, the desktop app never did.
+- **Known, rare:** two losses of one task's words or tick that only random runs have shown (docs/06 §0); a new folder in which something was changed after a cut-off move stays refused until its `.flint-move` is deleted by hand; if the new drive is away at the next start, the move is forgotten and its copy stays there; two Flints moving to the same folder at once can get in each other's way.
+- **Review and tests:** the folder move by one reviewer in four rounds, stopped before every single change on disk and with every single read failing once; sync by another in two, with tens of thousands of random histories beside 1.12.1; Undo in a space with 3,941 random histories, none of which lost anything. Not tried: a real power cut, a move to a network, OneDrive or Dropbox folder, and these sync fixes on real accounts.
+
 ## 1.12.2 (29 Dec 2026)
 
 Saves that fail are kept, tried again and said; Hidden from agents without gaps; and small things from Davit's use.
