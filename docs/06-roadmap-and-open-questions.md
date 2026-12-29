@@ -301,7 +301,7 @@ Users only sign in with Google; the Cloud project and its client ID are set up o
 
 **A3, the last check passed (29 Dec 2026):** a reminder set on the PC 30 minutes ahead first didn't ring on the phone with Flint closed (it showed as missed once Flint was opened): Android's sleep mode held the sync back. With Flint's battery use on Unrestricted it rang. Settings → Sync now says so (02 MOB-13). *Not needed:* an exact alarm that starts the sync.
 
-**A5 status (29 Dec 2026):** the release build, its checks and the two workflows are in (05 §8). The release key exists (Davit, 29 Dec 2026; its fingerprint is in `release-key.sha1`), and version 1.0.0, the site, the privacy policy and What's new are written. **Left:** the OAuth client for `app.flintnotes` (setup step 3 below), Davit's try of the app, CI green, `main` moved, Davit's tag `android-v1.0.0`.
+**A5 status (29 Dec 2026):** the release build, its checks and the two workflows are in (05 §8). The release key exists (Davit, 29 Dec 2026; its fingerprint is in `release-key.sha1`), and version 1.0.0, the site, the privacy policy and What's new are written. The OAuth client for `app.flintnotes` exists too. **Left:** Davit's try of the app, CI green, `main` moved, Davit's tag `android-v1.0.0`.
 
 **Looking at it without a phone:** `apps/android/scripts/phone-view.mjs` shows the windowless emulator's live screen in a browser, in a phone frame, with clicks, typing and a gallery of pictures.
 
