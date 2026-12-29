@@ -1191,18 +1191,18 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - **Where it shows (Proposed):** the cloud on Lists and "Synced 2 min ago" on Today open a sheet with the state, what syncs, unresolved conflicts, what to do about a problem and Sync now. In Lists only what doesn't sync says so ("on this phone", "no longer synced"); a list with an unresolved conflict has the cloud with "!", and a task with one says "conflict". A list's, note's or group's menu has Sync with Google Drive or Stop syncing (on this phone, or everywhere). Settings → Sync has the account, What syncs, Chosen items, the other devices and Disconnect.
 - **A note open on the phone** takes another device's change where it differs, the cursor staying put. What is typed is saved over the text the editor started from: if another device's change came in between, both are kept, by the rules for two devices.
 
-### MOB-14 — Everyday things from the PC (1.1, D-213)
+### MOB-14 — Everyday things from the PC (1.1, D-213; built 29 Dec 2026)
 - **A title being edited shows its markdown** (LIST-02, D-52), as on the PC; otherwise it reads without it. In **1.0.0**: until then an edited title lost its links' addresses and its formatting.
-- **Subtasks** (TASK-04): a tap on one in a task's details opens its own details: title, notes, priority, reminder, delete. Holding one drags it among its siblings or, let go in place, opens its menu, as a task's row does (MOB-05).
-- **Links in a title** open: as chips under the title in the details, each with its short form (TASK-10) (**Proposed**: the title itself is a field, so a tap there edits).
+- **Subtasks** (TASK-04): a tap on one in a task's details opens its own details: title, notes, priority, reminder, delete; its row there shows its priority, reminder and notes as a task's row does. Holding one drags it among its siblings or, let go in place, opens its menu, as a task's row does (MOB-05).
+- **Links in a title** open: as chips under the title in the details, each with its short form (TASK-10) (**Proposed**: the title itself is a field, so a tap there edits). A task deleted or made a note from its own screen closes that screen.
 - **Search** opens a note at the line that matched, which flashes once (MOB-11 said so; it opened at the top).
-- **Capture's flag, # and bell** open the pickers of CAP-11 (priority; lists with a search field and New list; the reminder's times) instead of typing `!h`, `##` and `@`. What is picked goes into the text as the same shorthand, replacing one of its kind.
-- **+ on Today** pins what it adds, as the PC's Today does (TODAY-01); a `##list` still sends it to that list, pinned too (**Proposed**).
+- **Capture's flag, # and bell** offer choices over the keyboard (CAP-11) instead of only typing `!h`, `##` and `@`: the priorities; the lists, last used first, narrowed by what is typed after `##`, with **New list** for a name that isn't there yet (CAP-05); In 10 min, In 1 hour, Tomorrow 10:00 and **Pick a time** (the days and wheels). What is picked goes into the text as the same shorthand, replacing one of its kind.
+- **+ on Today** pins what it adds, as the PC's Today does (TODAY-01); a `##list` still sends it to that list, pinned too (**Proposed**). The sheet says "to Today".
 - **Today's reminders:** under the next one, the others still to come today, quieter, a tap opening the task (TODAY-03).
-- **Capture into a quick note** (CAP-12): a note button in the capture sheet switches it from a task to a quick note and back. It goes to the end of today's latest quick note, or into a new one; nothing is shorthand then.
+- **Capture into a quick note** (CAP-12): a note button beside the text switches it from a task to a quick note and back; what is typed stays, and the draft remembers it. It goes to the end of today's latest quick note, or into a new one; a tap on "to …" chooses another note. Nothing is shorthand then, and the keyboard's Enter is a new line (**Proposed**).
 
-### MOB-15 — Find in a note (1.1, NAV-06, D-213)
-- **Find** in an open note's More: a bar with the field, "2 of 7", previous, next and close, over the keyboard's place at the top (**Proposed**). Matches are highlighted by the editor's own search; the current one is scrolled into view. Android's back closes the bar first. Also in a task's notes.
+### MOB-15 — Find in a note (1.1, NAV-06, D-213; built 29 Dec 2026)
+- **Find in this note** in an open note's More, and a search button over a task's notes, which have no More (**Proposed**): a bar takes the header's place, with the field, "2 of 7", previous, next and close. The keyboard's search key goes to the next match. Matches are highlighted by the editor's own search; the current one is scrolled into view. Android's back closes the bar first.
 
 ### MOB-16 — Triage (1.2, TASK-14, D-213)
 - Inbox's tasks one large card at a time, oldest first, opened from a quiet "Triage · N" line in Inbox. Move, Done and Delete go on to the next; priority, pin and reminder stay on the card; Keep goes on; back to the one before; a summary at the end. The rules are the PC's (D-113 to D-115). Mockup 20 (approved by Davit, 29 Dec 2026): the last three lists used are buttons, so moving is one tap; Undo is in the header; no swipes on the card (in a list, right completes); a tap on the card opens the task.

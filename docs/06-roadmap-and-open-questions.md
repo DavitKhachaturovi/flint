@@ -265,11 +265,11 @@ Users only sign in with Google; the Cloud project and its client ID are set up o
 - **A5, release 1.0.0:** the release workflow (`android-v*`), the signed APK on GitHub Releases, release notes and What's new for the phone, the site and the privacy policy mention Android (WEB-01). The Play Store later (a personal account's closed test: 12 testers for 14 days).
 
 **After 1.0.0 (D-213, 29 Dec 2026), one feature at a time, each with its tests and motion (D-89).** 1.0.0 itself gets one thing more, the title fix (MOB-14); no feature holds it up.
-- **1.1, everyday things (MOB-14, MOB-15), in this order (Proposed):** subtasks that open and drag; links in titles; search to the line; Today (+ pins, all of today's reminders); capture's pickers; capture into a quick note; find in a note. The screens wait until mockup 14's work is on `next`; the logic in `src/workspace` comes first (**built, 29 Dec 2026**, all but find in a note; it waits on its branch until 1.0.0 is released).
+- **1.1, everyday things (MOB-14, MOB-15), in this order (Proposed):** subtasks that open and drag; links in titles; search to the line; Today (+ pins, all of today's reminders); capture's pickers; capture into a quick note; find in a note. **Built and tried on the emulator (29 Dec 2026)**; it waits on its branch until 1.0.0 is released. **Not tried there:** the released (shrunk) build, a real phone, Samsung's keyboard.
 - **1.2:** Triage (MOB-16), then selecting several tasks (MOB-17); a mockup of each for Davit while 1.1 is being built.
 - **Later, no version yet:** more buttons on the keyboard bar (link, code, quote, strikethrough); Synced only / Local only on Lists; a paste of several lines as several tasks (TASK-09); auto-archive (TASK-06); link patterns synced from the PC (new synced data: 04 first); a note's outline.
 - **Beside these, planned before:** OneDrive (D-165) and shared spaces (SPACE-11).
-- **To try on the emulator:** editing a table with a finger (NOTE-10), the copy button on code (NOTE-05).
+- **Tried (29 Dec 2026):** editing a table's cell with a finger works; the cell grew to a third of the screen meanwhile (fixed for 1.0.0). **To try in a release build:** the copy button on code (NOTE-05; its page has another address there than in the development app), dragging a table's edges.
 
 **A0 status (14 Nov 2026):** `apps/android` exists (Expo SDK 58, the bottom bar, Settings → Sync with Connect Google Drive and the folder check, the sign-in module); it typechecks and its native project generates. Waiting for Davit's setup (Android Studio, USB debugging, the development Android OAuth client: package `app.flintnotes.dev`, SHA-1 in D-165) for the first build on his phone and R-A1.
 

@@ -1301,10 +1301,10 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 19 | Tests: core as today, Vitest for the app, Maestro on an emulator in CI with the fake Drive and the test clock; real-device checks | MOB-* · Planned | 05 §8, D-107 |
 | 20 | Motion on the phone: screens, sheets, swipes, the bar's pill, the undo bar; off with Remove animations | MOB-*, UI-10 · Planned | 03 §8, D-89 |
 | 21 | Davit's setup: Android Studio and a JDK, USB debugging, the Android OAuth clients, the release key | MOB-* · Davit's (A0) | 06 §7 |
-| 22 | An edited title keeps its links and formatting: its markdown shows while it is edited | MOB-14 · The data built (`TaskRow.source`), the screen Planned (1.0.0) | 02, D-213 |
-| 23 | Subtasks open, rename, delete and drag; links in titles open; search opens a note at the line | MOB-14 · Planned (1.1) | 02, 06 §7, D-213 |
-| 24 | Capture's pickers; capture into a quick note; + on Today pins; all of today's reminders | MOB-14 · Planned (1.1) | 02, D-213 |
-| 25 | Find in a note | MOB-15 · Planned (1.1) | 02, NAV-06, D-213 |
+| 22 | An edited title keeps its links and formatting: its markdown shows while it is edited | MOB-14 · Built (1.0.0) | 02, D-213 |
+| 23 | Subtasks open, rename, delete and drag; links in titles open; search opens a note at the line | MOB-14 · Built (1.1) | 02, 06 §7, D-213 |
+| 24 | Capture's pickers; capture into a quick note; + on Today pins; all of today's reminders | MOB-14 · Built (1.1) | 02, D-213 |
+| 25 | Find in a note | MOB-15 · Built (1.1) | 02, NAV-06, D-213 |
 | 26 | Triage | MOB-16 · The logic built, the screens Planned (1.2), mockup 20 approved | 02, TASK-14, D-213 |
 | 27 | Selecting several tasks | MOB-17 · The logic built, the screens Planned (1.2), mockup 20 approved | 02, TASK-07, D-213 |
 | 28 | Not on the phone: Focus, snapshots, Source mode, PDF export, tips, hiding a list from agents | MOB-* · Decided | 02 §13, D-213 |
