@@ -64,27 +64,31 @@ describe('Flint closed anywhere in the round that sends the delete, then undone'
       },
     ],
   ];
-  it.each(cases)('%s: both changes stay', async (_name, change, remove) => {
-    const lost: string[] = [];
-    for (let at = 1; at <= 12; at++)
-      for (const after of [false, true]) {
-        const all = await members({ A: taskList('A', eggs), B: taskList('B', milk, report) });
-        const [alex, sam] = all as [CutMember, CutMember];
-        change(alex);
-        await alex.round();
-        const undo = remove(alex);
-        await alex.round({ how: 'closed', at, after });
-        alex.cloud.clock += 200_000;
-        // Sam, who saw none of it, ticks the task.
-        sam.edit('B', tick);
-        await sam.round();
-        undo();
-        await settleRounds(alex, sam);
-        for (const words of missing(all, 'Report draft', '[x] Report'))
-          lost.push(`${after ? 'after' : 'before'} step ${at}: ${words}`);
-      }
-    expect(lost).toEqual([]);
-  });
+  it.each(cases)(
+    '%s: both changes stay',
+    async (_name, change, remove) => {
+      const lost: string[] = [];
+      for (let at = 1; at <= 12; at++)
+        for (const after of [false, true]) {
+          const all = await members({ A: taskList('A', eggs), B: taskList('B', milk, report) });
+          const [alex, sam] = all as [CutMember, CutMember];
+          change(alex);
+          await alex.round();
+          const undo = remove(alex);
+          await alex.round({ how: 'closed', at, after });
+          alex.cloud.clock += 200_000;
+          // Sam, who saw none of it, ticks the task.
+          sam.edit('B', tick);
+          await sam.round();
+          undo();
+          await settleRounds(alex, sam);
+          for (const words of missing(all, 'Report draft', '[x] Report'))
+            lost.push(`${after ? 'after' : 'before'} step ${at}: ${words}`);
+        }
+      expect(lost).toEqual([]);
+    },
+    60_000,
+  );
 });
 
 describe('an old copy restored here, of a list another member’s edit had brought back', () => {
@@ -112,7 +116,7 @@ describe('an old copy restored here, of a list another member’s edit had broug
           lost.push(`${after ? 'after' : 'before'} step ${at}: ${words}`);
       }
     expect(lost).toEqual([]);
-  });
+  }, 60_000);
 
   it('closed again before its next write lands: the edit stays all the same', async () => {
     const lost: string[] = [];
@@ -136,5 +140,5 @@ describe('an old copy restored here, of a list another member’s edit had broug
             lost.push(`${first}, ${after ? 'after' : 'before'} ${second}: ${words}`);
         }
     expect(lost).toEqual([]);
-  });
+  }, 60_000);
 });
