@@ -1506,8 +1506,16 @@ export class Workspace {
         const name = TRASH_NAME.exec(file)?.[7] ?? file;
         const deleted = deletedTask(text);
         if (!deleted) {
-          const kind = documentMode(parseDocument(text)) === 'tasks' ? 'list' : 'note';
-          return { file, kind, title: name, from: null, at: at.getTime() };
+          const document = parseDocument(text);
+          const list = documentMode(document) === 'tasks';
+          return {
+            file,
+            kind: list ? 'list' : 'note',
+            title: name,
+            from: null,
+            tasks: list ? document.blocks.filter(({ kind }) => kind === 'task').length : null,
+            at: at.getTime(),
+          };
         }
         const { task, listId, listName } = deleted;
         const home = this.lists.find((list) => this.idOf(list) === listId);
@@ -1516,6 +1524,7 @@ export class Workspace {
           kind: 'task',
           title: taskLabel(titlePlain(task.line.title.trim()), getBody(task), 400),
           from: home ? this.nameOf(home) : listName,
+          tasks: null,
           at: at.getTime(),
         };
       }),

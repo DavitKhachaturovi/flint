@@ -19,6 +19,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { setBuiltInLinksOff, setLinkPatterns } from '@flint/core/links';
@@ -64,6 +65,7 @@ import { Viewer } from './ui/Viewer';
 import { fileName, fileType } from './workspace/note-blocks';
 import type { ListsSort, ListSummary, TaskRow, TaskSort } from './workspace/views';
 import { typingIn } from './sync/typing';
+import { shownName } from './workspace/names';
 import { INBOX } from './workspace/workspace';
 
 type Tab = 'today' | 'inbox' | 'lists';
@@ -145,6 +147,7 @@ function Main(): ReactElement {
   const [mono, setMono] = useState<readonly string[]>(() => appState().monoNotes ?? []);
   const [snooze, setSnooze] = useState(() => appState().snoozeMinutes ?? 15);
   const [picture, setPicture] = useState<string | null>(null);
+  const [hint, setHint] = useState(() => !(appState().swiped ?? false));
   const [started, setStarted] = useState(() => appState().started ?? false);
   // The rows and previews outside the editor read the patterns from core (NOTE-07).
   useMemo(() => {
@@ -231,6 +234,11 @@ function Main(): ReactElement {
       move: (task) => setSheet({ kind: 'move', task }),
       remove: (task) => void act((flint, at) => flint.deleteTask(task.key, at)),
       menu: (task) => setSheet({ kind: 'menu', task }),
+      swiped: () => {
+        if (appState().swiped) return;
+        saveAppState({ swiped: true });
+        setHint(false);
+      },
     }),
     [act, push],
   );
@@ -248,7 +256,9 @@ function Main(): ReactElement {
       if (note?.mode !== 'note') return null;
       return {
         id: `note:${top.id}`,
-        title: note.name,
+        title: shownName(note.name, now),
+        ofTask: false,
+        synced: syncView.synced.includes(id),
         text: note.noteText ?? '',
         mono: mono.includes(id),
         readOnly: note.readOnly !== null,
@@ -275,6 +285,8 @@ function Main(): ReactElement {
       return {
         id: `body:${top.key}`,
         title: task.title,
+        ofTask: true,
+        synced: false,
         text: task.body,
         mono: false,
         readOnly: false,
@@ -311,6 +323,8 @@ function Main(): ReactElement {
   const canCapture = top === undefined || top.kind === 'list';
   const bar = 80 + insets.bottom;
   const bottom = (top === undefined ? bar : insets.bottom) + 14;
+  // Over the bottom bar, or 30 px from the edge on a list's own screen (mockup 14).
+  const addBottom = top === undefined ? bar + 18 : Math.max(30, insets.bottom + 6);
 
   const sorting = (
     listId: string,
@@ -319,6 +333,7 @@ function Main(): ReactElement {
     onSort: (by) => setTempSort(by && { listId, by }),
     onSortMenu: () => setSheet({ kind: 'sortTasks', listId }),
   });
+  const openSync = (): void => setSheet({ kind: 'sync' });
   const listMenu = (id: string): void => {
     const list = workspace.list(id, now);
     if (list) setSheet({ kind: 'list', list, group: null });
@@ -332,6 +347,7 @@ function Main(): ReactElement {
             id={route.id}
             actions={actions}
             onBack={pop}
+            onSync={openSync}
             onMore={() => listMenu(route.id)}
             {...sorting(route.id)}
           />
@@ -393,15 +409,13 @@ function Main(): ReactElement {
       <View style={styles.window} importantForAccessibility={top ? 'no-hide-descendants' : 'auto'}>
         <View style={styles.window}>
           {tab === 'today' ? (
-            <Today
-              actions={actions}
-              onSearch={() => push({ kind: 'search' })}
-              onSync={() => setSheet({ kind: 'sync' })}
-            />
+            <Today actions={actions} onSearch={() => push({ kind: 'search' })} onSync={openSync} />
           ) : tab === 'inbox' ? (
             <TaskList
               id={INBOX}
               actions={actions}
+              hint={hint}
+              onSync={openSync}
               onMore={() => listMenu(INBOX)}
               {...sorting(INBOX)}
             />
@@ -440,7 +454,7 @@ function Main(): ReactElement {
         ),
       )}
       {canCapture && (tab !== 'lists' || top !== undefined) && (
-        <Lifted bottom={bottom + 4}>
+        <Lifted bottom={addBottom} over={bottom + UNDO_HEIGHT + 18}>
           <AddButton
             label={captureInto === INBOX ? 'New task' : 'New task in this list'}
             onPress={() => setSheet({ kind: 'capture', listId: captureInto })}
@@ -452,6 +466,7 @@ function Main(): ReactElement {
         links={links}
         device={workspace.device}
         onBack={leaveNote}
+        onSync={openSync}
         onOpenFile={openFile}
         onAttach={() => new Promise((done) => setSheet({ kind: 'attach', done }))}
       />
@@ -522,11 +537,16 @@ function Main(): ReactElement {
 }
 
 /** The + button's place: up out of the undo bar's way while that shows (docs/03 §8). */
-function Lifted(props: { readonly bottom: number; readonly children: ReactElement }): ReactElement {
+function Lifted(props: {
+  readonly bottom: number;
+  /** Where it is while the undo bar shows. */
+  readonly over: number;
+  readonly children: ReactElement;
+}): ReactElement {
   const { notice } = useFlint();
-  const up = notice !== null;
+  const up = notice === null ? 0 : props.bottom - props.over;
   const lift = useAnimatedStyle(() => ({
-    transform: [{ translateY: withTiming(up ? -68 : 0, { duration: duration.base }) }],
+    transform: [{ translateY: withTiming(up, { duration: duration.base }) }],
   }));
   return (
     <Animated.View style={[styles.add, { bottom: props.bottom }, lift]}>
@@ -540,7 +560,11 @@ const TABS: readonly { readonly tab: Tab; readonly label: string; readonly icon:
   { tab: 'inbox', label: 'Inbox', icon: 'inbox' },
   { tab: 'lists', label: 'Lists', icon: 'lists' },
 ];
-const TAB_WIDTH = 96;
+/** The undo bar's (mockup 14). */
+const UNDO_HEIGHT = 54;
+/** The room beside the three tabs, which share the rest of the width. */
+const BAR_SIDE = 8;
+const PILL = 60;
 
 /** MOB-01: three tabs; the pill glides to the chosen one (docs/03 §8). */
 function NavBar(props: {
@@ -549,14 +573,16 @@ function NavBar(props: {
   readonly bottom: number;
   readonly onTab: (tab: Tab) => void;
 }): ReactElement {
+  const { width } = useWindowDimensions();
+  const step = (width - 2 * BAR_SIDE) / TABS.length;
   const at = TABS.findIndex(({ tab }) => tab === props.tab);
   const pill = useAnimatedStyle(() => ({
-    transform: [{ translateX: withTiming(at * TAB_WIDTH, { duration: duration.base }) }],
+    transform: [{ translateX: withTiming(at * step, { duration: duration.base }) }],
   }));
   return (
     <View style={[styles.navbar, { paddingBottom: props.bottom }]}>
       <View style={styles.tabs} accessibilityRole="tablist">
-        <Animated.View style={[styles.pill, pill]} />
+        <Animated.View style={[styles.pill, { left: BAR_SIDE + (step - PILL) / 2 }, pill]} />
         {TABS.map(({ tab, label, icon }) => {
           const on = tab === props.tab;
           return (
@@ -1097,19 +1123,17 @@ const styles = StyleSheet.create({
   },
   add: { position: 'absolute', right: 18 },
   navbar: {
-    alignItems: 'center',
     backgroundColor: color.groundSidebar,
     borderTopWidth: 1,
     borderTopColor: color.edgeDivider,
   },
-  tabs: { flexDirection: 'row', height: 79, alignItems: 'center' },
-  tab: { width: TAB_WIDTH, height: 79, alignItems: 'center', justifyContent: 'center', gap: 4 },
-  tabIcon: { width: 60, height: 32, alignItems: 'center', justifyContent: 'center' },
+  tabs: { flexDirection: 'row', height: 79, paddingHorizontal: BAR_SIDE },
+  tab: { flex: 1, paddingTop: 13.5, alignItems: 'center', gap: 4 },
+  tabIcon: { width: PILL, height: 32, alignItems: 'center', justifyContent: 'center' },
   pill: {
     position: 'absolute',
-    left: (TAB_WIDTH - 60) / 2,
-    top: 12,
-    width: 60,
+    top: 13.5,
+    width: PILL,
     height: 32,
     borderRadius: 16,
     backgroundColor: color.strongBg,
@@ -1117,7 +1141,7 @@ const styles = StyleSheet.create({
   tabLabel: {
     fontFamily: font.regular,
     fontSize: 12.5,
-    lineHeight: 18,
+    lineHeight: 16,
     color: color.textSecondary,
   },
   tabLabelOn: { fontFamily: font.medium, color: color.textHighlight },

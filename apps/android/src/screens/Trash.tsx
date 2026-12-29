@@ -2,10 +2,11 @@ import { useEffect, useState, type ReactElement } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useFlint } from '../flint';
-import { color, duration, font, radius, size } from '../theme';
+import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon } from '../ui/icons';
-import { IconButton, Label } from '../ui/parts';
+import { Button, IconButton, Label } from '../ui/parts';
 import { clock } from '../ui/TaskRow';
+import { shownName } from '../workspace/names';
 import type { TrashItem } from '../workspace/views';
 
 /** MOB-10 (DATA-02): what was deleted, by day, newest first. */
@@ -28,6 +29,16 @@ export function Trash(props: { readonly onBack: () => void }): ReactElement {
     const days = Math.ceil((midnight - at) / 86_400_000);
     return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : `${days} days ago`;
   };
+  /** `Task · Unicorn · 10:21`; before today, without the time. */
+  const about = ({ kind, from, tasks, at }: TrashItem): string =>
+    [
+      { task: 'Task', list: 'List', note: 'Note' }[kind],
+      from,
+      tasks === null ? null : `${tasks} ${tasks === 1 ? 'task' : 'tasks'}`,
+      at >= midnight ? clock(at) : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
   const days = new Map<string, TrashItem[]>();
   for (const item of items ?? []) {
     const day = dayOf(item.at);
@@ -73,64 +84,63 @@ export function Trash(props: { readonly onBack: () => void }): ReactElement {
             ? 'Empty. What you delete is kept here for 30 days.'
             : 'Kept for 30 days, then deleted for good.'}
         </Text>
-        {[...days].map(([day, group]) => (
+        {[...days].map(([day, group], place) => (
           <View key={day}>
-            <View style={styles.day}>
+            <View style={[styles.day, place > 0 && styles.dayNext]}>
               <Label>{day}</Label>
             </View>
             <View style={styles.card}>
-              {group.map((item, index) => (
-                <Animated.View
-                  key={item.file}
-                  entering={FadeIn.duration(duration.state)}
-                  exiting={FadeOut.duration(duration.fast)}
-                  layout={LinearTransition.duration(duration.state)}
-                >
-                  <Pressable
-                    onLongPress={() => forever(`Delete “${item.title}” now?`, [item.file])}
-                    accessibilityHint="Hold to delete it now"
-                    style={[styles.item, index > 0 && styles.itemLine]}
+              {group.map((item, index) => {
+                const title = item.kind === 'note' ? shownName(item.title, now) : item.title;
+                return (
+                  <Animated.View
+                    key={item.file}
+                    entering={FadeIn.duration(duration.state)}
+                    exiting={FadeOut.duration(duration.fast)}
+                    layout={LinearTransition.duration(duration.state)}
                   >
-                    <View style={styles.kind}>
-                      <Icon
-                        name={
-                          item.kind === 'task' ? 'task' : item.kind === 'list' ? 'lists' : 'note'
-                        }
-                        size={15}
-                        color={color.textHeadingSoft}
-                        weight={2}
-                      />
-                    </View>
-                    <View style={styles.grow}>
-                      <Text numberOfLines={1} style={styles.name}>
-                        {item.title}
-                      </Text>
-                      <Text numberOfLines={1} style={styles.meta}>
-                        {[
-                          { task: 'Task', list: 'List', note: 'Note' }[item.kind],
-                          item.from,
-                          clock(item.at),
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </Text>
-                    </View>
                     <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Restore ${item.title}`}
-                      hitSlop={6}
-                      onPress={() => void act((flint, at) => flint.restore(item.file, at))}
-                      style={({ pressed }) => [styles.restore, pressed && styles.pressed]}
+                      onLongPress={() => forever(`Delete “${title}” now?`, [item.file])}
+                      accessibilityHint="Hold to delete it now"
+                      style={[styles.item, index > 0 && styles.itemLine]}
                     >
-                      <Text style={styles.restoreText}>Restore</Text>
+                      <View style={styles.kind}>
+                        <Icon
+                          name={
+                            item.kind === 'task' ? 'task' : item.kind === 'list' ? 'lists' : 'file'
+                          }
+                          size={15}
+                          color={color.textHeadingSoft}
+                          weight={2}
+                        />
+                      </View>
+                      <View style={styles.grow}>
+                        <Text numberOfLines={1} style={styles.name}>
+                          {title}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.meta}>
+                          {about(item)}
+                        </Text>
+                      </View>
+                      <Button
+                        size="small"
+                        label="Restore"
+                        hint={`Restore ${title}`}
+                        onPress={() => void act((flint, at) => flint.restore(item.file, at))}
+                      />
                     </Pressable>
-                  </Pressable>
-                </Animated.View>
-              ))}
+                  </Animated.View>
+                );
+              })}
             </View>
           </View>
         ))}
-        {days.size > 0 && <Text style={styles.foot}>Hold an item to delete it now.</Text>}
+        {days.size > 0 && (
+          <Text style={styles.foot}>
+            Long-press an item for Delete now. Things deleted on a PC show here when they were
+            synced.
+          </Text>
+        )}
       </ScrollView>
     </View>
   );
@@ -160,20 +170,21 @@ const styles = StyleSheet.create({
     color: color.textMuted,
   },
   day: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 8 },
+  dayNext: { paddingTop: 22 },
   card: {
     marginHorizontal: 16,
     overflow: 'hidden',
     borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: color.edgeCard,
     backgroundColor: color.groundCard,
+    boxShadow: shadow.ring,
   },
   item: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    minHeight: 64,
-    paddingHorizontal: 14,
+    paddingVertical: 12,
+    paddingLeft: 16,
+    paddingRight: 8,
   },
   itemLine: { borderTopWidth: 1, borderTopColor: color.edgeDivider },
   kind: {
@@ -186,23 +197,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: color.edgeFloat,
   },
-  name: { fontFamily: font.regular, fontSize: 15.5, color: color.textBody },
-  meta: { marginTop: 2, fontFamily: font.regular, fontSize: 12.5, color: color.textMuted },
-  restore: {
-    height: 36,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    borderRadius: radius.button,
-    backgroundColor: color.groundTile,
-    borderWidth: 1,
-    borderColor: color.edgeChip,
-  },
-  restoreText: { fontFamily: font.regular, fontSize: 13.5, color: color.textPrimary },
+  name: { fontFamily: font.regular, fontSize: 15.5, lineHeight: 20, color: color.textBody },
+  meta: { marginTop: 3, fontFamily: font.regular, fontSize: 12.5, color: color.textMuted },
   foot: {
     marginHorizontal: 20,
     marginTop: 16,
     fontFamily: font.regular,
     fontSize: 12.5,
+    lineHeight: 18.75,
     color: color.textMuted,
   },
 });

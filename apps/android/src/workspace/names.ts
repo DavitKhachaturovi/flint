@@ -1,0 +1,33 @@
+/** Names and times as the phone's rows say them (mockup 14). */
+
+const QUICK_NAME = /^Quick note (\d{4})-(\d{2})-(\d{2}) (\d{2})(\d{2})(?: \(\d+\))?$/;
+
+/** `7 March`; with its year when that isn't this one. */
+export const dayName = (date: Date, now: Date): string =>
+  date.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    ...(date.getFullYear() !== now.getFullYear() && { year: 'numeric' }),
+  });
+
+/** A quick note that was never given a name: its file is named after when it was made (NOTE-08). */
+export const isUntitled = (name: string): boolean => QUICK_NAME.test(name);
+
+/** `Quick note, 08:55` today, `Quick note, 7 March` later; any other name as it is. */
+export function shownName(name: string, now: Date): string {
+  const parts = QUICK_NAME.exec(name);
+  if (!parts) return name;
+  const [, year, month, day, hour, minute] = parts;
+  const made = new Date(Number(year), Number(month) - 1, Number(day));
+  return made.toDateString() === now.toDateString()
+    ? `Quick note, ${hour ?? ''}:${minute ?? ''}`
+    : `Quick note, ${dayName(made, now)}`;
+}
+
+/** When a picture was captured, from `2026-03-10T08:41`: `captured 08:41`, `captured 7 March`. */
+export function capturedLabel(added: string, now: Date): string | null {
+  const at = new Date(added);
+  if (Number.isNaN(at.getTime())) return null;
+  const today = at.toDateString() === now.toDateString();
+  return `captured ${today ? added.slice(11, 16) : dayName(at, now)}`;
+}

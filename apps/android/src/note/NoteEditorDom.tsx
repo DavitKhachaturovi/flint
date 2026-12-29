@@ -111,6 +111,9 @@ function NoteEditorDom(props: {
   /** This phone's name, for the conflict cards. */
   readonly device: string;
   readonly links: LinkSettings;
+  /** The note's name, large above its text (mockup 14); a task's title over its notes, smaller. */
+  readonly title: string;
+  readonly ofTask: boolean;
   readonly onChange: (turn: number, text: string, moment: SaveMoment) => Promise<void>;
   /** Something is being typed: a sync leaves the note alone meanwhile. */
   readonly onTyping: (turn: number) => Promise<void>;
@@ -315,6 +318,7 @@ function NoteEditorDom(props: {
   return (
     <>
       <style>{PAGE_CSS}</style>
+      <h1 className={props.ofTask ? 'fl-phone-title task' : 'fl-phone-title'}>{props.title}</h1>
       <div ref={host} className="fl-phone-note" />
     </>
   );
@@ -345,16 +349,34 @@ html, body { margin: 0; background: var(--fl-ground-window); color: var(--fl-tex
 body { font-family: var(--fl-font-ui); -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
 /* The desktop's own button reset (app.css). */
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+/* Mockup 14: 44.8 px for a name on one line; a longer one's lines stay close. */
+.fl-phone-title {
+  margin: 0; padding: 9.6px 22px 11.6px; font-size: 28px; font-weight: 700; line-height: 1.2;
+  letter-spacing: -0.025em; color: var(--fl-text-heading-soft); overflow-wrap: anywhere;
+}
+.fl-phone-title.task {
+  padding-bottom: 14px; font-size: 22px; font-weight: 600; line-height: 1.3;
+  letter-spacing: -0.01em; color: var(--fl-text-highlight);
+}
 .fl-phone-note { min-height: 100vh; }
 .fl-phone-note .cm-editor { font-size: 16px; line-height: 1.6; }
 .fl-phone-note.mono .cm-content { font-family: var(--fl-font-mono); font-size: 14px; }
-.fl-phone-note .cm-content { padding: 8px 20px 40vh 20px; }
+/* CodeMirror's lines have no side padding, so the text starts at the title's 22 px. */
+.fl-phone-note .cm-content { padding: 0 22px 40vh 22px; }
+.fl-phone-note .cm-line { padding: 0; }
+.fl-phone-note .cm-fl-h1, .fl-phone-note .cm-fl-h2, .fl-phone-note .cm-fl-h3 { color: var(--fl-text-highlight); }
+.fl-phone-note .cm-fl-h2 { font-size: 19px; }
+.fl-phone-note .cm-fl-bullet { margin: 0 12px 0 0; }
+.fl-phone-note .cm-fl-task-box { margin-right: 12px; }
+.fl-phone-note .cm-fl-inline-code { padding: 1px 5px; font-size: 14px; }
+.fl-phone-note .cm-fl-link { color: var(--fl-text-highlight); text-decoration-color: var(--fl-checkbox-border); }
+.fl-phone-note .cm-fl-done { color: var(--fl-text-faint); text-decoration-color: var(--fl-checkbox-border); }
 .fl-phone-note .cm-editor.cm-focused { outline: none; }
 /* The checklist's checkbox (the desktop's .check, app.css), a little larger for a finger. */
 .fl-phone-note .check {
   width: 20px; height: 20px; box-sizing: border-box; display: inline-flex;
   align-items: center; justify-content: center; vertical-align: -4px;
-  border-radius: var(--fl-radius-check); border: 1.5px solid var(--fl-checkbox-border);
+  border-radius: 6px; border: 1.5px solid var(--fl-checkbox-border);
   color: var(--fl-strong-fg);
   transition: background-color var(--fl-dur-fast), border-color var(--fl-dur-fast);
 }

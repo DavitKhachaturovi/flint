@@ -395,7 +395,12 @@ describe('lists, notes and the Trash (LIST-01, MOB-10)', () => {
       '---\nflint: 1\ntrashed: 2026-03-10T11:20\nlist: uni1\nlistName: "Unicorn"\n---\n- [ ] Check the cookie domain [id:: aa13]\n',
     );
     const [item] = await flint.trash();
-    expect(item).toMatchObject({ kind: 'task', title: 'Check the cookie domain', from: 'Unicorn' });
+    expect(item).toMatchObject({
+      kind: 'task',
+      title: 'Check the cookie domain',
+      from: 'Unicorn',
+      tasks: null,
+    });
     expect(await flint.restore(item?.file ?? '', NOW)).toMatchObject({
       label: 'Restored to Unicorn',
     });
@@ -414,6 +419,8 @@ describe('lists, notes and the Trash (LIST-01, MOB-10)', () => {
     await flint.deleteList('uni1', NOW);
     await flint.newList('Unicorn', 'note', NOW);
     const [item] = await flint.trash();
+    expect(item).toMatchObject({ kind: 'list', title: 'Unicorn', from: null });
+    expect(item?.tasks).toBeGreaterThan(0);
     await flint.restore(item?.file ?? '', NOW);
     expect(text('Unicorn (restored).md')).toBe(UNICORN);
     await flint.deleteTask('aa11', NOW);

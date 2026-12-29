@@ -12,7 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { tick } from '../flint';
-import { color, duration, font, size } from '../theme';
+import { color, duration, font, shadow, size } from '../theme';
 import type { TaskRow as Row } from '../workspace/views';
 import { Icon } from './icons';
 import { Check, Chip, Stripe } from './parts';
@@ -28,6 +28,8 @@ export interface RowActions {
   readonly move: (task: Row) => void;
   readonly remove: (task: Row) => void;
   readonly menu: (task: Row) => void;
+  /** A row was swiped: Inbox's hint about it has done its work. */
+  readonly swiped: () => void;
 }
 
 /**
@@ -76,8 +78,13 @@ export const TaskRow = memo(function TaskRow(props: {
     .onEnd((event) => {
       if (x.value > COMPLETE) {
         settle(0);
+        scheduleOnRN(actions.swiped);
         scheduleOnRN(actions.toggle, task);
-      } else settle(x.value < -ACTIONS / 2 || event.velocityX < -900 ? -ACTIONS : 0);
+      } else {
+        const open = x.value < -ACTIONS / 2 || event.velocityX < -900;
+        settle(open ? -ACTIONS : 0);
+        if (open) scheduleOnRN(actions.swiped);
+      }
     });
 
   const gesture = hold ? Gesture.Race(swipe, hold) : swipe;
@@ -125,7 +132,13 @@ export const TaskRow = memo(function TaskRow(props: {
       )}
       <GestureDetector gesture={gesture}>
         <Animated.View
-          style={[styles.row, today && styles.rowToday, props.lifted && styles.rowLifted, row]}
+          style={[
+            styles.row,
+            today && styles.rowToday,
+            swiped && styles.rowSwiped,
+            props.lifted && styles.rowLifted,
+            row,
+          ]}
         >
           {task.priority && !task.done && <Stripe priority={task.priority} />}
           <Check
@@ -142,7 +155,11 @@ export const TaskRow = memo(function TaskRow(props: {
             onPress={() => actions.open(task)}
             accessibilityActions={[{ name: 'longpress', label: 'More' }]}
             onAccessibilityAction={() => actions.menu(task)}
-            style={({ pressed }) => [styles.text, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.text,
+              today && styles.textToday,
+              pressed && styles.pressed,
+            ]}
           >
             <Text
               numberOfLines={today ? 2 : 4}
@@ -171,12 +188,13 @@ export const clock = (at: number): string => {
 
 /** The line under a title: only what the task has. */
 function Meta(props: { readonly task: Row }): ReactElement | null {
-  const { pinned, reminder, body, images, subtasks } = props.task;
+  const { pinned, reminder, body, images, subtasks, captured } = props.task;
   const words: string[] = [];
   if (images > 0) words.push(images === 1 ? '1 image' : `${images} images`);
   else if (body.trim() !== '') words.push('notes');
   if (subtasks.length > 0)
     words.push(`${subtasks.filter(({ done }) => done).length} of ${subtasks.length} subtasks`);
+  if (captured !== null) words.push(captured);
   // SYNC-01: two devices changed the same lines, and nobody chose yet.
   if (/^[ \t]*>[ \t]?\[!conflict\]/im.test(body)) words.push('conflict');
   if (!pinned && !reminder && words.length === 0) return null;
@@ -243,11 +261,13 @@ const styles = StyleSheet.create({
     paddingLeft: 20,
     backgroundColor: color.groundCard,
   },
-  rowToday: { alignItems: 'center', paddingVertical: 10, paddingLeft: 18, paddingRight: 14 },
+  rowToday: { alignItems: 'center', paddingVertical: 8, paddingLeft: 18, paddingRight: 14 },
+  rowSwiped: { boxShadow: shadow.swiped },
   rowLifted: { backgroundColor: color.groundFloat },
-  text: { flex: 1, minHeight: 24, justifyContent: 'center' },
+  text: { flex: 1, minHeight: 24 },
+  textToday: { justifyContent: 'center' },
   pressed: { opacity: 0.6 },
-  title: { fontFamily: font.regular, fontSize: size.body, lineHeight: 23, color: color.textBody },
+  title: { fontFamily: font.regular, fontSize: size.body, lineHeight: 20.4, color: color.textBody },
   titleDone: {
     color: color.textFaint,
     textDecorationLine: 'line-through',
@@ -255,9 +275,9 @@ const styles = StyleSheet.create({
   },
   doneAt: { fontFamily: font.mono, fontSize: 12, color: color.textFaint },
   meta: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 4, marginTop: 6 },
-  metaPart: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  metaPart: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   metaText: { fontFamily: font.regular, fontSize: size.meta, color: color.textMuted },
-  metaMono: { fontFamily: font.mono, fontSize: 12, color: color.textMuted },
+  metaMono: { fontFamily: font.mono, fontSize: size.meta, color: color.textMuted },
   off: { color: color.textFaint, textDecorationLine: 'line-through' },
   overdue: {
     position: 'absolute',

@@ -19,6 +19,8 @@ export interface AppState {
   readonly draftFiles?: readonly string[];
   /** The first-use screen was answered (MOB-12). */
   readonly started?: boolean;
+  /** A row was swiped once: Inbox's hint about it is gone (MOB-05). */
+  readonly swiped?: boolean;
   readonly snoozeMinutes?: number;
   /** REM-10. */
   readonly hideReminderText?: boolean;

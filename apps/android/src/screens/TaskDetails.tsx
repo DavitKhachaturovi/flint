@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { tick, useFlint } from '../flint';
-import { color, duration, font, radius } from '../theme';
+import { color, duration, font, shadow } from '../theme';
 import { Icon } from '../ui/icons';
 import { Check, Chip, IconButton, Label, PriorityMark } from '../ui/parts';
 import { NotesPreview } from '../ui/NotesPreview';
@@ -206,8 +206,8 @@ const styles = StyleSheet.create({
     padding: 0,
     fontFamily: font.semibold,
     fontSize: 22,
-    lineHeight: 29,
-    letterSpacing: -0.2,
+    lineHeight: 28.6,
+    letterSpacing: -0.22,
     color: color.textHighlight,
   },
   titleDone: { color: color.textFaint, textDecorationLine: 'line-through' },
@@ -227,9 +227,8 @@ const styles = StyleSheet.create({
     paddingTop: 18,
     paddingBottom: 48,
     borderRadius: 20,
-    borderWidth: 1,
-    borderColor: color.edgeCard,
     backgroundColor: color.groundCard,
+    boxShadow: shadow.card,
   },
   none: { fontFamily: font.regular, fontSize: 16, color: color.textFaint },
   edit: {
@@ -245,9 +244,8 @@ const styles = StyleSheet.create({
   subtasksLabel: { paddingHorizontal: 4, paddingTop: 18, paddingBottom: 8 },
   subtasksCard: {
     borderRadius: 16,
-    borderWidth: 1,
-    borderColor: color.edgeDivider,
     backgroundColor: color.groundGroup,
+    boxShadow: shadow.ringGroup,
   },
   subtask: {
     flexDirection: 'row',
@@ -263,6 +261,6 @@ const styles = StyleSheet.create({
   subtaskDone: {
     color: color.textFaint,
     textDecorationLine: 'line-through',
-    borderRadius: radius.row,
+    textDecorationColor: color.checkboxBorder,
   },
 });
