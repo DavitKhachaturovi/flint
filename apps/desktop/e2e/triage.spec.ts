@@ -122,6 +122,32 @@ test('triage: T in Inbox, oldest first; priority and pin stay on the card, → k
     .toContain('card triage-card leaving next');
 });
 
+test('triage: Ctrl+Z after Keep only goes back to its card; the next ones take back the changes before it (TASK-14, D-214)', async () => {
+  await main.keyboard.press('m');
+  await expect(main.locator('.fl-picker')).toBeVisible();
+  await main.keyboard.type('Work');
+  await main.keyboard.press('Enter');
+  await expect(title()).toHaveText('Third thing');
+  await expect.poll(inbox).not.toContain('Second thing');
+  await main.keyboard.press('ArrowRight');
+  await expect(title()).toHaveText('Newest thing');
+  await main.keyboard.press('Control+z');
+  await expect(title()).toHaveText('Third thing');
+  // Keep changed nothing, so the move before it stays. The priority is saved after whatever Ctrl+Z
+  // did, so once it is in the file, a move taken back would be there too.
+  await main.keyboard.press('3');
+  await expect.poll(inbox).toMatch(/Third thing \[priority:: high\]/);
+  expect(await inbox()).not.toContain('Second thing');
+  await main.keyboard.press('Control+z');
+  await expect.poll(inbox).not.toMatch(/Third thing \[priority:: high\]/);
+  await expect(title()).toHaveText('Third thing');
+  await main.keyboard.press('Control+z');
+  await expect(title()).toHaveText('Second thing');
+  await expect.poll(inbox).toContain('Second thing');
+  // Nothing older was taken back: the first card's pin is still there.
+  expect(await inbox()).toContain('Oldest thing [pinned:: true]');
+});
+
 test('triage: M moves (the list picker), Ctrl+Z brings the card back; Space done, Delete delete, ← back (TASK-14, D-113)', async () => {
   await main.keyboard.press('m');
   await expect(main.locator('.fl-picker')).toBeVisible();
