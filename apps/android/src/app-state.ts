@@ -9,7 +9,9 @@ import type { Rung } from './workspace/reminder-plan';
  * were explained. Beside the Flint folder, never in it; harmless to lose.
  */
 export interface AppState {
-  readonly tab?: 'today' | 'inbox' | 'lists';
+  readonly tab?: 'today' | 'inbox' | 'lists' | 'notes';
+  /** Notes as cards, or as the sidebar's rows (MOB-18); cards unless chosen. */
+  readonly notesView?: 'cards' | 'compact';
   readonly draft?: string;
   /** The Lists screen's sort and folded groups (LIST-05, LIST-06). */
   readonly listsSort?: 'manual' | 'edited' | 'created';

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dropPlace, linesOf } from './lists-lines';
+import { onlyKind } from './notes-view';
 import type { ListSummary, ListsView } from './views';
 
 const list = (id: string): ListSummary => ({
@@ -11,6 +12,7 @@ const list = (id: string): ListSummary => ({
   edited: 0,
   created: '',
 });
+const note = (id: string): ListSummary => ({ ...list(id), mode: 'note' });
 const VIEW: ListsView = {
   items: [
     { kind: 'list', list: list('a') },
@@ -46,6 +48,26 @@ describe('the Lists screen as lines (LIST-05)', () => {
     expect(at('b', 3)).toEqual({ group: 'g', index: 1 });
     expect(at('b', 4)).toEqual({ group: null, index: 3 });
     expect(at('a', 5)).toEqual({ group: null, index: 3 });
+  });
+
+  it('lands right after the line above it, past what the tab doesn’t show (MOB-18)', () => {
+    const mixed: ListsView = {
+      ...VIEW,
+      items: [
+        { kind: 'list', list: list('a') },
+        { kind: 'list', list: note('n') },
+        { kind: 'group', id: 'g', name: 'Work', lists: [note('m'), list('b'), note('o')] },
+        { kind: 'list', list: list('d') },
+      ],
+    };
+    const lines = linesOf(onlyKind(mixed, 'tasks'), []);
+    expect(lines.map(({ id }) => id)).toEqual(['a', 'g', 'b', 'd']);
+    expect(dropPlace(mixed, lines, 'd', 1)).toEqual({ group: null, index: 1 });
+    expect(dropPlace(mixed, lines, 'd', 3)).toEqual({ group: 'g', index: 2 });
+    expect(dropPlace(mixed, linesOf(onlyKind(mixed, 'tasks'), ['g']), 'd', 2)).toEqual({
+      group: 'g',
+      index: 3,
+    });
   });
 
   it('adds it to the end of a folded group', () => {

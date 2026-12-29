@@ -58,6 +58,7 @@ import {
   type TaskTimes,
 } from '@flint/core/sync';
 import { shownName } from './names';
+import { noteStart, type NoteStart } from './notes-view';
 import { search, type SearchResult } from './search';
 import {
   dayStamp,
@@ -382,6 +383,12 @@ export class Workspace {
       quick: all.filter(({ quick }) => quick),
       trash: this.trashCount,
     };
+  }
+
+  /** What a note's card or row shows of it (MOB-18). */
+  noteStart(id: string): NoteStart {
+    const list = this.lists.find((each) => this.idOf(each) === id);
+    return noteStart(list ? serializeDocument(list.file.document).replace(HEADER, '') : '');
   }
 
   /** Every list and note, quick ones too, for search's recent places (MOB-11). */

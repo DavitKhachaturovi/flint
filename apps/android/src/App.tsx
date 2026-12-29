@@ -46,7 +46,8 @@ import { pickAttachments } from './attachments';
 import type { LinkSettings } from './note/NoteEditorDom';
 import { NoteScreen, type NoteSession } from './note/NoteScreen';
 import { Capture } from './screens/Capture';
-import { Lists, type GroupSummary } from './screens/Lists';
+import { Lists } from './screens/Lists';
+import { Notes } from './screens/Notes';
 import { FirstUse } from './screens/FirstUse';
 import { Search } from './screens/Search';
 import { LinkPatterns, saveSnooze, Settings, SNOOZES } from './screens/Settings';
@@ -63,6 +64,7 @@ import { Icon, type IconName } from './ui/icons';
 import { AddButton, Button } from './ui/parts';
 import { Sheet, SheetRow } from './ui/Sheet';
 import type { RowActions } from './ui/TaskRow';
+import type { GroupSummary } from './ui/ListLines';
 import { UndoBar } from './ui/UndoBar';
 import { Viewer } from './ui/Viewer';
 import { fileName, fileType } from './workspace/note-blocks';
@@ -71,7 +73,7 @@ import { typingIn } from './sync/typing';
 import { shownName } from './workspace/names';
 import { INBOX, type Done, type Workspace } from './workspace/workspace';
 
-type Tab = 'today' | 'inbox' | 'lists';
+type Tab = 'today' | 'inbox' | 'lists' | 'notes';
 type Route =
   | { readonly kind: 'list'; readonly id: string }
   /** `line`: a line the search found, from 0 (MOB-14). */
@@ -101,7 +103,8 @@ type SheetState =
   | { readonly kind: 'newGroup'; readonly listId?: string }
   | { readonly kind: 'toGroup'; readonly list: Named; readonly group: string | null }
   | { readonly kind: 'sortTasks'; readonly listId: string }
-  | { readonly kind: 'sortLists' }
+  /** `cards`: notes by month, which have no order of one's own (MOB-18). */
+  | { readonly kind: 'sortLists'; readonly of: 'lists' | 'notes'; readonly cards?: boolean }
   | { readonly kind: 'allow' }
   | { readonly kind: 'snooze' }
   | { readonly kind: 'sync' }
@@ -398,6 +401,14 @@ function Main(): ReactElement {
     onSortMenu: () => setSheet({ kind: 'sortTasks', listId }),
   });
   const openSync = (): void => setSheet({ kind: 'sync' });
+  const listsSync = (): void =>
+    syncView.phase === 'disconnected' ? push({ kind: 'settings' }) : openSync();
+  /** + on Notes: a quick note straight away, the cursor in it (MOB-18, NOTE-08). */
+  const writeNote = (): void =>
+    void act((flint, at) => flint.newQuickNote(at), { quiet: true }).then((done) => {
+      if (done) openList({ id: done.listId, mode: 'note' });
+    });
+  const onNotes = top === undefined && tab === 'notes';
   const listMenu = (id: string): void => {
     const list = workspace.list(id, now);
     if (list) setSheet({ kind: 'list', list, group: null });
@@ -502,17 +513,23 @@ function Main(): ReactElement {
               onSelect={setSelected}
               {...sorting(INBOX)}
             />
+          ) : tab === 'notes' ? (
+            <Notes
+              onOpen={openList}
+              sort={listsSort}
+              onSort={(cards) => setSheet({ kind: 'sortLists', of: 'notes', cards })}
+              onSearch={() => push({ kind: 'search' })}
+              onSync={listsSync}
+              onMenu={(list, group) => setSheet({ kind: 'list', list, group })}
+              onGroupMenu={(group) => setSheet({ kind: 'group', group })}
+            />
           ) : (
             <Lists
               onOpen={openList}
               sort={listsSort}
-              onSort={() => setSheet({ kind: 'sortLists' })}
+              onSort={() => setSheet({ kind: 'sortLists', of: 'lists' })}
               onSearch={() => push({ kind: 'search' })}
-              onSync={() =>
-                syncView.phase === 'disconnected'
-                  ? push({ kind: 'settings' })
-                  : setSheet({ kind: 'sync' })
-              }
+              onSync={listsSync}
               onMenu={(list, group) => setSheet({ kind: 'list', list, group })}
               onGroupMenu={(group) => setSheet({ kind: 'group', group })}
               onNew={() => setSheet({ kind: 'new' })}
@@ -568,14 +585,22 @@ function Main(): ReactElement {
       {canCapture && !selecting && (tab !== 'lists' || top !== undefined) && (
         <Lifted bottom={addBottom} over={bottom + UNDO_HEIGHT + 18}>
           <AddButton
-            label={captureInto === INBOX ? 'New task' : 'New task in this list'}
-            onPress={() =>
-              setSheet({
-                kind: 'capture',
-                listId: captureInto,
-                pinned: top === undefined && tab === 'today',
-              })
+            label={
+              onNotes
+                ? 'New quick note'
+                : captureInto === INBOX
+                  ? 'New task'
+                  : 'New task in this list'
             }
+            onPress={() => {
+              if (onNotes) writeNote();
+              else
+                setSheet({
+                  kind: 'capture',
+                  listId: captureInto,
+                  pinned: top === undefined && tab === 'today',
+                });
+            }}
           />
         </Lifted>
       )}
@@ -734,6 +759,7 @@ const TABS: readonly { readonly tab: Tab; readonly label: string; readonly icon:
   { tab: 'today', label: 'Today', icon: 'today' },
   { tab: 'inbox', label: 'Inbox', icon: 'inbox' },
   { tab: 'lists', label: 'Lists', icon: 'lists' },
+  { tab: 'notes', label: 'Notes', icon: 'note' },
 ];
 /** The undo bar's (mockup 14). */
 const UNDO_HEIGHT = 54;
@@ -1185,7 +1211,7 @@ function Sheets(props: {
               workspace.syncGroups().find(({ id }) => id === group.id)?.lists.length ?? 0,
             ),
             {
-              label: 'Delete the group, keep its lists',
+              label: 'Delete the group, keep what is in it',
               icon: 'trash',
               onPress: () => void act((flint) => flint.deleteGroup(group.id)),
             },
@@ -1235,15 +1261,15 @@ function Sheets(props: {
     case 'sortLists': {
       const choice = (label: string, sort: ListsSort) => ({
         label,
-        on: props.listsSort === sort,
+        on: (sheet.cards && props.listsSort === 'manual' ? 'edited' : props.listsSort) === sort,
         onPress: () => props.onListsSort(sort),
       });
       return (
         <ChoiceSheet
-          title="Sort lists"
+          title={sheet.of === 'notes' ? 'Sort notes' : 'Sort lists'}
           onClose={onClose}
           choices={[
-            choice('My order', 'manual'),
+            ...(sheet.cards ? [] : [choice('My order', 'manual')]),
             choice('Recently edited', 'edited'),
             choice('Created', 'created'),
           ]}

@@ -1125,7 +1125,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 
 ### MOB-01 — Navigation: Today · Inbox · Lists (D-165 Q7)
 - **D-189:** the Lists screen's title is the space switcher, with the Spaces sheet (SPACE-11).
-- A bottom bar with **Today**, **Inbox** (its open count) and **Lists**; the selected tab's icon sits in a light pill. The app opens on the last tab used.
+- A bottom bar with **Today**, **Inbox** (its open count), **Lists** and **Notes** (MOB-18; the notes were on Lists until 29 Dec 2026); the selected tab's icon sits in a light pill. The app opens on the last tab used.
 - **Lists** is the PC's sidebar as a screen: a search field at the top (MOB-11), groups (collapsible), lists and notes with their counts, quick notes (one without a name as "Quick note, 08:55", later "Quick note, 7 March", with "untitled" beside it; D-212), then **Settings** and **Trash** (with its count) at the bottom; + in the header makes a new list or note (LIST-01, NOTE-08); the sort button holds Synced only / Local only while connected (SYNC-01).
 - A list or note opens as its own screen; Android's back gesture returns.
 - A synced item carries no mark; an item with a conflict carries the cloud with "!" (D-163). An item only on this phone says "on this phone" in its row while connected.
@@ -1213,9 +1213,12 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - **Select** in a task's long-press menu starts it with that task marked; a tap then marks or unmarks a row, and a bar at the bottom has the count, Move, Done, Pin, Priority and Delete. Each action is one change with one Undo. Back or × ends it; dragging and swipes rest meanwhile. Mockup 20 (approved by Davit, 29 Dec 2026): round marks in place of the checkboxes, only while selecting (the PC has none: there the checkbox keeps meaning "done"), All in the header; Move, Done and Delete end the selection, Pin and Priority leave it.
 - **As built (Proposed):** in task lists and Inbox, not on Today (its rows are from several lists) and not for subtasks; All takes the open tasks. When every selected task is pinned, Pin reads **Unpin**; when all are done, Done reads **Reopen**. Unmarking the last one ends it, as does going elsewhere.
 
-### MOB-18 — The Notes tab (Davit, 29 Dec 2026; mockup 21, for Davit's review)
+### MOB-18 — The Notes tab (1.0.0, Davit, 29 Dec 2026; mockup 21, approved)
 - A fourth tab, **Notes**, right of Lists: Lists keeps the task lists, Notes has notes and quick notes. Two views, switched in the header and remembered on this phone: **Compact** (the rows and groups of Lists, quick notes first as in the PC's sidebar) and **Cards** (two columns, the start of the text, the name and the day under it, by month, last changed first).
-- **Proposed, to be decided:** a group with lists and notes is on both tabs, each with its own kind; in Cards the groups are chips that filter; + writes a quick note; no pinned or recent section.
+- **Groups (Davit):** a group with lists and notes is on both tabs, each with its own kind; one with only the other kind isn't shown, an empty one is on both. It stays one group everywhere, also on the PC. What is dragged lands right after the row above it, whatever of the other kind lies between.
+- **No pinned or recent section (Davit):** the order already puts the notes changed last first. Pinned notes would be new on the PC too (Later).
+- **+** writes a quick note straight away, the cursor in it (Davit); a note with a name comes from renaming it or from + on Lists.
+- **Details (Proposed):** in Cards the groups and Quick notes are chips that filter; a card starts with its picture if the note does, and shows checkboxes and code small; under it the name and the day (today, yesterday, 28 December), "on this phone" as in Lists. Holding a card opens its menu. Compact says under each name its first sentence, or a checklist's progress ("2 of 5 done"). Both tabs share one sort, as the PC's sidebar has one; Cards has no order of one's own, so My order shows as Recently edited. Settings and Trash stay on Lists.
 
 ---
 
