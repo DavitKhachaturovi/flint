@@ -15,7 +15,7 @@ defineTask(TASK, async () => {
     await started;
     await sync.request();
     // What another device changed: its reminders ring here too, a done one's no longer.
-    syncReminders(workspace, new Date());
+    syncReminders(workspace, sync.view.email, new Date());
     return BackgroundTaskResult.Success;
   } catch {
     return BackgroundTaskResult.Failed;

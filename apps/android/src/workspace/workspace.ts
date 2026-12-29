@@ -453,18 +453,26 @@ export class Workspace {
     };
   }
 
-  /** Every reminder still to ring, for Android's alarms (MOB-08). */
-  reminders(now: Date): RingingTask[] {
+  /** Every task with a reminder, whatever became of it. */
+  withReminders(now: Date): (RingingTask & { readonly listId: string; readonly off: boolean })[] {
     return this.taskLists().flatMap((list) =>
       [...allTasks(list.file.document)].flatMap(({ task }) => {
         const { reminder, muted } = task.line.fields;
         // A provisional key isn't in the file yet: a notification couldn't name the task by it.
-        if (!reminder || muted || task.line.status !== ' ' || task.key.startsWith('~')) return [];
+        if (!reminder || task.key.startsWith('~')) return [];
         const at = toDate(atDefaultTime(reminder.value)).getTime();
         const { title, listName, priority } = taskRow(task, this.home(list), now);
-        return at > now.getTime() ? [{ key: task.key, at, title, listName, priority }] : [];
+        const off = Boolean(muted) || task.line.status !== ' ';
+        return [{ key: task.key, at, title, listId: this.idOf(list), listName, priority, off }];
       }),
     );
+  }
+
+  /** Every reminder still to ring, for Android's alarms (MOB-08). */
+  reminders(now: Date): RingingTask[] {
+    return this.withReminders(now)
+      .filter(({ at, off }) => !off && at > now.getTime())
+      .map(({ key, at, title, listName, priority }) => ({ key, at, title, listName, priority }));
   }
 
   // ── Changing things ──

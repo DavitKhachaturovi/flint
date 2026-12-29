@@ -110,14 +110,14 @@ function Running({
     const wake = (): void => {
       setNow(new Date());
       applyReminderActions(workspace)
-        .then(() => syncReminders(workspace, new Date()))
+        .then(() => syncReminders(workspace, sync.view.email, new Date()))
         .catch(() => say('A reminder couldn’t be updated', false));
     };
     wake();
     const unsubscribe = workspace.subscribe(() => {
       setVersion(workspace.version);
       setNow(new Date());
-      syncReminders(workspace, new Date());
+      syncReminders(workspace, sync.view.email, new Date());
     });
     const state = AppState.addEventListener('change', (next) => {
       if (next === 'active') wake();

@@ -7,8 +7,8 @@ import {
   shownReminders,
   takeReminderActions,
 } from '../modules/flint-reminders';
-import { appState } from './app-state';
-import { planReminders } from './workspace/reminder-plan';
+import { appState, saveAppState } from './app-state';
+import { missedReminders, planReminders } from './workspace/reminder-plan';
 import type { Workspace } from './workspace/workspace';
 
 /**
@@ -28,16 +28,18 @@ export async function applyReminderActions(flint: Workspace): Promise<void> {
   }
 }
 
-/** Android's alarms and notifications are made the same as the lists' reminders. */
-export function syncReminders(flint: Workspace, now: Date): void {
-  const plan = planReminders(
-    flint,
-    scheduledReminders(),
-    shownReminders(),
-    now,
-    appState().hideReminderText ?? false,
-  );
+/**
+ * Android's alarms and notifications are made the same as the lists' reminders; one that arrived too
+ * late to ring shows now (REM-07). `account`: the one Flint syncs with.
+ */
+export function syncReminders(flint: Workspace, account: string | null, now: Date): void {
+  const { hideReminderText: hideText = false, rung: before } = appState();
+  const plan = planReminders(flint, scheduledReminders(), shownReminders(), now, hideText);
   plan.cancel.forEach(cancelReminder);
   plan.clear.forEach(clearReminder);
   plan.schedule.forEach(scheduleReminder);
+  const { show, rung } = missedReminders(flint, before, account, now, hideText);
+  // (A time that has passed rings at once.)
+  show.forEach(scheduleReminder);
+  if (JSON.stringify(rung) !== JSON.stringify(before)) saveAppState({ rung });
 }

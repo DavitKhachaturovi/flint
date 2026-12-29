@@ -205,7 +205,7 @@ export function Settings(props: {
             onChange={(on) => {
               setHidden(on);
               saveAppState({ hideReminderText: on });
-              syncReminders(workspace, new Date());
+              syncReminders(workspace, syncView.email, new Date());
             }}
           />
         </Row>
