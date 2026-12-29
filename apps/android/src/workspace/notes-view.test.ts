@@ -99,7 +99,7 @@ describe('Lists and Notes, each with its own kind (MOB-18)', () => {
       label(day(2026, 3, 9)),
       label(day(2026, 3, 2)),
       label(day(2025, 3, 2)),
-    ]).toEqual(['today', 'yesterday', '2 March', '2 March 2025']);
+    ]).toEqual(['today', 'yesterday', '2 Mar', '2 Mar 2025']);
   });
 });
 

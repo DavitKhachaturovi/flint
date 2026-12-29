@@ -547,8 +547,8 @@ describe('what is added, shared and looked for (MOB-03, MOB-09, MOB-11)', () => 
     const { listId } = await flint.newQuickNote(NOW);
     const second = await flint.newQuickNote(NOW);
     expect(flint.listsView().quick.map(({ name }) => name)).toEqual([
-      'Quick note 2026-03-10 1120',
       'Quick note 2026-03-10 1120 (2)',
+      'Quick note 2026-03-10 1120',
     ]);
     await flint.dropEmptyQuick(second.listId);
     await flint.saveNote(listId, 'Something\n', NOW);
@@ -558,6 +558,19 @@ describe('what is added, shared and looked for (MOB-03, MOB-09, MOB-11)', () => 
     expect(text('Ideas.md')).toBe(`${head(listId, 'note')}Something\n`);
     await flint.undo(NOW);
     expect(flint.listsView().quick).toHaveLength(1);
+  });
+
+  it('shows a found line as it reads, or as it is written when only that matches', async () => {
+    const { flint } = await open({
+      'Plan.md': `${head('pln1', 'note')}- [ ] Ship the **billing page** to [all](https://acme.example/x)\n`,
+    });
+    const shown = (query: string): string | undefined =>
+      flint
+        .search(query)
+        .notes[0]?.detail.map(({ text }) => text)
+        .join('');
+    expect(shown('billing')).toBe('Ship the billing page to all');
+    expect(shown('acme.example')).toContain('](https://acme.example/x)');
   });
 
   it('says which line of a note matched, the one with most of the words (MOB-14)', async () => {

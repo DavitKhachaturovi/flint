@@ -6,7 +6,7 @@ import { appState, saveAppState } from '../app-state';
 import { useFlint } from '../flint';
 import { color, duration, font, radius } from '../theme';
 import { dropPlace, linesOf } from '../workspace/lists-lines';
-import { isUntitled, shownName } from '../workspace/names';
+import { shownName } from '../workspace/names';
 import { dayLabel, noteLine, onlyKind } from '../workspace/notes-view';
 import type { ListsSort, ListSummary } from '../workspace/views';
 import { Icon } from './icons';
@@ -70,7 +70,6 @@ export function ListLines(props: {
             ? null
             : 'on this phone';
     const name = list.quick ? shownName(list.name, now) : list.name;
-    const untitled = list.quick && isUntitled(list.name);
     const content = (
       <Pressable
         accessibilityRole="button"
@@ -100,11 +99,7 @@ export function ListLines(props: {
           </Text>
           {kind === 'note' && <FirstLine list={list} />}
         </View>
-        {(untitled || words !== null) && (
-          <Text style={styles.where}>
-            {[untitled ? 'untitled' : null, words].filter(Boolean).join(' · ')}
-          </Text>
-        )}
+        {words !== null && <Text style={styles.where}>{words}</Text>}
         {syncView.conflicts[list.id] !== undefined && (
           <Icon name="cloudAlert" size={18} color={color.textHighlight} />
         )}

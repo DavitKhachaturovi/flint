@@ -1,4 +1,3 @@
-import { dayName } from './names';
 import { noteBlocks, type Block } from './note-blocks';
 import type { ListsSort, ListSummary, ListsView } from './views';
 
@@ -93,12 +92,17 @@ export function cardRows(
   return rows;
 }
 
-/** `today`, `yesterday`, `28 December`; with its year when that isn't this one. */
+/** `today`, `yesterday`, `28 Dec`; with its year when that isn't this one. */
 export function dayLabel(list: ListSummary, sort: ListsSort, now: Date): string {
   const day = dayOf(list, sort);
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const days = Math.ceil((midnight - day.getTime()) / 86_400_000);
-  return days <= 0 ? 'today' : days === 1 ? 'yesterday' : dayName(day, now);
+  if (days <= 1) return days <= 0 ? 'today' : 'yesterday';
+  return day.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    ...(day.getFullYear() !== now.getFullYear() && { year: 'numeric' }),
+  });
 }
 
 const words = (block: Block): string =>

@@ -76,7 +76,11 @@ function matchingLine(text: string, words: readonly string[]): number {
 /** One line around the first word that matches, short enough for a row. */
 function excerpt(text: string, words: readonly string[]): string {
   const lines = text.split('\n').map((line) => line.trim());
-  const line = lines[matchingLine(text, words)] ?? lines.find((each) => each !== '') ?? '';
+  const written = lines[matchingLine(text, words)] ?? lines.find((each) => each !== '') ?? '';
+  // As it reads; a word found only in its markdown (a link's address) shows it as written.
+  const read = titlePlain(written.replace(/^(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX]\]\s+)?/, ''));
+  const has = (each: string): number => words.filter((word) => fold(each).includes(word)).length;
+  const line = has(read) < has(written) ? written : read;
   const at = Math.max(
     0,
     Math.min(...words.map((word) => fold(line).indexOf(word)).filter((n) => n >= 0)),

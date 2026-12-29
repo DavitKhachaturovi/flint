@@ -380,7 +380,10 @@ export class Workspace {
         const list = loose.shift();
         return list ? [{ kind: 'list', list }] : [];
       }),
-      quick: all.filter(({ quick }) => quick),
+      // The newest first, as on the PC (NOTE-08); made in one minute, the later name is the newer.
+      quick: all
+        .filter(({ quick }) => quick)
+        .sort((a, b) => b.created.localeCompare(a.created) || b.name.localeCompare(a.name)),
       trash: this.trashCount,
     };
   }
