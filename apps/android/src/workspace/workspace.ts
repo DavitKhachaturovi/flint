@@ -109,8 +109,17 @@ interface Loaded {
 
 type Undo = (now: Date) => Promise<void>;
 
+/** Tasks of one list, for a change to several. */
+interface Chosen {
+  readonly list: Loaded;
+  readonly tasks: readonly TaskNode[];
+}
+
 /** A list, or one to make for what is moved. */
 export type MoveTarget = string | { readonly newList: string };
+
+/** Where lists and notes go: a group, none, or one to make for them. */
+export type GroupTarget = string | null | { readonly newGroup: string };
 
 /** What a change did, for the undo bar; `listId` is where it can be seen. */
 export interface Done {
@@ -428,6 +437,7 @@ export class Workspace {
     const high: TaskRow[] = [];
     const overdue: TaskRow[] = [];
     const coming: TaskRow[] = [];
+    const reminders: TaskRow[] = [];
     const counted = new Map<string, boolean>();
     for (const list of this.taskLists()) {
       for (const { task, parent } of allTasks(list.file.document)) {
@@ -439,6 +449,7 @@ export class Workspace {
           if (reminder.state === 'overdue') overdue.push(row);
           if (isToday(reminder.at) && (!row.done || isToday(row.doneAt))) {
             counted.set(row.key, row.done);
+            reminders.push(row);
             if (!row.done && reminder.at > now.getTime()) coming.push(row);
           }
         }
@@ -460,6 +471,7 @@ export class Workspace {
     open.sort((a, b) => rank(a) - rank(b));
     done.sort((a, b) => (a.doneAt ?? 0) - (b.doneAt ?? 0));
     coming.sort(byReminder);
+    reminders.sort(byReminder);
     overdue.sort(byReminder);
     return {
       pinned: [...open, ...done],
@@ -468,6 +480,7 @@ export class Workspace {
       next: coming[0] ?? null,
       later: coming.slice(1),
       remindersLeft: coming.length,
+      reminders,
       overdue,
       progress: { done: [...counted.values()].filter(Boolean).length, total: counted.size },
       rollover:
@@ -793,23 +806,27 @@ export class Workspace {
   deleteTasks(keys: readonly string[], now: Date): Promise<Done | null> {
     return this.run(async () => {
       const chosen = this.chosen(keys);
-      if (!chosen) return null;
-      const { list, tasks } = chosen;
-      const { file } = list;
-      const kept = tasks.map((task) => ({
-        path: `${TRASH}/${stamp(now)}-task-${task.key.replace(/[^\w-]/g, '')}.md`,
-        text: this.trashText(task, list, now),
-      }));
+      if (chosen.length === 0) return null;
+      const kept = chosen.flatMap(({ list, tasks }) =>
+        tasks.map((task) => ({
+          path: `${TRASH}/${stamp(now)}-task-${task.key.replace(/[^\w-]/g, '')}.md`,
+          text: this.trashText(task, list, now),
+        })),
+      );
       const written: string[] = [];
-      let inverse: Op;
+      let back: Undo;
       try {
         for (const { path, text } of kept) {
           written.push(path);
           await this.files.write(path, text);
         }
-        const op = bulk(tasks.map(({ key }) => deleteTask(file.path, key)));
-        if (!op) return null;
-        inverse = await this.apply(list, op, now);
+        back = await this.applyAll(
+          chosen.map(({ list, tasks }) => ({
+            list,
+            op: bulk(tasks.map(({ key }) => deleteTask(list.file.path, key))),
+          })),
+          now,
+        );
       } catch (error) {
         for (const path of written) await this.files.remove(path).catch(() => undefined);
         throw error;
@@ -817,11 +834,11 @@ export class Workspace {
       this.trashCount += kept.length;
       for (const { text } of kept) this.remember(text);
       this.lastUndo = async (later) => {
-        await this.apply(this.at(file), inverse, later);
+        await back(later);
         for (const { path } of kept) await this.files.remove(path);
         this.trashCount -= kept.length;
       };
-      return this.said(list, tasks, 'Task deleted', 'deleted');
+      return this.said(chosen, 'Task deleted', 'deleted');
     });
   }
 
@@ -859,9 +876,8 @@ export class Workspace {
   }
 
   private async moveNow(keys: readonly string[], to: MoveTarget, now: Date): Promise<Done | null> {
-    const chosen = this.chosen(keys);
-    if (!chosen || (typeof to === 'string' && this.idOf(chosen.list) === to)) return null;
-    const { list: source, tasks } = chosen;
+    const chosen = this.chosen(keys).filter(({ list }) => this.idOf(list) !== to);
+    if (chosen.length === 0) return null;
     if (typeof to !== 'string') {
       const problem = this.nameProblem(to.newList);
       if (problem) throw new NameProblem(problem);
@@ -869,79 +885,117 @@ export class Workspace {
     const made = typeof to === 'string' ? null : await this.create(to.newList.trim(), 'tasks');
     const target = made ?? this.find(to as string);
     if (this.modeOf(target) === 'note') return null;
-    const op = moveTasksToList(
-      new Map([source, target].map(({ file }) => [file.path, file.document])),
-      source.file.path,
-      tasks.map(({ key }) => key),
-      target.file.path,
-    );
-    if (op?.type !== 'batch') return null;
-    const part = (list: Loaded): Op | null =>
-      bulk(op.ops.filter((each) => 'list' in each && each.list === list.file.path));
-    const insert = part(target);
-    const remove = part(source);
-    if (!insert || !remove) return null;
-    const inserted = await this.apply(target, insert, now);
-    const removed = await this.apply(source, remove, now);
-    const [sourceFile, targetFile] = [source.file, target.file];
-    this.lastUndo = async (later) => {
-      await this.apply(this.at(sourceFile), removed, later);
-      await this.apply(this.at(targetFile), inserted, later);
+    const undos: Undo[] = [];
+    const back: Undo = async (later) => {
+      for (const undo of [...undos].reverse()) await undo(later);
       if (made) await this.dropEmpty(made);
     };
+    try {
+      // Each goes on top, so the last list first: they end up in the order they were chosen from.
+      for (const { list: source, tasks } of [...chosen].reverse()) {
+        const op = moveTasksToList(
+          new Map([source, target].map(({ file }) => [file.path, file.document])),
+          source.file.path,
+          tasks.map(({ key }) => key),
+          target.file.path,
+        );
+        const ops = op?.type === 'batch' ? op.ops : [];
+        const part = (list: Loaded): Op | null =>
+          bulk(ops.filter((each) => 'list' in each && each.list === list.file.path));
+        const [sourceFile, targetFile] = [source.file, target.file];
+        const [insert, remove] = [part(target), part(source)];
+        if (!insert || !remove) continue;
+        const inserted = await this.apply(target, insert, now);
+        const removed = await this.apply(source, remove, now);
+        undos.push(async (later) => {
+          await this.apply(this.at(sourceFile), removed, later);
+          await this.apply(this.at(targetFile), inserted, later);
+        });
+      }
+    } catch (error) {
+      // What had moved can still go back, with Undo; what was being moved is there twice at most.
+      if (undos.length > 0) this.lastUndo = back;
+      throw error;
+    }
+    if (undos.length === 0) return null;
+    this.lastUndo = back;
     const where = `moved to ${this.nameOf(target)}`;
-    return this.said(target, tasks, `M${where.slice(1)}`, where);
+    return { ...this.said(chosen, `M${where.slice(1)}`, where), listId: this.idOf(target) };
   }
 
   // ── Several tasks at once (TASK-07, MOB-17): one change, one undo ──
 
-  /** The tasks of one list, in its order; a subtask whose task is chosen too goes with it. */
-  private chosen(
-    keys: readonly string[],
-  ): { readonly list: Loaded; readonly tasks: readonly TaskNode[] } | null {
+  /**
+   * The tasks, by list and in its order; a subtask whose task is chosen too goes with it. Today's
+   * are from several lists (MOB-19).
+   */
+  private chosen(keys: readonly string[]): Chosen[] {
     const wanted = new Set(keys);
-    const list = this.taskLists().find(({ file }) =>
-      keys.some((key) => findTask(file.document, key)),
-    );
-    if (!list || list.file.readOnly !== null) return null;
-    const tasks = [...allTasks(list.file.document)]
-      .filter(({ task, parent }) => wanted.has(task.key) && !(parent && wanted.has(parent.key)))
-      .map(({ task }) => task);
-    return { list, tasks };
+    return this.taskLists().flatMap((list) => {
+      if (list.file.readOnly !== null) return [];
+      const tasks = [...allTasks(list.file.document)]
+        .filter(({ task, parent }) => wanted.has(task.key) && !(parent && wanted.has(parent.key)))
+        .map(({ task }) => task);
+      return tasks.length > 0 ? [{ list, tasks }] : [];
+    });
   }
 
   /** `Task deleted` for one, `3 tasks deleted` for more. */
-  private said(list: Loaded, tasks: readonly TaskNode[], one: string, many: string): Done {
+  private said(chosen: readonly Chosen[], one: string, many: string): Done {
+    const tasks = chosen.flatMap((each) => each.tasks);
     const single = tasks.length === 1 ? tasks[0] : undefined;
     return {
       label: single ? one : `${tasks.length} tasks ${many}`,
-      listId: this.idOf(list),
+      listId: chosen[0] ? this.idOf(chosen[0].list) : INBOX,
       key: single?.key ?? null,
     };
+  }
+
+  /** One list after another; when one can't be written, those before it go back. */
+  private async applyAll(
+    changes: readonly { readonly list: Loaded; readonly op: Op | null }[],
+    now: Date,
+  ): Promise<Undo> {
+    const done: { readonly file: ListFile; readonly inverse: Op }[] = [];
+    const back: Undo = async (later) => {
+      for (const { file, inverse } of [...done].reverse())
+        await this.apply(this.at(file), inverse, later);
+    };
+    try {
+      for (const { list, op } of changes) {
+        const { file } = list;
+        if (op) done.push({ file, inverse: await this.apply(list, op, now) });
+      }
+    } catch (error) {
+      await back(now).catch(() => undefined);
+      throw error;
+    }
+    return back;
   }
 
   /** `make` runs when its turn comes: it sees the tasks as every change before it left them. */
   private onChosen(
     keys: readonly string[],
-    make: (
-      list: Loaded,
-      tasks: readonly TaskNode[],
-    ) => {
-      readonly tasks: readonly TaskNode[];
-      readonly op: (task: TaskNode) => Op | null;
+    make: (chosen: readonly Chosen[]) => {
+      readonly tasks: (task: TaskNode) => boolean;
+      readonly op: (task: TaskNode, list: Loaded) => Op | null;
       readonly said: readonly [one: string, many: string];
     },
     now: Date,
   ): Promise<Done | null> {
     return this.run(async () => {
-      const chosen = this.chosen(keys);
-      if (!chosen) return null;
-      const { list } = chosen;
-      const { tasks, op: opFor, said } = make(list, chosen.tasks);
-      const op = bulk(tasks.map(opFor));
-      if (!op) return null;
-      await this.change(list, op, '', '', now);
-      return this.said(list, tasks, ...said);
+      const all = this.chosen(keys);
+      const { tasks: which, op, said } = make(all);
+      const chosen = all.flatMap(({ list, tasks }) => {
+        const changed = tasks.filter(which);
+        return changed.length > 0 ? [{ list, tasks: changed }] : [];
+      });
+      if (chosen.length === 0) return null;
+      this.lastUndo = await this.applyAll(
+        chosen.map(({ list, tasks }) => ({ list, op: bulk(tasks.map((task) => op(task, list))) })),
+        now,
+      );
+      return this.said(chosen, ...said);
     });
   }
 
@@ -949,12 +1003,12 @@ export class Workspace {
   toggleTasks(keys: readonly string[], now: Date): Promise<Done | null> {
     return this.onChosen(
       keys,
-      ({ file }, tasks) => {
-        const open = tasks.filter(({ line }) => line.status === ' ');
-        if (open.length === 0)
+      (chosen) => {
+        const isOpen = ({ line }: TaskNode): boolean => line.status === ' ';
+        if (!chosen.some(({ tasks }) => tasks.some(isOpen)))
           return {
-            tasks,
-            op: ({ key }) =>
+            tasks: () => true,
+            op: ({ key }, { file }) =>
               uncompleteTask(
                 file.document,
                 file.path,
@@ -964,8 +1018,8 @@ export class Workspace {
             said: ['Task reopened', 'reopened'],
           };
         return {
-          tasks: open,
-          op: ({ key }) => {
+          tasks: isOpen,
+          op: ({ key }, { file }) => {
             const completion = completeTask(file.document, file.path, key, fromDate(now));
             if (completion) this.completedAfter.set(key, completion.completedAfter);
             return completion?.op ?? null;
@@ -985,11 +1039,10 @@ export class Workspace {
   ): Promise<Done | null> {
     return this.onChosen(
       keys,
-      ({ file }, tasks) => ({
-        tasks: tasks.filter(
-          ({ line }) => line.status === ' ' && (line.fields.priority?.value ?? null) !== priority,
-        ),
-        op: ({ key }) => setPriority(file.path, key, priority),
+      () => ({
+        tasks: ({ line }) =>
+          line.status === ' ' && (line.fields.priority?.value ?? null) !== priority,
+        op: ({ key }, { file }) => setPriority(file.path, key, priority),
         said: [
           priority ? `Priority ${priority}` : 'No priority',
           `set to ${priority ?? 'no'} priority`,
@@ -1002,13 +1055,15 @@ export class Workspace {
   pinTasks(keys: readonly string[], pinned: boolean, now: Date): Promise<Done | null> {
     return this.onChosen(
       keys,
-      ({ file }, all) => {
-        const tasks = all.filter(({ line }) => (line.fields.pinned !== undefined) !== pinned);
-        // On top of Today, in the order the list has them (D-90).
-        if (pinned) for (const { key } of [...tasks].reverse()) this.today.pinnedNow(key, now);
+      (chosen) => {
+        const changes = ({ line }: TaskNode): boolean =>
+          (line.fields.pinned !== undefined) !== pinned;
+        // On top of Today, in the order the lists have them (D-90).
+        const tasks = chosen.flatMap((each) => each.tasks).filter(changes);
+        if (pinned) for (const { key } of tasks.reverse()) this.today.pinnedNow(key, now);
         return {
-          tasks,
-          op: ({ key }) => setPinned(file.path, key, pinned),
+          tasks: changes,
+          op: ({ key }, { file }) => setPinned(file.path, key, pinned),
           said: pinned ? ['Pinned to Today', 'pinned to Today'] : ['Unpinned', 'unpinned'],
         };
       },
@@ -1224,18 +1279,57 @@ export class Workspace {
   }
 
   deleteList(id: string, now: Date): Promise<Done | null> {
+    return this.deleteLists([id], now);
+  }
+
+  /** Each into the Trash, all of them back with one undo (MOB-19); Inbox stays. */
+  deleteLists(ids: readonly string[], now: Date): Promise<Done | null> {
     return this.run(async () => {
-      if (id === INBOX) return null;
-      const list = this.find(id);
-      const { path } = list.file;
-      const trashed = await this.trashFile(list, now);
-      this.lastUndo = async () => {
-        await this.files.rename(trashed, path);
-        this.lists.push(list);
-        this.trashCount--;
+      const lists = this.chosenLists(ids);
+      if (lists.length === 0) return null;
+      const label = this.saidLists(lists, ({ name }) => `Deleted ${name}`, 'deleted');
+      const gone: { readonly list: Loaded; readonly path: string; readonly trashed: string }[] = [];
+      const back = async (): Promise<void> => {
+        for (let last = gone.at(-1); last; last = gone.at(-1)) {
+          await this.files.rename(last.trashed, last.path);
+          this.lists.push(last.list);
+          this.trashCount--;
+          gone.pop();
+        }
       };
-      return { label: `Deleted ${list.name}`, listId: INBOX, key: null };
+      try {
+        for (const list of lists) {
+          const { path } = list.file;
+          gone.push({ list, path, trashed: await this.trashFile(list, now) });
+        }
+      } catch (error) {
+        await back().catch(() => undefined);
+        throw error;
+      }
+      this.lastUndo = back;
+      return { label, listId: INBOX, key: null };
     });
+  }
+
+  /** Lists and notes by their IDs, in the sidebar's order, quick notes last; never Inbox. */
+  private chosenLists(ids: readonly string[]): Loaded[] {
+    const wanted = new Set(ids);
+    const order = this.arranged().flatMap((item) => (item.kind === 'group' ? item.lists : item.id));
+    const place = (list: Loaded): number => {
+      const at = order.indexOf(this.idOf(list));
+      return at < 0 ? order.length : at;
+    };
+    return this.lists
+      .filter((list) => this.idOf(list) !== INBOX && wanted.has(this.idOf(list)))
+      .sort((a, b) => place(a) - place(b));
+  }
+
+  /** `3 notes deleted`; with a task list among them, `3 lists deleted`. */
+  private saidLists(lists: readonly Loaded[], one: (list: Loaded) => string, many: string): string {
+    const [first] = lists;
+    if (first && lists.length === 1) return one(first);
+    const kind = lists.every((list) => this.modeOf(list) === 'note') ? 'notes' : 'lists';
+    return `${lists.length} ${kind} ${many}`;
   }
 
   private async trashFile(list: Loaded, now: Date): Promise<string> {
@@ -1291,36 +1385,69 @@ export class Workspace {
     });
   }
 
-  /** LIST-01, D-72: "<name> copy" right below it, new IDs, no reminders (they would ring twice). */
   duplicateList(id: string, now: Date): Promise<Done> {
     return this.run(async () => {
-      const list = this.find(id);
-      const base = `${this.nameOf(list)} copy`;
-      let name = base;
-      for (let count = 2; this.nameProblem(name) !== null; count++) {
-        if (count > 99) throw new NameProblem('The copy needs a shorter name');
-        name = `${base} ${count}`;
-      }
-      const made = new Set<string>();
-      const fresh = (): string => {
-        const next = generateId((taken) => made.has(taken) || this.isTaken(taken));
-        made.add(next);
-        return next;
-      };
-      const copyId = fresh();
-      const text = duplicateDocument(list.file.document, copyId, fresh);
-      const copy = await this.create(name, this.modeOf(list), copyId, text);
-      this.meta.seen([...made], now);
-      const items = this.arranged();
-      const group = items.find((item) => item.kind === 'group' && item.lists.includes(id));
-      const place: Destination =
-        group?.kind === 'group'
-          ? { group: group.id, index: group.lists.indexOf(id) + 1 }
-          : { group: null, index: items.findIndex((item) => item.id === id) + 1 };
-      if (id !== INBOX) this.sidebar.setItems(placeItem(items, copyId, place));
+      const { copy, text } = await this.copyList(this.find(id), now);
       this.lastUndo = () => this.dropUnchanged(copy, text);
-      return { label: `Duplicated as ${name}`, listId: copyId, key: null };
+      return { label: `Duplicated as ${copy.name}`, listId: this.idOf(copy), key: null };
     });
+  }
+
+  /** Each below its own, one undo for all (MOB-19). */
+  duplicateLists(ids: readonly string[], now: Date): Promise<Done | null> {
+    return this.run(async () => {
+      const lists = this.chosenLists(ids);
+      if (lists.length === 0) return null;
+      const copies: { readonly copy: Loaded; readonly text: string }[] = [];
+      const back = async (): Promise<void> => {
+        for (const { copy, text } of copies) await this.dropUnchanged(copy, text);
+      };
+      try {
+        for (const list of lists) copies.push(await this.copyList(list, now));
+      } catch (error) {
+        await back().catch(() => undefined);
+        throw error;
+      }
+      this.lastUndo = back;
+      const [first] = copies;
+      return {
+        label: this.saidLists(lists, () => `Duplicated as ${first?.copy.name ?? ''}`, 'duplicated'),
+        listId: first ? this.idOf(first.copy) : INBOX,
+        key: null,
+      };
+    });
+  }
+
+  /** LIST-01, D-72: "<name> copy" right below it, new IDs, no reminders (they would ring twice). */
+  private async copyList(
+    list: Loaded,
+    now: Date,
+  ): Promise<{ readonly copy: Loaded; readonly text: string }> {
+    const id = this.idOf(list);
+    const base = `${this.nameOf(list)} copy`;
+    let name = base;
+    for (let count = 2; this.nameProblem(name) !== null; count++) {
+      if (count > 99) throw new NameProblem('The copy needs a shorter name');
+      name = `${base} ${count}`;
+    }
+    const made = new Set<string>();
+    const fresh = (): string => {
+      const next = generateId((taken) => made.has(taken) || this.isTaken(taken));
+      made.add(next);
+      return next;
+    };
+    const copyId = fresh();
+    const text = duplicateDocument(list.file.document, copyId, fresh);
+    const copy = await this.create(name, this.modeOf(list), copyId, text);
+    this.meta.seen([...made], now);
+    const items = this.arranged();
+    const group = items.find((item) => item.kind === 'group' && item.lists.includes(id));
+    const place: Destination =
+      group?.kind === 'group'
+        ? { group: group.id, index: group.lists.indexOf(id) + 1 }
+        : { group: null, index: items.findIndex((item) => item.id === id) + 1 };
+    if (id !== INBOX) this.sidebar.setItems(placeItem(items, copyId, place));
+    return { copy, text };
   }
 
   // ── Groups and the order of lists (LIST-05, LIST-06) ──
@@ -1353,6 +1480,57 @@ export class Workspace {
     });
   }
 
+  /**
+   * Several into a group, at its end, or out of theirs, to the top (MOB-19), in the order they have.
+   * Those already there stay where they are; a quick note has no place of its own to move from.
+   */
+  moveLists(ids: readonly string[], to: GroupTarget): Promise<Done | null> {
+    return this.run(() => {
+      const wanted = new Set(ids);
+      let items = this.arranged();
+      let group: string | null;
+      let where: string;
+      if (to !== null && typeof to !== 'string') {
+        const problem = this.groupNameProblem(to.newGroup);
+        if (problem) return Promise.reject(new NameProblem(problem));
+        const made = this.groupOf(to.newGroup, items);
+        items = [made, ...items];
+        [group, where] = [made.id, `moved to ${made.name}`];
+      } else {
+        const found = items.find((item) => item.kind === 'group' && item.id === to);
+        if (to !== null && found?.kind !== 'group') return Promise.resolve(null);
+        group = to;
+        where = found?.kind === 'group' ? `moved to ${found.name}` : 'moved out of the group';
+      }
+      const moving = items.flatMap((item) =>
+        item.kind === 'group'
+          ? item.id === group
+            ? []
+            : item.lists.filter((id) => wanted.has(id))
+          : group !== null && wanted.has(item.id)
+            ? [item.id]
+            : [],
+      );
+      if (moving.length === 0) return Promise.resolve(null);
+      const end = items.find((item) => item.id === group);
+      const from = end?.kind === 'group' ? end.lists.length : 0;
+      moving.forEach((id, at) => {
+        items = placeItem(items, id, { group, index: from + at });
+      });
+      const label = this.saidLists(this.chosenLists(moving), () => `M${where.slice(1)}`, where);
+      return Promise.resolve(this.arrange(items, label, moving[0]));
+    });
+  }
+
+  /** A new, empty group. */
+  private groupOf(
+    name: string,
+    items: readonly SidebarItem[],
+  ): Extract<SidebarItem, { kind: 'group' }> {
+    const id = `g-${generateId((taken) => items.some((item) => item.id === `g-${taken}`))}`;
+    return { kind: 'group', id, name: name.trim(), lists: [] };
+  }
+
   groupNameProblem(name: string, except?: string): string | null {
     const wanted = name.trim().toLowerCase();
     if (wanted === '') return 'It needs a name';
@@ -1371,12 +1549,11 @@ export class Workspace {
       const problem = this.groupNameProblem(name);
       if (problem) return Promise.reject(new NameProblem(problem));
       const items = this.arranged();
-      const id = `g-${generateId((taken) => items.some((item) => item.id === `g-${taken}`))}`;
-      const group: SidebarItem = { kind: 'group', id, name: name.trim(), lists: [] };
+      const group = this.groupOf(name, items);
       const made = [group, ...items];
       return Promise.resolve(
         this.arrange(
-          listId ? placeItem(made, listId, { group: id, index: 0 }) : made,
+          listId ? placeItem(made, listId, { group: group.id, index: 0 }) : made,
           `Created ${group.name}`,
         ),
       );

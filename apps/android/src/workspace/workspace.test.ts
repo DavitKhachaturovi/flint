@@ -282,6 +282,13 @@ describe('Today (MOB-04)', () => {
     expect(today.next?.key).toBe('bb11');
     expect(titles(today.later)).toEqual(['First', 'Second']);
     expect(today.remindersLeft).toBe(3);
+    // The timeline has the ones that passed too (MOB-20).
+    expect(titles(today.reminders)).toEqual([
+      'Rotate the storage keys',
+      'Review the pull request',
+      'First',
+      'Second',
+    ]);
   });
 
   it('lists the reminders still to ring, for Android (MOB-08)', async () => {
@@ -443,6 +450,182 @@ describe('several tasks at once (TASK-07, MOB-17)', () => {
     ]);
     expect(await flint.pinTasks(open3, false, NOW)).toMatchObject({ label: '3 tasks unpinned' });
     expect(await flint.pinTasks(['gone'], true, NOW)).toBeNull();
+  });
+});
+
+describe('tasks of several lists at once, for Today (MOB-19)', () => {
+  const INFRA = `${head('inf1')}- [ ] Renew it [pinned:: true] [id:: ii11]\n- [ ] Stays too [id:: ii12]\n`;
+  const HOME = `${head('hom1')}- [ ] Old one [id:: hh11]\n`;
+  const LIST = UNICORN.replace('\n\n## Completed', '\n- [ ] Stays [id:: ee11]\n\n## Completed');
+  const both = ['ii11', 'bb11'];
+  const start = (): ReturnType<typeof open> =>
+    open({ 'Unicorn.md': LIST, 'Infra.md': INFRA, 'Home.md': HOME });
+  const asBefore = (text: (path: string) => string | undefined): void => {
+    expect(text('Unicorn.md')).toBe(LIST);
+    expect(text('Infra.md')).toBe(INFRA);
+    expect(text('Home.md')).toBe(HOME);
+  };
+
+  it('moves them into one list, and each back into its own with one undo', async () => {
+    const { flint, text } = await start();
+    const done = await flint.moveTasks(both, 'hom1', NOW);
+    expect(done).toEqual({ label: '2 tasks moved to Home', listId: 'hom1', key: null });
+    expect(flint.list('hom1', NOW)?.open).toBe(3);
+    expect(text('Home.md')).toContain('Old one');
+    await flint.undo(NOW);
+    asBefore(text);
+    // One of them is there already: only the other moves.
+    expect(await flint.moveTasks(both, 'inf1', NOW)).toMatchObject({ label: 'Moved to Infra' });
+    await flint.undo(NOW);
+    asBefore(text);
+    await flint.moveTasks(both, { newList: 'Later' }, NOW);
+    await flint.undo(NOW);
+    asBefore(text);
+    expect(text('Later.md')).toBeUndefined();
+  });
+
+  it('completes, unpins, prioritises and deletes them, each with one undo', async () => {
+    const { flint } = await start();
+    expect(await flint.toggleTasks(both, NOW)).toMatchObject({ label: '2 tasks completed' });
+    expect(await flint.toggleTasks(both, NOW)).toMatchObject({ label: '2 tasks reopened' });
+    await flint.toggleTasks(['bb11'], NOW);
+    // One is open, so the done one stays done.
+    expect(await flint.toggleTasks(both, NOW)).toMatchObject({ label: 'Task completed' });
+    const again = await start();
+    const { flint: other } = again;
+    expect(await other.pinTasks(both, false, NOW)).toMatchObject({ label: '2 tasks unpinned' });
+    await other.undo(NOW);
+    asBefore(again.text);
+    await other.prioritiseTasks(both, 'high', NOW);
+    await other.undo(NOW);
+    asBefore(again.text);
+    expect(await other.deleteTasks(both, NOW)).toMatchObject({ label: '2 tasks deleted' });
+    expect(trashFiles(again.files)).toHaveLength(2);
+    await other.undo(NOW);
+    asBefore(again.text);
+    expect(trashFiles(again.files)).toEqual([]);
+  });
+
+  it('changes no list when one of them can’t be written', async () => {
+    for (const full of ['Unicorn.md', 'Infra.md']) {
+      const { files, flint, text } = await start();
+      files.failing.add(full);
+      await expect(flint.toggleTasks(both, NOW)).rejects.toThrow();
+      await expect(flint.deleteTasks(both, NOW)).rejects.toThrow();
+      files.failing.clear();
+      asBefore(text);
+      expect(trashFiles(files)).toEqual([]);
+      expect(flint.listsView().trash).toBe(0);
+    }
+  });
+
+  it('loses nothing when a move stops half way', async () => {
+    for (const full of ['Unicorn.md', 'Infra.md', 'Home.md']) {
+      const { files, flint, text } = await start();
+      files.failing.add(full);
+      await expect(flint.moveTasks(both, 'hom1', NOW)).rejects.toThrow();
+      const all = [...files.texts.values()].join('');
+      expect(all).toContain('Renew it');
+      expect(all).toContain('Review the pull request');
+      files.failing.clear();
+      expect(text(full)).toBe({ 'Unicorn.md': LIST, 'Infra.md': INFRA, 'Home.md': HOME }[full]);
+    }
+  });
+});
+
+describe('several lists and notes at once (MOB-19)', () => {
+  const start = async (): Promise<
+    Awaited<ReturnType<typeof open>> & { readonly shown: () => unknown }
+  > => {
+    const opened = await open({
+      'Trip.md': `${head('trp1', 'note')}Pack\n`,
+      'Ideas.md': `${head('ide1', 'note')}One\n`,
+      'Zoo.md': head('zoo1'),
+      '.flint/sidebar.json': JSON.stringify({
+        flint: 1,
+        items: [
+          { list: 'zoo1' },
+          { group: 'g-1', name: 'Work', lists: ['uni1'] },
+          { list: 'trp1' },
+          { list: 'ide1' },
+        ],
+      }),
+    });
+    const shown = (): unknown =>
+      opened.flint
+        .listsView()
+        .items.map((item) =>
+          item.kind === 'group'
+            ? [item.name, ...item.lists.map(({ name }) => name)]
+            : item.list.name,
+        );
+    return { ...opened, shown };
+  };
+  const BEFORE = ['Zoo', ['Work', 'Unicorn'], 'Trip', 'Ideas'];
+
+  it('moves them to the end of a group, in the order they have; one undo', async () => {
+    const { flint, shown } = await start();
+    expect(shown()).toEqual(BEFORE);
+    expect(await flint.moveLists(['ide1', 'trp1', 'uni1', INBOX], 'g-1')).toMatchObject({
+      label: '2 notes moved to Work',
+    });
+    expect(shown()).toEqual(['Zoo', ['Work', 'Unicorn', 'Trip', 'Ideas']]);
+    expect(await flint.moveLists(['ide1', 'trp1'], 'g-1')).toBeNull();
+    expect(await flint.moveLists(['ide1', 'uni1', 'zoo1'], null)).toMatchObject({
+      label: '2 lists moved out of the group',
+    });
+    expect(shown()).toEqual(['Unicorn', 'Ideas', 'Zoo', ['Work', 'Trip']]);
+    await flint.undo(NOW);
+    expect(shown()).toEqual(['Zoo', ['Work', 'Unicorn', 'Trip', 'Ideas']]);
+    expect(await flint.moveLists(['zoo1'], 'gone')).toBeNull();
+  });
+
+  it('makes a group for them; undo takes it away too', async () => {
+    const { flint, shown } = await start();
+    expect(await flint.moveLists(['trp1', 'uni1'], { newGroup: ' Summer ' })).toMatchObject({
+      label: '2 lists moved to Summer',
+    });
+    expect(shown()).toEqual([['Summer', 'Unicorn', 'Trip'], 'Zoo', ['Work'], 'Ideas']);
+    await flint.undo(NOW);
+    expect(shown()).toEqual(BEFORE);
+    await expect(flint.moveLists(['trp1'], { newGroup: 'work' })).rejects.toThrow(NameProblem);
+    expect(shown()).toEqual(BEFORE);
+  });
+
+  it('deletes them into the Trash and brings all back where they were; Inbox stays', async () => {
+    const { files, flint, shown } = await start();
+    const before = new Map(files.texts);
+    expect(await flint.deleteLists(['trp1', 'ide1', INBOX], NOW)).toMatchObject({
+      label: '2 notes deleted',
+    });
+    expect(shown()).toEqual(['Zoo', ['Work', 'Unicorn']]);
+    expect(flint.listsView().trash).toBe(2);
+    await flint.undo(NOW);
+    expect(shown()).toEqual(BEFORE);
+    expect(flint.listsView().trash).toBe(0);
+    for (const path of ['Trip.md', 'Ideas.md'])
+      expect(files.texts.get(path)).toBe(before.get(path));
+    expect(await flint.deleteLists([INBOX], NOW)).toBeNull();
+    expect(await flint.deleteLists(['trp1'], NOW)).toMatchObject({ label: 'Deleted Trip' });
+  });
+
+  it('duplicates each below its own; undo takes the copies away', async () => {
+    const { files, flint, shown } = await start();
+    expect(await flint.duplicateLists(['trp1', 'uni1'], NOW)).toMatchObject({
+      label: '2 lists duplicated',
+    });
+    expect(shown()).toEqual([
+      'Zoo',
+      ['Work', 'Unicorn', 'Unicorn copy'],
+      'Trip',
+      'Trip copy',
+      'Ideas',
+    ]);
+    await flint.undo(NOW);
+    expect(shown()).toEqual(BEFORE);
+    files.failing.add('Trip copy.md');
+    await expect(flint.duplicateLists(['uni1', 'trp1'], NOW)).rejects.toThrow();
+    expect(shown()).toEqual(BEFORE);
   });
 });
 

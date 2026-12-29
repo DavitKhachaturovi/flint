@@ -68,6 +68,8 @@ export interface TodayView {
   /** The ones after it, soonest first (MOB-14). */
   readonly later: readonly TaskRow[];
   readonly remindersLeft: number;
+  /** All of today's reminders that are on, soonest first, passed and done ones too (MOB-20). */
+  readonly reminders: readonly TaskRow[];
   readonly overdue: readonly TaskRow[];
   readonly progress: { readonly done: number; readonly total: number };
   /** Unfinished tasks pinned before today, until the question is answered (TODAY-02). */
@@ -109,6 +111,8 @@ export type ListsItem =
       readonly id: string;
       readonly name: string;
       readonly lists: readonly ListSummary[];
+      /** How many of the other kind it has, where only one kind is shown (MOB-18). */
+      readonly others?: number;
     };
 
 export interface ListsView {
