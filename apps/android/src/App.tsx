@@ -25,7 +25,9 @@ import {
 import { setBuiltInLinksOff, setLinkPatterns } from '@flint/core/links';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
+  SlideInDown,
   SlideInRight,
+  SlideOutDown,
   SlideOutRight,
   useAnimatedStyle,
   withTiming,
@@ -38,7 +40,7 @@ import {
   takeOpenedReminder,
 } from '../modules/flint-reminders';
 import { appState, rememberList, saveAppState } from './app-state';
-import { FlintProvider, useFlint } from './flint';
+import { FlintProvider, tick, useFlint } from './flint';
 import { flintSystem, type Launch } from '../modules/flint-system';
 import { pickAttachments } from './attachments';
 import type { LinkSettings } from './note/NoteEditorDom';
@@ -49,6 +51,7 @@ import { FirstUse } from './screens/FirstUse';
 import { Search } from './screens/Search';
 import { LinkPatterns, saveSnooze, Settings, SNOOZES } from './screens/Settings';
 import { Share } from './screens/Share';
+import { Triage, type TriageMemory } from './screens/Triage';
 import { ChoiceSheet, MoveSheet, NameSheet, PrioritySheet, ReminderSheet } from './screens/Sheets';
 import { TaskDetails, type Picker } from './screens/TaskDetails';
 import { TaskList } from './screens/TaskList';
@@ -66,7 +69,7 @@ import { fileName, fileType } from './workspace/note-blocks';
 import type { ListsSort, ListSummary, TaskRow, TaskSort } from './workspace/views';
 import { typingIn } from './sync/typing';
 import { shownName } from './workspace/names';
-import { INBOX } from './workspace/workspace';
+import { INBOX, type Done, type Workspace } from './workspace/workspace';
 
 type Tab = 'today' | 'inbox' | 'lists';
 type Route =
@@ -74,7 +77,7 @@ type Route =
   /** `line`: a line the search found, from 0 (MOB-14). */
   | { readonly kind: 'note'; readonly id: string; readonly line?: number }
   | { readonly kind: 'task' | 'body'; readonly key: string }
-  | { readonly kind: 'settings' | 'trash' | 'search' | 'links' | 'chooseSync' };
+  | { readonly kind: 'settings' | 'trash' | 'search' | 'links' | 'chooseSync' | 'triage' };
 type Named = Pick<ListSummary, 'id' | 'name' | 'mode'>;
 interface TempSort {
   readonly listId: string;
@@ -84,6 +87,12 @@ type SheetState =
   /** `pinned`: from Today (MOB-14). */
   | { readonly kind: 'capture'; readonly listId: string; readonly pinned?: boolean }
   | { readonly kind: Picker; readonly task: TaskRow }
+  /** For all the selected tasks (MOB-17). */
+  | {
+      readonly kind: 'moveMany' | 'priorityMany';
+      readonly listId: string;
+      readonly keys: readonly string[];
+    }
   | { readonly kind: 'new' }
   | { readonly kind: 'list'; readonly list: Named; readonly group: string | null }
   | { readonly kind: 'rename'; readonly list: Named }
@@ -150,6 +159,11 @@ function Main(): ReactElement {
   const [mono, setMono] = useState<readonly string[]>(() => appState().monoNotes ?? []);
   const [snooze, setSnooze] = useState(() => appState().snoozeMinutes ?? 15);
   const [picture, setPicture] = useState<string | null>(null);
+  /** The tasks selected in the list on screen (MOB-17); null while not selecting. */
+  const [selected, setSelected] = useState<ReadonlySet<string> | null>(null);
+  const selecting = selected !== null;
+  /** Where Triage was left, while Flint runs (MOB-16). */
+  const [triaged, setTriaged] = useState<TriageMemory | null>(null);
   /** Find's bar is open in the note on top (MOB-15). */
   const [finding, setFinding] = useState(false);
   const [hint, setHint] = useState(() => !(appState().swiped ?? false));
@@ -258,6 +272,37 @@ function Main(): ReactElement {
   };
 
   const top = stack.at(-1);
+  /** The task list on screen. */
+  const listOnTop =
+    top === undefined ? (tab === 'inbox' ? INBOX : null) : top.kind === 'list' ? top.id : null;
+  // Selecting is for the list it began in, and Android's back ends it first.
+  useEffect(() => setSelected(null), [listOnTop]);
+  useEffect(() => {
+    if (!selecting) return undefined;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSelected(null);
+      return true;
+    });
+    return () => back.remove();
+  }, [selecting]);
+  /** The selected tasks that are still there: a sync may have taken one. */
+  const selectedRows =
+    selected && listOnTop !== null
+      ? [...selected].flatMap((key) => {
+          const row = workspace.task(key, now);
+          return row?.listId === listOnTop ? [row] : [];
+        })
+      : [];
+  const shownSelected = selected && new Set(selectedRows.map(({ key }) => key));
+  const forSelected = (
+    change: (flint: Workspace, keys: readonly string[], at: Date) => Promise<Done | null>,
+    after: 'end' | 'stay',
+  ): void => {
+    const keys = selectedRows.map(({ key }) => key);
+    void act((flint, at) => change(flint, keys, at)).then((done) => {
+      if (done && after === 'end') setSelected(null);
+    });
+  };
   const session = ((): NoteSession | null => {
     if (top?.kind === 'note') {
       const id = noteIds.current.get(top.id) ?? top.id;
@@ -336,7 +381,8 @@ function Main(): ReactElement {
   const captureInto = top?.kind === 'list' ? top.id : INBOX;
   const canCapture = top === undefined || top.kind === 'list';
   const bar = 80 + insets.bottom;
-  const bottom = (top === undefined ? bar : insets.bottom) + 14;
+  const bottom =
+    (selecting ? SELECTION_BAR + insets.bottom : top === undefined ? bar : insets.bottom) + 14;
   // Over the bottom bar, or 30 px from the edge on a list's own screen (mockup 14).
   const addBottom = top === undefined ? bar + 18 : Math.max(30, insets.bottom + 6);
 
@@ -363,6 +409,8 @@ function Main(): ReactElement {
             onBack={pop}
             onSync={openSync}
             onMore={() => listMenu(route.id)}
+            selected={route.id === listOnTop ? shownSelected : null}
+            onSelect={setSelected}
             {...sorting(route.id)}
           />
         );
@@ -412,6 +460,16 @@ function Main(): ReactElement {
         );
       case 'trash':
         return <Trash onBack={pop} />;
+      case 'triage':
+        return (
+          <Triage
+            memory={triaged}
+            onMemory={setTriaged}
+            onClose={pop}
+            onOpen={actions.open}
+            onOpenFile={openFile}
+          />
+        );
       case 'note':
       case 'body':
         // Shown by the one editor that is always there.
@@ -430,8 +488,11 @@ function Main(): ReactElement {
               id={INBOX}
               actions={actions}
               hint={hint}
+              onTriage={() => push({ kind: 'triage' })}
               onSync={openSync}
               onMore={() => listMenu(INBOX)}
+              selected={top === undefined ? shownSelected : null}
+              onSelect={setSelected}
               {...sorting(INBOX)}
             />
           ) : (
@@ -468,7 +529,36 @@ function Main(): ReactElement {
           </Animated.View>
         ),
       )}
-      {canCapture && (tab !== 'lists' || top !== undefined) && (
+      {selecting && (
+        <SelectionBar
+          bottom={insets.bottom}
+          pinned={selectedRows.length > 0 && selectedRows.every((row) => row.pinned)}
+          done={selectedRows.length > 0 && selectedRows.every((row) => row.done)}
+          onMove={() =>
+            listOnTop !== null &&
+            setSheet({
+              kind: 'moveMany',
+              listId: listOnTop,
+              keys: selectedRows.map(({ key }) => key),
+            })
+          }
+          onDone={() => {
+            tick();
+            forSelected((flint, keys, at) => flint.toggleTasks(keys, at), 'end');
+          }}
+          onPin={(on) => forSelected((flint, keys, at) => flint.pinTasks(keys, on, at), 'stay')}
+          onPriority={() =>
+            listOnTop !== null &&
+            setSheet({
+              kind: 'priorityMany',
+              listId: listOnTop,
+              keys: selectedRows.map(({ key }) => key),
+            })
+          }
+          onDelete={() => forSelected((flint, keys, at) => flint.deleteTasks(keys, at), 'end')}
+        />
+      )}
+      {canCapture && !selecting && (tab !== 'lists' || top !== undefined) && (
         <Lifted bottom={addBottom} over={bottom + UNDO_HEIGHT + 18}>
           <AddButton
             label={captureInto === INBOX ? 'New task' : 'New task in this list'}
@@ -530,6 +620,11 @@ function Main(): ReactElement {
               ),
             )
           }
+          onSelect={
+            // From a row's menu, not a task's own screen or Today.
+            listOnTop !== null ? (key) => setSelected(new Set([key])) : undefined
+          }
+          onMoved={() => setSelected(null)}
           onFind={top?.kind === 'note' ? () => setFinding(true) : undefined}
           onTaskGone={(key) =>
             setStack((before) => before.filter((route) => !('key' in route) || route.key !== key))
@@ -578,6 +673,52 @@ function Lifted(props: {
   return (
     <Animated.View style={[styles.add, { bottom: props.bottom }, lift]}>
       {props.children}
+    </Animated.View>
+  );
+}
+
+/** The bar's own height, without Android's (mockup 20). */
+const SELECTION_BAR = 92;
+
+/** MOB-17: what can be done with all the selected tasks, in the bottom bar's place. */
+function SelectionBar(props: {
+  readonly bottom: number;
+  readonly pinned: boolean;
+  readonly done: boolean;
+  readonly onMove: () => void;
+  readonly onDone: () => void;
+  readonly onPin: (on: boolean) => void;
+  readonly onPriority: () => void;
+  readonly onDelete: () => void;
+}): ReactElement {
+  const actions: readonly (readonly [IconName, string, () => void])[] = [
+    ['folder', 'Move', props.onMove],
+    ['check', props.done ? 'Reopen' : 'Done', props.onDone],
+    ['pin', props.pinned ? 'Unpin' : 'Pin', () => props.onPin(!props.pinned)],
+    ['flag', 'Priority', props.onPriority],
+    ['trash', 'Delete', props.onDelete],
+  ];
+  return (
+    <Animated.View
+      entering={SlideInDown.duration(duration.sheet)}
+      exiting={SlideOutDown.duration(duration.base)}
+      accessibilityRole="toolbar"
+      style={[
+        styles.selection,
+        { height: SELECTION_BAR + props.bottom, paddingBottom: props.bottom },
+      ]}
+    >
+      {actions.map(([icon, label, onPress]) => (
+        <Pressable
+          key={icon}
+          accessibilityRole="button"
+          onPress={onPress}
+          style={({ pressed }) => [styles.selectionAction, pressed && styles.selectionPressed]}
+        >
+          <Icon name={icon} size={21} />
+          <Text style={styles.selectionText}>{label}</Text>
+        </Pressable>
+      ))}
     </Animated.View>
   );
 }
@@ -651,6 +792,10 @@ function Sheets(props: {
   readonly onTempSort: (sort: TempSort | null) => void;
   readonly onConverted: (id: string, mode: 'tasks' | 'note') => void;
   readonly onGone: (id: string) => void;
+  /** Selecting starts with this task (MOB-17); undefined where no list is on screen. */
+  readonly onSelect: ((key: string) => void) | undefined;
+  /** The selected tasks were moved: nothing is selected any more. */
+  readonly onMoved: () => void;
   /** Find in the open note; undefined while none is open. */
   readonly onFind: (() => void) | undefined;
   /** A task was deleted or became a note: its own screens close. */
@@ -705,6 +850,32 @@ function Sheets(props: {
           }}
         />
       );
+    case 'moveMany':
+      return (
+        <MoveSheet
+          from={sheet.listId}
+          onClose={onClose}
+          onPick={(to) => {
+            onClose();
+            void act((flint, at) => flint.moveTasks(sheet.keys, to, at)).then((done) => {
+              if (!done) return;
+              rememberList(done.listId);
+              props.onMoved();
+            });
+          }}
+        />
+      );
+    case 'priorityMany':
+      return (
+        <PrioritySheet
+          now={null}
+          onClose={onClose}
+          onPick={(priority) => {
+            onClose();
+            void act((flint, at) => flint.prioritiseTasks(sheet.keys, priority, at));
+          }}
+        />
+      );
     case 'reminder':
       return (
         <ReminderSheet
@@ -730,6 +901,16 @@ function Sheets(props: {
             {task.title}
           </Text>
           <View>
+            {props.onSelect && !task.isSubtask && (
+              <SheetRow
+                icon="select"
+                text="Select"
+                onPress={() => {
+                  onClose();
+                  props.onSelect?.(task.key);
+                }}
+              />
+            )}
             <SheetRow
               icon="pin"
               text={task.pinned ? 'Unpin from Today' : 'Pin to Today'}
@@ -1168,6 +1349,21 @@ const styles = StyleSheet.create({
     backgroundColor: color.groundWindow,
   },
   add: { position: 'absolute', right: 18 },
+  selection: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    backgroundColor: color.groundSidebar,
+    borderTopWidth: 1,
+    borderTopColor: color.edgeDivider,
+  },
+  selectionAction: { flex: 1, height: 68, alignItems: 'center', justifyContent: 'center', gap: 7 },
+  selectionPressed: { opacity: 0.6 },
+  selectionText: { fontFamily: font.regular, fontSize: 12.5, color: color.textIcon },
   navbar: {
     backgroundColor: color.groundSidebar,
     borderTopWidth: 1,
