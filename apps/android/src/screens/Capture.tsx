@@ -55,8 +55,8 @@ export function Capture(props: {
     ? note
       ? shownName(note.name, now)
       : 'a new quick note'
-    : props.pinned
-      ? `${goesTo} · Today`
+    : props.pinned && goesTo === 'Inbox'
+      ? 'Today'
       : goesTo;
 
   // CAP-08: what was typed is there the next time, also after Android stopped Flint.
@@ -186,25 +186,35 @@ export function Capture(props: {
           </Pop>
         )}
       </Animated.View>
-      <TextInput
-        ref={field}
-        accessibilityLabel={asNote ? 'Quick note' : 'New task'}
-        placeholder={asNote ? 'Write it down' : 'What needs doing?'}
-        placeholderTextColor={color.textFaint}
-        cursorColor={color.accent}
-        selectionColor={color.accent}
-        multiline
-        // In a note Enter is a new line; the button saves.
-        submitBehavior={asNote ? 'newline' : 'submit'}
-        returnKeyType={asNote ? 'default' : 'done'}
-        onChangeText={setText}
-        onSubmitEditing={() => {
-          if (!asNote) void save();
-        }}
-        style={styles.field}
-      >
-        <Shorthand text={text} tokens={asNote ? [] : parsed.tokens} size={15} />
-      </TextInput>
+      <View style={styles.write}>
+        <TextInput
+          ref={field}
+          accessibilityLabel={asNote ? 'Quick note' : 'New task'}
+          placeholder={asNote ? 'Write it down' : 'What needs doing?'}
+          placeholderTextColor={color.textFaint}
+          cursorColor={color.accent}
+          selectionColor={color.accent}
+          multiline
+          // In a note Enter is a new line; the button saves.
+          submitBehavior={asNote ? 'newline' : 'submit'}
+          returnKeyType={asNote ? 'default' : 'done'}
+          onChangeText={setText}
+          onSubmitEditing={() => {
+            if (!asNote) void save();
+          }}
+          style={styles.field}
+        >
+          <Shorthand text={text} tokens={asNote ? [] : parsed.tokens} size={15} />
+        </TextInput>
+        <IconButton
+          icon="note"
+          tint={color.textSecondary}
+          label={asNote ? 'Write a task instead' : 'Write a quick note instead'}
+          size={19}
+          on={asNote}
+          onPress={switchKind}
+        />
+      </View>
       {(lists.length > 0 || fresh) && (
         <Animated.View entering={FadeIn.duration(duration.fast)}>
           <ScrollView
@@ -322,14 +332,6 @@ export function Capture(props: {
         </Animated.View>
       )}
       <View style={styles.tools}>
-        <IconButton
-          icon="note"
-          tint={color.textSecondary}
-          label={asNote ? 'Write a task instead' : 'Write a quick note instead'}
-          size={19}
-          on={asNote}
-          onPress={switchKind}
-        />
         {!asNote && (
           <Pop>
             <View style={styles.taskTools}>
@@ -434,7 +436,9 @@ const styles = StyleSheet.create({
   taskTools: { flexDirection: 'row', gap: 2 },
   when: { gap: 14 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  write: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   field: {
+    flex: 1,
     minHeight: 58,
     maxHeight: 220,
     padding: 0,

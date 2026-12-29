@@ -1069,7 +1069,7 @@ export class Workspace {
       const head = HEADER.exec(before)?.[0] ?? '';
       const added = `${paragraphAfter(before.slice(head.length), text)}\n`;
       const next = before + added.replace(/\r?\n/g, note.file.document.eol);
-      const label = usable ? `Added to ${note.name}` : 'Quick note';
+      const label = usable ? `Added to ${shownName(note.name, now)}` : 'Added to a new quick note';
       const op: Op = { type: 'setText', list: note.file.path, text: next };
       const done = await this.change(note, op, label, '', now);
       const undo = this.lastUndo;

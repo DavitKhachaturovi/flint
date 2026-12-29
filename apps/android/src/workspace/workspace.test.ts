@@ -422,7 +422,7 @@ describe('capture from Today and into a quick note (MOB-14, CAP-12)', () => {
     const old = await flint.newQuickNote(later(-24 * 60));
     await flint.saveNote(old.listId, 'Yesterday', later(-24 * 60));
     const first = await flint.captureToNote('One !h @15:00 ##unicorn', null, NOW);
-    expect(first).toMatchObject({ label: 'Quick note', key: null });
+    expect(first).toMatchObject({ label: 'Added to a new quick note', key: null });
     const id = first?.listId ?? '';
     const file = 'Quick note 2026-03-10 1120.md';
     const start = `---\nflint: 1\nid: ${id}\nmode: note\nquick: true\n---\n`;
@@ -430,7 +430,7 @@ describe('capture from Today and into a quick note (MOB-14, CAP-12)', () => {
     const second = await flint.captureToNote('\nTwo\n\nmore\n', null, later(9), [
       'attachments/a.jpg',
     ]);
-    expect(second?.listId).toBe(id);
+    expect(second).toMatchObject({ label: 'Added to Quick note, 11:20', listId: id });
     expect(text(file)).toBe(
       `${start}One !h @15:00 ##unicorn\n\nTwo\n\nmore\n\n![](attachments/a.jpg)\n`,
     );
@@ -446,7 +446,9 @@ describe('capture from Today and into a quick note (MOB-14, CAP-12)', () => {
     await flint.captureToNote('One', null, NOW);
     await flint.captureToNote('Two', '+', NOW);
     expect(flint.listsView().quick).toHaveLength(2);
-    expect(await flint.captureToNote('Three', 'gone', NOW)).toMatchObject({ label: 'Quick note' });
+    expect(await flint.captureToNote('Three', 'gone', NOW)).toMatchObject({
+      label: 'Added to a new quick note',
+    });
     expect(flint.listsView().quick).toHaveLength(3);
     await flint.undo(NOW);
     expect(flint.listsView().quick).toHaveLength(2);
