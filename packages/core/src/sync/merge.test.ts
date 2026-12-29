@@ -663,3 +663,43 @@ describe('the Completed heading of a list (SYNC-01, D-202)', () => {
     );
   }, 60_000);
 });
+
+describe('a task the base lacks, compared with the copy last synced (D-208, D-211)', () => {
+  const list = (line: string): string => `---\nflint: 1\nid: l1\nmode: tasks\n---\n${line}\n`;
+  const merged = (synced: string, theirs: string, syncedUnseen: boolean, known?: string) =>
+    mergeLists(
+      [
+        {
+          listId: 'l1',
+          base: list(''),
+          mine: list(synced),
+          theirs: list(theirs),
+          synced: list(synced),
+          ...(known !== undefined && { known: list(known) }),
+        },
+      ],
+      { ...context(), syncedUnseen },
+    ).texts.get('l1') ?? '';
+  const report = '- [ ] Call Ana before Bo [id:: rep1]';
+  const done = '- [x] Call Ana before Bo [completion:: 2026-03-10] [id:: rep1]';
+  const cases: [string, string, string][] = [
+    ['another title', report, '- [ ] Call Mia [id:: rep1]'],
+    ['the same words in another order', report, '- [ ] Call Bo before Ana [id:: rep1]'],
+    ['open there, ticked in that copy', done, report],
+  ];
+  it.each(cases)('%s: both stay in a space, one in your own lists', (_name, synced, theirs) => {
+    const title = (line: string): string => line.replace(/ \[.*$/, '');
+    // Not taken for this side's own change either, when that copy is the one known too.
+    for (const known of [undefined, synced]) {
+      const both = merged(synced, theirs, true, known);
+      expect(both).toContain(title(synced));
+      expect(both).toContain(title(theirs));
+    }
+    expect(merged(synced, theirs, false)).toBe(list(theirs));
+  });
+
+  it('with more words, or ticked: one task, as changed there', () => {
+    for (const theirs of ['- [ ] Call Ana today before Bo [id:: rep1]', done])
+      expect(merged(report, theirs, true)).toBe(list(theirs));
+  });
+});

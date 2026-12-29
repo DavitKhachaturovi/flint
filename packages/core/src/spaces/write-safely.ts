@@ -37,6 +37,12 @@ export interface MergeHistory {
    * both sides, compared with this copy, never two that happen to share an ID.
    */
   readonly known?: Uint8Array;
+  /**
+   * `known` was written by an earlier run. What this device had when it made the last one (null: not
+   * known), and what it has now: a task only there now is an old copy brought back, which doesn't
+   * come from `known`.
+   */
+  readonly back?: { readonly had: Uint8Array | null; readonly now: Uint8Array };
   /** The base from before, when the merge's is newer: a task that one lacks is compared with this. */
   readonly synced?: Uint8Array;
   /** `mine` is the older copy, only being brought up to date: nothing in it was changed here. */
@@ -216,6 +222,9 @@ export async function writeSafely(
   const { journal, baseless = false } = options;
   const hash = options.hash ?? sha256;
 
+  /** For a merge with what the last run left in the journal. */
+  const since: MergeHistory = { back: { had: options.sent?.content ?? null, now: mine } };
+
   /** `theirs`, written without knowing `had`, as it would be had its writer seen it. */
   const caughtUp = (
     start: Uint8Array | null,
@@ -244,7 +253,11 @@ export async function writeSafely(
       const theirs = await history.read(index);
       try {
         const caught = caughtUp(start, had, theirs, uploaded);
-        out = merge(had, out, caught, uploaded, { known: late ? caught : out, combine: 'agreed' });
+        out = merge(had, out, caught, uploaded, {
+          known: late ? caught : out,
+          ...(late && since),
+          combine: 'agreed',
+        });
       } catch (error) {
         if (!options.unreadable?.(error)) throw error;
       }
@@ -354,7 +367,7 @@ export async function writeSafely(
       unsettled = [];
     }
     content = merge(from, mine, await holds(from, mine), current.ref.modifiedTime, {
-      ...(written && { known: written }),
+      ...(written && { known: written, ...since }),
       ...(synced && from !== base && { synced }),
       combine: alone ? 'arrival' : 'agreed',
     });

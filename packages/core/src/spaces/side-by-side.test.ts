@@ -200,7 +200,7 @@ describe('a race right after another change', () => {
 
 describe('a round that stopped, with the real merge', () => {
   /** Alex's upload lands (over Sam's of that moment, if any), and his check never runs. */
-  async function stopped(sam: Lists | null, after: Lists | null) {
+  async function stopped(sam: Lists | null, after: Lists | null, sent = list(eggs, milk)) {
     const cloud = new FakeSpaceStore();
     const store = cloud.as('alex@example.com');
     const start = pack(list(eggs));
@@ -225,13 +225,14 @@ describe('a round that stopped, with the real merge', () => {
       revisions: () => Promise.reject(new SpaceStoreError('offline')),
     };
     const merge = spaceMerge3(codec, context('ALEX-PC'));
-    await writeSafely(cut, id, start, pack(list(eggs, milk)), merge, { journal }).catch(
-      () => undefined,
-    );
+    await writeSafely(cut, id, start, pack(sent), merge, { journal }).catch(() => undefined);
     if (after) cloud.writeNow(id, pack(after));
     // The next round starts from the base saved before; meanwhile Alex retitled his new task.
     const next = async (mine: Lists): Promise<Lists> => {
-      await writeSafely(store, id, start, pack(mine), merge, { journal });
+      await writeSafely(store, id, start, pack(mine), merge, {
+        journal,
+        sent: { content: pack(sent), landed: () => Promise.resolve() },
+      });
       expect(pending).toBeNull();
       return unpack(cloud.content(id));
     };
@@ -255,6 +256,21 @@ describe('a round that stopped, with the real merge', () => {
     const { next } = await stopped(null, list(eggs, tea));
     const result = await next(list(eggs));
     for (const id of ['eggs1', 'milk1', 'tea01']) expect(result['Home']).toContain(id);
+  });
+  it('a list its write replaced, back as an old copy here: a tick in it stays', async () => {
+    const back = { ...list(eggs, tea), Work: head('w1', 'tasks') + `${milk}\n` };
+    const ticked = {
+      ...list(eggs),
+      Work: `${head('w1', 'tasks')}${task('milk1', 'milk1', true)}\n`,
+    };
+    const { next } = await stopped(ticked, null, list(eggs, tea));
+    expect((await next(back))['Work']).toContain('[x] milk1');
+  });
+
+  it('a task its write replaced, put back since and retitled: there once', async () => {
+    const green = task('tea01', 'green tea');
+    const { next } = await stopped(list(eggs, tea), list(eggs, milk, green));
+    expect(await next(list(eggs, milk))).toEqual(list(eggs, milk, green));
   });
 
   it('the revision all started from no longer stored: merged against what is known', async () => {
