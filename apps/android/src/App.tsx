@@ -360,6 +360,7 @@ function Main(): ReactElement {
             onNotes={() => push({ kind: 'body', key: route.key })}
             onPick={(kind, task) => setSheet({ kind, task })}
             onOpenFile={openFile}
+            onOpen={actions.open}
           />
         );
       case 'settings':
@@ -507,6 +508,9 @@ function Main(): ReactElement {
               ),
             )
           }
+          onTaskGone={(key) =>
+            setStack((before) => before.filter((route) => !('key' in route) || route.key !== key))
+          }
           onGone={(id) =>
             setStack((before) => before.filter((route) => !('id' in route) || route.id !== id))
           }
@@ -624,6 +628,8 @@ function Sheets(props: {
   readonly onTempSort: (sort: TempSort | null) => void;
   readonly onConverted: (id: string, mode: 'tasks' | 'note') => void;
   readonly onGone: (id: string) => void;
+  /** A task was deleted or became a note: its own screens close. */
+  readonly onTaskGone: (key: string) => void;
 }): ReactElement {
   const { act, workspace, now, say, sync, syncView } = useFlint();
   /** One list, note or group on or off (SYNC-01); nothing while Drive isn't connected. */
@@ -734,6 +740,7 @@ function Sheets(props: {
               onPress={() => {
                 onClose();
                 void act((flint, at) => flint.taskToNote(task.key, at)).then((done) => {
+                  if (done) props.onTaskGone(task.key);
                   if (done) props.openList({ id: done.listId, mode: 'note' });
                 });
               }}
@@ -743,7 +750,9 @@ function Sheets(props: {
               text="Delete"
               onPress={() => {
                 onClose();
-                void act((flint, at) => flint.deleteTask(task.key, at));
+                void act((flint, at) => flint.deleteTask(task.key, at)).then((done) => {
+                  if (done) props.onTaskGone(task.key);
+                });
               }}
             />
           </View>

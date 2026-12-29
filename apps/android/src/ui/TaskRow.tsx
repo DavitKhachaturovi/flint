@@ -187,7 +187,7 @@ export const clock = (at: number): string => {
 };
 
 /** The line under a title: only what the task has. */
-function Meta(props: { readonly task: Row }): ReactElement | null {
+export function Meta(props: { readonly task: Row }): ReactElement | null {
   const { pinned, reminder, body, images, subtasks, captured } = props.task;
   const words: string[] = [];
   if (images > 0) words.push(images === 1 ? '1 image' : `${images} images`);

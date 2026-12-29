@@ -1,11 +1,15 @@
-import { useRef, useState, type ReactElement } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { titleLinks } from '@flint/core/markdown';
+import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
+import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { tick, useFlint } from '../flint';
 import { color, duration, font, shadow } from '../theme';
 import { Icon } from '../ui/icons';
-import { Check, Chip, IconButton, Label, PriorityMark } from '../ui/parts';
+import { Check, Chip, IconButton, Label, PriorityMark, Stripe } from '../ui/parts';
 import { NotesPreview } from '../ui/NotesPreview';
+import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
+import { Meta } from '../ui/TaskRow';
 import type { TaskRow } from '../workspace/views';
 
 export type Picker = 'priority' | 'move' | 'reminder' | 'menu';
@@ -17,8 +21,10 @@ export function TaskDetails(props: {
   readonly onNotes: () => void;
   readonly onPick: (picker: Picker, task: TaskRow) => void;
   readonly onOpenFile: (link: string) => void;
+  /** A subtask's own details (MOB-14). */
+  readonly onOpen: (subtask: TaskRow) => void;
 }): ReactElement {
-  const { workspace, now, act } = useFlint();
+  const { workspace, now, act, say } = useFlint();
   const task = workspace.task(props.taskKey, now);
   /** The title being edited, as written in the file (LIST-02): what it was, and what it is now. */
   const [editing, setEditing] = useState<{ readonly from: string; readonly text: string } | null>(
@@ -26,6 +32,21 @@ export function TaskDetails(props: {
   );
   const edit = useRef(0);
   const [subtask, setSubtask] = useState('');
+  // Subtasks drag among their own, as rows do in a list (TASK-01, MOB-14).
+  const joined = task?.subtasks.map((each) => each.key).join('\n') ?? '';
+  const onDrop = useCallback(
+    (key: string, to: number): Promise<unknown> => {
+      const keys = joined.split('\n');
+      const from = keys.indexOf(key);
+      const other = keys[to];
+      if (from === to || from < 0 || other === undefined) return Promise.resolve();
+      return act((flint, at) => flint.place(key, to > from ? 'after' : 'before', other, at));
+    },
+    [act, joined],
+  );
+  const reorder = useReorder(joined === '' ? [] : joined.split('\n'), onDrop);
+  const source = task?.source ?? '';
+  const links = useMemo(() => titleLinks(source), [source]);
 
   if (!task)
     return (
@@ -38,6 +59,7 @@ export function TaskDetails(props: {
     );
 
   const { key, priority, reminder, subtasks } = task;
+  const copy = subtasks.find((each) => each.key === reorder.lifted);
   const toggle = (row: TaskRow): void => {
     tick();
     void act((flint, at) => flint.setDone(row.key, !row.done, at));
@@ -74,126 +96,197 @@ export function TaskDetails(props: {
         />
         <IconButton icon="more" label="More" onPress={() => props.onPick('menu', task)} />
       </View>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.head}>
-          <View style={styles.headCheck}>
-            <Check on={task.done} size={26} label={task.title} onPress={() => toggle(task)} />
-          </View>
-          <TextInput
-            accessibilityLabel="Title"
-            // Without its markdown to read, with it to edit: links and formatting stay.
-            value={editing?.text ?? task.title}
-            onFocus={() => {
-              edit.current += 1;
-              setEditing({ from: task.source, text: task.source });
-            }}
-            onChangeText={(text) => setEditing((now) => now && { ...now, text })}
-            // The keyboard's Done leaves the field too.
-            onBlur={rename}
-            multiline
-            submitBehavior="blurAndSubmit"
-            returnKeyType="done"
-            cursorColor={color.accent}
-            selectionColor={color.accent}
-            style={[styles.title, task.done && styles.titleDone]}
-          />
-        </View>
-        <View style={styles.chips}>
-          <Chip
-            large
-            empty={!priority}
-            label={`Priority: ${priority ?? 'none'}`}
-            text={priority ? priority[0]?.toUpperCase() + priority.slice(1) : 'Priority'}
-            {...(priority && { mark: <PriorityMark priority={priority} /> })}
-            onPress={() => props.onPick('priority', task)}
-          />
-          <Chip
-            large
-            label={`List: ${task.listName}`}
-            text={`# ${task.listName}`}
-            onPress={() => props.onPick('move', task)}
-          />
-          <Chip
-            large
-            empty={!reminder || reminder.state === 'off'}
-            label={`Reminder: ${reminder?.label ?? 'none'}`}
-            text={reminder?.label ?? 'Reminder'}
-            mark={
-              <Icon
-                name="bell"
-                size={14}
-                color={reminder ? color.textPrimary : color.textSecondary}
-                weight={2}
-              />
-            }
-            onPress={() => props.onPick('reminder', task)}
-          />
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Notes, tap to edit"
-          onPress={props.onNotes}
-          style={({ pressed }) => [styles.notes, pressed && styles.pressed]}
+      <View ref={reorder.areaRef} collapsable={false} style={styles.grow}>
+        <Animated.ScrollView
+          ref={reorder.scrollRef}
+          scrollEnabled={reorder.lifted === null}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
-          {task.body.trim() === '' ? (
-            <Text style={styles.none}>No notes yet.</Text>
-          ) : (
-            <NotesPreview text={task.body} onOpenFile={props.onOpenFile} />
-          )}
-          <View style={styles.edit}>
-            <Icon name="pencil" size={13} color={color.textMuted} weight={2} />
-            <Text style={styles.editText}>Tap to edit</Text>
-          </View>
-        </Pressable>
-        {!task.isSubtask && (
-          <View style={styles.subtasks}>
-            <View style={styles.subtasksLabel}>
-              <Label>
-                {subtasks.length === 0
-                  ? 'Subtasks'
-                  : `Subtasks · ${subtasks.filter(({ done }) => done).length} of ${subtasks.length}`}
-              </Label>
+          <View style={styles.head}>
+            <View style={styles.headCheck}>
+              <Check on={task.done} size={26} label={task.title} onPress={() => toggle(task)} />
             </View>
-            <View style={styles.subtasksCard}>
-              {subtasks.map((each, index) => (
-                <Animated.View
-                  key={each.key}
-                  entering={FadeIn.duration(duration.state)}
-                  exiting={FadeOut.duration(duration.fast)}
-                  layout={LinearTransition.duration(duration.state)}
-                  style={[styles.subtask, index > 0 && styles.subtaskLine]}
-                >
-                  <Check on={each.done} size={22} label={each.title} onPress={() => toggle(each)} />
-                  <Text style={[styles.subtaskText, each.done && styles.subtaskDone]}>
-                    {each.title}
-                  </Text>
-                </Animated.View>
-              ))}
-              <View style={[styles.subtask, subtasks.length > 0 && styles.subtaskLine]}>
-                <Icon name="plus" size={22} color={color.textMuted} weight={1.8} />
-                <TextInput
-                  accessibilityLabel="Add a subtask"
-                  placeholder="Add a subtask"
-                  placeholderTextColor={color.textFaint}
-                  cursorColor={color.accent}
-                  selectionColor={color.accent}
-                  returnKeyType="done"
-                  submitBehavior="submit"
-                  value={subtask}
-                  onChangeText={setSubtask}
-                  onSubmitEditing={add}
-                  onBlur={add}
-                  style={[styles.subtaskText, styles.subtaskField]}
+            <TextInput
+              accessibilityLabel="Title"
+              // Without its markdown to read, with it to edit: links and formatting stay.
+              value={editing?.text ?? task.title}
+              onFocus={() => {
+                edit.current += 1;
+                setEditing({ from: task.source, text: task.source });
+              }}
+              onChangeText={(text) => setEditing((now) => now && { ...now, text })}
+              // The keyboard's Done leaves the field too.
+              onBlur={rename}
+              multiline
+              submitBehavior="blurAndSubmit"
+              returnKeyType="done"
+              cursorColor={color.accent}
+              selectionColor={color.accent}
+              style={[styles.title, task.done && styles.titleDone]}
+            />
+          </View>
+          <View style={styles.chips}>
+            <Chip
+              large
+              empty={!priority}
+              label={`Priority: ${priority ?? 'none'}`}
+              text={priority ? priority[0]?.toUpperCase() + priority.slice(1) : 'Priority'}
+              {...(priority && { mark: <PriorityMark priority={priority} /> })}
+              onPress={() => props.onPick('priority', task)}
+            />
+            <Chip
+              large
+              label={`List: ${task.listName}`}
+              text={`# ${task.listName}`}
+              onPress={() => props.onPick('move', task)}
+            />
+            <Chip
+              large
+              empty={!reminder || reminder.state === 'off'}
+              label={`Reminder: ${reminder?.label ?? 'none'}`}
+              text={reminder?.label ?? 'Reminder'}
+              mark={
+                <Icon
+                  name="bell"
+                  size={14}
+                  color={reminder ? color.textPrimary : color.textSecondary}
+                  weight={2}
                 />
+              }
+              onPress={() => props.onPick('reminder', task)}
+            />
+            {links.map(({ label, href }) => (
+              <Animated.View
+                key={href}
+                entering={FadeIn.duration(duration.state)}
+                exiting={FadeOut.duration(duration.fast)}
+                layout={LinearTransition.duration(duration.state)}
+                style={styles.link}
+              >
+                <Chip
+                  large
+                  label={`Open ${label}`}
+                  text={label}
+                  mark={<Icon name="link" size={14} color={color.textPrimary} weight={2} />}
+                  onPress={() =>
+                    void Linking.openURL(href).catch(() => say('That link couldn’t be opened'))
+                  }
+                />
+              </Animated.View>
+            ))}
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Notes, tap to edit"
+            onPress={props.onNotes}
+            style={({ pressed }) => [styles.notes, pressed && styles.pressed]}
+          >
+            {task.body.trim() === '' ? (
+              <Text style={styles.none}>No notes yet.</Text>
+            ) : (
+              <NotesPreview text={task.body} onOpenFile={props.onOpenFile} />
+            )}
+            <View style={styles.edit}>
+              <Icon name="pencil" size={13} color={color.textMuted} weight={2} />
+              <Text style={styles.editText}>Tap to edit</Text>
+            </View>
+          </Pressable>
+          {!task.isSubtask && (
+            <View style={styles.subtasks}>
+              <View style={styles.subtasksLabel}>
+                <Label>
+                  {subtasks.length === 0
+                    ? 'Subtasks'
+                    : `Subtasks · ${subtasks.filter(({ done }) => done).length} of ${subtasks.length}`}
+                </Label>
+              </View>
+              <View style={styles.subtasksCard}>
+                {subtasks.map((each, index) => (
+                  <Animated.View
+                    key={each.key}
+                    entering={FadeIn.duration(duration.state)}
+                    exiting={FadeOut.duration(duration.fast)}
+                    {...(reorder.lifted === null && {
+                      layout: LinearTransition.duration(duration.state),
+                    })}
+                  >
+                    <ReorderRow
+                      reorder={reorder}
+                      id={each.key}
+                      movable={subtasks.length > 1}
+                      onMenu={() => props.onPick('menu', each)}
+                    >
+                      {(hold) => (
+                        <GestureDetector gesture={hold}>
+                          <View collapsable={false} style={index > 0 && styles.subtaskLine}>
+                            <Subtask
+                              task={each}
+                              onToggle={toggle}
+                              onOpen={props.onOpen}
+                              onMenu={() => props.onPick('menu', each)}
+                            />
+                          </View>
+                        </GestureDetector>
+                      )}
+                    </ReorderRow>
+                  </Animated.View>
+                ))}
+                <View style={[styles.subtask, subtasks.length > 0 && styles.subtaskLine]}>
+                  <Icon name="plus" size={22} color={color.textMuted} weight={1.8} />
+                  <TextInput
+                    accessibilityLabel="Add a subtask"
+                    placeholder="Add a subtask"
+                    placeholderTextColor={color.textFaint}
+                    cursorColor={color.accent}
+                    selectionColor={color.accent}
+                    returnKeyType="done"
+                    submitBehavior="submit"
+                    value={subtask}
+                    onChangeText={setSubtask}
+                    onSubmitEditing={add}
+                    onBlur={add}
+                    style={[styles.subtaskText, styles.subtaskField]}
+                  />
+                </View>
               </View>
             </View>
-          </View>
-        )}
-      </ScrollView>
+          )}
+        </Animated.ScrollView>
+        <ReorderCopy reorder={reorder}>
+          {copy && <Subtask task={copy} onToggle={toggle} onOpen={props.onOpen} />}
+        </ReorderCopy>
+      </View>
+    </View>
+  );
+}
+
+/** A subtask's row: tap for its details, the box to complete, hold to move it or for its menu. */
+function Subtask(props: {
+  readonly task: TaskRow;
+  readonly onToggle: (task: TaskRow) => void;
+  readonly onOpen: (task: TaskRow) => void;
+  readonly onMenu?: () => void;
+}): ReactElement {
+  const { task, onToggle, onOpen, onMenu } = props;
+  return (
+    <View style={styles.subtask}>
+      {task.priority && !task.done && <Stripe priority={task.priority} />}
+      <Check on={task.done} size={22} label={task.title} onPress={() => onToggle(task)} />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint="Opens the subtask"
+        {...(onMenu && {
+          accessibilityActions: [{ name: 'longpress', label: 'More' }],
+          onAccessibilityAction: onMenu,
+        })}
+        onPress={() => onOpen(task)}
+        style={({ pressed }) => [styles.grow, pressed && styles.pressed]}
+      >
+        <Text style={[styles.subtaskText, task.done && styles.subtaskDone]}>{task.title}</Text>
+        {!task.done && <Meta task={task} />}
+      </Pressable>
     </View>
   );
 }
@@ -267,8 +360,9 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   subtaskLine: { borderTopWidth: 1, borderTopColor: color.edgeDivider },
-  subtaskText: { flex: 1, fontFamily: font.regular, fontSize: 15, color: color.textBody },
-  subtaskField: { minHeight: 40, padding: 0 },
+  link: { maxWidth: '100%' },
+  subtaskText: { fontFamily: font.regular, fontSize: 15, color: color.textBody },
+  subtaskField: { flex: 1, minHeight: 40, padding: 0 },
   subtaskDone: {
     color: color.textFaint,
     textDecorationLine: 'line-through',
