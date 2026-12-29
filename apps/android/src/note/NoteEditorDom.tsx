@@ -46,7 +46,8 @@ export interface NoteEditorHandle extends DOMImperativeFactory {
   /**
    * A keyboard-bar command: an editor command's id, or `indent`, `outdent`, `undo`, `redo`;
    * `insert` with a text for a block of its own; or `flush`: the text goes to be saved now (with
-   * it, why: 'away' or 'leaving'); or `focus`: the cursor into it.
+   * it, why: 'away' or 'leaving'); or `focus`: the cursor into it, `blur`: out of it, and the
+   * keyboard goes.
    */
   run: (...args: unknown[]) => void;
 }
@@ -285,6 +286,10 @@ function NoteEditorDom(props: {
         if (id === 'flush') {
           save(detail === 'leaving' ? 'leaving' : 'away');
           if (detail === 'leaving') editor.contentDOM.blur();
+          return;
+        }
+        if (id === 'blur') {
+          editor.contentDOM.blur();
           return;
         }
         if (editor.state.readOnly) return;

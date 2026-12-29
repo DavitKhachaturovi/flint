@@ -241,6 +241,8 @@ export function NoteScreen(props: {
       editor.current?.run(command);
       return;
     }
+    // The keyboard is the page's, not a field's of React Native: it would cover the menu.
+    editor.current?.run('blur');
     void latest.current.onAttach().then((added) => {
       for (const link of added) editor.current?.run('insert', `![](${link})`);
     });
@@ -283,7 +285,7 @@ export function NoteScreen(props: {
               onPress={() => {
                 // The menu may rename or delete it: what was typed is saved first.
                 editor.current?.run('flush', 'away');
-                Keyboard.dismiss();
+                editor.current?.run('blur');
                 session.onMore?.();
               }}
             />

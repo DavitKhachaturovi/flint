@@ -1,4 +1,5 @@
 import {
+  DriveError,
   SyncEngine,
   countConflicts,
   emptyState,
@@ -130,6 +131,7 @@ export class SyncService {
   private looking = false;
   private lastRun = 0;
   private retryDelay = FIRST_RETRY_MS;
+  private lookDelay = LOOK_MS;
   private readonly timers = new Map<'change' | 'again' | 'look', ReturnType<typeof setTimeout>>();
   view: SyncView;
 
@@ -201,6 +203,7 @@ export class SyncService {
     this.state = JSON.parse(JSON.stringify(this.state)) as SyncState;
     const { state } = this;
     this.drive = this.options.drive(email, this.requests.signal);
+    this.lookDelay = LOOK_MS;
     this.engine = new SyncEngine({
       drive: this.bound(this.drive, inCharge),
       local: this.bound(this.options.local, inCharge),
@@ -275,6 +278,7 @@ export class SyncService {
     this.front = front;
     if (front) {
       this.retryDelay = FIRST_RETRY_MS;
+      this.lookDelay = LOOK_MS;
       void this.request();
     } else {
       clearTimeout(this.timers.get('look'));
@@ -317,7 +321,8 @@ export class SyncService {
 
   /** While Flint is in front: looks for changes in Drive every few seconds. */
   private watch(): void {
-    if (this.front && this.engine) this.later('look', LOOK_MS, () => void this.lookForChanges());
+    if (this.front && this.engine)
+      this.later('look', this.lookDelay, () => void this.lookForChanges());
   }
 
   private async lookForChanges(): Promise<void> {
@@ -333,11 +338,13 @@ export class SyncService {
           const start = await drive.changesStart();
           if (this.engine !== engine) return;
           this.token = start;
+          this.lookDelay = LOOK_MS;
           run = true;
         } else {
           const changed = await drive.changes(token);
           if (this.engine !== engine) return;
           this.token = changed.token;
+          this.lookDelay = LOOK_MS;
           run ||= changed.fileIds.some((id) => {
             const now = changed.contents.get(id);
             return !now || !engine.knows(id, now.name, now.revision, now.folder);
@@ -349,6 +356,9 @@ export class SyncService {
       // Offline, or refused: from the start once it answers again. A run says what is wrong.
       this.token = null;
       run ||= this.phase === 'synced';
+      // Offline costs nothing to ask again; a refusal (signed out, too many requests) waits longer.
+      if (!(error instanceof DriveError && error.problem === 'offline'))
+        this.lookDelay = Math.min(this.lookDelay * 2, EVERY_MS);
       this.options.log?.(`changes: ${String(error)}`);
     } finally {
       this.looking = false;
