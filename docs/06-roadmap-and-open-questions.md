@@ -257,6 +257,13 @@ Users only sign in with Google; the Cloud project and its client ID are set up o
 - **A4, the rest:** sharing to Flint, the app shortcut, search, Export, first use, Settings, the update line.
 - **A5, release 1.0.0:** the release workflow (`android-v*`), the signed APK on GitHub Releases, release notes and What's new for the phone, the site and the privacy policy mention Android (WEB-01). The Play Store later (a personal account's closed test: 12 testers for 14 days).
 
+**After 1.0.0 (D-213, 29 Dec 2026), one feature at a time, each with its tests and motion (D-89).** 1.0.0 itself gets one thing more, the title fix (MOB-14); no feature holds it up.
+- **1.1, everyday things (MOB-14, MOB-15), in this order (Proposed):** subtasks that open and drag; links in titles; search to the line; Today (+ pins, all of today's reminders); capture's pickers; capture into a quick note; find in a note. The screens wait until mockup 14's work is on `next`; the logic in `src/workspace` comes first.
+- **1.2:** Triage (MOB-16), then selecting several tasks (MOB-17); a mockup of each for Davit while 1.1 is being built.
+- **Later, no version yet:** more buttons on the keyboard bar (link, code, quote, strikethrough); Synced only / Local only on Lists; a paste of several lines as several tasks (TASK-09); auto-archive (TASK-06); link patterns synced from the PC (new synced data: 04 first); a note's outline.
+- **Beside these, planned before:** OneDrive (D-165) and shared spaces (SPACE-11).
+- **To try on the emulator:** editing a table with a finger (NOTE-10), the copy button on code (NOTE-05).
+
 **A0 status (14 Nov 2026):** `apps/android` exists (Expo SDK 58, the bottom bar, Settings → Sync with Connect Google Drive and the folder check, the sign-in module); it typechecks and its native project generates. Waiting for Davit's setup (Android Studio, USB debugging, the development Android OAuth client: package `app.flintnotes.dev`, SHA-1 in D-165) for the first build on his phone and R-A1.
 
 **R-A1 passed (15 Nov 2026):** on Davit's phone (a Samsung, Android 16), Flint (development) signed in with the Android client and listed `My Drive › Flint (development)` with the lists the desktop's development build had synced (Inbox, a test note). `drive.file` treats the Android and desktop clients of the one Cloud project as the same app, so D-165's sync plan stands. Builds: `apps/android/scripts/run-android.ps1` builds and installs over USB with Android Studio's Java and SDK for that build only; the JavaScript comes from the bundler (`npm run start -w @flint/android`). Next: R-A2, then R-A3.
