@@ -104,6 +104,7 @@ export function Settings(props: {
   const { workspace, say, syncView } = useFlint();
   const [exact, setExact] = useState(canScheduleExact);
   const [allowed, setAllowed] = useState(notificationsAllowed);
+  const [asleep, setAsleep] = useState(() => flintSystem.worksAsleep());
   const [hidden, setHidden] = useState(() => appState().hideReminderText ?? false);
   const [copying, setCopying] = useState(false);
   const [newest, setNewest] = useState<string | null>(null);
@@ -112,6 +113,7 @@ export function Settings(props: {
     const state = AppState.addEventListener('change', () => {
       setExact(canScheduleExact());
       setAllowed(notificationsAllowed());
+      setAsleep(flintSystem.worksAsleep());
     });
     return () => state.remove();
   }, []);
@@ -179,17 +181,7 @@ export function Settings(props: {
       </Card>
 
       <Card label="Reminders">
-        <Row first title="Notifications" {...(!allowed && { detail: 'Off: reminders can’t show' })}>
-          <Switch label="Notifications" on={allowed} onChange={switchNotifications} />
-        </Row>
-        {!exact && (
-          <Row
-            title="On time"
-            detail="Android needs your OK (it says “alarms”) for notifications at the exact minute"
-            onPress={openExactAlarmSettings}
-          />
-        )}
-        <Row title="Snooze for" bare onPress={props.onSnooze}>
+        <Row first title="Snooze for" bare onPress={props.onSnooze}>
           <Text style={[styles.value, styles.mono]}>{props.snooze} min</Text>
         </Row>
         <Row title="Hide the task’s text" detail="A notification says only “Flint reminder”">
@@ -201,6 +193,40 @@ export function Settings(props: {
               saveAppState({ hideReminderText: on });
               syncReminders(workspace, syncView.email, new Date());
             }}
+          />
+        </Row>
+      </Card>
+
+      <Card label="Permissions">
+        <Row
+          first
+          title="Notifications"
+          detail={allowed ? 'Reminders can show' : 'Off: reminders can’t show'}
+        >
+          <Switch label="Notifications" on={allowed} onChange={switchNotifications} />
+        </Row>
+        <Row
+          title="Reminders on time"
+          detail={
+            exact
+              ? 'They come at their exact minute'
+              : 'Off: they can come late. Android calls it alarms.'
+          }
+        >
+          <Switch label="Reminders on time" on={exact} onChange={openExactAlarmSettings} />
+        </Row>
+        <Row
+          title="Sync while the phone sleeps"
+          detail={
+            asleep
+              ? 'Reminders from your PC arrive with Flint closed'
+              : 'Off: a reminder set on your PC can come late. Optional, and only for sync.'
+          }
+        >
+          <Switch
+            label="Sync while the phone sleeps"
+            on={asleep}
+            onChange={(on) => (on ? flintSystem.askToWorkAsleep() : void Linking.openSettings())}
           />
         </Row>
       </Card>

@@ -38,6 +38,8 @@ interface FlintSystem {
   deviceName(): string;
   /** Whether Android lets Flint sync while the phone sleeps (battery use Unrestricted). */
   worksAsleep(): boolean;
+  /** Has Android ask the user for it. */
+  askToWorkAsleep(): void;
   /** The keyboard for the note editor, once its page has the cursor. */
   showEditorKeyboard(): Promise<boolean>;
 }

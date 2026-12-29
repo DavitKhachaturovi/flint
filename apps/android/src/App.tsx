@@ -112,6 +112,7 @@ type SheetState =
   /** `cards`: notes by month, which have no order of one's own (MOB-18). */
   | { readonly kind: 'sortLists'; readonly of: 'lists' | 'notes'; readonly cards?: boolean }
   | { readonly kind: 'allow' }
+  | { readonly kind: 'asleep' }
   | { readonly kind: 'snooze' }
   | { readonly kind: 'sync' }
   | { readonly kind: 'whatSyncs' }
@@ -270,6 +271,14 @@ function Main(): ReactElement {
     if (!started || !ringing || appState().askedReminders) return;
     setSheet((open) => open ?? { kind: 'allow' });
   }, [ringing, sheet, started]);
+
+  // Sync is set up: may it go on while the phone sleeps? (MOB-13) Once, and not over the choosing.
+  const syncs = started && syncView.email !== null && syncView.mode !== null;
+  const choosing = stack.some(({ kind }) => kind === 'chooseSync');
+  useEffect(() => {
+    if (!syncs || choosing || appState().askedAsleep || flintSystem.worksAsleep()) return;
+    setSheet((open) => open ?? { kind: 'asleep' });
+  }, [choosing, sheet, syncs]);
 
   const actions = useMemo<RowActions>(
     () => ({
@@ -1521,6 +1530,35 @@ function Sheets(props: {
             { label: 'File', icon: 'file', onPress: add('file') },
           ]}
         />
+      );
+    }
+    case 'asleep': {
+      const answered = (): void => {
+        saveAppState({ askedAsleep: true });
+        onClose();
+      };
+      return (
+        <Sheet label="Sync while the phone sleeps" onClose={answered}>
+          <Text style={styles.sheetTitle}>Let sync go on while the phone sleeps</Text>
+          <Text style={styles.sheetText}>
+            To save battery, Android stops sync while the phone sleeps. A reminder you set on your
+            PC can then come late, or only once you open Flint. Android asks you to let Flint run in
+            the background.
+          </Text>
+          <Text style={styles.sheetText}>
+            This is optional, and only for sync and the reminders that come with it. It can use a
+            little more battery. You can change it later in Settings.
+          </Text>
+          <Button
+            label="Continue"
+            primary
+            onPress={() => {
+              answered();
+              flintSystem.askToWorkAsleep();
+            }}
+          />
+          <Button label="Not now" onPress={answered} />
+        </Sheet>
       );
     }
     case 'allow': {

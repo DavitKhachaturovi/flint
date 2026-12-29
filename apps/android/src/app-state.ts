@@ -17,6 +17,8 @@ export interface AppState {
   readonly listsSort?: 'manual' | 'edited' | 'created';
   readonly folded?: readonly string[];
   readonly askedReminders?: boolean;
+  /** Asked once whether sync may go on while the phone sleeps (MOB-13). */
+  readonly askedAsleep?: boolean;
   /** Which reminders this phone has taken care of (REM-07). */
   readonly rung?: Rung;
   /** Files added to the draft, `attachments/…`. */

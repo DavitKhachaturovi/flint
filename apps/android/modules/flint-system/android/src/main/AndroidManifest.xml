@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- MOB-13: Android's question whether Flint may sync while the phone sleeps. Google Play allows it
+       to few apps: a version for the Play Store opens Android's settings instead (docs/05 §8). -->
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
   <application>
     <!-- MOB-09: opens one attachment in another app; nothing else in the app's storage is reachable. -->
     <provider

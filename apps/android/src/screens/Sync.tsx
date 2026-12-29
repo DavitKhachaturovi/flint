@@ -1,17 +1,7 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import {
-  Alert,
-  AppState,
-  Linking,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { SLOW_SYNC_MS, settledPhase, shownPhase } from '@flint/core/sync';
-import { flintSystem } from '../../modules/flint-system';
 import { useFlint } from '../flint';
 import type { SyncService, SyncView } from '../sync/service';
 import { countsLine, explanation, markOf, stateLine, type SyncMark } from '../sync/words';
@@ -464,40 +454,6 @@ export function ChooseSync(props: { readonly onBack: () => void }): ReactElement
 }
 
 /** Settings' Sync card. */
-/**
- * While the phone sleeps, Android holds the background sync back, unless the user lets Flint work
- * then (MOB-13): said while it isn't so, with the way to Flint's page in Android's settings.
- */
-function AsleepRow(): ReactElement | null {
-  const [allowed, setAllowed] = useState(() => flintSystem.worksAsleep());
-  useEffect(() => {
-    const state = AppState.addEventListener('change', () => setAllowed(flintSystem.worksAsleep()));
-    return () => state.remove();
-  }, []);
-  if (allowed) return null;
-  return (
-    <Animated.View
-      entering={FadeIn.duration(duration.state)}
-      exiting={FadeOut.duration(duration.fast)}
-    >
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => void Linking.openSettings()}
-        style={({ pressed }) => [styles.row, styles.divider, pressed && styles.pressed]}
-      >
-        <View style={styles.grow}>
-          <Text style={styles.body}>While the phone sleeps</Text>
-          <Text style={styles.small}>
-            Android holds sync back, so a new reminder from your PC can come late. To allow it, open
-            Battery and choose Unrestricted.
-          </Text>
-        </View>
-        <Icon name="chevron" size={12} color={color.textSecondary} weight={2.4} />
-      </Pressable>
-    </Animated.View>
-  );
-}
-
 export function SyncCard(props: {
   readonly onWhat: () => void;
   readonly onChoose: () => void;
@@ -592,7 +548,6 @@ export function SyncCard(props: {
           ))}
         </View>
       )}
-      {mode !== null && <AsleepRow />}
       {others.length > 0 && (
         <View style={[styles.row, styles.divider]}>
           <View style={styles.grow}>

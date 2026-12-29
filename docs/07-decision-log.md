@@ -2080,3 +2080,10 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Coming and going:** Reanimated's own exit and layout animations lose rows that a list recycles and move what is in a flattened view against the whole screen, and its entering ones leave a view at its first place when what is above it goes meanwhile (Search). Flint keeps what leaves drawn until it has left (`ui/presence.tsx`, its rules tested in `workspace/presence.ts`).
 - **A long notes preview** in task details is cut with a fade; the whole card opens the notes, as before.
 - **Places:** what the PC remembers for as long as it runs (D-91), and for notes also after a restart, as Android closes apps by itself.
+
+### D-219 — The phone asks to sync while it sleeps, and Settings has its permissions in one place (MOB-12, MOB-13)
+- **Date:** 30 Dec 2026 · **Status:** Decided (Davit: most people would miss the battery setting, so Flint must ask, say why, and say that it is optional and only for sync and reminders; a permissions section for whoever missed it).
+- **When (Proposed):** once, after What should sync? is answered and the choosing is done; also at the next start of a phone that syncs already. Never without sync: reminders set on the phone itself ring from exact alarms, asleep or not.
+- **How:** Android's own question (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`), one tap instead of a walk through its settings; it sets the same as Unrestricted.
+- **Google Play** allows that question to few apps, and syncing now and then isn't among the uses it names. Flint comes from GitHub; a version for the Play Store must drop the permission and open Android's settings page instead.
+- **Permissions in Settings:** notifications, reminders on time, sync while the phone sleeps. The first two left the Reminders card, the third the Sync card.

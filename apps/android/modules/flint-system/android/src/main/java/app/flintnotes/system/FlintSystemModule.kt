@@ -379,6 +379,18 @@ class FlintSystemModule : Module() {
         .isIgnoringBatteryOptimizations(context.packageName)
     }
 
+    /** Android's own question for it, answered with one tap; else Flint's page in its settings. */
+    Function("askToWorkAsleep") {
+      val flint = Uri.parse("package:" + context.packageName)
+      val ask = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, flint)
+      val page = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, flint)
+      try {
+        context.startActivity(ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      } catch (error: ActivityNotFoundException) {
+        context.startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      }
+    }
+
     /** The phone's name from Android's settings, for "On this phone". */
     Function("deviceName") {
       Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
