@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { escapeTitle, formatTaskContent, parseTaskContent } from './fields.js';
+import { escapeTitle, flintField, formatTaskContent, parseTaskContent } from './fields.js';
+import { formatTaskLine, parseTaskLine } from './task-line.js';
 
 describe('parseTaskContent: Flint fields (D-21)', () => {
   it('reads Flint fields at the end of the line', () => {
@@ -171,6 +172,59 @@ describe('formatTaskContent (D-21 canonical order)', () => {
       'a [due:: 2026-11-01]',
     );
     expect(formatTaskContent(parseTaskContent('a (note:: x]y)'))).toBe('a (note:: x]y)');
+  });
+});
+
+describe('a field value with backslashes reads back as written (D-21)', () => {
+  it('ending with a backslash: a space keeps it from escaping the bracket', () => {
+    const line = parseTaskLine('- [ ]  [ fix :: \\ ]');
+    expect(line?.unknown).toEqual([{ key: 'fix', value: '\\' }]);
+    if (!line) return;
+    expect(formatTaskLine(line)).toBe('- [ ] [fix:: \\ ]');
+    expect(parseTaskLine('- [ ] [fix:: \\ ]')?.unknown).toEqual(line.unknown);
+  });
+
+  it.each([
+    // As read, as written: a space only where the bracket would be escaped.
+    ['a [path:: C:\\dir\\ ]', 'C:\\dir\\', 'a [path:: C:\\dir\\ ]'],
+    ['a (path:: C:\\dir\\ )', 'C:\\dir\\', 'a [path:: C:\\dir\\ ]'],
+    ['a (note:: x]\\ )', 'x]\\', 'a (note:: x]\\ )'],
+    ['a [fix:: \\\\]', '\\\\', 'a [fix:: \\\\]'],
+    ['a [fix:: \\\\ ]', '\\\\', 'a [fix:: \\\\]'],
+    ['a [fix:: \\\\\\ ]', '\\\\\\', 'a [fix:: \\\\\\ ]'],
+    ['a [path:: C:\\dir]', 'C:\\dir', 'a [path:: C:\\dir]'],
+    ['a [fix:: x\\]y]', 'x\\]y', 'a [fix:: x\\]y]'],
+    ['a [cmd:: `x\\`]', '`x\\`', 'a [cmd:: `x\\`]'],
+    // A bracket inside inline code closes nothing.
+    ['a [cmd:: `]` (]', '`]` (', 'a [cmd:: `]` (]'],
+  ])('%s', (text, value, written) => {
+    const content = parseTaskContent(text);
+    expect(content.unknown.map((field) => field.value)).toEqual([value]);
+    expect(formatTaskContent(content)).toBe(written);
+    expect(parseTaskContent(written)).toEqual(content);
+  });
+
+  it('next to other fields and a block ID, when the task changes', () => {
+    const content = parseTaskContent(
+      'Back up [path:: C:\\dir\\ ] [due:: 2026-11-02] [id:: a1b2] ^blk',
+    );
+    const written = formatTaskContent({
+      ...content,
+      fields: { ...content.fields, priority: flintField('high') },
+    });
+    expect(written).toBe(
+      'Back up [priority:: high] [id:: a1b2] [path:: C:\\dir\\ ] [due:: 2026-11-02] ^blk',
+    );
+    expect(parseTaskContent(written).unknown).toEqual(content.unknown);
+  });
+
+  it('a Flint field with a backslash has no valid value: it stays title text', () => {
+    for (const text of ['Call [reminder:: 2026-11-02T15:00\\ ]', 'Call [reminder:: \\ ]']) {
+      const content = parseTaskContent(text);
+      expect(content.fields).toEqual({});
+      expect(content.title).toBe(text);
+      expect(formatTaskContent(content)).toBe(text);
+    }
   });
 });
 

@@ -35,7 +35,7 @@ const COMPLETION: FieldValue<ParsedLocalDateTime> = { value: COMPLETED_AT, raw: 
  * D-146: the task-line reader as it was before (1.1.1), quadratic on long field-like text. It is
  * the reference the linear reader must match exactly, and the writer with it, since the writer
  * reads its own output back and escapes what the reader would take as a field. Copied verbatim
- * apart from names; only safe on short lines.
+ * apart from names and `wrapField` (D-210); only safe on short lines.
  */
 interface Candidate {
   readonly start: number;
@@ -351,9 +351,18 @@ function isBalanced(value: string, open: string, close: string): boolean {
   return depth === 0;
 }
 
+/** Not as it was: with D-210's rule, a field is written in the first form that reads back. */
 function wrapField(key: string, value: string): string {
-  if (isBalanced(value, '[', ']')) return `[${key}:: ${value}]`;
-  return `(${key}:: ${value})`;
+  const square = [`[${key}:: ${value}]`, `[${key}:: ${value} ]`];
+  const round = [`(${key}:: ${value})`, `(${key}:: ${value} )`];
+  const forms = isBalanced(value, '[', ']') ? [...square, ...round] : [...round, ...square];
+  const readsBack = (form: string): boolean => {
+    const field = findCandidates(form, form.length, oldCodeSpanRanges(form))[0];
+    return (
+      field?.start === 0 && field.end === form.length && field.key === key && field.value === value
+    );
+  };
+  return forms.find(readsBack) ?? forms[0] ?? '';
 }
 
 function compose(title: string, content: TaskContent): string {

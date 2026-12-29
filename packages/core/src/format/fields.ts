@@ -503,7 +503,7 @@ function formatFlintValue(key: FlintKey, value: unknown): string {
   }
 }
 
-/** True when `[`/`]` (or `(`/`)`) in a value pair up, so the field can be read back as written. */
+/** True when `[`/`]` (or `(`/`)`) in a value pair up, those inside inline code counted too. */
 function isBalanced(value: string, open: string, close: string): boolean {
   let depth = 0;
   let escaped = false;
@@ -522,9 +522,26 @@ function isBalanced(value: string, open: string, close: string): boolean {
   return depth === 0;
 }
 
+/** Whether `text` is exactly one field with this key and value. */
+function isFieldText(text: string, key: string, value: string): boolean {
+  const field = findCandidates(text, text.length, codeSpanRanges(text))[0];
+  return (
+    field?.start === 0 && field.end === text.length && field.key === key && field.value === value
+  );
+}
+
+/**
+ * Writes a field so that it reads back with the same key and value (D-210): in `[]`, or in `()`
+ * when the value's square brackets don't pair up. Two values need more. One ending in a backslash
+ * (`[fix:: \ ]`) gets a space before the closing bracket, which the backslash would otherwise
+ * escape; reading trims it. One with a bracket inside inline code, which reading skips and
+ * `isBalanced` counts, may need the other kind of bracket.
+ */
 function wrapField(key: string, value: string): string {
-  if (isBalanced(value, '[', ']')) return `[${key}:: ${value}]`;
-  return `(${key}:: ${value})`;
+  const square = [`[${key}:: ${value}]`, `[${key}:: ${value} ]`];
+  const round = [`(${key}:: ${value})`, `(${key}:: ${value} )`];
+  const forms = isBalanced(value, '[', ']') ? [...square, ...round] : [...round, ...square];
+  return forms.find((form) => isFieldText(form, key, value)) ?? forms[0] ?? '';
 }
 
 function compose(title: string, content: TaskContent): string {
