@@ -72,8 +72,10 @@ function Spans(props: { readonly spans: readonly Span[]; readonly active: boolea
     <>
       {props.spans.map(({ text, bold, code, href }, index) =>
         code && text.length <= TILE_AT_MOST ? (
-          <View key={index} style={styles.tile}>
-            <Text style={styles.tileText}>{text}</Text>
+          <View key={index} style={styles.tilePlace}>
+            <View style={styles.tile}>
+              <Text style={styles.tileText}>{text}</Text>
+            </View>
           </View>
         ) : (
           <Text
@@ -224,14 +226,16 @@ const styles = StyleSheet.create({
     color: color.textHighlight,
   },
   bold: { fontFamily: font.semibold, color: color.textHighlight },
-  // A view in a text stands on its line: moved down so that its words do.
+  // A view in a text stands on its line: moved down so that its words do, and low enough that the
+  // line stays as high as the others.
+  tilePlace: { height: 17, justifyContent: 'center', transform: [{ translateY: 4 }] },
   tile: {
     height: 21,
+    marginVertical: -2,
     justifyContent: 'center',
     paddingHorizontal: 5,
     borderRadius: 5,
     backgroundColor: color.groundTile,
-    transform: [{ translateY: 5 }],
   },
   tileText: { fontFamily: font.mono, fontSize: 14, lineHeight: 18, color: color.textBody },
   inline: { fontFamily: font.mono, fontSize: 14, backgroundColor: color.groundTile },

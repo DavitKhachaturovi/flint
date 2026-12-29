@@ -371,7 +371,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .fl-phone-note .cm-content { position: relative; z-index: 0; padding: 0 22px 40vh 22px; }
 .fl-phone-note .cm-line { padding: 0; }
 .fl-phone-note .cm-fl-h1, .fl-phone-note .cm-fl-h2, .fl-phone-note .cm-fl-h3 { color: var(--fl-text-highlight); }
-.fl-phone-note .cm-fl-h2 { font-size: 19px; }
+.fl-phone-note .cm-fl-h2 { padding-bottom: 4px; font-size: 19px; }
 /* A note that starts with a heading: a little room under its name. */
 .fl-phone-note .cm-line.cm-fl-h1:first-child, .fl-phone-note .cm-line.cm-fl-h2:first-child { padding-top: 8px; }
 /* 12 px to the text, a space among them. */
