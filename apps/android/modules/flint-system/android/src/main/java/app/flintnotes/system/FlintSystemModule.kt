@@ -14,13 +14,18 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.webkit.MimeTypeMap
+import android.webkit.WebView
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
@@ -86,6 +91,13 @@ class FlintSystemModule : Module() {
   private fun fromOutside(uri: Uri): Boolean =
     uri.scheme == ContentResolver.SCHEME_CONTENT &&
       uri.authority?.startsWith(context.packageName) != true
+
+  /** The note editor's: the only web view Flint has (docs/05 §8). */
+  private fun webView(view: View): WebView? {
+    if (view is WebView) return view
+    if (view !is ViewGroup) return null
+    return (0 until view.childCount).firstNotNullOfOrNull { webView(view.getChildAt(it)) }
+  }
 
   // ── Files in and out ──
 
@@ -348,6 +360,17 @@ class FlintSystemModule : Module() {
       }
       Uri.fromFile(target).toString()
     }
+
+    /**
+     * The keyboard for the note editor: a page in a web view can take the cursor by itself, but not
+     * bring the keyboard, and the web view has to have Android's focus first.
+     */
+    AsyncFunction("showEditorKeyboard") {
+      val activity = appContext.currentActivity ?: return@AsyncFunction false
+      val editor = webView(activity.window.decorView) ?: return@AsyncFunction false
+      editor.requestFocus()
+      activity.getSystemService(InputMethodManager::class.java).showSoftInput(editor, 0)
+    }.runOnQueue(Queues.MAIN)
 
     /** The phone's name from Android's settings, for "On this phone". */
     Function("deviceName") {

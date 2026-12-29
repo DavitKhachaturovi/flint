@@ -11,7 +11,7 @@ import '@flint/editor/editor.css';
 import { indentLess, indentMore, redo, undo } from '@codemirror/commands';
 import { forceParsing, syntaxTree } from '@codemirror/language';
 import { EditorState, Transaction } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import { EditorView, highlightActiveLine } from '@codemirror/view';
 import { setBuiltInLinksOff, setLinkPatterns, type LinkPattern } from '@flint/core/links';
 import {
   conflictView,
@@ -27,6 +27,18 @@ import {
 import { useDOMImperativeHandle, type DOMImperativeFactory, type DOMProps } from 'expo/dom';
 import { memo, useEffect, useRef, type ReactElement, type Ref } from 'react';
 
+/**
+ * What this page may do (docs/05 §8): run its own code and show local fonts and pictures; never ask
+ * the network, whatever a note says. (A development build's page comes from the bundler.)
+ */
+if (!__DEV__) {
+  const policy = document.createElement('meta');
+  policy.httpEquiv = 'Content-Security-Policy';
+  policy.content =
+    "default-src 'none'; script-src file:; style-src file: 'unsafe-inline'; font-src file:; img-src file: data:";
+  document.head.append(policy);
+}
+
 /** Why the text comes to be saved: while typing, on leaving Flint, on leaving the note. */
 export type SaveMoment = 'typing' | 'away' | 'leaving';
 
@@ -34,7 +46,8 @@ export interface NoteEditorHandle extends DOMImperativeFactory {
   /**
    * A keyboard-bar command: an editor command's id, or `indent`, `outdent`, `undo`, `redo`;
    * `insert` with a text for a block of its own; or `flush`: the text goes to be saved now (with
-   * it, why: 'away' or 'leaving').
+   * it, why: 'away' or 'leaving'); or `focus`: the cursor into it, `blur`: out of it, and the
+   * keyboard goes.
    */
   run: (...args: unknown[]) => void;
 }
@@ -99,6 +112,9 @@ function NoteEditorDom(props: {
   /** This phone's name, for the conflict cards. */
   readonly device: string;
   readonly links: LinkSettings;
+  /** The note's name, large above its text (mockup 14); a task's title over its notes, smaller. */
+  readonly title: string;
+  readonly ofTask: boolean;
   readonly onChange: (turn: number, text: string, moment: SaveMoment) => Promise<void>;
   /** Something is being typed: a sync leaves the note alone meanwhile. */
   readonly onTyping: (turn: number) => Promise<void>;
@@ -108,6 +124,8 @@ function NoteEditorDom(props: {
   readonly onStart: () => Promise<void>;
   /** This note's text is on screen, formatted: the native preview over it can go. */
   readonly onReady: (turn: number) => Promise<void>;
+  /** It has the cursor (`focus`): the keyboard can come. */
+  readonly onFocused: () => Promise<void>;
   readonly onFormats: (formats: string) => Promise<void>;
   readonly onOpenLink: (href: string) => Promise<void>;
   readonly onOpenFile: (link: string) => Promise<void>;
@@ -235,6 +253,7 @@ function NoteEditorDom(props: {
           handlers: { openLink: (href) => void latest.current.onOpenLink(href) },
         }),
         conflictView,
+        highlightActiveLine(),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && update.state.doc.toString() !== open.current?.saved) {
             if (timer.current === undefined) void latest.current.onTyping(note.turn);
@@ -273,7 +292,16 @@ function NoteEditorDom(props: {
           if (detail === 'leaving') editor.contentDOM.blur();
           return;
         }
+        if (id === 'blur') {
+          editor.contentDOM.blur();
+          return;
+        }
         if (editor.state.readOnly) return;
+        if (id === 'focus') {
+          editor.focus();
+          void latest.current.onFocused();
+          return;
+        }
         if (id === 'indent') indentMore(editor);
         else if (id === 'outdent') indentLess(editor);
         else if (id === 'undo') undo(editor);
@@ -296,7 +324,11 @@ function NoteEditorDom(props: {
   return (
     <>
       <style>{PAGE_CSS}</style>
-      <div ref={host} className="fl-phone-note" />
+      {/* One box: Expo's page lays out what is in it side by side. */}
+      <div className="fl-phone-page">
+        <h1 className={props.ofTask ? 'fl-phone-title task' : 'fl-phone-title'}>{props.title}</h1>
+        <div ref={host} className="fl-phone-note" />
+      </div>
     </>
   );
 }
@@ -326,16 +358,54 @@ html, body { margin: 0; background: var(--fl-ground-window); color: var(--fl-tex
 body { font-family: var(--fl-font-ui); -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
 /* The desktop's own button reset (app.css). */
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+/* min-width: a long code line scrolls or wraps in the page, it doesn't widen it. */
+.fl-phone-page { width: 100%; min-width: 0; }
+/* Mockup 14: 44.8 px for a name on one line; a longer one's lines stay close. */
+.fl-phone-title {
+  margin: 0; padding: 9.6px 22px 11.6px; font-size: 28px; font-weight: 700; line-height: 1.2;
+  letter-spacing: -0.025em; color: var(--fl-text-heading-soft); overflow-wrap: anywhere;
+}
+.fl-phone-title.task {
+  padding-bottom: 14px; font-size: 22px; font-weight: 600; line-height: 1.3;
+  letter-spacing: -0.01em; color: var(--fl-text-highlight);
+}
 .fl-phone-note { min-height: 100vh; }
 .fl-phone-note .cm-editor { font-size: 16px; line-height: 1.6; }
 .fl-phone-note.mono .cm-content { font-family: var(--fl-font-mono); font-size: 14px; }
-.fl-phone-note .cm-content { padding: 8px 20px 40vh 20px; }
+/* CodeMirror's lines have no side padding, so the text starts at the title's 22 px. */
+.fl-phone-note .cm-content { position: relative; z-index: 0; padding: 0 22px 40vh 22px; }
+.fl-phone-note .cm-line { padding: 0; }
+.fl-phone-note .cm-fl-h1, .fl-phone-note .cm-fl-h2, .fl-phone-note .cm-fl-h3 { color: var(--fl-text-highlight); }
+.fl-phone-note .cm-fl-h2 { padding-bottom: 4px; font-size: 19px; }
+/* A note that starts with a heading: a little room under its name. */
+.fl-phone-note .cm-line.cm-fl-h1:first-child, .fl-phone-note .cm-line.cm-fl-h2:first-child { padding-top: 8px; }
+/* 12 px to the text, a space among them. */
+.fl-phone-note .cm-fl-bullet { margin: 0 8px 0 0; }
+.fl-phone-note .cm-fl-task-box { margin-right: 8px; }
+.fl-phone-note .cm-fl-inline-code { padding: 1px 5px; font-size: 14px; }
+.fl-phone-note .cm-fl-link { color: var(--fl-text-highlight); text-decoration-color: var(--fl-checkbox-border); }
+/* A link pattern's short form (NOTE-07) as any link here, as in a task's notes. */
+.fl-phone-note .cm-fl-auto-link {
+  padding: 0; border-radius: 0; background: none; box-shadow: none; font: inherit;
+  color: var(--fl-text-highlight); text-decoration: underline;
+  text-decoration-color: var(--fl-checkbox-border); text-underline-offset: 3px;
+}
+/* The line being written in: a soft strip, 10 px wider than the text, behind it. */
+.fl-phone-note .cm-line { position: relative; }
+.fl-phone-note .cm-focused .cm-activeLine { background: none; }
+.fl-phone-note .cm-focused .cm-activeLine:not(.cm-fl-code)::before {
+  content: ''; position: absolute; inset: 0 -10px; z-index: -1; border-radius: 8px;
+  background: var(--fl-ground-card); animation: fl-phone-line var(--fl-dur-fast) ease-out;
+}
+.fl-phone-note .cm-activeLine { background: none; }
+@keyframes fl-phone-line { from { opacity: 0; } }
+.fl-phone-note .cm-fl-done { color: var(--fl-text-faint); text-decoration-color: var(--fl-checkbox-border); }
 .fl-phone-note .cm-editor.cm-focused { outline: none; }
 /* The checklist's checkbox (the desktop's .check, app.css), a little larger for a finger. */
 .fl-phone-note .check {
   width: 20px; height: 20px; box-sizing: border-box; display: inline-flex;
   align-items: center; justify-content: center; vertical-align: -4px;
-  border-radius: var(--fl-radius-check); border: 1.5px solid var(--fl-checkbox-border);
+  border-radius: 6px; border: 1.5px solid var(--fl-checkbox-border);
   color: var(--fl-strong-fg);
   transition: background-color var(--fl-dur-fast), border-color var(--fl-dur-fast);
 }

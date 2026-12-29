@@ -8,7 +8,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useFlint } from '../flint';
-import { color, duration, font, radius, size } from '../theme';
+import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon } from '../ui/icons';
 import { Button, Chip, IconButton, Label } from '../ui/parts';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
@@ -104,12 +104,14 @@ export function Today(props: {
             {open === 1 ? 'is' : 'are'} in focus.
           </Text>
           <Text style={styles.date}>
-            {now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
+            {now.toLocaleDateString('en-GB', { weekday: 'long' })},{' '}
+            {now.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}
             {left > 0 ? ` · ${left} ${left === 1 ? 'reminder' : 'reminders'} left today` : ''}
           </Text>
           {progress.total > 0 && (
             <View style={styles.progress}>
               <View style={styles.track}>
+                <View style={styles.trackEdge} />
                 <Animated.View style={[styles.fill, fill]} />
               </View>
               <Text style={styles.count}>
@@ -175,7 +177,7 @@ export function Today(props: {
                 </View>
                 <Text style={styles.nextTime}>{clock(next.reminder.at)}</Text>
                 <View style={styles.push}>
-                  <Label>Next</Label>
+                  <Label bright>Next</Label>
                 </View>
               </View>
               <Text numberOfLines={2} style={styles.nextTitle}>
@@ -192,7 +194,7 @@ export function Today(props: {
         <Animated.View layout={LinearTransition.duration(duration.state)} style={styles.card}>
           <View style={styles.sectionHead}>
             <Label>Focus · pinned</Label>
-            {pinned.length > 1 && <Text style={styles.foldText}>hold to reorder</Text>}
+            {pinned.length > 1 && <Text style={styles.hold}>hold to reorder</Text>}
           </View>
           {today.pinned.length === 0 ? (
             <Text style={styles.empty}>
@@ -207,6 +209,7 @@ export function Today(props: {
               <Fold
                 label="High priority · not pinned"
                 count={today.high.length}
+                close
                 shown={showHigh}
                 onPress={() => setShowHigh(!showHigh)}
               />
@@ -225,6 +228,8 @@ export function Today(props: {
 function Fold(props: {
   readonly label: string;
   readonly count?: number;
+  /** The last line of a card, close under its rows. */
+  readonly close?: boolean;
   readonly shown: boolean;
   readonly onPress: () => void;
 }): ReactElement {
@@ -233,7 +238,12 @@ function Fold(props: {
       accessibilityRole="button"
       accessibilityState={{ expanded: props.shown }}
       onPress={props.onPress}
-      style={({ pressed }) => [styles.fold, pressed && styles.pressed]}
+      hitSlop={props.close ? 8 : 0}
+      style={({ pressed }) => [
+        styles.fold,
+        props.close && styles.foldClose,
+        pressed && styles.pressed,
+      ]}
     >
       <Label>{props.label}</Label>
       <Text style={styles.foldText}>
@@ -245,13 +255,13 @@ function Fold(props: {
 
 const styles = StyleSheet.create({
   page: { paddingTop: 22, paddingBottom: 110, gap: 16 },
-  search: { flexDirection: 'row', alignItems: 'center', paddingRight: 12 },
+  search: { flexDirection: 'row', alignItems: 'center', paddingRight: 16, marginBottom: -6 },
   sync: { flex: 1, alignItems: 'flex-start', paddingLeft: 20 },
   head: { paddingHorizontal: 20, gap: 10, paddingBottom: 4 },
   greeting: {
     fontFamily: font.bold,
     fontSize: size.greeting,
-    lineHeight: 36,
+    lineHeight: 34.5,
     letterSpacing: -0.9,
     color: color.textHeadingSoft,
   },
@@ -265,6 +275,13 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: color.groundTile,
   },
+  /** Over the bar and its fill, as the mockup's. */
+  trackEdge: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: 3,
+    borderWidth: 1,
+    borderColor: color.groundAction,
+  },
   fill: { height: '100%', borderRadius: 3, backgroundColor: color.strongBg },
   count: { fontFamily: font.mono, fontSize: 12.5, color: color.textIcon },
   card: {
@@ -273,8 +290,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderRadius: radius.card,
     backgroundColor: color.groundCard,
-    borderWidth: 1,
-    borderColor: color.edgeCard,
+    boxShadow: shadow.card,
   },
   ask: { padding: 16, gap: 14 },
   askText: { fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: color.textBody },
@@ -284,7 +300,7 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     paddingHorizontal: 18,
     gap: 10,
-    backgroundColor: color.groundFloat,
+    backgroundColor: color.groundNext,
   },
   nextTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   bell: {
@@ -300,12 +316,13 @@ const styles = StyleSheet.create({
   nextTitle: {
     fontFamily: font.medium,
     fontSize: 16.5,
-    lineHeight: 23,
+    lineHeight: 21,
     color: color.textHighlight,
   },
   nextFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sectionHead: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 18,
     paddingTop: 12,
@@ -327,6 +344,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 18,
   },
+  foldClose: { minHeight: 0, paddingTop: 14, paddingBottom: 6 },
+  hold: { fontFamily: font.regular, fontSize: 13, color: color.textMuted },
   foldText: { fontFamily: font.regular, fontSize: 13, color: color.textSecondary },
   pressed: { opacity: 0.6 },
 });

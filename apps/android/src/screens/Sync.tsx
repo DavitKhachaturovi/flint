@@ -4,10 +4,11 @@ import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanim
 import { useFlint } from '../flint';
 import type { SyncService, SyncView } from '../sync/service';
 import { countsLine, explanation, markOf, stateLine, type SyncMark } from '../sync/words';
-import { color, duration, font, radius, size } from '../theme';
+import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon, type IconName } from '../ui/icons';
 import { Button, IconButton, Label } from '../ui/parts';
 import { Sheet, SheetRow } from '../ui/Sheet';
+import { shownName } from '../workspace/names';
 import type { ListSummary } from '../workspace/views';
 
 /** Sync's screens (SYNC-01, MOB-13): the sheet with its state, what syncs, and what to choose. */
@@ -56,8 +57,9 @@ export function SyncLine(props: { readonly onPress: () => void }): ReactElement 
       >
         <Icon
           name={MARKS[mark === 'busy' ? 'ok' : mark]}
-          size={16}
-          color={mark === 'alert' ? color.textHighlight : color.textMuted}
+          size={20}
+          color={mark === 'alert' ? color.textHighlight : color.textIcon}
+          weight={1.9}
         />
         <Text numberOfLines={1} style={styles.lineText}>
           {stateLine(syncView, now.getTime(), true)}
@@ -144,7 +146,7 @@ export function SyncSheet(props: {
               <SheetRow
                 key={id}
                 icon="cloudAlert"
-                text={`${count} ${count === 1 ? 'conflict' : 'conflicts'} in ${name}`}
+                text={`${count} ${count === 1 ? 'conflict' : 'conflicts'} in ${shownName(name, now)}`}
                 onPress={() => {
                   props.onClose();
                   props.onOpen({ id, mode });
@@ -279,7 +281,7 @@ interface Choice {
 
 /** Choose what syncs: what is on this phone, and what your other devices sync that isn't. */
 export function ChooseSync(props: { readonly onBack: () => void }): ReactElement {
-  const { sync, syncView, workspace } = useFlint();
+  const { sync, syncView, workspace, now } = useFlint();
   const [ids, setIds] = useState<ReadonlySet<string>>(() =>
     // From Everything, what syncs now is what is chosen.
     syncView.mode === 'everything'
@@ -340,7 +342,7 @@ export function ChooseSync(props: { readonly onBack: () => void }): ReactElement
             key={id}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: on, disabled: implied }}
-            accessibilityLabel={name}
+            accessibilityLabel={shownName(name, now)}
             disabled={implied}
             onPress={() => toggle(id)}
             style={({ pressed }) => [
@@ -364,7 +366,7 @@ export function ChooseSync(props: { readonly onBack: () => void }): ReactElement
               color={color.textHeadingSoft}
             />
             <Text numberOfLines={1} style={styles.rowText}>
-              {name}
+              {shownName(name, now)}
             </Text>
             <View style={[styles.box, on && styles.boxOn]}>
               {on && <Icon name="check" size={14} color={color.strongFg} weight={3} />}
@@ -484,7 +486,7 @@ export function SyncCard(props: {
               ? 'Only what I choose'
               : 'Choose'}
         </Text>
-        <Icon name="chevron" size={12} color={color.textMuted} weight={2.4} />
+        <Icon name="chevron" size={12} color={color.textSecondary} weight={2.4} />
       </Pressable>
       {mode === 'chosen' && (
         <Pressable
@@ -496,7 +498,7 @@ export function SyncCard(props: {
             <Text style={styles.body}>Chosen items</Text>
             <Text style={styles.small}>{countsLine(syncView, lists)}</Text>
           </View>
-          <Icon name="chevron" size={12} color={color.textMuted} weight={2.4} />
+          <Icon name="chevron" size={12} color={color.textSecondary} weight={2.4} />
         </Pressable>
       )}
       {mode !== null && (
@@ -509,6 +511,7 @@ export function SyncCard(props: {
           </View>
           {!attention && (
             <Button
+              size="small"
               label={busy ? 'Syncing…' : 'Sync now'}
               disabled={busy}
               onPress={() => void sync.request()}
@@ -561,8 +564,8 @@ export function SyncCard(props: {
 const styles = StyleSheet.create({
   grow: { flex: 1 },
   pressed: { opacity: 0.6 },
-  line: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  lineText: { flexShrink: 1, fontFamily: font.regular, fontSize: 13, color: color.textMuted },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  lineText: { flexShrink: 1, fontFamily: font.regular, fontSize: 14, color: color.textSecondary },
   state: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 4 },
   sheetTitle: { fontFamily: font.semibold, fontSize: 17, color: color.textHighlight },
   text: { fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: color.textSecondary },
@@ -570,7 +573,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
     fontFamily: font.regular,
     fontSize: size.meta,
-    lineHeight: 18,
+    lineHeight: 16,
     color: color.textMuted,
   },
   hint: {
@@ -606,9 +609,8 @@ const styles = StyleSheet.create({
   label: { marginTop: 20, marginBottom: 8, marginHorizontal: 4 },
   card: {
     borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: color.edgeCard,
     backgroundColor: color.groundCard,
+    boxShadow: shadow.ring,
     overflow: 'hidden',
   },
   connect: { gap: 10, padding: 16 },
@@ -626,7 +628,8 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, fontFamily: font.regular, fontSize: 16, color: color.textBody },
   body: { fontFamily: font.regular, fontSize: 15.5, color: color.textBody },
   quiet: { fontFamily: font.regular, fontSize: 15.5, color: color.textSecondary },
-  value: { fontFamily: font.regular, fontSize: 14, color: color.textSecondary },
+  // 8 px before the chevron (mockup 14), in a row with 12 px between its parts.
+  value: { marginRight: -4, fontFamily: font.regular, fontSize: 14, color: color.textSecondary },
   actions: { gap: 10, paddingHorizontal: 16, paddingBottom: 14 },
   box: {
     width: 24,

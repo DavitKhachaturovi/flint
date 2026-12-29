@@ -1,4 +1,3 @@
-import type { Token } from '@flint/core/shorthand';
 import { listToken } from '@flint/core/shorthand';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactElement } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -6,10 +5,11 @@ import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanim
 import { appState, saveAppState } from '../app-state';
 import { pickAttachments } from '../attachments';
 import { tick, useFlint } from '../flint';
-import { color, duration, font, radius } from '../theme';
+import { color, duration, font, radius, shadow } from '../theme';
 import { Icon } from '../ui/icons';
 import { Chip, IconButton, PriorityMark } from '../ui/parts';
 import { Sheet } from '../ui/Sheet';
+import { Shorthand } from '../ui/Shorthand';
 import { fileName } from '../workspace/note-blocks';
 
 /**
@@ -102,7 +102,7 @@ export function Capture(props: {
         {parsed.priority && (
           <Pop key="priority">
             <Chip
-              large
+              medium
               text={parsed.priority[0]?.toUpperCase() + parsed.priority.slice(1)}
               mark={<PriorityMark priority={parsed.priority} />}
             />
@@ -110,13 +110,13 @@ export function Capture(props: {
         )}
         {target.kind !== 'inbox' && target.kind !== 'note' && target.kind !== 'invalid-name' && (
           <Pop key="list">
-            <Chip large text={target.kind === 'new' ? `New list ${goesTo}` : `# ${goesTo}`} />
+            <Chip medium text={target.kind === 'new' ? `New list ${goesTo}` : `# ${goesTo}`} />
           </Pop>
         )}
         {parsed.reminderLabel !== null && (
           <Pop key="reminder">
             <Chip
-              large
+              medium
               text={parsed.reminderLabel}
               mark={<Icon name="bell" size={13} color={color.textPrimary} weight={2} />}
             />
@@ -137,7 +137,7 @@ export function Capture(props: {
         onSubmitEditing={() => void save()}
         style={styles.field}
       >
-        <Colored text={text} tokens={parsed.tokens} />
+        <Shorthand text={text} tokens={parsed.tokens} size={15} />
       </TextInput>
       {lists.length > 0 && (
         <Animated.View entering={FadeIn.duration(duration.fast)}>
@@ -186,11 +186,30 @@ export function Capture(props: {
         </Animated.View>
       )}
       <View style={styles.tools}>
-        <IconButton icon="flag" label="High priority" size={19} onPress={() => add('!h ')} />
-        <IconButton icon="hash" label="List" size={19} onPress={() => add('##')} />
-        <IconButton icon="bell" label="Reminder" size={19} onPress={() => add('@')} />
+        <IconButton
+          icon="flag"
+          tint={color.textSecondary}
+          label="High priority"
+          size={19}
+          onPress={() => add('!h ')}
+        />
+        <IconButton
+          icon="hash"
+          tint={color.textSecondary}
+          label="List"
+          size={19}
+          onPress={() => add('##')}
+        />
+        <IconButton
+          icon="bell"
+          tint={color.textSecondary}
+          label="Reminder"
+          size={19}
+          onPress={() => add('@')}
+        />
         <IconButton
           icon="image"
+          tint={color.textSecondary}
           label="Photo or file"
           size={19}
           on={adding}
@@ -198,6 +217,7 @@ export function Capture(props: {
         />
         <IconButton
           icon="text"
+          tint={color.textSecondary}
           label="Notes"
           size={19}
           onPress={() => {
@@ -233,28 +253,6 @@ function Pop(props: { readonly children: ReactElement }): ReactElement {
   );
 }
 
-/** The text as typed, the shorthand that counts in the mono font (CAP-04). */
-function Colored(props: {
-  readonly text: string;
-  readonly tokens: readonly Token[];
-}): ReactElement {
-  const { text, tokens } = props;
-  const parts: ReactElement[] = [];
-  let at = 0;
-  for (const token of tokens) {
-    if (token.role !== 'winner') continue;
-    parts.push(<Text key={at}>{text.slice(at, token.start)}</Text>);
-    parts.push(
-      <Text key={`t${token.start}`} style={styles.token}>
-        {text.slice(token.start, token.end)}
-      </Text>,
-    );
-    at = token.end;
-  }
-  parts.push(<Text key={at}>{text.slice(at)}</Text>);
-  return <Text>{parts}</Text>;
-}
-
 const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -268,7 +266,6 @@ const styles = StyleSheet.create({
     lineHeight: 29,
     color: color.textHighlight,
   },
-  token: { color: color.accent, backgroundColor: color.groundTile },
   lists: { gap: 8 },
   tools: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   to: {
@@ -286,5 +283,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: color.strongBg,
+    boxShadow: shadow.primary,
   },
 });

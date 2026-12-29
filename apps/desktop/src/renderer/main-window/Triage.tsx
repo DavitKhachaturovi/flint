@@ -260,7 +260,8 @@ export function Triage(props: {
     },
     undo: (): void => {
       const last = steps.at(-1);
-      void undo();
+      // D-214: Keep changed nothing, so the app's undo would take back the change before it.
+      if (last?.outcome !== 'kept') void undo();
       if (!last) return;
       setSteps((current) => current.slice(0, -1));
       // The card it was on comes back (a moved, done or deleted task is in Inbox again).

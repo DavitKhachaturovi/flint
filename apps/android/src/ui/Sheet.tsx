@@ -1,4 +1,4 @@
-import { useEffect, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import {
   BackHandler,
   Keyboard,
@@ -20,7 +20,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
-import { color, duration, font, radius } from '../theme';
+import { color, duration, font, radius, shadow } from '../theme';
 import { Icon, type IconName } from './icons';
 
 /**
@@ -30,6 +30,8 @@ import { Icon, type IconName } from './icons';
 export function Sheet(props: {
   readonly label: string;
   readonly onClose: () => void;
+  /** The room under what is in it, 12 px unless said. */
+  readonly foot?: number;
   readonly children: ReactNode;
 }): ReactElement {
   const { onClose } = props;
@@ -43,6 +45,16 @@ export function Sheet(props: {
     });
     return () => back.remove();
   }, [onClose]);
+
+  // The keyboard covers the phone's own bottom bar: no room is kept for that above it.
+  const [typing, setTyping] = useState(false);
+  useEffect(() => {
+    const listeners = [
+      Keyboard.addListener('keyboardDidShow', () => setTyping(true)),
+      Keyboard.addListener('keyboardDidHide', () => setTyping(false)),
+    ];
+    return () => listeners.forEach((listener) => listener.remove());
+  }, []);
 
   // A field in it keeps Android's keyboard up after it is gone, unless told.
   useEffect(() => () => Keyboard.dismiss(), []);
@@ -81,7 +93,11 @@ export function Sheet(props: {
         >
           <GestureDetector gesture={pull}>
             <Animated.View
-              style={[styles.sheet, { paddingBottom: Math.max(12, insets.bottom) }, place]}
+              style={[
+                styles.sheet,
+                { paddingBottom: typing ? 12 : Math.max(props.foot ?? 12, insets.bottom) },
+                place,
+              ]}
             >
               <View style={styles.handle} />
               {props.children}
@@ -133,9 +149,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.groundFloat,
     borderTopLeftRadius: radius.popup,
     borderTopRightRadius: radius.popup,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderColor: color.edgeFloat,
+    boxShadow: shadow.sheet,
     paddingHorizontal: 16,
     paddingTop: 10,
     gap: 14,

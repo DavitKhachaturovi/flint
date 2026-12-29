@@ -26,7 +26,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { flintSystem } from '../../modules/flint-system';
-import { color, duration, font } from '../theme';
+import { SyncButton } from '../screens/Sync';
+import { color, duration, font, size } from '../theme';
 import { Icon, type IconName } from '../ui/icons';
 import { NotesPreview } from '../ui/NotesPreview';
 import { IconButton } from '../ui/parts';
@@ -48,6 +49,10 @@ export interface NoteSession {
   /** Names it: another one opens the editor anew. */
   readonly id: string;
   readonly title: string;
+  /** The notes of a task: its title above them. */
+  readonly ofTask: boolean;
+  /** It syncs: the cloud in the header (MOB-07). */
+  readonly synced: boolean;
   readonly text: string;
   readonly mono: boolean;
   readonly readOnly: boolean;
@@ -87,6 +92,7 @@ export function NoteScreen(props: {
   readonly links: LinkSettings;
   readonly device: string;
   readonly onBack: () => void;
+  readonly onSync: () => void;
   readonly onOpenFile: (link: string) => void;
   /** Asks for a photo or a file; its link, or null. */
   readonly onAttach: () => Promise<readonly string[]>;
@@ -206,7 +212,17 @@ export function NoteScreen(props: {
         look();
         return Promise.resolve();
       },
-      onReady: (from: number): Promise<void> => Promise.resolve(setReady(from)),
+      onReady: (from: number): Promise<void> => {
+        setReady(from);
+        // A new note is there to be written in (NOTE-08).
+        const open = turns.current.get(from);
+        if (from === turn.current && open?.base.trim() === '' && !open.session.readOnly)
+          editor.current?.run('focus');
+        return Promise.resolve();
+      },
+      onFocused: async (): Promise<void> => {
+        await flintSystem.showEditorKeyboard().catch(() => false);
+      },
       onFormats: (now: string): Promise<void> => Promise.resolve(setFormats(now)),
       onOpenLink: async (href: string): Promise<void> => {
         if (/^(https?|mailto|tel):/i.test(href)) await Linking.openURL(href).catch(() => undefined);
@@ -231,6 +247,8 @@ export function NoteScreen(props: {
       editor.current?.run(command);
       return;
     }
+    // The keyboard is the page's, not a field's of React Native: it would cover the menu.
+    editor.current?.run('blur');
     void latest.current.onAttach().then((added) => {
       for (const link of added) editor.current?.run('insert', `![](${link})`);
     });
@@ -263,9 +281,15 @@ export function NoteScreen(props: {
       >
         <View style={styles.header}>
           <IconButton icon="back" label="Back" size={22} onPress={leave} />
-          <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
-            {session?.title}
-          </Text>
+          <View style={styles.space} />
+          {session?.synced && (
+            <SyncButton
+              onPress={() => {
+                editor.current?.run('blur');
+                props.onSync();
+              }}
+            />
+          )}
           {session?.onMore && (
             <IconButton
               icon="more"
@@ -273,7 +297,7 @@ export function NoteScreen(props: {
               onPress={() => {
                 // The menu may rename or delete it: what was typed is saved first.
                 editor.current?.run('flush', 'away');
-                Keyboard.dismiss();
+                editor.current?.run('blur');
                 session.onMore?.();
               }}
             />
@@ -285,6 +309,8 @@ export function NoteScreen(props: {
               ref={editor}
               root={flintSystem.root}
               note={note}
+              title={session?.title ?? ''}
+              ofTask={session?.ofTask ?? false}
               outside={outside}
               device={props.device}
               links={links}
@@ -299,6 +325,9 @@ export function NoteScreen(props: {
               pointerEvents="none"
               style={[StyleSheet.absoluteFill, styles.preview]}
             >
+              <Text style={[styles.title, session.ofTask && styles.titleTask]}>
+                {session.title}
+              </Text>
               <NotesPreview text={note.text} />
             </Animated.View>
           )}
@@ -365,14 +394,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     paddingTop: 10,
   },
+  space: { flex: 1 },
   title: {
-    flex: 1,
-    marginLeft: 6,
+    marginTop: 9.6,
+    marginBottom: 11.6,
+    fontFamily: font.bold,
+    fontSize: size.title,
+    lineHeight: 33.6,
+    letterSpacing: -0.7,
+    color: color.textHeadingSoft,
+  },
+  titleTask: {
+    marginBottom: 14,
     fontFamily: font.semibold,
-    fontSize: 17,
+    fontSize: 22,
+    lineHeight: 28.6,
+    letterSpacing: -0.22,
     color: color.textHighlight,
   },
-  preview: { backgroundColor: color.groundWindow, paddingHorizontal: 20, paddingTop: 8 },
+  preview: { backgroundColor: color.groundWindow, paddingHorizontal: 22 },
   bar: {
     height: 58,
     backgroundColor: color.groundCard,

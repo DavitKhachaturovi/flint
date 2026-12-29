@@ -2,7 +2,7 @@ import { DriveError, FakeDrive, type Drive } from '@flint/core/sync';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryFiles } from '../workspace/memory-files';
 import { INBOX, Workspace } from '../workspace/workspace';
-import { SyncService, type SyncMode } from './service';
+import { SyncService, type Changes, type SyncMode } from './service';
 import { PhoneSide } from './side';
 import { SyncStore } from './store';
 
@@ -307,6 +307,43 @@ describe('two devices through one Drive (SYNC-01, MOB-13)', () => {
     await phone.sync.newFolder();
     expect(phone.sync.view).toMatchObject({ phase: 'synced', problem: null });
     expect([...drive.contents().keys()].sort()).toEqual(['Inbox', 'Trip']);
+  });
+
+  it('asks a Drive that refuses less and less often, and every few seconds again after', async () => {
+    const drive = new FakeDrive();
+    let refuses = false;
+    let asked = 0;
+    const answer = <T>(value: T): Promise<T> => {
+      asked++;
+      return refuses ? Promise.reject(new DriveError('auth')) : Promise.resolve(value);
+    };
+    const looks: Changes = {
+      changesStart: () => answer('1'),
+      changes: () => answer({ token: '1', fileIds: [], contents: new Map() }),
+    };
+    const view = new Proxy(drive.as(), {
+      get: (of, key): unknown => {
+        const value: unknown = Reflect.get(looks, key) ?? Reflect.get(of, key, of);
+        return typeof value === 'function'
+          ? (...args: unknown[]) => Reflect.apply(value, of, args) as unknown
+          : value;
+      },
+    });
+    const phone = await Device.open('PHONE', drive, {}, { view });
+    phone.sync.setFront(false);
+    phone.sync.setFront(true);
+    await phone.sync.request();
+    const during = async (minutes: number): Promise<number> => {
+      asked = 0;
+      await vi.advanceTimersByTimeAsync(minutes * 60_000);
+      return asked;
+    };
+    expect(await during(1)).toBeGreaterThan(8);
+    refuses = true;
+    expect(await during(10)).toBeLessThan(12);
+    refuses = false;
+    await during(4);
+    expect(await during(1)).toBeGreaterThan(8);
   });
 
   it('syncs a second after a change of the user’s, and not after its own', async () => {

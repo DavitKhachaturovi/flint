@@ -2,7 +2,7 @@ import { type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { useFlint } from '../flint';
-import { color, duration, font, radius } from '../theme';
+import { color, duration, font, radius, shadow } from '../theme';
 
 /** MOB-10: what was just done, and Undo, for about 5 seconds. */
 export function UndoBar(props: { readonly bottom: number }): ReactElement | null {
@@ -44,9 +44,7 @@ const styles = StyleSheet.create({
     paddingLeft: 18,
     paddingRight: 8,
     backgroundColor: color.groundTile,
-    borderWidth: 1,
-    borderColor: color.edgeChip,
-    boxShadow: '0 10px 24px -6px rgba(0, 0, 0, 0.7)',
+    boxShadow: shadow.undo,
   },
   text: { flex: 1, fontFamily: font.regular, fontSize: 15, color: color.textPrimary },
   action: {

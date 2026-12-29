@@ -8,9 +8,10 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useFlint } from '../flint';
-import { color, duration, font, radius, size } from '../theme';
+import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon } from '../ui/icons';
 import { IconButton } from '../ui/parts';
+import { SyncButton } from './Sync';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
 import { TaskRow, type RowActions } from '../ui/TaskRow';
 import { sortTasks, type ListItem, type TaskSort } from '../workspace/views';
@@ -40,8 +41,11 @@ export function TaskList(props: {
   readonly sort: TaskSort | null;
   readonly onSort: (sort: TaskSort | null) => void;
   readonly onSortMenu: () => void;
+  readonly onSync: () => void;
+  /** Inbox: how rows are swiped, until one was. */
+  readonly hint?: boolean;
 }): ReactElement {
-  const { workspace, now, act } = useFlint();
+  const { workspace, now, act, syncView } = useFlint();
   const { sort } = props;
   const [shown, setShown] = useState(false);
   const list = workspace.list(props.id, now);
@@ -115,11 +119,28 @@ export function TaskList(props: {
   }, [ids]);
   const isNew = (id: string): boolean => known.current?.has(id) === false;
 
+  const title = (
+    <Text
+      accessibilityRole="header"
+      numberOfLines={props.onBack ? 2 : 1}
+      style={[styles.title, !props.onBack && styles.titleTab]}
+    >
+      {list?.name ?? 'This list is gone'}
+      {list && <Text style={styles.open}> · {list.open} open</Text>}
+    </Text>
+  );
   return (
     <View style={styles.screen}>
       <View style={[styles.header, !props.onBack && styles.headerTab]}>
-        {props.onBack && <IconButton icon="back" label="Back" size={22} onPress={props.onBack} />}
-        <View style={styles.grow} />
+        {props.onBack ? (
+          <>
+            <IconButton icon="back" label="Back" size={22} onPress={props.onBack} />
+            <View style={styles.grow} />
+            {syncView.synced.includes(props.id) && <SyncButton onPress={props.onSync} />}
+          </>
+        ) : (
+          title
+        )}
         <IconButton icon="sort" label="Sort" on={sort !== null} onPress={props.onSortMenu} />
         <IconButton icon="more" label="More" onPress={props.onMore} />
       </View>
@@ -136,15 +157,12 @@ export function TaskList(props: {
           {...(reorder.lifted === null && {
             itemLayoutAnimation: LinearTransition.duration(duration.state),
           })}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[styles.content, !props.onBack && styles.contentTab]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <View>
-              <Text accessibilityRole="header" numberOfLines={2} style={styles.title}>
-                {list?.name ?? 'This list is gone'}
-                {list && <Text style={styles.open}> · {list.open} open</Text>}
-              </Text>
+              {props.onBack && title}
               {sort && (
                 <Animated.View
                   entering={FadeIn.duration(duration.state)}
@@ -153,7 +171,11 @@ export function TaskList(props: {
                   <Pressable
                     accessibilityRole="button"
                     onPress={() => props.onSort(null)}
-                    style={({ pressed }) => [styles.sorted, pressed && styles.pressed]}
+                    style={({ pressed }) => [
+                      styles.sorted,
+                      props.onBack && styles.sortedUnder,
+                      pressed && styles.pressed,
+                    ]}
                   >
                     <Text style={styles.sortedText}>{SORTED[sort]} · </Text>
                     <Text style={[styles.sortedText, styles.sortedBack]}>Back to manual order</Text>
@@ -176,6 +198,20 @@ export function TaskList(props: {
                 Nothing here. Tap + to write something down before it’s gone.
               </Text>
             </View>
+          }
+          ListFooterComponent={
+            props.hint && open.length > 0 ? (
+              <Animated.View
+                entering={FadeIn.duration(duration.state)}
+                exiting={FadeOut.duration(duration.state)}
+                style={[styles.empty, styles.hint]}
+              >
+                <Icon name="swipe" size={18} color={color.textSecondary} />
+                <Text style={styles.emptyText}>
+                  Swipe right to complete, left to move or delete. Tap a task for its details.
+                </Text>
+              </Animated.View>
+            ) : undefined
           }
           renderItem={({ item }) => {
             if (item.id === 'completed' && 'count' in item)
@@ -244,18 +280,20 @@ const styles = StyleSheet.create({
   grow: { flex: 1 },
   pressed: { opacity: 0.6 },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, paddingTop: 10 },
-  headerTab: { paddingTop: 16 },
+  headerTab: { paddingTop: 20, paddingBottom: 8, paddingLeft: 20, paddingRight: 8 },
   title: {
-    marginHorizontal: 4,
+    marginHorizontal: 5,
     marginTop: 4,
-    marginBottom: 16,
+    marginBottom: 15,
     fontFamily: font.bold,
     fontSize: size.title,
     letterSpacing: -0.7,
     color: color.textHeadingSoft,
   },
+  titleTab: { flex: 1, marginHorizontal: 0, marginTop: 0, marginBottom: 0 },
   open: { color: color.textHighlight },
-  sorted: { flexDirection: 'row', minHeight: 44, alignItems: 'center', marginTop: -12 },
+  sorted: { flexDirection: 'row', minHeight: 44, alignItems: 'center' },
+  sortedUnder: { marginTop: -12 },
   sortedText: {
     marginLeft: 4,
     marginBottom: 8,
@@ -264,7 +302,9 @@ const styles = StyleSheet.create({
     color: color.textMuted,
   },
   sortedBack: { marginLeft: 0, color: color.textPrimary },
-  content: { paddingHorizontal: 16, paddingBottom: 120 },
+  // The card's edge is just outside its 16 px (mockup 14).
+  content: { paddingHorizontal: 15, paddingBottom: 120 },
+  contentTab: { paddingTop: 9 },
   card: {
     overflow: 'hidden',
     backgroundColor: color.groundCard,
@@ -305,17 +345,17 @@ const styles = StyleSheet.create({
     gap: 10,
     height: 56,
     marginVertical: 14,
+    marginHorizontal: 1,
     paddingHorizontal: 18,
     borderRadius: radius.card,
-    borderWidth: 1,
-    borderColor: color.edgeCard,
+    boxShadow: shadow.card,
     backgroundColor: color.groundCard,
   },
   completedText: { flex: 1, fontFamily: font.regular, fontSize: 15, color: color.textIcon },
   badge: {
     minWidth: 26,
     height: 26,
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     borderRadius: 7,
     alignItems: 'center',
     justifyContent: 'center',
@@ -328,17 +368,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    padding: 18,
+    marginHorizontal: 1,
+    paddingVertical: 13,
+    paddingHorizontal: 17,
     borderRadius: radius.card,
     borderWidth: 1,
     borderStyle: 'dashed',
     borderColor: color.edgeChip,
   },
+  hint: { marginTop: 17 },
   emptyText: {
     flex: 1,
     fontFamily: font.regular,
     fontSize: 14,
-    lineHeight: 20,
+    lineHeight: 18,
     color: color.textSecondary,
   },
 });

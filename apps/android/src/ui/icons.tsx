@@ -17,6 +17,8 @@ const LINES = {
   back: ['M19 12H5M11 6l-6 6 6 6'],
   move: ['M5 12h14M13 6l6 6-6 6'],
   chevron: ['m9 6 6 6-6 6'],
+  down: ['m6 9 6 6 6-6'],
+  swipe: ['M4 12h16M14 6l6 6-6 6'],
   trash: ['M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14'],
   bell: ['M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9', 'M10.3 21a1.9 1.9 0 0 0 3.4 0'],
   pin: ['M12 17v5M9 10.8V4h6v6.8l3 3.2v2H6v-2Z'],
@@ -40,7 +42,7 @@ const LINES = {
   cloud: ['M7 18.5a4.5 4.5 0 0 1-.5-8.97A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 10Z'],
   cloudOk: [
     'M7 18.5a4.5 4.5 0 0 1-.5-8.97A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 10Z',
-    'm9.4 13.2 2 2 3.4-3.8',
+    'm9.85 13.5 2 2 3.5-3.5',
   ],
   cloudBusy: [
     'M7 18.5a4.5 4.5 0 0 1-.5-8.97A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 10Z',
@@ -63,7 +65,7 @@ const LINES = {
   check: ['m5 12 5 5 9-10'],
   pencil: ['M4 20h4L19 9l-4-4L4 16Z', 'm13.5 6.5 4 4'],
   copy: ['M9 9h11v11H9Z', 'M5 15H4V4h11v1'],
-  settings: ['M4 7h10M18 7h2M4 17h2M10 17h10'],
+  settings: ['M4 21v-2a4 4 0 0 1 4-4h0M12 3l2 2-7 7H5v-2Z', 'M18 12v2M18 20v2M13 17h2M21 17h2'],
   image: ['m21 16-5-5-8 8'],
   task: [],
   more: [],
@@ -71,13 +73,27 @@ const LINES = {
 
 export type IconName = keyof typeof LINES;
 
+/** The lines' weight where the mockup's isn't 1.9. */
+const WEIGHTS: Partial<Record<IconName, number>> = {
+  back: 2,
+  plus: 2,
+  today: 2,
+  heading: 2,
+  bold: 2.2,
+  cloud: 1.8,
+  cloudOk: 1.8,
+  cloudBusy: 1.8,
+  cloudOff: 1.8,
+  cloudAlert: 1.8,
+};
+
 export function Icon(props: {
   readonly name: IconName;
   readonly size?: number;
   readonly color?: string;
   readonly weight?: number;
 }): ReactElement {
-  const { name, size = 20, color: stroke = color.textIcon, weight = 1.9 } = props;
+  const { name, size = 20, color: stroke = color.textIcon, weight = WEIGHTS[name] ?? 1.9 } = props;
   return (
     <Svg
       width={size}
@@ -100,8 +116,7 @@ export function Icon(props: {
       {name === 'image' && <Rect x={3} y={5} width={18} height={14} rx={2} />}
       {name === 'image' && <Circle cx={9} cy={10} r={1.6} />}
       {name === 'task' && <Rect x={4} y={4} width={16} height={16} rx={4} />}
-      {name === 'settings' && <Circle cx={16} cy={7} r={2} />}
-      {name === 'settings' && <Circle cx={8} cy={17} r={2} />}
+      {name === 'settings' && <Circle cx={18} cy={17} r={3} />}
       {name === 'more' &&
         [5, 12, 19].map((y) => (
           <Circle key={y} cx={12} cy={y} r={1.7} fill={stroke} stroke="none" />

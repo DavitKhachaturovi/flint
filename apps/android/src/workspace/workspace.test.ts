@@ -124,6 +124,18 @@ describe('a list (MOB-05)', () => {
     expect(await flint.editTitle('cc11', '  ', NOW)).toBeNull();
   });
 
+  it('edits a title from its source: links and formatting stay (LIST-02, MOB-14)', async () => {
+    const line = 'Review [the PR](https://example.com/pr/42) **today**, \\[a::b]';
+    const { flint, text } = await open({
+      'Work.md': `${head('wrk1')}- [ ] ${line} [id:: ww11]\n`,
+    });
+    const task = flint.task('ww11', NOW);
+    expect(task).toMatchObject({ title: 'Review the PR today, [a::b]', source: line });
+    expect(await flint.editTitle('ww11', task?.source ?? '', NOW)).toBeNull();
+    await flint.editTitle('ww11', `${task?.source ?? ''}!`, NOW);
+    expect(text('Work.md')).toContain(`- [ ] ${line}! [id:: ww11]`);
+  });
+
   it('adds a subtask after the others, one level deep (TASK-04)', async () => {
     const { flint, text } = await open();
     await flint.addSubtask('aa11', 'Ask Alex !l', NOW);
@@ -395,7 +407,12 @@ describe('lists, notes and the Trash (LIST-01, MOB-10)', () => {
       '---\nflint: 1\ntrashed: 2026-03-10T11:20\nlist: uni1\nlistName: "Unicorn"\n---\n- [ ] Check the cookie domain [id:: aa13]\n',
     );
     const [item] = await flint.trash();
-    expect(item).toMatchObject({ kind: 'task', title: 'Check the cookie domain', from: 'Unicorn' });
+    expect(item).toMatchObject({
+      kind: 'task',
+      title: 'Check the cookie domain',
+      from: 'Unicorn',
+      tasks: null,
+    });
     expect(await flint.restore(item?.file ?? '', NOW)).toMatchObject({
       label: 'Restored to Unicorn',
     });
@@ -414,6 +431,8 @@ describe('lists, notes and the Trash (LIST-01, MOB-10)', () => {
     await flint.deleteList('uni1', NOW);
     await flint.newList('Unicorn', 'note', NOW);
     const [item] = await flint.trash();
+    expect(item).toMatchObject({ kind: 'list', title: 'Unicorn', from: null });
+    expect(item?.tasks).toBeGreaterThan(0);
     await flint.restore(item?.file ?? '', NOW);
     expect(text('Unicorn (restored).md')).toBe(UNICORN);
     await flint.deleteTask('aa11', NOW);

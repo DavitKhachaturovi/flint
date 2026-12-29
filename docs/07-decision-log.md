@@ -1545,6 +1545,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
   - **Asked every 5 s while Flint is in front** (the desktop: every second): a phone's battery and network; a change made here goes up after a second.
   - **In the background** through Expo's background task (WorkManager, 15 minutes at the shortest, as Android allows). Two packages: expo-background-task 58.0.12 and expo-task-manager 58.0.13.
   - **Not on the phone yet:** OneDrive, spaces (S4), and moving your lists from one place to the other; the phone pauses and says where they went.
+- **A5, the release prepared (29 Dec 2026), Proposed:** a phone release is published on GitHub as not the latest one, or installed desktop Flints would look there for their update and find none. One processor type (arm64) in the APK. The release app never builds with the public debug key: whoever installed such an app could never update to the real one. Its text is `docs/android-whats-new.md`, a file of its own beside the desktop's. The site and the privacy policy get Android with the release itself, as the site is live from `next`.
 
 ### D-166 — Sync checks what each device can read (SYNC-02)
 - **Date:** 11 Nov 2026 · **Status:** Decided (Davit: with separate phone versions, sync must check compatibility and say clearly when versions don't match, for the future; recommended, accepted, Q9 of D-165's grilling).
@@ -2018,3 +2019,13 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Known, older:** three cases with replays or steps in 06 §0; of these only the first loses something for good without anyone having deleted it.
 - **Review:** one round, six findings: the rule had reached your own lists and doubled tasks there, and a second stop defeated the second fix (both fixed, with tests that failed first), the words' order, two older losses (06 §0), and too narrow a price here.
 - **Tests:** both cases stopped before and after every step of the round, the second also stopped twice; the two runs that found them. The random runs can't show the price: nobody in them takes words out.
+
+### D-212 — The phone's screens match mockup 14 (MOB-*)
+- **Date:** 29 Dec 2026 · **Status:** Decided (Davit: "exactly as the mockups"); the details below Proposed.
+- **Compared** screen by screen, with the mockup's own content and at the phone's density. The mockup file's own rule for buttons (09 §12) is not part of the design.
+- **Changed:** the bottom bar over the whole width; the note's name large on its page, no longer small in the header; Save to Flint with the icon, the white segment and "to Inbox ⌄"; Settings with a switch, values at the right and one last line for the version, Privacy and What's new; the sync cloud in a list's and a note's header while it syncs; quick notes as "Quick note, 08:55", "untitled" beside them; Trash's counts and times; a hint in Inbox about swiping, until the first swipe; the line being written in on a soft strip; a stack trace in a task's notes in its grays; and sizes, spacing, edges, shadows and icons throughout.
+- **A quick note** that doesn't sync says "untitled · on this phone": the mockup's "untitled" alone would read as synced (MOB-01).
+- **Kept different, on purpose:** the room for Android's status bar (the mockup has none); the sync button on Lists (MOB-13) and no cloud on synced items (MOB-01); nothing looks selected on Lists, where one list is open at a time; Settings' later rows (Chosen items, Other devices, On time while it needs an OK, Hide the task's text); Add a subtask (MOB-06); Flint's real icon where the mockup has a stand-in; Android's own notification; Trash doesn't say "on the PC" (a Trash file doesn't keep where it was deleted); the shorthand's tile has square corners inside a text field (Android); in the note editor a wrapped list line starts at the edge and blank lines keep their height, as the shared editor has them on the PC.
+
+### D-214 — Triage's Ctrl+Z after Keep only goes back to the card (TASK-14, D-113)
+- **Date:** 29 Dec 2026 · **Status:** Built (Proposed) for the version after 1.12.3. Keep changes nothing, but Ctrl+Z after it also took back the change before it (a move, say) without showing it, and the summary still counted that change. Now it goes back to the kept card and changes nothing; the next Ctrl+Z takes back the change before it.

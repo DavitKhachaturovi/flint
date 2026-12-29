@@ -3,7 +3,7 @@ import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import icon from '../../assets/icon.png';
-import { color, duration, font, radius } from '../theme';
+import { color, duration, font, radius, shadow } from '../theme';
 import { Icon, type IconName } from '../ui/icons';
 import { useFlint } from '../flint';
 import { Button } from '../ui/parts';
@@ -39,10 +39,15 @@ export function FirstUse(props: { readonly onStart: () => void }): ReactElement 
       <ScrollView
         contentContainerStyle={[
           styles.page,
-          { paddingTop: insets.top + 56, paddingBottom: insets.bottom + 24 },
+          {
+            paddingTop: Math.max(90, insets.top + 40),
+            paddingBottom: Math.max(34, insets.bottom + 10),
+          },
         ]}
       >
-        <Image accessibilityIgnoresInvertColors source={icon} style={styles.icon} />
+        <View style={styles.icon}>
+          <Image accessibilityIgnoresInvertColors source={icon} style={styles.picture} />
+        </View>
         <Text accessibilityRole="header" style={styles.title}>
           Write it down <Text style={styles.strong}>before it’s gone.</Text>
         </Text>
@@ -51,7 +56,7 @@ export function FirstUse(props: { readonly onStart: () => void }): ReactElement 
           {POINTS.map((point) => (
             <View key={point.icon} style={styles.point}>
               <View style={styles.tile}>
-                <Icon name={point.icon} size={17} />
+                <Icon name={point.icon} size={17} color={color.textHeadingSoft} />
               </View>
               <Text style={styles.text}>{point.text}</Text>
             </View>
@@ -64,11 +69,12 @@ export function FirstUse(props: { readonly onStart: () => void }): ReactElement 
         <View style={styles.buttons}>
           <Button
             primary
+            size="large"
             label={waiting ? 'Waiting for Google…' : 'Connect Google Drive'}
             disabled={waiting}
             onPress={() => void sync.connect()}
           />
-          <Button label="Start without sync" disabled={waiting} onPress={onStart} />
+          <Button size="large" label="Start without sync" disabled={waiting} onPress={onStart} />
         </View>
       </ScrollView>
     </Animated.View>
@@ -78,12 +84,18 @@ export function FirstUse(props: { readonly onStart: () => void }): ReactElement 
 const styles = StyleSheet.create({
   ground: { backgroundColor: color.groundWindow },
   page: { flexGrow: 1, paddingHorizontal: 24 },
-  icon: { width: 64, height: 64, borderRadius: radius.card },
+  icon: {
+    width: 64,
+    height: 64,
+    borderRadius: radius.card,
+    boxShadow: shadow.icon,
+  },
+  picture: { width: 64, height: 64, borderRadius: radius.card },
   title: {
     marginTop: 28,
     fontFamily: font.bold,
     fontSize: 32,
-    lineHeight: 37,
+    lineHeight: 36.8,
     letterSpacing: -0.96,
     color: color.textHeadingSoft,
   },
@@ -98,8 +110,8 @@ const styles = StyleSheet.create({
   points: { marginTop: 36, marginBottom: 32, gap: 20 },
   point: { flexDirection: 'row', gap: 14 },
   tile: {
-    width: 36,
-    height: 36,
+    width: 34,
+    height: 34,
     borderRadius: radius.button,
     alignItems: 'center',
     justifyContent: 'center',
@@ -111,8 +123,8 @@ const styles = StyleSheet.create({
     flex: 1,
     fontFamily: font.regular,
     fontSize: 15,
-    lineHeight: 22,
-    color: color.textBody,
+    lineHeight: 22.5,
+    color: color.textIcon,
   },
   grow: { flex: 1 },
   buttons: { gap: 10 },

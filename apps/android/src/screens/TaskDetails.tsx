@@ -1,8 +1,8 @@
-import { useEffect, useState, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { tick, useFlint } from '../flint';
-import { color, duration, font, radius } from '../theme';
+import { color, duration, font, shadow } from '../theme';
 import { Icon } from '../ui/icons';
 import { Check, Chip, IconButton, Label, PriorityMark } from '../ui/parts';
 import { NotesPreview } from '../ui/NotesPreview';
@@ -20,12 +20,12 @@ export function TaskDetails(props: {
 }): ReactElement {
   const { workspace, now, act } = useFlint();
   const task = workspace.task(props.taskKey, now);
-  const [title, setTitle] = useState(task?.title ?? '');
+  /** The title being edited, as written in the file (LIST-02): what it was, and what it is now. */
+  const [editing, setEditing] = useState<{ readonly from: string; readonly text: string } | null>(
+    null,
+  );
+  const edit = useRef(0);
   const [subtask, setSubtask] = useState('');
-  const shown = task?.title;
-  useEffect(() => {
-    if (shown !== undefined) setTitle(shown);
-  }, [shown]);
 
   if (!task)
     return (
@@ -43,9 +43,15 @@ export function TaskDetails(props: {
     void act((flint, at) => flint.setDone(row.key, !row.done, at));
   };
   const rename = (): void => {
-    if (title.trim() === task.title) return;
-    void act((flint, at) => flint.editTitle(key, title, at)).then((done) => {
-      if (!done) setTitle(task.title);
+    if (!editing) return;
+    if (editing.text.trim() === editing.from) {
+      setEditing(null);
+      return;
+    }
+    // The new text stays until it is saved, or the old title would flash.
+    const turn = edit.current;
+    void act((flint, at) => flint.editTitle(key, editing.text, at)).then(() => {
+      if (edit.current === turn) setEditing(null);
     });
   };
   const add = (): void => {
@@ -79,10 +85,15 @@ export function TaskDetails(props: {
           </View>
           <TextInput
             accessibilityLabel="Title"
-            value={title}
-            onChangeText={setTitle}
+            // Without its markdown to read, with it to edit: links and formatting stay.
+            value={editing?.text ?? task.title}
+            onFocus={() => {
+              edit.current += 1;
+              setEditing({ from: task.source, text: task.source });
+            }}
+            onChangeText={(text) => setEditing((now) => now && { ...now, text })}
+            // The keyboard's Done leaves the field too.
             onBlur={rename}
-            onSubmitEditing={rename}
             multiline
             submitBehavior="blurAndSubmit"
             returnKeyType="done"
@@ -206,8 +217,8 @@ const styles = StyleSheet.create({
     padding: 0,
     fontFamily: font.semibold,
     fontSize: 22,
-    lineHeight: 29,
-    letterSpacing: -0.2,
+    lineHeight: 28.6,
+    letterSpacing: -0.22,
     color: color.textHighlight,
   },
   titleDone: { color: color.textFaint, textDecorationLine: 'line-through' },
@@ -227,9 +238,8 @@ const styles = StyleSheet.create({
     paddingTop: 18,
     paddingBottom: 48,
     borderRadius: 20,
-    borderWidth: 1,
-    borderColor: color.edgeCard,
     backgroundColor: color.groundCard,
+    boxShadow: shadow.card,
   },
   none: { fontFamily: font.regular, fontSize: 16, color: color.textFaint },
   edit: {
@@ -245,9 +255,8 @@ const styles = StyleSheet.create({
   subtasksLabel: { paddingHorizontal: 4, paddingTop: 18, paddingBottom: 8 },
   subtasksCard: {
     borderRadius: 16,
-    borderWidth: 1,
-    borderColor: color.edgeDivider,
     backgroundColor: color.groundGroup,
+    boxShadow: shadow.ringGroup,
   },
   subtask: {
     flexDirection: 'row',
@@ -263,6 +272,6 @@ const styles = StyleSheet.create({
   subtaskDone: {
     color: color.textFaint,
     textDecorationLine: 'line-through',
-    borderRadius: radius.row,
+    textDecorationColor: color.checkboxBorder,
   },
 });
