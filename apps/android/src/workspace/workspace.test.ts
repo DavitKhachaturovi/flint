@@ -340,6 +340,28 @@ describe('several tasks at once (TASK-07, MOB-17)', () => {
     expect(await flint.moveTasks(open3, 'uni1', NOW)).toBeNull();
   });
 
+  it('moves them into a new list; undo takes the list away too, unless it is in use', async () => {
+    const { flint, text } = await openList();
+    const done = await flint.moveTasks(open3, { newList: 'Later' }, NOW);
+    expect(done?.label).toBe('3 tasks moved to Later');
+    expect(flint.list(done?.listId ?? '', NOW)?.open).toBe(3);
+    await flint.undo(NOW);
+    expect(text('Unicorn.md')).toBe(LIST);
+    expect(text('Later.md')).toBeUndefined();
+    await expect(flint.moveTo('aa11', { newList: 'unicorn' }, NOW)).rejects.toThrow(NameProblem);
+    expect(text('Unicorn.md')).toBe(LIST);
+  });
+
+  it('says whether Undo is still for the same change', async () => {
+    const { flint } = await openList();
+    await flint.setPinned('aa11', true, NOW);
+    const after = flint.ownChanges;
+    flint.todayView(NOW);
+    expect(flint.ownChanges).toBe(after);
+    await flint.editTitle('aa11', 'Something else', NOW);
+    expect(flint.ownChanges).toBeGreaterThan(after);
+  });
+
   it('deletes them, each into the Trash, and brings all back with one undo', async () => {
     const { files, flint, text } = await openList();
     expect(await flint.deleteTasks(open3, NOW)).toMatchObject({ label: '3 tasks deleted' });

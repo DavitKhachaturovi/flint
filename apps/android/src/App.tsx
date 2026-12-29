@@ -697,10 +697,10 @@ function Sheets(props: {
         <MoveSheet
           from={sheet.task.listId}
           onClose={onClose}
-          onPick={(listId) => {
+          onPick={(to) => {
             onClose();
-            void act((flint, at) => flint.moveTo(sheet.task.key, listId, at)).then((done) => {
-              if (done) rememberList(listId);
+            void act((flint, at) => flint.moveTo(sheet.task.key, to, at)).then((done) => {
+              if (done) rememberList(done.listId);
             });
           }}
         />

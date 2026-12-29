@@ -108,6 +108,9 @@ interface Loaded {
 
 type Undo = (now: Date) => Promise<void>;
 
+/** A list, or one to make for what is moved. */
+export type MoveTarget = string | { readonly newList: string };
+
 /** What a change did, for the undo bar; `listId` is where it can be seen. */
 export interface Done {
   readonly label: string;
@@ -193,6 +196,8 @@ export class Workspace {
   private readonly ownListeners = new Set<() => void>();
   /** Goes up with every change, so screens know to look again. */
   version = 0;
+  /** Goes up with every change made here: the same as before, and Undo is still for that one. */
+  ownChanges = 0;
   /** This phone's name, for conflict callouts (docs/04 §7). */
   device = 'THIS PHONE';
 
@@ -484,7 +489,10 @@ export class Workspace {
   /** One change after another; every one ends with the screens looking again. */
   private run<T>(work: () => Promise<T>, by: 'user' | 'sync' = 'user'): Promise<T> {
     const start = (): Promise<T> => {
-      if (by === 'user') this.undoText = null;
+      if (by === 'user') {
+        this.undoText = null;
+        this.ownChanges++;
+      }
       return work();
     };
     const next = this.queue.then(start, start).finally(async () => {
@@ -805,17 +813,25 @@ export class Workspace {
    * TASK-11: to the top of another list. The target is written first: stopped in between, there is
    * a copy, never a loss.
    */
-  moveTo(key: string, targetId: string, now: Date): Promise<Done | null> {
-    return this.moveTasks([key], targetId, now);
+  moveTo(key: string, to: MoveTarget, now: Date): Promise<Done | null> {
+    return this.moveTasks([key], to, now);
   }
 
-  /** Together, in the order they have (D-29), with one undo (TASK-07). */
-  moveTasks(keys: readonly string[], targetId: string, now: Date): Promise<Done | null> {
+  /**
+   * Together, in the order they have (D-29), with one undo (TASK-07). A new list is made for them;
+   * the undo removes it again, if nothing else came into it.
+   */
+  moveTasks(keys: readonly string[], to: MoveTarget, now: Date): Promise<Done | null> {
     return this.run(async () => {
       const chosen = this.chosen(keys);
-      if (!chosen || this.idOf(chosen.list) === targetId) return null;
+      if (!chosen || (typeof to === 'string' && this.idOf(chosen.list) === to)) return null;
       const { list: source, tasks } = chosen;
-      const target = this.find(targetId);
+      if (typeof to !== 'string') {
+        const problem = this.nameProblem(to.newList);
+        if (problem) throw new NameProblem(problem);
+      }
+      const made = typeof to === 'string' ? null : await this.create(to.newList.trim(), 'tasks');
+      const target = made ?? this.find(to as string);
       if (this.modeOf(target) === 'note') return null;
       const op = moveTasksToList(
         new Map([source, target].map(({ file }) => [file.path, file.document])),
@@ -835,9 +851,10 @@ export class Workspace {
       this.lastUndo = async (later) => {
         await this.apply(this.at(sourceFile), removed, later);
         await this.apply(this.at(targetFile), inserted, later);
+        if (made) await this.dropEmpty(made);
       };
-      const to = `moved to ${this.nameOf(target)}`;
-      return this.said(target, tasks, `M${to.slice(1)}`, to);
+      const where = `moved to ${this.nameOf(target)}`;
+      return this.said(target, tasks, `M${where.slice(1)}`, where);
     });
   }
 
