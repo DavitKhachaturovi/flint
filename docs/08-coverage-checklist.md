@@ -1309,6 +1309,9 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 27 | Selecting several tasks | MOB-17 · Built (1.0.0), mockup 20 | 02, TASK-07, D-213 |
 | 28 | Not on the phone: Focus, snapshots, Source mode, PDF export, tips, hiding a list from agents | MOB-* · Decided | 02 §13, D-213 |
 | 29 | Later: more formatting buttons, the Lists filter, several lines as several tasks, auto-archive, synced link patterns, a note's outline | MOB-* · Later | 06 §7, D-213 |
+| 30 | Shorthand while a title is edited: live chips, the `##` choices, the old text stays text | MOB-06 · Built (1.0.0) | 02, D-45, D-213 |
+| 31 | Search before typing: recent searches and places | MOB-11 · Built (1.0.0) | 02, NAV-01, D-213 |
+| 32 | The Notes tab, compact and cards | MOB-18 · Mockup 21, for Davit's review | 02, D-213 |
 
 ## CF. Focus: a Pomodoro timer with its own sprint (11 Nov 2026, D-170, grill Q1–Q13, mockup 15)
 

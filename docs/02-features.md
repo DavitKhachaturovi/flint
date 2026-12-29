@@ -1150,7 +1150,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - **Non-task content** in a list shows read-only as on the PC (TASK-15).
 
 ### MOB-06 — Task details (Davit's correction to the mockup)
-- Tapping a task opens its details as a screen: the checkbox and the title (editable), then **small chips** for priority, list and reminder (an empty one outlined: "Reminder"), each opening its picker (CAP-11's choices; the time with wheels, D-70).
+- Tapping a task opens its details as a screen: the checkbox and the title (editable), then **small chips** for priority, list and reminder (an empty one outlined: "Reminder"), each opening its picker (CAP-11's choices; the time with wheels, D-70). **While the title is edited (Davit, 29 Dec 2026)** the chips show at once what typed shorthand will do (`@15m`, `!h`, `##unicorn`), and `##` opens capture's list choices. As on the PC (D-45, D-111): what was in the title already stays text, whatever `@`, `!` and `##` it has, and a typed `##list` moves the task there on save, one Undo with the rest.
 - **The notes are the main part:** a large card with the body rendered (TASK-05), "Tap to edit" with a pencil in its corner; tapping opens the full note editor (MOB-07) for the body as its own screen.
 - **Subtasks** below (TASK-04), with Add a subtask. Pin to Today and More in the header.
 
@@ -1175,7 +1175,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - **Trash** (DATA-02, the same files): a screen from Lists, by day, newest first, each item with its kind, where it was (a list: how many tasks) and, today, its time, **Restore**, **Delete now** on long-press, **Empty Trash** in the header (it asks). Items deleted on a PC show there once synced. No Archived tab.
 
 ### MOB-11 — Search (D-165 Q8)
-- One search screen, opened from the field at the top of Lists and the icon on Today: list and note names, task titles and bodies, and note text, grouped **Lists and notes · Tasks · In notes**, the matching words highlighted. A task opens its details, a list or note opens itself, a match in a note opens it at that line. Recent searches are not kept (Proposed).
+- One search screen, opened from the field at the top of Lists and the icon on Today: list and note names, task titles and bodies, and note text, grouped **Lists and notes · Tasks · In notes**, the matching words highlighted. A task opens its details, a list or note opens itself, a match in a note opens it at that line. **Before anything is typed (Davit, 29 Dec 2026; replaces "Recent searches are not kept"):** the last five searches that led somewhere, each with a × and **Clear** for all, then **Recent**: the lists, notes and tasks opened last, filled up with those changed last, six in all (**Proposed**), as the PC's Ctrl+K shows its recent places (NAV-01). Both are kept on this phone only. It still runs no commands.
 
 ### MOB-12 — Settings, first use and storage (D-165 Q4)
 - **First use:** "Write it down before it's gone.", three lines (notes kept inside Flint on this phone and what uninstalling means; Drive sync and no Flint server; reminders as notifications), **Connect Google Drive** and **Start without sync**.
@@ -1212,6 +1212,10 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 ### MOB-17 — Selecting several tasks (1.0.0, TASK-07, D-213; built 29 Dec 2026)
 - **Select** in a task's long-press menu starts it with that task marked; a tap then marks or unmarks a row, and a bar at the bottom has the count, Move, Done, Pin, Priority and Delete. Each action is one change with one Undo. Back or × ends it; dragging and swipes rest meanwhile. Mockup 20 (approved by Davit, 29 Dec 2026): round marks in place of the checkboxes, only while selecting (the PC has none: there the checkbox keeps meaning "done"), All in the header; Move, Done and Delete end the selection, Pin and Priority leave it.
 - **As built (Proposed):** in task lists and Inbox, not on Today (its rows are from several lists) and not for subtasks; All takes the open tasks. When every selected task is pinned, Pin reads **Unpin**; when all are done, Done reads **Reopen**. Unmarking the last one ends it, as does going elsewhere.
+
+### MOB-18 — The Notes tab (Davit, 29 Dec 2026; mockup 21, for Davit's review)
+- A fourth tab, **Notes**, right of Lists: Lists keeps the task lists, Notes has notes and quick notes. Two views, switched in the header and remembered on this phone: **Compact** (the rows and groups of Lists, quick notes first as in the PC's sidebar) and **Cards** (two columns, the start of the text, the name and the day under it, by month, last changed first).
+- **Proposed, to be decided:** a group with lists and notes is on both tabs, each with its own kind; in Cards the groups are chips that filter; + writes a quick note; no pinned or recent section.
 
 ---
 
