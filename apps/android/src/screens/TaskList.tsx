@@ -8,6 +8,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useFlint } from '../flint';
 import { color, duration, font, radius, shadow, size } from '../theme';
+import { EditBar, EditButton } from '../ui/EditBar';
 import { Icon } from '../ui/icons';
 import { IconButton } from '../ui/parts';
 import { SyncButton } from './Sync';
@@ -45,7 +46,9 @@ export function TaskList(props: {
   readonly hint?: boolean;
   /** Inbox: one task at a time (MOB-16). */
   readonly onTriage?: () => void;
-  /** The tasks selected (MOB-17); null while not selecting. */
+  /** Inbox: its own way to the search, as Today has (MOB-19). */
+  readonly onSearch?: () => void;
+  /** The tasks marked in the edit mode (MOB-17, MOB-19); null while not editing. */
   readonly selected: ReadonlySet<string> | null;
   readonly onSelect: (keys: ReadonlySet<string> | null) => void;
 }): ReactElement {
@@ -100,11 +103,11 @@ export function TaskList(props: {
     [act, joined, tasks],
   );
   const reorder = useReorder(keys, onDrop);
-  const movable = sort === null && list?.readOnly === null && selected === null;
+  const movable = sort === null && list?.readOnly === null && selected !== null;
   const select = (task: { readonly key: string }): void => {
     const next = new Set(selected);
     if (!next.delete(task.key)) next.add(task.key);
-    onSelect(next.size === 0 ? null : next);
+    onSelect(next);
   };
   const copy = open.find(({ id }) => id === reorder.lifted);
   const items: Item[] = list
@@ -140,30 +143,26 @@ export function TaskList(props: {
       style={[styles.title, !props.onBack && styles.titleTab]}
     >
       {list?.name ?? 'This list is gone'}
-      {list && <Text style={styles.open}> · {list.open} open</Text>}
+      {list && (
+        <Text accessibilityLabel={`, ${list.open} open`} style={styles.open}>
+          {' '}
+          · {list.open}
+          {/* A tab's title shares its line with the buttons. */}
+          {props.onBack ? ' open' : ''}
+        </Text>
+      )}
     </Text>
   );
   return (
     <View style={styles.screen}>
       {selected ? (
-        <Animated.View
-          key="selecting"
-          entering={FadeIn.duration(duration.base)}
-          style={[styles.header, styles.headerSelect, !props.onBack && styles.headerSelectTab]}
-        >
-          <IconButton icon="close" label="Stop selecting" onPress={() => onSelect(null)} />
-          <Text accessibilityLiveRegion="polite" accessibilityRole="header" style={styles.selected}>
-            {selected.size} selected
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Select all open tasks"
-            onPress={() => onSelect(new Set(isTask))}
-            style={({ pressed }) => [styles.selectAll, pressed && styles.pressed]}
-          >
-            <Text style={styles.selectAllText}>All</Text>
-          </Pressable>
-        </Animated.View>
+        <EditBar
+          key="editing"
+          count={selected.size}
+          onEnd={() => onSelect(null)}
+          onAll={() => onSelect(new Set(isTask))}
+          style={[styles.headerSelect, !props.onBack && styles.headerSelectTab]}
+        />
       ) : (
         <Animated.View
           key="usual"
@@ -179,7 +178,13 @@ export function TaskList(props: {
           ) : (
             title
           )}
+          {props.onSearch && (
+            <IconButton icon="search" label="Search" size={22} onPress={props.onSearch} />
+          )}
           <IconButton icon="sort" label="Sort" on={sort !== null} onPress={props.onSortMenu} />
+          {list?.readOnly === null && list.open > 0 && (
+            <EditButton onPress={() => onSelect(new Set())} />
+          )}
           <IconButton icon="more" label="More" onPress={props.onMore} />
         </Animated.View>
       )}
@@ -311,13 +316,13 @@ export function TaskList(props: {
                   reorder={reorder}
                   id={item.id}
                   movable={movable && isTask.has(item.id)}
-                  onMenu={() => {
-                    if (part.kind !== 'task') return;
-                    if (selected) select(part.task);
-                    else props.actions.menu(part.task);
-                  }}
+                  onMenu={
+                    part.kind === 'task' && !selected
+                      ? () => props.actions.menu(part.task)
+                      : undefined
+                  }
                 >
-                  {(hold) => (
+                  {({ hold, drag }) => (
                     <View style={[styles.card, first && styles.cardFirst, last && styles.cardLast]}>
                       {!first && <View style={styles.line} />}
                       {part.kind === 'task' ? (
@@ -325,6 +330,7 @@ export function TaskList(props: {
                           task={part.task}
                           actions={props.actions}
                           hold={hold}
+                          drag={drag}
                           leaving={!on}
                           {...(selected && {
                             selected: selected.has(part.task.key),
@@ -345,7 +351,12 @@ export function TaskList(props: {
         />
         <ReorderCopy reorder={reorder}>
           {copy && 'part' in copy && copy.part.kind === 'task' && (
-            <TaskRow task={copy.part.task} actions={props.actions} lifted />
+            <TaskRow
+              task={copy.part.task}
+              actions={props.actions}
+              lifted
+              selected={selected?.has(copy.part.task.key) ?? false}
+            />
           )}
         </ReorderCopy>
       </View>
@@ -374,15 +385,6 @@ const styles = StyleSheet.create({
   headerSelect: { paddingHorizontal: 8 },
   headerSelectTab: { paddingTop: 20, paddingBottom: 8 },
   selectRoom: { height: 12 },
-  selected: {
-    flex: 1,
-    marginLeft: 4,
-    fontFamily: font.semibold,
-    fontSize: 20,
-    color: color.textHighlight,
-  },
-  selectAll: { height: 44, justifyContent: 'center', paddingHorizontal: 12 },
-  selectAllText: { fontFamily: font.semibold, fontSize: 15, color: color.textHighlight },
   triage: {
     alignSelf: 'flex-start',
     height: 40,

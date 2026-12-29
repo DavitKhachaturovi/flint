@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardRows, dayLabel, noteGroups, noteLine, noteStart, onlyKind } from './notes-view';
+import { cardRows, dayLabel, idsOf, noteGroups, noteLine, noteStart, onlyKind } from './notes-view';
 import type { ListSummary, ListsView } from './views';
 
 const NOW = new Date(2026, 2, 10, 11, 20);
@@ -60,6 +60,8 @@ describe('Lists and Notes, each with its own kind (MOB-18)', () => {
       '[New]',
     ]);
     expect(onlyKind(VIEW, 'tasks').quick).toEqual([]);
+    expect(idsOf(onlyKind(VIEW, 'tasks'))).toEqual(['Groceries', 'Unicorn', 'Repairs']);
+    expect(idsOf(onlyKind(VIEW, 'note'))).toEqual(['Quick', 'Ideas', 'Plan', 'Retro', 'Packing']);
     expect(noteGroups(VIEW).map(({ name }) => name)).toEqual(['Work', 'Trip']);
   });
 

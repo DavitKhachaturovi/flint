@@ -1,8 +1,9 @@
 import { useMemo, useState, type ReactElement } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { appState, saveAppState } from '../app-state';
-import { useFlint } from '../flint';
+import { tick, useFlint } from '../flint';
 import { color, font, radius } from '../theme';
+import { EditButton } from '../ui/EditBar';
 import { ListLines, type GroupSummary } from '../ui/ListLines';
 import { NoteCard } from '../ui/NoteCard';
 import { PageTop } from '../ui/PageTop';
@@ -13,12 +14,14 @@ import { shownName } from '../workspace/names';
 import {
   cardRows,
   dayLabel,
+  idsOf,
   noteGroups,
+  onlyKind,
   type CardNote,
   type CardRow,
   type NotesFilter,
 } from '../workspace/notes-view';
-import type { ListsSort, ListSummary } from '../workspace/views';
+import type { ListsSort, ListsView, ListSummary } from '../workspace/views';
 import { SyncButton } from './Sync';
 
 /** Room for the + button under the last row. */
@@ -33,12 +36,36 @@ export function Notes(props: {
   readonly onOpen: (list: ListSummary) => void;
   readonly onMenu: (list: ListSummary, group: string | null) => void;
   readonly onGroupMenu: (group: GroupSummary) => void;
+  /** The notes marked in the edit mode (MOB-19); null while not editing. */
+  readonly selected: ReadonlySet<string> | null;
+  readonly onSelect: (ids: ReadonlySet<string> | null) => void;
 }): ReactElement {
-  const { sort } = props;
+  const { workspace, now } = useFlint();
+  const { sort, selected, onSelect } = props;
+  const [filter, setFilter] = useState<NotesFilter>('all');
   const [cards, setCards] = useState(() => appState().notesView !== 'compact');
+  const view = workspace.listsView();
+  const ids = idsOf(onlyKind(view, 'note'));
+  /** All that can be seen: a filter leaves the others out. */
+  const all = (): string[] =>
+    cards
+      ? cardRows(view, shownFilter(view, filter), sort, now).flatMap((row) =>
+          row.kind === 'pair' ? row.notes.map(({ list }) => list.id) : [],
+        )
+      : ids;
   return (
     <View style={styles.screen}>
-      <PageTop title="Notes" onSearch={props.onSearch}>
+      <PageTop
+        title="Notes"
+        onSearch={props.onSearch}
+        editing={
+          selected && {
+            count: selected.size,
+            onEnd: () => onSelect(null),
+            onAll: () => onSelect(new Set(all())),
+          }
+        }
+      >
         <SyncButton onPress={props.onSync} />
         <IconButton
           icon={cards ? 'viewRows' : 'viewCards'}
@@ -54,10 +81,11 @@ export function Notes(props: {
           on={sort !== 'manual'}
           onPress={() => props.onSort(cards)}
         />
+        {ids.length > 0 && <EditButton onPress={() => onSelect(new Set())} />}
       </PageTop>
       <Come key={cards ? 'cards' : 'compact'} on fresh way="swap" style={styles.screen}>
         {cards ? (
-          <Cards {...props} />
+          <Cards {...props} filter={filter} onFilter={setFilter} />
         ) : (
           <ListLines
             kind="note"
@@ -65,8 +93,9 @@ export function Notes(props: {
             onOpen={props.onOpen}
             onMenu={props.onMenu}
             onGroupMenu={props.onGroupMenu}
+            selected={selected}
+            onSelect={onSelect}
             empty={EMPTY}
-            foot={FOOT}
           />
         )}
       </Come>
@@ -76,23 +105,28 @@ export function Notes(props: {
 
 const EMPTY = 'No notes yet. Tap + to write one.';
 
+/** A group that is gone, or has no notes any more, filters nothing. */
+const shownFilter = (view: ListsView, filter: NotesFilter): NotesFilter =>
+  typeof filter === 'object' && !noteGroups(view).some(({ id }) => id === filter.group)
+    ? 'all'
+    : filter === 'quick' && view.quick.length === 0
+      ? 'all'
+      : filter;
+
 function Cards(props: {
   readonly sort: ListsSort;
+  readonly filter: NotesFilter;
+  readonly onFilter: (filter: NotesFilter) => void;
+  readonly selected: ReadonlySet<string> | null;
+  readonly onSelect: (ids: ReadonlySet<string>) => void;
   readonly onOpen: (list: ListSummary) => void;
   readonly onMenu: (list: ListSummary, group: string | null) => void;
 }): ReactElement {
   const { workspace, now, syncView } = useFlint();
-  const { sort } = props;
-  const [filter, setFilter] = useState<NotesFilter>('all');
+  const { sort, selected } = props;
   const view = workspace.listsView();
   const groups = noteGroups(view);
-  // A group that is gone, or has no notes any more, filters nothing.
-  const chosen: NotesFilter =
-    typeof filter === 'object' && !groups.some(({ id }) => id === filter.group)
-      ? 'all'
-      : filter === 'quick' && view.quick.length === 0
-        ? 'all'
-        : filter;
+  const chosen = shownFilter(view, props.filter);
   const rows = cardRows(view, chosen, sort, now);
   const choices: readonly (readonly [string, string, NotesFilter])[] = [
     ['all', 'All', 'all'],
@@ -111,6 +145,7 @@ function Cards(props: {
   return (
     <FlatList<CardRow>
       data={rows}
+      extraData={selected}
       keyExtractor={({ id }) => id}
       initialNumToRender={5}
       windowSize={7}
@@ -125,7 +160,7 @@ function Cards(props: {
                 accessibilityRole="button"
                 accessibilityState={{ selected: key === on }}
                 hitSlop={6}
-                onPress={() => setFilter(next)}
+                onPress={() => props.onFilter(next)}
                 style={({ pressed }) => [
                   styles.choice,
                   key === on && styles.choiceOn,
@@ -153,7 +188,17 @@ function Cards(props: {
                 day={dayLabel(note.list, sort, now)}
                 where={whereOf(note.list.id)}
                 conflict={syncView.conflicts[note.list.id] !== undefined}
-                onOpen={props.onOpen}
+                selected={selected?.has(note.list.id)}
+                onOpen={
+                  selected
+                    ? ({ id }) => {
+                        tick();
+                        const next = new Set(selected);
+                        if (!next.delete(id)) next.add(id);
+                        props.onSelect(next);
+                      }
+                    : props.onOpen
+                }
                 onMenu={props.onMenu}
               />
             ))}
@@ -171,6 +216,7 @@ function Card(props: {
   readonly day: string;
   readonly where: string | null;
   readonly conflict: boolean;
+  readonly selected: boolean | undefined;
   readonly onOpen: (list: ListSummary) => void;
   readonly onMenu: (list: ListSummary, group: string | null) => void;
 }): ReactElement {
@@ -188,6 +234,7 @@ function Card(props: {
       where={props.where}
       conflict={props.conflict}
       text={text}
+      selected={props.selected}
       onPress={() => props.onOpen(list)}
       onHold={() => props.onMenu(list, group)}
     />

@@ -2,6 +2,7 @@ import {
   useCallback,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
@@ -9,6 +10,7 @@ import {
 import { StyleSheet, type View } from 'react-native';
 import { Gesture, type GestureType } from 'react-native-gesture-handler';
 import Animated, {
+  LayoutAnimationConfig,
   measure,
   scrollTo,
   useAnimatedRef,
@@ -26,14 +28,15 @@ import { tick } from '../flint';
 import { color, duration, radius } from '../theme';
 
 /**
- * Dragging to reorder (TASK-01, D-54, docs/03 §8): holding a row lifts it; it moves up and down only,
- * the other rows slide out of its way, and near an edge the list scrolls. Let go without moving, a
- * held row opens its menu. The lifted row is a copy over the list, so nothing covers or cuts it.
+ * Dragging to reorder (TASK-01, D-54, docs/03 §8): in the edit mode a row's handle lifts it (MOB-19);
+ * it moves up and down only, the other rows slide out of its way, and near an edge the list scrolls.
+ * The lifted row is a copy over the list, so nothing covers or cuts it. Holding a row only ever opens
+ * its menu.
  */
 
-const HOLD_MS = 350;
-/** How far a held finger may move and still mean the menu. */
-const STILL = 8;
+export const HOLD_MS = 350;
+/** The handle drags at once: before the list, which scrolls after some 8 px, takes the finger. */
+const START = 2;
 const EDGE = 90;
 const SCROLL_STEP = 9;
 
@@ -153,31 +156,52 @@ export function useReorder(
   };
 }
 
-/** One row: measured, moved aside, lifted. Its child gets the gesture that lifts it. */
+/** `hold` opens the row's menu; `drag` is for its handle, while it can be moved. */
+export interface RowGestures {
+  readonly hold: GestureType;
+  readonly drag: GestureType | undefined;
+}
+
+/** One row: measured, moved aside, lifted. Its child gets both gestures. */
 export function ReorderRow(props: {
   readonly reorder: Reorder;
   readonly id: string;
-  /** It can be moved; otherwise holding only opens its menu. */
+  /** It can be moved now, by its handle. */
   readonly movable: boolean;
   /** Room in it above what is lifted. */
   readonly above?: number;
-  readonly onMenu: () => void;
-  readonly children: (hold: GestureType) => ReactNode;
+  /** Not while editing: there holding does nothing. */
+  readonly onMenu?: (() => void) | undefined;
+  readonly children: (gestures: RowGestures) => ReactNode;
 }): ReactElement {
   const { reorder, id, movable, onMenu, above = 0 } = props;
   const { shared, move, areaRef, lift, drop } = reorder;
   const { keys, heights, active, from, to, top, copied, landed } = shared;
   const ref = useAnimatedRef<View>();
 
+  const latest = useRef(onMenu);
+  latest.current = onMenu;
+  const canHold = onMenu !== undefined;
+  const held = useCallback((): void => {
+    tick();
+    latest.current?.();
+  }, []);
   const hold = useMemo(
     () =>
+      Gesture.LongPress()
+        .enabled(canHold)
+        .minDuration(HOLD_MS)
+        .onStart(() => {
+          scheduleOnRN(held);
+        }),
+    [canHold, held],
+  );
+  const drag = useMemo(
+    () =>
       Gesture.Pan()
-        .activateAfterLongPress(HOLD_MS)
+        .minDistance(START)
         .onStart((event) => {
-          if (!movable || active.value !== '') {
-            scheduleOnRN(tick);
-            return;
-          }
+          if (active.value !== '') return;
           const row = measure(ref);
           const area = measure(areaRef);
           const index = keys.value.indexOf(id);
@@ -197,11 +221,6 @@ export function ReorderRow(props: {
           move.finger.value = event.absoluteY;
           top.value = move.start.value + event.translationY;
         })
-        .onEnd((event) => {
-          const still =
-            Math.abs(event.translationY) < STILL && Math.abs(event.translationX) < STILL;
-          if (still) scheduleOnRN(onMenu);
-        })
         .onFinalize(() => {
           if (active.value !== id) return;
           let end = move.start.value - (move.scroll.value - move.startScroll.value);
@@ -211,24 +230,7 @@ export function ReorderRow(props: {
           top.value = withSpring(end, { duration: duration.base, dampingRatio: 1 });
           scheduleOnRN(drop, id, to.value);
         }),
-    [
-      above,
-      active,
-      areaRef,
-      drop,
-      from,
-      heights,
-      id,
-      keys,
-      landed,
-      lift,
-      movable,
-      move,
-      onMenu,
-      ref,
-      to,
-      top,
-    ],
+    [above, active, areaRef, drop, from, heights, id, keys, landed, lift, move, ref, to, top],
   );
 
   const aside = useAnimatedStyle(() => {
@@ -264,7 +266,7 @@ export function ReorderRow(props: {
       }}
       style={aside}
     >
-      {props.children(hold)}
+      {props.children({ hold, drag: movable ? drag : undefined })}
     </Animated.View>
   );
 }
@@ -286,7 +288,10 @@ export function ReorderCopy(props: {
       }}
       style={[styles.copy, place]}
     >
-      {props.children}
+      {/* A part of it that fades would keep the copy over its row, the rest already gone. */}
+      <LayoutAnimationConfig skipEntering skipExiting>
+        {props.children}
+      </LayoutAnimationConfig>
     </Animated.View>
   );
 }

@@ -86,9 +86,16 @@ function Fade(props: { readonly side: 'left' | 'right'; readonly ground: string 
 }
 
 /** Where a text goes on below what is shown of it. */
-export function FadeDown(props: { readonly ground: string }): ReactElement {
+export function FadeDown(props: {
+  readonly ground: string;
+  /** 96 px unless said. */
+  readonly height?: number;
+}): ReactElement {
   return (
-    <View pointerEvents="none" style={styles.down}>
+    <View
+      pointerEvents="none"
+      style={[styles.down, props.height !== undefined && { height: props.height }]}
+    >
       <Svg width="100%" height="100%">
         <Defs>
           <LinearGradient id="down" x1="0" y1="0" x2="0" y2="1">

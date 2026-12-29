@@ -1,13 +1,15 @@
 import { type ReactElement } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useFlint } from '../flint';
+import { EditButton } from '../ui/EditBar';
 import { ListLines, type GroupSummary } from '../ui/ListLines';
 import { PageTop } from '../ui/PageTop';
-import { Button, IconButton } from '../ui/parts';
+import { IconButton } from '../ui/parts';
+import { idsOf, onlyKind } from '../workspace/notes-view';
 import type { ListsSort, ListSummary } from '../workspace/views';
 import { SyncButton } from './Sync';
 
-/** MOB-01, MOB-18: the task lists of the PC's sidebar as a screen, then Settings and Trash. */
+/** MOB-01, MOB-18: the task lists of the PC's sidebar as a screen. */
 export function Lists(props: {
   readonly sort: ListsSort;
   readonly onSort: () => void;
@@ -16,52 +18,42 @@ export function Lists(props: {
   readonly onOpen: (list: ListSummary) => void;
   readonly onMenu: (list: ListSummary, group: string | null) => void;
   readonly onGroupMenu: (group: GroupSummary) => void;
-  readonly onNew: () => void;
-  readonly onSettings: () => void;
-  readonly onTrash: () => void;
+  /** The lists marked in the edit mode (MOB-19); null while not editing. */
+  readonly selected: ReadonlySet<string> | null;
+  readonly onSelect: (ids: ReadonlySet<string> | null) => void;
 }): ReactElement {
   const { workspace } = useFlint();
-  const { sort } = props;
+  const { sort, selected, onSelect } = props;
+  const all = idsOf(onlyKind(workspace.listsView(), 'tasks'));
   return (
     <View style={styles.screen}>
-      <PageTop title="Lists" onSearch={props.onSearch}>
+      <PageTop
+        title="Lists"
+        onSearch={props.onSearch}
+        editing={
+          selected && {
+            count: selected.size,
+            onEnd: () => onSelect(null),
+            onAll: () => onSelect(new Set(all)),
+          }
+        }
+      >
         <SyncButton onPress={props.onSync} />
-        <IconButton icon="plus" label="New list or note" size={22} onPress={props.onNew} />
         <IconButton icon="sort" label="Sort lists" on={sort !== 'manual'} onPress={props.onSort} />
+        {all.length > 0 && <EditButton onPress={() => onSelect(new Set())} />}
       </PageTop>
       <ListLines
         kind="tasks"
         sort={sort}
+        selected={selected}
+        onSelect={onSelect}
         onOpen={props.onOpen}
         onMenu={props.onMenu}
         onGroupMenu={props.onGroupMenu}
         empty="No lists yet. Tap + for one, or write ##name while capturing."
       />
-      <View style={styles.foot}>
-        <View style={styles.grow}>
-          <Button label="Settings" icon="settings" onPress={props.onSettings} />
-        </View>
-        <View style={styles.grow}>
-          <Button
-            label="Trash"
-            icon="trash"
-            count={workspace.listsView().trash}
-            onPress={props.onTrash}
-          />
-        </View>
-      </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1 },
-  grow: { flex: 1 },
-  foot: {
-    flexDirection: 'row',
-    gap: 10,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 16,
-  },
-});
+const styles = StyleSheet.create({ screen: { flex: 1 } });

@@ -93,7 +93,9 @@ function Card(props: { readonly label: string; readonly children: ReactNode }): 
 
 /** MOB-12: the phone's settings. */
 export function Settings(props: {
-  readonly onBack: () => void;
+  /** It is the tab on screen: only then is GitHub asked for a newer version (MOB-12). */
+  readonly on: boolean;
+  readonly onTrash: () => void;
   readonly onWhatSyncs: () => void;
   readonly onChooseSync: () => void;
   readonly onSnooze: () => void;
@@ -106,6 +108,7 @@ export function Settings(props: {
   const [allowed, setAllowed] = useState(notificationsAllowed);
   const [asleep, setAsleep] = useState(() => flintSystem.worksAsleep());
   const [hidden, setHidden] = useState(() => appState().hideReminderText ?? false);
+  const { trash } = workspace.listsView();
   const [copying, setCopying] = useState(false);
   const [newest, setNewest] = useState<string | null>(null);
 
@@ -117,9 +120,14 @@ export function Settings(props: {
     });
     return () => state.remove();
   }, []);
+  const { on } = props;
   useEffect(() => {
+    if (!on) return;
+    setExact(canScheduleExact());
+    setAllowed(notificationsAllowed());
+    setAsleep(flintSystem.worksAsleep());
     void newestVersion(Date.now()).then(setNewest);
-  }, []);
+  }, [on]);
 
   /** Android keeps this switch: Flint asks once, after that its own page is the way, also off. */
   const switchNotifications = (on: boolean): void => {
@@ -146,10 +154,7 @@ export function Settings(props: {
 
   return (
     <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false}>
-      <View style={styles.header}>
-        <IconButton icon="back" label="Back" size={22} onPress={props.onBack} />
-      </View>
-      <Text accessibilityRole="header" style={styles.title}>
+      <Text accessibilityRole="header" style={[styles.title, styles.titleTab]}>
         Settings
       </Text>
 
@@ -159,26 +164,6 @@ export function Settings(props: {
       <View style={styles.sync}>
         <SyncCard onWhat={props.onWhatSyncs} onChoose={props.onChooseSync} />
       </View>
-
-      <Card label="On this phone">
-        <Row
-          first
-          title="Your notes are kept inside Flint"
-          detail={
-            syncView.email === null
-              ? 'Uninstalling Flint deletes what you haven’t exported.'
-              : 'Uninstalling Flint deletes what isn’t synced.'
-          }
-        />
-        <Row title="Export" detail="Copy everything as markdown to a folder">
-          <Button
-            size="small"
-            label={copying ? 'Copying…' : 'Export…'}
-            disabled={copying}
-            onPress={copy}
-          />
-        </Row>
-      </Card>
 
       <Card label="Reminders">
         <Row first title="Snooze for" bare onPress={props.onSnooze}>
@@ -249,6 +234,28 @@ export function Settings(props: {
           </Card>
         </Animated.View>
       )}
+      <Card label="Your notes">
+        <Row
+          first
+          title="They are kept inside Flint"
+          detail={
+            syncView.email === null
+              ? 'Uninstalling Flint deletes what you haven’t exported.'
+              : 'Uninstalling Flint deletes what isn’t synced.'
+          }
+        />
+        <Row title="Export" detail="Copy everything as markdown to a folder">
+          <Button
+            size="small"
+            label={copying ? 'Copying…' : 'Export…'}
+            disabled={copying}
+            onPress={copy}
+          />
+        </Row>
+        <Row title="Trash" detail="Kept for 30 days" onPress={props.onTrash}>
+          <Text style={styles.value}>{trash > 0 ? trash : ''}</Text>
+        </Row>
+      </Card>
       <View style={styles.about}>
         <Text style={styles.aboutText}>Flint {VERSION} · </Text>
         <About label="Privacy" url={`${SITE}/privacy/`} />
@@ -427,6 +434,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.7,
     color: color.textHighlight,
   },
+  titleTab: { marginTop: 24, marginBottom: 6 },
   lead: {
     marginHorizontal: 20,
     marginTop: 8,

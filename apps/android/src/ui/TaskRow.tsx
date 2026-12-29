@@ -13,6 +13,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { tick } from '../flint';
 import { color, duration, font, shadow, size } from '../theme';
 import type { TaskRow as Row } from '../workspace/views';
+import { Handle } from './EditBar';
 import { Icon } from './icons';
 import { Check, Chip, Mark, Stripe } from './parts';
 import { Come, Reveal } from './presence';
@@ -47,13 +48,15 @@ export const TaskRow = memo(function TaskRow(props: {
   readonly leaving?: boolean;
   /** The copy that is being dragged. */
   readonly lifted?: boolean;
-  /** Holding it: lifts it or opens its menu (ReorderRow). */
+  /** Holding it opens its menu (ReorderRow). */
   readonly hold?: GestureType;
-  /** While selecting (MOB-17): selected or not; a tap changes it, and nothing swipes. */
+  /** Its handle's, while editing (MOB-19). */
+  readonly drag?: GestureType | undefined;
+  /** While editing (MOB-17, MOB-19): marked or not; a tap changes it, and nothing swipes. */
   readonly selected?: boolean;
   readonly onSelect?: (task: Row) => void;
 }): ReactElement {
-  const { task, actions, today, hold, selected } = props;
+  const { task, actions, today, hold, drag, selected } = props;
   const selecting = selected !== undefined;
   const x = useSharedValue(0);
   const start = useSharedValue(0);
@@ -179,8 +182,10 @@ export const TaskRow = memo(function TaskRow(props: {
               ? { accessibilityState: { checked: selected } }
               : { accessibilityHint: 'Opens the task' })}
             onPress={() => (selecting ? select() : actions.open(task))}
-            accessibilityActions={[{ name: 'longpress', label: 'More' }]}
-            onAccessibilityAction={() => actions.menu(task)}
+            {...(!selecting && {
+              accessibilityActions: [{ name: 'longpress', label: 'More' }],
+              onAccessibilityAction: () => actions.menu(task),
+            })}
             style={({ pressed }) => [
               styles.text,
               today && styles.textToday,
@@ -196,11 +201,15 @@ export const TaskRow = memo(function TaskRow(props: {
             {!today && <Meta task={task} on={!task.done || props.leaving === true} />}
           </Pressable>
           {today &&
+            !selecting &&
             (task.done ? (
               <Text style={styles.doneAt}>{task.doneAt === null ? '' : clock(task.doneAt)}</Text>
             ) : (
               <Chip text={task.listName} />
             ))}
+          {(drag !== undefined || (props.lifted && selecting)) && (
+            <Handle {...(drag && { drag })} />
+          )}
         </Animated.View>
       </GestureDetector>
     </View>

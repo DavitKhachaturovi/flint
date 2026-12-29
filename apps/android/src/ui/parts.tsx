@@ -268,19 +268,26 @@ export function Switch(props: {
   );
 }
 
-/** The + button (docs/09 §12); it moves up out of the undo bar's way. */
+/** The + button (docs/09 §12), × while its menu is open; it moves up out of the undo bar's way. */
 export function AddButton(props: {
-  readonly label: string;
+  readonly open: boolean;
   readonly onPress: () => void;
 }): ReactElement {
+  const { open } = props;
+  const turn = useAnimatedStyle(() => ({
+    transform: [{ rotate: withTiming(open ? '45deg' : '0deg', { duration: duration.base }) }],
+  }));
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={props.label}
+      accessibilityLabel={open ? 'Close' : 'New'}
+      accessibilityState={{ expanded: open }}
       onPress={props.onPress}
       style={({ pressed }) => [styles.add, pressed && styles.pressed]}
     >
-      <Icon name="plus" size={26} color={color.strongFg} weight={2.2} />
+      <Animated.View style={turn}>
+        <Icon name="plus" size={26} color={color.strongFg} weight={2.2} />
+      </Animated.View>
     </Pressable>
   );
 }

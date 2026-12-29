@@ -1,23 +1,30 @@
-import { type ReactElement, type ReactNode } from 'react';
+import { type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { color, font, radius, shadow, size } from '../theme';
+import { EditBar } from './EditBar';
 import { Icon } from './icons';
 
 /** The top of Lists and Notes (MOB-01, MOB-18): the name, its buttons, the search field. */
 export function PageTop(props: {
   readonly title: string;
   readonly onSearch: () => void;
+  /** In its place while editing (MOB-19). */
+  readonly editing?: ComponentProps<typeof EditBar> | null;
   /** The buttons. */
   readonly children: ReactNode;
 }): ReactElement {
   return (
     <>
-      <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.title}>
-          {props.title}
-        </Text>
-        <View style={styles.tools}>{props.children}</View>
-      </View>
+      {props.editing ? (
+        <EditBar {...props.editing} style={styles.edit} />
+      ) : (
+        <View style={styles.header}>
+          <Text accessibilityRole="header" style={styles.title}>
+            {props.title}
+          </Text>
+          <View style={styles.tools}>{props.children}</View>
+        </View>
+      )}
       <Pressable
         accessibilityRole="search"
         accessibilityLabel="Search lists, notes and tasks"
@@ -42,6 +49,8 @@ const styles = StyleSheet.create({
     paddingRight: 8,
   },
   tools: { flexDirection: 'row' },
+  // As high as the header, so that nothing under it moves.
+  edit: { paddingTop: 20, paddingBottom: 10 },
   title: {
     fontFamily: font.bold,
     fontSize: size.title,

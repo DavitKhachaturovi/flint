@@ -1,10 +1,12 @@
 import { memo, useId, useMemo, type ReactElement } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, { LinearTransition } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { flintSystem } from '../../modules/flint-system';
-import { color, font, radius, shadow } from '../theme';
+import { color, duration, font, radius, shadow } from '../theme';
 import { noteBlocks, type Block, type Span } from '../workspace/note-blocks';
 import { Icon } from './icons';
+import { Mark } from './parts';
 
 /** What fits on a card, and a little more. */
 const BLOCKS = 9;
@@ -20,22 +22,29 @@ export const NoteCard = memo(function NoteCard(props: {
   readonly where: string | null;
   readonly conflict: boolean;
   readonly text: string;
+  /** Marked or not, while editing (MOB-19); a card has no handle, as cards go by month. */
+  readonly selected?: boolean | undefined;
   readonly onPress: () => void;
   readonly onHold: () => void;
 }): ReactElement {
-  const { name, day, where, text } = props;
+  const { name, day, where, text, selected } = props;
+  const editing = selected !== undefined;
   const blocks = useMemo(() => noteBlocks(text).slice(0, BLOCKS), [text]);
   const fade = useId();
   const [first] = blocks;
   const top = first?.kind === 'file' && first.type === 'image' ? first : null;
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={editing ? 'checkbox' : 'button'}
       accessibilityLabel={`${name}, ${day}`}
-      accessibilityActions={[{ name: 'longpress', label: 'More' }]}
-      onAccessibilityAction={props.onHold}
+      {...(editing
+        ? { accessibilityState: { checked: selected } }
+        : {
+            accessibilityActions: [{ name: 'longpress', label: 'More' }],
+            onAccessibilityAction: props.onHold,
+            onLongPress: props.onHold,
+          })}
       onPress={props.onPress}
-      onLongPress={props.onHold}
       style={({ pressed }) => [styles.note, pressed && styles.pressed]}
     >
       <View style={styles.paper}>
@@ -48,12 +57,16 @@ export const NoteCard = memo(function NoteCard(props: {
               style={styles.picture}
             />
           )}
-          <View style={styles.text}>
+          {/* Under the mark while editing, unless a picture is there. */}
+          <Animated.View
+            layout={LinearTransition.duration(duration.base)}
+            style={[styles.text, editing && !top && styles.textUnder]}
+          >
             {blocks.length === 0 && <Text style={styles.nothing}>Nothing written yet</Text>}
             {(top ? blocks.slice(1) : blocks).map((block, index) => (
               <Small key={index} block={block} />
             ))}
-          </View>
+          </Animated.View>
           <Svg style={styles.fade} width="100%" height={FADE} pointerEvents="none">
             <Defs>
               <LinearGradient id={fade} x1="0" y1="0" x2="0" y2="1">
@@ -64,6 +77,11 @@ export const NoteCard = memo(function NoteCard(props: {
             <Rect width="100%" height={FADE} fill={`url(#${fade})`} />
           </Svg>
         </View>
+        {editing && (
+          <View style={[styles.mark, selected && styles.markOn]}>
+            <Mark on={selected} />
+          </View>
+        )}
       </View>
       <View style={styles.nameLine}>
         <Text numberOfLines={1} style={styles.name}>
@@ -133,6 +151,16 @@ function Small(props: { readonly block: Block }): ReactElement {
 
 const FADE = 44;
 const styles = StyleSheet.create({
+  // On a ground of its own: a picture may be under it.
+  mark: {
+    position: 'absolute',
+    left: 10,
+    top: 10,
+    borderRadius: 12,
+    backgroundColor: color.groundFloat,
+  },
+  textUnder: { paddingTop: 42 },
+  markOn: { backgroundColor: color.strongBg },
   note: { flex: 1, minWidth: 0 },
   pressed: { opacity: 0.6 },
   paper: {

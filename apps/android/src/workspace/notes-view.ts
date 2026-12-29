@@ -19,6 +19,13 @@ export function onlyKind(view: ListsView, kind: 'tasks' | 'note', everyGroup = f
   };
 }
 
+/** Every list or note in it, for "All" (MOB-19): quick notes and those in folded groups too. */
+export const idsOf = (view: ListsView): string[] =>
+  [
+    ...view.quick,
+    ...view.items.flatMap((item) => (item.kind === 'group' ? item.lists : [item.list])),
+  ].map(({ id }) => id);
+
 /** The filter over the cards: every note, the quick ones, or a group's. */
 export type NotesFilter = 'all' | 'quick' | { readonly group: string };
 

@@ -1,12 +1,16 @@
 import { useCallback, useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, useAnimatedStyle, withTiming } from 'react-native-reanimated';
+import { fromDate } from '@flint/core/time';
+import { appState, saveAppState } from '../app-state';
 import { useFlint } from '../flint';
 import { color, duration, font, radius, shadow, size } from '../theme';
+import { EditBar, EditButton } from '../ui/EditBar';
 import { Icon } from '../ui/icons';
 import { Button, Chip, IconButton, Label } from '../ui/parts';
-import { Come, Reveal, Rows } from '../ui/presence';
+import { Reveal, Rows } from '../ui/presence';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
+import { Timeline } from '../ui/Timeline';
 import { clock, TaskRow, type RowActions } from '../ui/TaskRow';
 import type { TaskRow as Row } from '../workspace/views';
 import { SyncLine } from './Sync';
@@ -31,16 +35,35 @@ export function Today(props: {
   readonly actions: RowActions;
   readonly onSearch: () => void;
   readonly onSync: () => void;
+  /** A reminder's time, from the picker. */
+  readonly onTime: (task: Row) => void;
+  /** The pinned tasks marked in the edit mode (MOB-19); null while not editing. */
+  readonly selected: ReadonlySet<string> | null;
+  readonly onSelect: (keys: ReadonlySet<string> | null) => void;
 }): ReactElement {
   const { workspace, now, act } = useFlint();
   const [showHigh, setShowHigh] = useState(false);
   const [showOverdue, setShowOverdue] = useState(false);
   const today = workspace.todayView(now);
-  const { actions } = props;
+  const { actions, selected, onSelect } = props;
+  const editing = selected !== null;
+  const [shownTimeline, setShownTimeline] = useState(() => appState().timeline ?? false);
+  /** A reminder of the timeline is held. */
+  const [held, setHeld] = useState(false);
+  const select = (task: Row): void => {
+    const next = new Set(selected);
+    if (!next.delete(task.key)) next.add(task.key);
+    onSelect(next);
+  };
   const { open, progress, next, remindersLeft: left } = today;
   const share = progress.total === 0 ? 0 : progress.done / progress.total;
   const fill = useAnimatedStyle(() => ({
     width: withTiming(`${share * 100}%`, { duration: duration.page }),
+  }));
+  const turned = useAnimatedStyle(() => ({
+    transform: [
+      { rotate: withTiming(shownTimeline ? '-90deg' : '90deg', { duration: duration.base }) },
+    ],
   }));
   const pinned = today.pinned.filter(({ done }) => !done);
   const joined = pinned.map(({ key }) => key).join('\n');
@@ -65,20 +88,22 @@ export function Today(props: {
       wait={({ task }) => workspace.task(task.key, now)?.done === true}
     >
       {({ item: { task }, on }) => {
-        const movable = part === 'pinned' && !task.done && on;
+        const mine = part === 'pinned' && !task.done && on;
         const done = !on && workspace.task(task.key, now)?.done === true;
         return (
           <ReorderRow
             reorder={reorder}
-            id={movable ? task.key : `${part}:${task.key}`}
-            movable={movable}
-            onMenu={() => actions.menu(task)}
+            id={mine ? task.key : `${part}:${task.key}`}
+            movable={mine && editing}
+            onMenu={editing ? undefined : () => actions.menu(task)}
           >
-            {(hold) => (
+            {({ hold, drag }) => (
               <TaskRow
                 task={done ? { ...task, done: true, doneAt: null } : task}
                 actions={actions}
                 hold={hold}
+                drag={drag}
+                {...(mine && selected && { selected: selected.has(task.key), onSelect: select })}
                 today
               />
             )}
@@ -92,16 +117,29 @@ export function Today(props: {
     <View ref={reorder.areaRef} collapsable={false} style={styles.grow}>
       <Animated.ScrollView
         ref={reorder.scrollRef}
-        scrollEnabled={reorder.lifted === null}
+        scrollEnabled={reorder.lifted === null && !held}
+        // The bar stays while the page scrolls under it.
+        {...(editing && { stickyHeaderIndices: STICKY })}
         contentContainerStyle={styles.page}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.search}>
-          <View style={styles.sync}>
-            <SyncLine onPress={props.onSync} />
+        {editing ? (
+          <View style={styles.editing}>
+            <EditBar
+              count={selected.size}
+              onEnd={() => onSelect(null)}
+              onAll={() => onSelect(new Set(pinned.map(({ key }) => key)))}
+            />
           </View>
-          <IconButton icon="search" label="Search" size={22} onPress={props.onSearch} />
-        </View>
+        ) : (
+          <View style={styles.search}>
+            <View style={styles.sync}>
+              <SyncLine onPress={props.onSync} />
+            </View>
+            <IconButton icon="search" label="Search" size={22} onPress={props.onSearch} />
+            {pinned.length > 0 && <EditButton onPress={() => onSelect(new Set())} />}
+          </View>
+        )}
         <View style={styles.head}>
           <Text accessibilityRole="header" style={styles.greeting}>
             Good {dayPart(now.getHours())}.{' '}
@@ -164,61 +202,80 @@ export function Today(props: {
           </View>
         </Reveal>
 
-        <Reveal on={next?.reminder != null} gap={16}>
-          {next?.reminder && (
-            <Animated.View key={next.key} entering={FadeIn.duration(duration.state)}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => actions.open(next)}
-                style={({ pressed }) => [styles.card, styles.next, pressed && styles.pressed]}
-              >
-                <View style={styles.nextTop}>
-                  <View style={styles.bell}>
-                    <Icon name="bell" size={16} color={color.strongFg} weight={2} />
-                  </View>
-                  <Text style={styles.nextTime}>{clock(next.reminder.at)}</Text>
-                  <View style={styles.push}>
-                    <Label bright>Next</Label>
-                  </View>
-                </View>
-                <Text numberOfLines={2} style={styles.nextTitle}>
-                  {next.title}
-                </Text>
-                <View style={styles.nextFoot}>
-                  <Chip text={next.listName === 'Inbox' ? 'Inbox' : `# ${next.listName}`} />
-                  <Text style={styles.count}>{untilLabel(next.reminder.at, now)}</Text>
-                </View>
-              </Pressable>
-            </Animated.View>
-          )}
-        </Reveal>
-
-        <Reveal on={today.later.length > 0} gap={16}>
-          <View style={styles.card}>
-            <Rows items={today.later.map((task) => ({ id: task.key, task }))}>
-              {({ item: { task } }) => (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => actions.open(task)}
-                  style={({ pressed }) => [styles.laterRow, pressed && styles.pressed]}
-                >
-                  <Text style={styles.laterTime}>{clock(task.reminder?.at ?? 0)}</Text>
-                  <Text numberOfLines={1} style={styles.laterTitle}>
-                    {task.title}
-                  </Text>
-                  <Text style={styles.count}>{untilLabel(task.reminder?.at ?? 0, now)}</Text>
-                </Pressable>
+        <Reveal on={today.reminders.length > 0} gap={16}>
+          <View style={[styles.card, styles.next]}>
+            <Reveal on={!shownTimeline && next?.reminder != null}>
+              {next?.reminder && (
+                <Animated.View key={next.key} entering={FadeIn.duration(duration.state)}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => actions.open(next)}
+                    style={({ pressed }) => [styles.nextIn, pressed && styles.pressed]}
+                  >
+                    <View style={styles.nextTop}>
+                      <View style={styles.bell}>
+                        <Icon name="bell" size={16} color={color.strongFg} weight={2} />
+                      </View>
+                      <Text style={styles.nextTime}>{clock(next.reminder.at)}</Text>
+                      <View style={styles.push}>
+                        <Label bright>Next</Label>
+                      </View>
+                    </View>
+                    <Text numberOfLines={2} style={styles.nextTitle}>
+                      {next.title}
+                    </Text>
+                    <View style={styles.nextFoot}>
+                      <Chip text={next.listName === 'Inbox' ? 'Inbox' : `# ${next.listName}`} />
+                      <Text style={styles.count}>{untilLabel(next.reminder.at, now)}</Text>
+                    </View>
+                  </Pressable>
+                  <View style={styles.nextLine} />
+                </Animated.View>
               )}
-            </Rows>
+            </Reveal>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Timeline"
+              accessibilityState={{ expanded: shownTimeline }}
+              onPress={() => {
+                setShownTimeline(!shownTimeline);
+                saveAppState({ timeline: !shownTimeline });
+              }}
+              style={({ pressed }) => [styles.timelineHead, pressed && styles.pressed]}
+            >
+              <Text style={[styles.timelineText, shownTimeline && styles.timelineOn]}>
+                {shownTimeline
+                  ? 'Timeline'
+                  : today.later.length > 0
+                    ? `${today.later.length} more today`
+                    : next
+                      ? 'The last one today'
+                      : 'No more reminders today'}
+              </Text>
+              <Text style={styles.timelineWord}>{shownTimeline ? 'Close' : 'Timeline'}</Text>
+              <Animated.View style={turned}>
+                <Icon name="chevron" size={12} color={color.textIcon} weight={2.6} />
+              </Animated.View>
+            </Pressable>
+            <Reveal on={shownTimeline} live>
+              <View style={styles.timeline}>
+                <Timeline
+                  reminders={today.reminders}
+                  onOpen={actions.open}
+                  onTime={props.onTime}
+                  onHeld={setHeld}
+                  onMove={(task, at) =>
+                    act((flint, moment) => flint.setReminder(task.key, fromDate(at), moment))
+                  }
+                />
+              </View>
+            </Reveal>
           </View>
         </Reveal>
 
         <View style={styles.card}>
           <View style={styles.sectionHead}>
             <Label>Focus · pinned</Label>
-            <Come on={pinned.length > 1}>
-              <Text style={styles.hold}>hold to reorder</Text>
-            </Come>
           </View>
           <Reveal on={today.pinned.length === 0}>
             <Text style={styles.empty}>
@@ -240,7 +297,15 @@ export function Today(props: {
         </View>
       </Animated.ScrollView>
       <ReorderCopy reorder={reorder}>
-        {copy && <TaskRow task={copy} actions={actions} today lifted />}
+        {copy && (
+          <TaskRow
+            task={copy}
+            actions={actions}
+            today
+            lifted
+            selected={selected?.has(copy.key) ?? false}
+          />
+        )}
       </ReorderCopy>
     </View>
   );
@@ -274,9 +339,17 @@ function Fold(props: {
   );
 }
 
+const STICKY = [0];
+
 const styles = StyleSheet.create({
   page: { paddingTop: 22, paddingBottom: 110, gap: 16 },
   search: { flexDirection: 'row', alignItems: 'center', paddingRight: 16, marginBottom: -6 },
+  editing: {
+    marginTop: -16,
+    marginBottom: -6,
+    paddingTop: 16,
+    backgroundColor: color.groundWindow,
+  },
   sync: { flex: 1, alignItems: 'flex-start', paddingLeft: 20 },
   head: { paddingHorizontal: 20, gap: 10, paddingBottom: 4 },
   greeting: {
@@ -317,12 +390,20 @@ const styles = StyleSheet.create({
   askText: { fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: color.textBody },
   askButtons: { flexDirection: 'row', gap: 10 },
   grow: { flex: 1 },
-  next: {
-    paddingVertical: 16,
+  next: { paddingVertical: 0, backgroundColor: color.groundNext },
+  nextIn: { paddingTop: 16, paddingHorizontal: 18, gap: 10 },
+  nextLine: { height: 1, marginTop: 14, marginHorizontal: 18, backgroundColor: color.edgeFloat },
+  timelineHead: {
+    height: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 18,
-    gap: 10,
-    backgroundColor: color.groundNext,
   },
+  timelineText: { flex: 1, fontFamily: font.regular, fontSize: 14, color: color.textSecondary },
+  timelineOn: { fontFamily: font.medium, color: color.textHighlight },
+  timelineWord: { fontFamily: font.regular, fontSize: 14, color: color.textIcon },
+  timeline: { paddingLeft: 18, paddingRight: 14, paddingBottom: 14 },
   nextTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   bell: {
     width: 32,
@@ -340,15 +421,6 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     color: color.textHighlight,
   },
-  laterRow: {
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 18,
-  },
-  laterTime: { fontFamily: font.mono, fontSize: 14, color: color.textPrimary },
-  laterTitle: { flex: 1, fontFamily: font.regular, fontSize: 15, color: color.textBody },
   nextFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sectionHead: {
     flexDirection: 'row',
@@ -375,7 +447,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
   },
   foldClose: { minHeight: 0, paddingTop: 14, paddingBottom: 6 },
-  hold: { fontFamily: font.regular, fontSize: 13, color: color.textMuted },
   foldText: { fontFamily: font.regular, fontSize: 13, color: color.textSecondary },
   pressed: { opacity: 0.6 },
 });

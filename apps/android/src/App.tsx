@@ -1,6 +1,7 @@
 /**
- * Flint for Android (D-165, docs/02 §13, mockup 14): the bottom bar with Today, Inbox and Lists
- * (MOB-01), the screens that slide in over it, and the sheets that rise over those.
+ * Flint for Android (D-165, docs/02 §13, mockups 14 and 22): the bottom bar with Today, Inbox, Lists,
+ * Notes and Settings (MOB-01, MOB-19), the screens that slide in over it, and the sheets that rise
+ * over those.
  */
 import {
   startTransition,
@@ -55,7 +56,7 @@ import { Search } from './screens/Search';
 import { LinkPatterns, saveSnooze, Settings, SNOOZES } from './screens/Settings';
 import { Share } from './screens/Share';
 import { Triage, type TriageMemory } from './screens/Triage';
-import { NewSheet } from './screens/NewSheet';
+import { NewSheet, type NewKind } from './screens/NewSheet';
 import { ChoiceSheet, MoveSheet, NameSheet, PrioritySheet, ReminderSheet } from './screens/Sheets';
 import { TaskDetails, type Picker } from './screens/TaskDetails';
 import { TaskList } from './screens/TaskList';
@@ -64,6 +65,7 @@ import { Today } from './screens/Today';
 import { Trash } from './screens/Trash';
 import { color, duration, font } from './theme';
 import { Icon, type IconName } from './ui/icons';
+import { AddMenu, type Making } from './ui/AddMenu';
 import { AddButton, Button } from './ui/parts';
 import { Held } from './ui/Held';
 import { Come, usePresence } from './ui/presence';
@@ -79,13 +81,13 @@ import { typingIn } from './sync/typing';
 import { isUntitled, shownName } from './workspace/names';
 import { INBOX, type Done, type Workspace } from './workspace/workspace';
 
-type Tab = 'today' | 'inbox' | 'lists' | 'notes';
+type Tab = 'today' | 'inbox' | 'lists' | 'notes' | 'settings';
 type Route =
   | { readonly kind: 'list'; readonly id: string }
   /** `line`: a line the search found, from 0 (MOB-14). */
   | { readonly kind: 'note'; readonly id: string; readonly line?: number }
   | { readonly kind: 'task' | 'body'; readonly key: string }
-  | { readonly kind: 'settings' | 'trash' | 'search' | 'links' | 'chooseSync' | 'triage' };
+  | { readonly kind: 'trash' | 'search' | 'links' | 'chooseSync' | 'triage' };
 type Named = Pick<ListSummary, 'id' | 'name' | 'mode'>;
 interface TempSort {
   readonly listId: string;
@@ -101,12 +103,20 @@ type SheetState =
       readonly listId: string;
       readonly keys: readonly string[];
     }
-  | { readonly kind: 'new' }
-  | { readonly kind: 'list'; readonly list: Named; readonly group: string | null }
+  | { readonly kind: 'new'; readonly making: NewKind }
+  /** For all the marked lists and notes (MOB-19). */
+  | { readonly kind: 'groupMany'; readonly ids: readonly string[] }
+  | {
+      readonly kind: 'list';
+      readonly list: Named;
+      readonly group: string | null;
+      readonly fromRow?: boolean;
+    }
   | { readonly kind: 'rename'; readonly list: Named }
   | { readonly kind: 'group'; readonly group: GroupSummary }
   | { readonly kind: 'renameGroup'; readonly group: GroupSummary }
-  | { readonly kind: 'newGroup'; readonly listId?: string }
+  | { readonly kind: 'newGroup'; readonly listId: string }
+  | { readonly kind: 'newGroupMany'; readonly ids: readonly string[] }
   | { readonly kind: 'toGroup'; readonly list: Named; readonly group: string | null }
   | { readonly kind: 'sortTasks'; readonly listId: string }
   /** `cards`: notes by month, which have no order of one's own (MOB-18). */
@@ -169,9 +179,15 @@ function Main(): ReactElement {
   const [mono, setMono] = useState<readonly string[]>(() => appState().monoNotes ?? []);
   const [snooze, setSnooze] = useState(() => appState().snoozeMinutes ?? 15);
   const [picture, setPicture] = useState<string | null>(null);
-  /** The tasks selected in the list on screen (MOB-17); null while not selecting. */
+  /**
+   * What is marked in the edit mode of the tab or list on screen: tasks, or lists and notes (MOB-17,
+   * MOB-19). Null while not editing.
+   */
   const [selected, setSelected] = useState<ReadonlySet<string> | null>(null);
   const selecting = selected !== null;
+  /** The + menu is open. */
+  const [adding, setAdding] = useState(false);
+  const closeAdding = useCallback(() => setAdding(false), []);
   /** Where Triage was left, while Flint runs (MOB-16). */
   const [triaged, setTriaged] = useState<TriageMemory | null>(null);
   /** Find's bar is open in the note on top (MOB-15). */
@@ -208,7 +224,12 @@ function Main(): ReactElement {
     if (pages) show(tabAt(next));
     setPages(true);
     setTab(next);
-    saveAppState({ tab: next });
+    // Flint doesn't open on its settings.
+    if (next !== 'settings') saveAppState({ tab: next });
+  };
+  const openSettings = (): void => {
+    setStack([]);
+    choose('settings');
   };
 
   // Android asks the newest listener first. This one is added once, before any screen's or sheet's
@@ -331,8 +352,19 @@ function Main(): ReactElement {
   /** The task list on screen. */
   const listOnTop =
     top === undefined ? (tab === 'inbox' ? INBOX : null) : top.kind === 'list' ? top.id : null;
-  // Selecting is for the list it began in, and Android's back ends it first.
-  useEffect(() => setSelected(null), [listOnTop]);
+  /** The tab on screen, with nothing over it. */
+  const tabOnTop = top === undefined ? tab : null;
+  /** What is marked there: tasks, or lists and notes. */
+  const marksLists = tabOnTop === 'lists' || tabOnTop === 'notes';
+  // Editing is for the tab or list it began in, and Android's back ends it first.
+  useEffect(() => {
+    setSelected(null);
+    setAdding(false);
+  }, [listOnTop, tabOnTop]);
+  // Something else asked for a sheet: a share, the New task shortcut.
+  useEffect(() => {
+    if (sheet) setAdding(false);
+  }, [sheet]);
   useEffect(() => {
     if (!selecting) return undefined;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -343,13 +375,27 @@ function Main(): ReactElement {
   }, [selecting]);
   /** The selected tasks that are still there: a sync may have taken one. */
   const selectedRows =
-    selected && listOnTop !== null
+    selected && !marksLists
       ? [...selected].flatMap((key) => {
           const row = workspace.task(key, now);
-          return row?.listId === listOnTop ? [row] : [];
+          if (!row) return [];
+          // Today's are pinned ones, from any list.
+          const here = tabOnTop === 'today' ? row.pinned && !row.done : row.listId === listOnTop;
+          return here ? [row] : [];
         })
       : [];
-  const shownSelected = selected && new Set(selectedRows.map(({ key }) => key));
+  /** The marked lists and notes that are still there, with how the PC orders them. */
+  const listsNow = workspace.listsView();
+  const markedLists =
+    selected && marksLists
+      ? [
+          ...listsNow.items.flatMap((item) => (item.kind === 'group' ? item.lists : [item.list])),
+          ...listsNow.quick,
+        ].filter(({ id }) => selected.has(id))
+      : [];
+  const shownSelected =
+    selected &&
+    new Set(marksLists ? markedLists.map(({ id }) => id) : selectedRows.map(({ key }) => key));
   const forSelected = (
     change: (flint: Workspace, keys: readonly string[], at: Date) => Promise<Done | null>,
     after: 'end' | 'stay',
@@ -473,18 +519,108 @@ function Main(): ReactElement {
     onSortMenu: () => setSheet({ kind: 'sortTasks', listId }),
   });
   const openSync = (): void => setSheet({ kind: 'sync' });
-  const listsSync = (): void =>
-    syncView.phase === 'disconnected' ? push({ kind: 'settings' }) : openSync();
+  const listsSync = (): void => (syncView.phase === 'disconnected' ? openSettings() : openSync());
   /** + on Notes: a quick note straight away, the cursor in it (MOB-18, NOTE-08). */
   const writeNote = (): void =>
     void act((flint, at) => flint.newQuickNote(at), { quiet: true }).then((done) => {
       if (done) openList({ id: done.listId, mode: 'note' });
     });
-  const onNotes = top === undefined && tab === 'notes';
+  const make = (kind: Making): void => {
+    setAdding(false);
+    if (kind === 'quick') writeNote();
+    else if (kind === 'task')
+      setSheet({ kind: 'capture', listId: captureInto, pinned: tabOnTop === 'today' });
+    else setSheet({ kind: 'new', making: kind });
+  };
+  /** Several lists go to the Trash: asked first, as for one. */
+  const deleteLists = (): void => {
+    const ids = markedLists.map(({ id }) => id);
+    const [one] = markedLists;
+    const notes = markedLists.every(({ mode }) => mode === 'note');
+    const what =
+      one && ids.length === 1
+        ? shownName(one.name, now)
+        : `${ids.length} ${notes ? 'notes' : 'lists'}`;
+    const it = ids.length === 1 ? 'It goes' : 'They go';
+    Alert.alert(
+      `Delete ${what}?`,
+      ids.some((id) => syncView.synced.includes(id))
+        ? `What is synced goes on all your devices. ${it} to Trash for 30 days.`
+        : `${it} to Trash for 30 days.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            setSelected(null);
+            void act((flint, at) => flint.deleteLists(ids, at));
+          },
+        },
+      ],
+    );
+  };
   const listMenu = (id: string): void => {
     const list = workspace.list(id, now);
     if (list) setSheet({ kind: 'list', list, group: null });
   };
+
+  /** What can be done with all that is marked: one change each, one Undo. */
+  const keys = selectedRows.map(({ key }) => key);
+  const ids = markedLists.map(({ id }) => id);
+  const allPinned = keys.length > 0 && selectedRows.every((row) => row.pinned);
+  const allDone = keys.length > 0 && selectedRows.every((row) => row.done);
+  // A quick note has no place in the order to move from.
+  const inOrder = markedLists.filter(({ quick }) => !quick).map(({ id }) => id);
+  const editActions: readonly EditAction[] = marksLists
+    ? [
+        {
+          icon: 'folder',
+          label: 'Move',
+          off: inOrder.length === 0,
+          onPress: () => setSheet({ kind: 'groupMany', ids: inOrder }),
+        },
+        {
+          icon: 'copy',
+          label: 'Duplicate',
+          onPress: () =>
+            void act((flint, at) => flint.duplicateLists(ids, at)).then(
+              (done) => done && setSelected(null),
+            ),
+        },
+        { icon: 'trash', label: 'Delete', onPress: deleteLists },
+      ]
+    : [
+        {
+          icon: 'folder',
+          label: 'Move',
+          onPress: () => setSheet({ kind: 'moveMany', listId: listOnTop ?? '', keys }),
+        },
+        {
+          icon: 'check',
+          label: allDone ? 'Reopen' : 'Done',
+          onPress: () => {
+            tick();
+            forSelected((flint, all, at) => flint.toggleTasks(all, at), 'end');
+          },
+        },
+        {
+          icon: 'pin',
+          label: allPinned || tabOnTop === 'today' ? 'Unpin' : 'Pin',
+          onPress: () =>
+            forSelected((flint, all, at) => flint.pinTasks(all, !allPinned, at), 'stay'),
+        },
+        {
+          icon: 'flag',
+          label: 'Priority',
+          onPress: () => setSheet({ kind: 'priorityMany', listId: listOnTop ?? '', keys }),
+        },
+        {
+          icon: 'trash',
+          label: 'Delete',
+          onPress: () => forSelected((flint, all, at) => flint.deleteTasks(all, at), 'end'),
+        },
+      ];
 
   const screen = (route: Route): ReactElement | null => {
     switch (route.kind) {
@@ -510,18 +646,6 @@ function Main(): ReactElement {
             onPick={(kind, task) => setSheet({ kind, task })}
             onOpenFile={openFile}
             onOpen={actions.open}
-          />
-        );
-      case 'settings':
-        return (
-          <Settings
-            onBack={pop}
-            links={links}
-            snooze={snooze}
-            onLinks={() => push({ kind: 'links' })}
-            onSnooze={() => setSheet({ kind: 'snooze' })}
-            onWhatSyncs={() => setSheet({ kind: 'whatSyncs' })}
-            onChooseSync={() => push({ kind: 'chooseSync' })}
           />
         );
       case 'chooseSync':
@@ -582,6 +706,9 @@ function Main(): ReactElement {
                 actions={actions}
                 onSearch={() => push({ kind: 'search' })}
                 onSync={openSync}
+                onTime={(task) => setSheet({ kind: 'reminder', task })}
+                selected={tabOnTop === 'today' ? shownSelected : null}
+                onSelect={setSelected}
               />
             </TabPage>
           )}
@@ -592,6 +719,7 @@ function Main(): ReactElement {
                 actions={actions}
                 hint={hint}
                 onTriage={() => push({ kind: 'triage' })}
+                onSearch={() => push({ kind: 'search' })}
                 onSync={openSync}
                 onMore={() => listMenu(INBOX)}
                 selected={top === undefined ? shownSelected : null}
@@ -608,11 +736,10 @@ function Main(): ReactElement {
                 onSort={() => setSheet({ kind: 'sortLists', of: 'lists' })}
                 onSearch={() => push({ kind: 'search' })}
                 onSync={listsSync}
-                onMenu={(list, group) => setSheet({ kind: 'list', list, group })}
+                onMenu={(list, group) => setSheet({ kind: 'list', list, group, fromRow: true })}
                 onGroupMenu={(group) => setSheet({ kind: 'group', group })}
-                onNew={() => setSheet({ kind: 'new' })}
-                onSettings={() => push({ kind: 'settings' })}
-                onTrash={() => push({ kind: 'trash' })}
+                selected={tabOnTop === 'lists' ? shownSelected : null}
+                onSelect={setSelected}
               />
             </TabPage>
           )}
@@ -624,8 +751,24 @@ function Main(): ReactElement {
                 onSort={(cards) => setSheet({ kind: 'sortLists', of: 'notes', cards })}
                 onSearch={() => push({ kind: 'search' })}
                 onSync={listsSync}
-                onMenu={(list, group) => setSheet({ kind: 'list', list, group })}
+                onMenu={(list, group) => setSheet({ kind: 'list', list, group, fromRow: true })}
                 onGroupMenu={(group) => setSheet({ kind: 'group', group })}
+                selected={tabOnTop === 'notes' ? shownSelected : null}
+                onSelect={setSelected}
+              />
+            </TabPage>
+          )}
+          {(tab === 'settings' || pages) && (
+            <TabPage on={tab === 'settings'} index={4} motion={motion}>
+              <Settings
+                on={tab === 'settings'}
+                onTrash={() => push({ kind: 'trash' })}
+                links={links}
+                snooze={snooze}
+                onLinks={() => push({ kind: 'links' })}
+                onSnooze={() => setSheet({ kind: 'snooze' })}
+                onWhatSyncs={() => setSheet({ kind: 'whatSyncs' })}
+                onChooseSync={() => push({ kind: 'chooseSync' })}
               />
             </TabPage>
           )}
@@ -660,58 +803,26 @@ function Main(): ReactElement {
       >
         <SelectionBar
           bottom={insets.bottom}
-          pinned={selectedRows.length > 0 && selectedRows.every((row) => row.pinned)}
-          done={selectedRows.length > 0 && selectedRows.every((row) => row.done)}
-          onMove={() =>
-            listOnTop !== null &&
-            setSheet({
-              kind: 'moveMany',
-              listId: listOnTop,
-              keys: selectedRows.map(({ key }) => key),
-            })
-          }
-          onDone={() => {
-            tick();
-            forSelected((flint, keys, at) => flint.toggleTasks(keys, at), 'end');
-          }}
-          onPin={(on) => forSelected((flint, keys, at) => flint.pinTasks(keys, on, at), 'stay')}
-          onPriority={() =>
-            listOnTop !== null &&
-            setSheet({
-              kind: 'priorityMany',
-              listId: listOnTop,
-              keys: selectedRows.map(({ key }) => key),
-            })
-          }
-          onDelete={() => forSelected((flint, keys, at) => flint.deleteTasks(keys, at), 'end')}
+          some={(shownSelected?.size ?? 0) > 0}
+          actions={editActions}
+        />
+      </Come>
+      <Come on={adding} way="dim" style={StyleSheet.absoluteFill}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close the menu"
+          onPress={closeAdding}
+          style={styles.scrim}
         />
       </Come>
       <Lifted bottom={addBottom} over={bottom + UNDO_HEIGHT + 18}>
+        <AddMenu on={adding} foot={ADD_SIZE + 14} onMake={make} onClose={closeAdding} />
+      </Lifted>
+      <Lifted bottom={addBottom} over={bottom + UNDO_HEIGHT + 18}>
         <Come on={canCapture && !selecting} way="pop">
-          <NotOnLists
-            motion={motion}
-            onTabs={top === undefined}
-            away={top === undefined && tab === 'lists'}
-          >
-            <AddButton
-              label={
-                onNotes
-                  ? 'New quick note'
-                  : captureInto === INBOX
-                    ? 'New task'
-                    : 'New task in this list'
-              }
-              onPress={() => {
-                if (onNotes) writeNote();
-                else
-                  setSheet({
-                    kind: 'capture',
-                    listId: captureInto,
-                    pinned: top === undefined && tab === 'today',
-                  });
-              }}
-            />
-          </NotOnLists>
+          <NotOnSettings motion={motion} onTabs={top === undefined} away={tabOnTop === 'settings'}>
+            <AddButton open={adding} onPress={() => setAdding(!adding)} />
+          </NotOnSettings>
         </Come>
       </Lifted>
       <NoteScreen
@@ -734,7 +845,7 @@ function Main(): ReactElement {
               onSheet={setSheet}
               onClose={close}
               openList={openList}
-              onSettings={() => push({ kind: 'settings' })}
+              onSettings={openSettings}
               onChooseSync={() => push({ kind: 'chooseSync' })}
               listsSort={listsSort}
               onListsSort={(sort) => {
@@ -766,8 +877,11 @@ function Main(): ReactElement {
               }
               onSelect={
                 // From a row's menu, not a task's own screen or Today.
-                listOnTop !== null ? (key) => setSelected(new Set([key])) : undefined
+                listOnTop !== null || tabOnTop === 'today' || marksLists
+                  ? (key) => setSelected(new Set([key]))
+                  : undefined
               }
+              onlyPinned={tabOnTop === 'today'}
               onMoved={() => setSelected(null)}
               onFind={top?.kind === 'note' ? () => setFinding(true) : undefined}
               onTaskGone={(key) =>
@@ -808,8 +922,8 @@ function Main(): ReactElement {
   );
 }
 
-/** Lists has no + button of its own kind: it fades as the tab changes, in the same frame. */
-function NotOnLists(props: {
+/** Settings has no + button: it fades as the tab changes, in the same frame. */
+function NotOnSettings(props: {
   readonly motion: TabMotion;
   /** No list's own screen is open over the tabs. */
   readonly onTabs: boolean;
@@ -818,9 +932,9 @@ function NotOnLists(props: {
 }): ReactElement {
   const { onTabs, away } = props;
   const { shown } = props.motion;
-  const lists = tabAt('lists');
+  const settings = tabAt('settings');
   const here = useAnimatedStyle(() => {
-    const seen = !(onTabs && shown.value === lists);
+    const seen = !(onTabs && shown.value === settings);
     return {
       opacity: withTiming(seen ? 1 : 0, { duration: duration.fast }),
       transform: [{ scale: withTiming(seen ? 1 : 0.9, { duration: duration.fast }) }],
@@ -882,24 +996,21 @@ function turnOf(sheet: SheetState): SheetItem {
 /** The bar's own height, without Android's (mockup 20). */
 const SELECTION_BAR = 92;
 
-/** MOB-17: what can be done with all the selected tasks, in the bottom bar's place. */
+interface EditAction {
+  readonly icon: IconName;
+  readonly label: string;
+  /** Not for what is marked now. */
+  readonly off?: boolean;
+  readonly onPress: () => void;
+}
+
+/** MOB-17, MOB-19: what can be done with all that is marked, in the bottom bar's place. */
 function SelectionBar(props: {
   readonly bottom: number;
-  readonly pinned: boolean;
-  readonly done: boolean;
-  readonly onMove: () => void;
-  readonly onDone: () => void;
-  readonly onPin: (on: boolean) => void;
-  readonly onPriority: () => void;
-  readonly onDelete: () => void;
+  /** Something is marked. */
+  readonly some: boolean;
+  readonly actions: readonly EditAction[];
 }): ReactElement {
-  const actions: readonly (readonly [IconName, string, () => void])[] = [
-    ['folder', 'Move', props.onMove],
-    ['check', props.done ? 'Reopen' : 'Done', props.onDone],
-    ['pin', props.pinned ? 'Unpin' : 'Pin', () => props.onPin(!props.pinned)],
-    ['flag', 'Priority', props.onPriority],
-    ['trash', 'Delete', props.onDelete],
-  ];
   return (
     <View
       accessibilityRole="toolbar"
@@ -908,17 +1019,26 @@ function SelectionBar(props: {
         { height: SELECTION_BAR + props.bottom, paddingBottom: props.bottom },
       ]}
     >
-      {actions.map(([icon, label, onPress]) => (
-        <Pressable
-          key={icon}
-          accessibilityRole="button"
-          onPress={onPress}
-          style={({ pressed }) => [styles.selectionAction, pressed && styles.selectionPressed]}
-        >
-          <Icon name={icon} size={21} />
-          <Text style={styles.selectionText}>{label}</Text>
-        </Pressable>
-      ))}
+      {props.actions.map(({ icon, label, off = false, onPress }) => {
+        const disabled = off || !props.some;
+        return (
+          <Pressable
+            key={icon}
+            accessibilityRole="button"
+            accessibilityState={{ disabled }}
+            disabled={disabled}
+            onPress={onPress}
+            style={({ pressed }) => [
+              styles.selectionAction,
+              pressed && styles.selectionPressed,
+              disabled && styles.selectionOff,
+            ]}
+          >
+            <Icon name={icon} size={21} />
+            <Text style={styles.selectionText}>{label}</Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
@@ -928,6 +1048,7 @@ const TABS: readonly { readonly tab: Tab; readonly label: string; readonly icon:
   { tab: 'inbox', label: 'Inbox', icon: 'inbox' },
   { tab: 'lists', label: 'Lists', icon: 'lists' },
   { tab: 'notes', label: 'Notes', icon: 'note' },
+  { tab: 'settings', label: 'Settings', icon: 'settings' },
 ];
 const sameRoute = (a: Route | undefined, b: Route): boolean =>
   a?.kind === b.kind &&
@@ -937,11 +1058,13 @@ const tabAt = (tab: Tab): number => TABS.findIndex((each) => each.tab === tab);
 const PAGES_AFTER_MS = 1_200;
 /** The undo bar's (mockup 14). */
 const UNDO_HEIGHT = 54;
-/** The room beside the four tabs, which share the rest of the width. */
+/** The + button is this high and wide. */
+const ADD_SIZE = 60;
+/** The room beside the tabs, which share the rest of the width. */
 const BAR_SIDE = 8;
-const PILL = 60;
+const PILL = 56;
 
-/** MOB-01: four tabs; the pill glides to the chosen one (docs/03 §8). */
+/** MOB-01, MOB-19: five tabs; the pill glides to the chosen one (docs/03 §8). */
 function NavBar(props: {
   readonly motion: TabMotion;
   readonly tab: Tab;
@@ -1028,6 +1151,8 @@ function Sheets(props: {
   readonly onGone: (id: string) => void;
   /** Selecting starts with this task (MOB-17); undefined where no list is on screen. */
   readonly onSelect: ((key: string) => void) | undefined;
+  /** Today: only its pinned tasks can be marked. */
+  readonly onlyPinned: boolean;
   /** The selected tasks were moved: nothing is selected any more. */
   readonly onMoved: () => void;
   /** Find in the open note; undefined while none is open. */
@@ -1135,16 +1260,18 @@ function Sheets(props: {
             {task.title}
           </Text>
           <View>
-            {props.onSelect && !task.isSubtask && (
-              <SheetRow
-                icon="select"
-                text="Select"
-                onPress={() => {
-                  onClose();
-                  props.onSelect?.(task.key);
-                }}
-              />
-            )}
+            {props.onSelect &&
+              !task.isSubtask &&
+              (!props.onlyPinned || (task.pinned && !task.done)) && (
+                <SheetRow
+                  icon="select"
+                  text="Select"
+                  onPress={() => {
+                    onClose();
+                    props.onSelect?.(task.key);
+                  }}
+                />
+              )}
             <SheetRow
               icon="pin"
               text={task.pinned ? 'Unpin from Today' : 'Pin to Today'}
@@ -1201,29 +1328,26 @@ function Sheets(props: {
         </Sheet>
       );
     }
-    case 'new':
+    case 'new': {
+      const { making } = sheet;
       return (
         <NewSheet
+          kind={making}
           onClose={onClose}
-          problem={(kind, name) =>
-            kind === 'group' ? workspace.groupNameProblem(name) : workspace.nameProblem(name)
+          problem={(name) =>
+            making === 'group' ? workspace.groupNameProblem(name) : workspace.nameProblem(name)
           }
-          onMake={(kind, name) => {
+          onMake={(name) => {
             onClose();
-            if (kind === 'group') void act((flint) => flint.newGroup(name));
+            if (making === 'group') void act((flint) => flint.newGroup(name));
             else
-              void act((flint, at) => flint.newList(name, kind, at)).then((done) => {
-                if (done) props.openList({ id: done.listId, mode: kind });
+              void act((flint, at) => flint.newList(name, making, at)).then((done) => {
+                if (done) props.openList({ id: done.listId, mode: making });
               });
-          }}
-          onQuick={() => {
-            onClose();
-            void act((flint, at) => flint.newQuickNote(at), { quiet: true }).then((done) => {
-              if (done) props.openList({ id: done.listId, mode: 'note' });
-            });
           }}
         />
       );
+    }
     case 'list': {
       const { list } = sheet;
       const named = shownName(list.name, now);
@@ -1243,6 +1367,16 @@ function Sheets(props: {
           title={named}
           onClose={onClose}
           choices={[
+            // From its row on Lists or Notes (MOB-19), not from its own screen.
+            ...(props.onSelect && sheet.fromRow
+              ? [
+                  {
+                    label: 'Select',
+                    icon: 'select' as const,
+                    onPress: () => props.onSelect?.(list.id),
+                  },
+                ]
+              : []),
             ...(inbox
               ? []
               : [
@@ -1378,6 +1512,54 @@ function Sheets(props: {
           }}
         />
       );
+    case 'newGroupMany':
+      return (
+        <NameSheet
+          title="New group"
+          onClose={onClose}
+          field={{
+            icon: 'folder',
+            placeholder: 'Group name',
+            action: 'Make the group',
+            problem: (name) => workspace.groupNameProblem(name),
+            onDone: (name) => {
+              onClose();
+              void act((flint) => flint.moveLists(sheet.ids, { newGroup: name })).then(
+                (done) => done && props.onMoved(),
+              );
+            },
+          }}
+        />
+      );
+    case 'groupMany': {
+      const { ids } = sheet;
+      const groups = workspace
+        .listsView()
+        .items.flatMap((item) => (item.kind === 'group' ? [item] : []));
+      const to = (group: string | null) => () =>
+        void act((flint) => flint.moveLists(ids, group)).then((done) => done && props.onMoved());
+      return (
+        <ChoiceSheet
+          title="Move to"
+          onClose={onClose}
+          choices={[
+            ...groups.map(({ id, name }) => ({
+              label: name,
+              icon: 'folder' as const,
+              onPress: to(id),
+            })),
+            ...(groups.some(({ lists }) => lists.some(({ id }) => ids.includes(id)))
+              ? [{ label: 'No group', icon: 'lists' as const, onPress: to(null) }]
+              : []),
+            {
+              label: 'New group',
+              icon: 'plus' as const,
+              onPress: () => onSheet({ kind: 'newGroupMany', ids }),
+            },
+          ]}
+        />
+      );
+    }
     case 'group': {
       const { group } = sheet;
       return (
@@ -1613,6 +1795,8 @@ const styles = StyleSheet.create({
   },
   selectionAction: { flex: 1, height: 68, alignItems: 'center', justifyContent: 'center', gap: 7 },
   selectionPressed: { opacity: 0.6 },
+  selectionOff: { opacity: 0.35 },
+  scrim: { flex: 1, backgroundColor: color.scrim },
   selectionText: { fontFamily: font.regular, fontSize: 12.5, color: color.textIcon },
   navbar: {
     backgroundColor: color.groundSidebar,

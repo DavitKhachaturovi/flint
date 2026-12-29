@@ -20,6 +20,7 @@ import { Check, Chip, IconButton, Label, PriorityMark, Stripe } from '../ui/part
 import { NotesPreview } from '../ui/NotesPreview';
 import { Reveal, Rows } from '../ui/presence';
 import { FadeDown } from '../ui/ChoiceRow';
+import { Handle, Word } from '../ui/EditBar';
 import { useSpot } from '../ui/spots';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
 import { Meta } from '../ui/TaskRow';
@@ -66,6 +67,8 @@ export function TaskDetails(props: {
     },
     [act, joined],
   );
+  /** The subtasks show their handles (MOB-19). */
+  const [arranging, setArranging] = useState(false);
   const reorder = useReorder(joined === '' ? [] : joined.split('\n'), onDrop);
   const source = task?.source ?? '';
   const links = useMemo(() => titleLinks(source), [source]);
@@ -81,6 +84,7 @@ export function TaskDetails(props: {
     );
 
   const { key, subtasks } = task;
+  const sorting = arranging && subtasks.length > 1;
   // The chips say what the typed shorthand will do, before it is saved (CAP-04).
   const {
     priority: typedPriority,
@@ -270,6 +274,16 @@ export function TaskDetails(props: {
                     ? 'Subtasks'
                     : `Subtasks · ${subtasks.filter(({ done }) => done).length} of ${subtasks.length}`}
                 </Label>
+                {subtasks.length > 1 && (
+                  <View style={styles.subtasksEdit}>
+                    <Word
+                      label={sorting ? 'Done' : 'Edit'}
+                      hint={sorting ? 'Stop editing' : 'Edit the subtasks’ order'}
+                      strong={sorting}
+                      onPress={() => setArranging(!sorting)}
+                    />
+                  </View>
+                )}
               </View>
               <View style={styles.subtasksCard}>
                 <Rows
@@ -280,10 +294,10 @@ export function TaskDetails(props: {
                     <ReorderRow
                       reorder={reorder}
                       id={each.key}
-                      movable={subtasks.length > 1}
-                      onMenu={() => props.onPick('menu', each)}
+                      movable={sorting}
+                      onMenu={sorting ? undefined : () => props.onPick('menu', each)}
                     >
-                      {(hold) => (
+                      {({ hold, drag }) => (
                         <GestureDetector gesture={hold}>
                           <View collapsable={false} style={index > 0 && styles.subtaskLine}>
                             <Subtask
@@ -291,6 +305,7 @@ export function TaskDetails(props: {
                               onToggle={toggle}
                               onOpen={props.onOpen}
                               onMenu={() => props.onPick('menu', each)}
+                              handle={drag && <Handle drag={drag} />}
                             />
                           </View>
                         </GestureDetector>
@@ -320,7 +335,9 @@ export function TaskDetails(props: {
           )}
         </Animated.ScrollView>
         <ReorderCopy reorder={reorder}>
-          {copy && <Subtask task={copy} onToggle={toggle} onOpen={props.onOpen} />}
+          {copy && (
+            <Subtask task={copy} onToggle={toggle} onOpen={props.onOpen} handle={<Handle />} />
+          )}
         </ReorderCopy>
       </View>
     </View>
@@ -349,6 +366,7 @@ function Subtask(props: {
   readonly onToggle: (task: TaskRow) => void;
   readonly onOpen: (task: TaskRow) => void;
   readonly onMenu?: () => void;
+  readonly handle?: ReactElement | undefined;
 }): ReactElement {
   const { task, onToggle, onOpen, onMenu } = props;
   return (
@@ -368,6 +386,7 @@ function Subtask(props: {
         <Text style={[styles.subtaskText, task.done && styles.subtaskDone]}>{task.title}</Text>
         <Meta task={task} on={!task.done} />
       </Pressable>
+      {props.handle}
     </View>
   );
 }
@@ -428,7 +447,16 @@ const styles = StyleSheet.create({
   },
   editText: { fontFamily: font.regular, fontSize: 12.5, color: color.textMuted },
   subtasks: { marginHorizontal: 16 },
-  subtasksLabel: { paddingHorizontal: 4, paddingTop: 18, paddingBottom: 8 },
+  subtasksLabel: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    paddingTop: 18,
+    paddingBottom: 8,
+  },
+  // As high as the label, more to touch.
+  subtasksEdit: { marginVertical: -14, marginRight: -4 },
   subtasksCard: {
     borderRadius: 16,
     backgroundColor: color.groundGroup,

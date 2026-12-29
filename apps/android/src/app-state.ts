@@ -12,6 +12,8 @@ export interface AppState {
   readonly tab?: 'today' | 'inbox' | 'lists' | 'notes';
   /** Notes as cards, or as the sidebar's rows (MOB-18); cards unless chosen. */
   readonly notesView?: 'cards' | 'compact';
+  /** Today's timeline is open (MOB-20). */
+  readonly timeline?: boolean;
   readonly draft?: string;
   /** The Lists screen's sort and folded groups (LIST-05, LIST-06). */
   readonly listsSort?: 'manual' | 'edited' | 'created';
