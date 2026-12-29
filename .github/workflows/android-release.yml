@@ -70,7 +70,7 @@ jobs:
             exit 1
           fi
           umask 077
-          printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/flint.keystore"
+          printf '%s' "$KEYSTORE" | tr -d '\r\n' | base64 --decode > "$RUNNER_TEMP/flint.keystore"
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
 
