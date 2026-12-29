@@ -27,6 +27,7 @@ import {
   type ListVersions,
   type TrashedTask,
 } from '../sync/merge.js';
+import { taskIds, withoutTasks } from '../sync/tasks-of.js';
 import {
   readSpaceArchive,
   writeSpaceArchive,
@@ -34,7 +35,7 @@ import {
   type SpaceMetaName,
 } from './space-archive.js';
 import { nameTaken } from './untrusted-names.js';
-import type { Merge3 } from './write-safely.js';
+import type { Merge3, MergeHistory } from './write-safely.js';
 import type { ZipCodec } from './zip.js';
 
 export interface SpaceListsMerge {
@@ -64,6 +65,10 @@ export function listIdOf(name: string, text: string): string {
   const id = parseDocument(text).frontmatter?.id;
   return id !== null && id !== undefined && ID_PATTERN.test(id) ? id : `file:${name}`;
 }
+
+/** The IDs of all tasks in these lists. */
+const tasksOf = (lists: ReadonlyMap<string, string>): Set<string> =>
+  new Set([...lists.values()].flatMap((text) => [...taskIds(text)]));
 
 function byId(lists: ReadonlyMap<string, string> | null): Map<string, Entry> {
   const out = new Map<string, Entry>();
@@ -223,6 +228,11 @@ export function spaceMerge3(
   context: ListsMergeContext,
   /** This member (their account's address): named in `items.json` for what changed here. */
   member?: string,
+  /**
+   * The tasks of which an old copy came back here while a write wasn't settled (D-211): those found
+   * are added, and the caller keeps them until it is.
+   */
+  old: Set<string> = new Set(),
 ): Merge3 {
   return (baseBytes, mineBytes, theirsBytes, uploaded, history) => {
     const base = baseBytes === null ? null : readSpaceArchive(baseBytes, codec);
@@ -266,6 +276,7 @@ export function spaceMerge3(
     const named: ListsMergeContext = {
       ...context,
       combine: history?.combine ?? 'arrival',
+      syncedUnseen: true,
       ...(writer && { when: () => conflictTime(new Date(uploaded)) }),
       theirsDevice: (listId) => {
         const address = changer(listId);
@@ -287,6 +298,20 @@ export function spaceMerge3(
     const unshared = readSpaceRemoved(meta.get('removed.json'));
     const kept = (lists: ReadonlyMap<string, string>): Map<string, string> =>
       new Map([...lists].filter(([name, text]) => !unshared.has(listIdOf(name, text))));
+    /** The copy known, without the tasks of which an old copy is back here (D-211). */
+    const knownLists = ({ known, back }: MergeHistory): ReadonlyMap<string, string> => {
+      if (!known) return new Map();
+      const { lists } = readSpaceArchive(known, codec);
+      if (!back) return lists;
+      if (back.had) {
+        const had = tasksOf(readSpaceArchive(back.had, codec).lists);
+        const there = tasksOf(lists);
+        for (const task of tasksOf(readSpaceArchive(back.now, codec).lists))
+          if (there.has(task) && !had.has(task)) old.add(task);
+      }
+      if (old.size === 0) return lists;
+      return new Map([...lists].map(([name, text]) => [name, withoutTasks(text, old)]));
+    };
     const lists = mergeSpaceLists(
       base ? kept(base.lists) : null,
       kept(mine.lists),
@@ -294,7 +319,7 @@ export function spaceMerge3(
       named,
       history
         ? {
-            known: history.known ? kept(readSpaceArchive(history.known, codec).lists) : null,
+            known: kept(knownLists(history)),
             synced: history.synced ? kept(readSpaceArchive(history.synced, codec).lists) : null,
             older: history.older === true,
           }
