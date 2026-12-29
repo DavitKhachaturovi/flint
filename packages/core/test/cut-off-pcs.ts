@@ -2,7 +2,14 @@
  * PCs whose personal sync (SYNC-01) can be stopped at any step: a request, or a file, a base or the
  * state written. What is on disk stays, as when Flint is closed.
  */
-import { DriveError, type Drive, type LocalItem, type LocalSide } from '../src/sync/drive.js';
+import {
+  DriveError,
+  type AgentFlag,
+  type Drive,
+  type LocalGroup,
+  type LocalItem,
+  type LocalSide,
+} from '../src/sync/drive.js';
 import { SyncEngine, type SyncReport } from '../src/sync/engine.js';
 import {
   cancelMove,
@@ -47,6 +54,10 @@ export class CutPc {
   turns: (() => number) | null = null;
   /** How far this PC's clock is off (ms). */
   skew = 0;
+  /** Its marks of Hidden from agents (AGENT-06); null: it has none to do with. */
+  marks: Record<string, AgentFlag> | null = null;
+  /** Its groups; those that arrive aren't taken over. */
+  groups: LocalGroup[] = [];
   /** Lists sent to Drive. */
   uploads = 0;
 
@@ -151,7 +162,7 @@ export class CutPc {
           lists.delete(id);
         }),
       trashTask: (_id, block) => Promise.resolve(void this.trash.push(block)),
-      groups: () => Promise.resolve([]),
+      groups: () => Promise.resolve(this.groups),
       applyGroups: () => Promise.resolve(),
       taskTimes: () => Promise.resolve(new Map()),
       applyTaskTimes: () => Promise.resolve(),
@@ -160,6 +171,10 @@ export class CutPc {
       attachmentSize: () => Promise.resolve(null),
       writeAttachment: () => Promise.resolve(),
       linkedFileSize: () => Promise.resolve(null),
+      ...(this.marks && {
+        agentFlags: () => Promise.resolve({ ...this.marks }),
+        applyAgentFlags: (more) => Promise.resolve(void Object.assign(this.marks ?? {}, more)),
+      }),
     };
     return new this.flint.SyncEngine({
       drive: this.through(drive),
@@ -182,8 +197,11 @@ export class CutPc {
     this.steps = 0;
     const { status } = await this.engine.run();
     this.stop = null;
-    if (this.closed) this.restart();
-    else this.saved = JSON.stringify(this.state);
+    if (this.closed) {
+      this.restart();
+      // The first thing it does, before anyone can type in it. (Not before D-202.)
+      await (this.engine as Partial<SyncEngine>).look?.();
+    } else this.saved = JSON.stringify(this.state);
     return status;
   }
 

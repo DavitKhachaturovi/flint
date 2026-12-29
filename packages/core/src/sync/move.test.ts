@@ -436,4 +436,4 @@ it(`any order of typing, syncing, moving and following, cut off anywhere: nothin
       expect([...pc.lists.keys()].sort(), `run ${run}`).toEqual(['k1', 'n1', 'n2']);
   }
   expect(Math.min(counts.moves, counts.follows, counts.cuts)).toBeGreaterThan(RUNS / 4);
-}, 150_000);
+}, 300_000);

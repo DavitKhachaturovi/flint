@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkFolder, clashes, copyFlintFolder, isWithin } from './folder-change.js';
+import { checkFolder, clashes, isWithin } from './folder-change.js';
 
 let base: string;
 let flint: string;
@@ -54,28 +54,11 @@ describe('DATA-07, D-104: a chosen folder', () => {
     expect(parent.subfolder.refused).toBe('That is already your Flint folder.');
     expect(isWithin('C:\\A\\b', 'c:\\a')).toBe(true);
   });
-});
 
-describe('DATA-07, D-104: moving the Flint folder', () => {
-  it('copies everything but the scratch, checked; the old folder untouched', async () => {
-    const target = join(base, 'New', 'Flint');
-    const outcome = await copyFlintFolder(flint, target);
-    expect(outcome).toEqual({ ok: true, files: 4 });
-    expect(await readFile(join(target, 'Inbox.md'), 'utf8')).toContain('id: inbox');
-    expect([...(await readFile(join(target, 'attachments', 'shot.png')))]).toEqual([1, 2, 3, 4]);
-    expect(await readdir(join(target, '.flint'))).toEqual(['meta.json']);
-    expect((await readdir(flint)).sort()).toEqual(['.flint', 'Inbox.md', 'Work.md', 'attachments']);
-  });
-
-  it('stops at a file already there, leaving nothing behind', async () => {
-    const target = join(base, 'Busy');
-    await mkdir(target);
-    await writeFile(join(target, 'Work.md'), 'mine');
-    expect(await clashes(flint, target)).toBe('Work.md');
-    const outcome = await copyFlintFolder(flint, target);
-    expect(outcome.ok).toBe(false);
-    expect(outcome.problem).toContain('Work.md');
-    expect(await readdir(target)).toEqual(['Work.md']);
-    expect(await readFile(join(target, 'Work.md'), 'utf8')).toBe('mine');
+  it('has a name the Flint folder has, too: said before anything is copied', async () => {
+    await mkdir(join(base, 'Busy'));
+    await writeFile(join(base, 'Busy', 'Work.md'), 'mine');
+    expect(await clashes(flint, join(base, 'Busy'))).toBe('Work.md');
+    expect(await clashes(flint, join(base, 'Nowhere'))).toBeNull();
   });
 });

@@ -2,6 +2,32 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
+## 1.12.3 (29 Dec 2026)
+
+- **Moving your Flint folder is safe, even if something interrupts it:** what you write during the move comes along. If your PC shuts down halfway, Flint finishes the move at the next start or goes back to your old folder, and tells you.
+- **Shared spaces:** if someone deletes a list and brings it back with Undo while another person is typing in it, both keep their changes. Everyone in the space should update for this.
+- **Sync after an interruption:** what you type right after Flint was closed in the middle of a sync is kept.
+- **Switching between Google Drive and OneDrive:** a PC no longer misses that your lists have moved because two PCs had started syncing at the same moment.
+
+## 1.12.2 (29 Dec 2026)
+
+- **Nothing unsaved without a word:** if a list or note can't be saved, because the disk is full or another program is holding the file, Flint now says so, keeps what you typed and saves it as soon as it can. If you quit before that and text could be lost, it asks first.
+- **Source mode says so:** if a note suddenly shows its raw text instead of pictures and formatting, a line at the top now says Source mode is on, with **Turn off** beside it.
+- **Pictures in mini mode:** click one in the Note tab to see it large in the main window. Pictures you can open now have Flint's own zoom cursor.
+- **Hidden from agents, without gaps:** a list you hide, or add to a hidden group, is hidden on your other PCs before it arrives there.
+- **Less syncing in shared spaces:** after someone reordered a group, two devices could keep syncing over and over. Now each device keeps its own order.
+
+Please update all your PCs, and ask the people in your shared spaces to update too: the last two only work fully once everyone has this version.
+
+## 1.12.1 (28 Dec 2026)
+
+- **Your groups stay:** a PC set to **Only what I choose** could remove your groups from all your PCs. It no longer does. Your lists were never affected. If a group is gone, make it again and move its lists into it.
+- **New tasks stay in sight:** a task you added on one PC, while another PC completed the one next to it, could end up under **Completed**. Now it stays where you put it. To bring back one that is already there, tick it and untick it.
+- **Less syncing:** two PCs no longer sync over and over after you reorder the lists in a group.
+- **Hidden from agents:** a list you hid could become readable for AI agents: on a PC that got it for the first time, or on all your PCs if the hidden group it was in got removed. Both are fixed. If you use this, please check on each PC that everything you want hidden still is.
+
+Please update every PC that syncs with you, first of all one set to **Only what I choose**.
+
 ## 1.12.0 (28 Dec 2026)
 
 - **Much faster sync:** setting up sync on a PC takes about a third of the time it did, and everyday changes reach your other PCs sooner. If your Google Drive or OneDrive is full, Flint now says which lists are waiting. They stay safe on your PC and sync by themselves once there's room.

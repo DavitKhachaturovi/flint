@@ -57,7 +57,10 @@ export interface Landing {
   readonly item: Omit<SyncedItem, 'localName'> | null;
   /** The hash of its base until then: with any other one, the list was synced since. */
   readonly base: string | null;
-  /** It was written: anything else there now was typed since. */
+  /**
+   * It was written: anything else there now was typed since. False: it surely wasn't (`look`). Not
+   * said: a stop came in between, and only its text can tell.
+   */
   readonly written?: boolean;
   /** What it goes back to if a list of the merge leaves, when that isn't `before`. */
   readonly undo?: string | null;
@@ -115,7 +118,8 @@ export interface SyncState {
   /** Attachments known in Drive, by name: the file's ID and revision. */
   attachments: Record<string, { readonly fileId: string; readonly revision: string }>;
   /** groups.json as last synced (the base of the group merge). */
-  groups: SyncedGroup[];
+  /** `stopped`: it was stopped here since: missing here now, it wasn't deleted (D-202). */
+  groups: (SyncedGroup & { readonly stopped?: true })[];
   /** Linked files of synced lists: list ID → `file:///` target → where it is. */
   linked: Record<string, Record<string, LinkedFile>>;
   /** "No longer synced: removed from Drive on another device" (D-161), by list ID. */
@@ -229,7 +233,13 @@ export function readState(text: string | null): SyncState {
     state.stopped = list(value.stopped);
     state.items = record(value.items);
     state.attachments = record(value.attachments);
-    state.groups = Array.isArray(value.groups) ? value.groups : [];
+    // Only those that sync here: Flint 1.12.0 and older noted every one there (D-202).
+    state.groups = (Array.isArray(value.groups) ? value.groups : []).filter(
+      (group: SyncedGroup | null) =>
+        typeof group?.id === 'string' &&
+        !state.stopped.includes(group.id) &&
+        (state.mode !== 'chosen' || state.chosen.includes(group.id)),
+    );
     state.linked = record(value.linked);
     state.notices = list(value.notices);
     state.removals = list(value.removals);

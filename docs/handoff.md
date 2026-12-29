@@ -2,11 +2,19 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0. 1.12.0: released (28 Dec 2026)
+## 0. 1.12.3: released (29 Dec 2026)
 
-`main` and `v1.12.0` are at `b198ed1`: faster sync and full-drive messages (D-199), Davit's two feedback rounds (D-198, D-200).
+`main` and `v1.12.3` are at `f5f5826`: moving the Flint folder (D-209; tried by Davit in a test copy), a list brought back by Undo in a space (D-208), the rest of D-202, node-forge 1.5.0 (D-30).
 
-**Under way, each in its own session:** (1) sync: the rare lost words of 06 §0, two `compat.json` with one listed late, then a small edit sent with fewer waits, only if every check stays; reviewed before a release. (2) How notes are saved (D-201): a save that fails is really tried again and said when it is given up, no letter lost between two windows with slow saves. (3) Flint for Android: the check on Davit's phone (06, "Everything that needs Davit's phone"), then its own sync (A3).
+**Next:** Flint for Android goes on with its own sync (A3), Google Drive first, in its separate development folder; Davit's real lists only with Davit's OK. Nothing is under way for the desktop app; what is known and rare is in docs/06 §0.
+
+## 0-1. 1.12.2: released (29 Dec 2026)
+
+`main` and `v1.12.2` were at `13b8471`: saves that fail (D-201), Source mode (D-203), Hidden from agents (D-204), pictures in mini mode and the zoom cursor (D-205), a space's groups (D-206), IDs of six characters (D-207).
+
+## 0a. 1.12.1: released (28 Dec 2026)
+
+`main` and `v1.12.1` were at `0641dcc`: urgent sync faults only (D-202), from the branch `release-1.12.1` with a pull request for its CI, as 1.9.1.
 
 ## 0b. 1.11.0: released (25 Dec 2026)
 

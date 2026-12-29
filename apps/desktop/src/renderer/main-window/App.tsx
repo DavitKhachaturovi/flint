@@ -957,6 +957,27 @@ export function App(): ReactElement {
       { dismiss: { label: 'Later' }, ms: UPDATE_TOAST_MS },
     );
   }, [updates, onScreen, showToast]);
+  // D-209: a move of the Flint folder that came to nothing says so, once the window is seen.
+  useEffect(() => {
+    if (!onScreen) return;
+    void window.flintMain.folderMoveProblem().then((problem) => {
+      if (problem) showToast(problem, false, undefined, { dismiss: { label: 'OK' }, ms: 60_000 });
+    });
+  }, [onScreen, showToast]);
+  // D-201: Restart to update never does nothing without a word.
+  useEffect(() => {
+    window.flintMain.onRestartState((state) => {
+      if (state === 'over') return hideToast();
+      if (state === 'waiting')
+        return showToast('Saving first, then Flint restarts', false, undefined, { ms: 25_000 });
+      showToast(
+        'Flint didn’t restart: something is still being saved',
+        false,
+        { label: 'Try again', run: () => void window.flintMain.updatesRestart() },
+        { dismiss: { label: 'Later' }, ms: UPDATE_TOAST_MS },
+      );
+    });
+  }, [hideToast, showToast]);
   /** Opens the sync card; null while its button isn't on screen. */
   const showSyncCard = useRef<(() => void) | null>(null);
   /** D-199: full drives already told about: again only once there was room in between. */
@@ -1266,9 +1287,11 @@ export function App(): ReactElement {
     // A reminder's Open (D-91): its list, the task scrolled into view, selected and flashed once
     // the rows are there; the panel shows it on wide screens, the body stays closed.
     // D-109: from mini mode a note (no task) opens as a place.
-    window.flintMain.onReveal(({ listId: id, key }) => {
+    window.flintMain.onReveal(({ listId: id, key, picture }) => {
       if (key) revealRef.current(id, key);
       else goRef.current({ list: id, page: null });
+      // D-205: a picture clicked in mini mode, over its note.
+      if (picture) setLightbox({ images: picture.images, start: picture.index });
     });
     // APP-11, D-100: the tray's Settings; D-67: the animation speed, now and when it changes.
     window.flintMain.onShowSettings((section) => {
@@ -7852,6 +7875,8 @@ export function App(): ReactElement {
           )}
           {lightbox && (
             <Lightbox
+              // Another picture asked for while one shows (from mini): that one, from the start.
+              key={`${lightbox.start}:${lightbox.images.join()}`}
               images={lightbox.images}
               start={lightbox.start}
               onClose={() => setLightbox(null)}

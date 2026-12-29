@@ -376,6 +376,16 @@ body {
   animation: panel-crossfade var(--fl-dur-state) ease;
 }
 
+/* NOTE-09, D-203: Source mode's line, in the card's compact size (no gap in this column). */
+.mini-note .note-source {
+  --note-source-gap: 0px;
+
+  height: 22px;
+  margin: 0 0 4px;
+  padding: 0;
+  font-size: var(--fl-size-label);
+}
+
 /* The main window's note editor, compact: lined up with the title, a sticky note's height. */
 .note-editor.mini-editor {
   min-height: 96px;

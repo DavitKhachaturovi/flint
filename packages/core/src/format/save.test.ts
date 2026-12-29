@@ -6,22 +6,16 @@ import { ensureFlintHeader, prepareForSave, setFrontmatterValues } from './save.
 
 const NOW = { year: 2026, month: 10, day: 29, hour: 14, minute: 30, second: 0 };
 
-/** Deterministic randomness for tests. */
-function sequence(...values: number[]): () => number {
-  let index = 0;
-  return () => values[index++ % values.length] ?? 0;
-}
-
 describe('generateId', () => {
-  it('makes 4-character lowercase base-36 IDs', () => {
-    expect(generateId(() => false)).toMatch(/^[a-z0-9]{4}$/);
+  it('makes 6-character lowercase base-36 IDs (D-161)', () => {
+    for (let n = 0; n < 50; n++) expect(generateId(() => false)).toMatch(/^[a-z0-9]{6}$/);
   });
 
-  it('retries on collisions and grows only when 4 characters keep colliding', () => {
-    expect(generateId((id) => id === '0000', sequence(0, 0, 0, 0, 0.5, 0.5, 0.5, 0.5))).toBe(
-      'iiii',
-    );
-    expect(generateId((id) => id.length < 5, Math.random)).toMatch(/^[a-z0-9]{5}$/);
+  it('picks again when one is taken', () => {
+    let calls = 0;
+    // The first six numbers give "000000", the next ones "iiiiii".
+    const random = (): number => (calls++ < 6 ? 0 : 0.5);
+    expect(generateId((id) => id === '000000', random)).toBe('iiiiii');
   });
 });
 
@@ -67,7 +61,7 @@ describe('prepareForSave (docs/04 §3, D-28)', () => {
 
   it('stamps completion on tasks checked outside Flint', () => {
     expect(saved).toMatch(
-      /- \[x\] Checked by hand above the heading, no completion field \[completion:: 2026-10-29T14:30\] \[id:: [a-z0-9]{4}\]\n/,
+      /- \[x\] Checked by hand above the heading, no completion field \[completion:: 2026-10-29T14:30\] \[id:: [a-z0-9]{6}\]\n/,
     );
   });
 
@@ -96,7 +90,7 @@ describe('prepareForSave (docs/04 §3, D-28)', () => {
     });
     expect([...renamed.keys()]).toEqual(['a1b2']);
     expect(serializeDocument(replaced)).toMatch(
-      /^- \[ \] a \[id:: (?!a1b2)[a-z0-9]{4}\]\n- \[ \] b \[id:: c3d4\]\n$/,
+      /^- \[ \] a \[id:: (?!a1b2)[a-z0-9]{6}\]\n- \[ \] b \[id:: c3d4\]\n$/,
     );
   });
 });

@@ -66,6 +66,7 @@ export class UnwrittenFile {
   private next: readonly UnwrittenEntry[] | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly again: number;
+  private refused = false;
   /** Whether what it was last given is on disk. */
   safe = true;
 
@@ -100,10 +101,14 @@ export class UnwrittenFile {
           await mkdir(dirname(this.path), { recursive: true });
           await writeFileAtomic(this.path, JSON.stringify(now), {
             tempDirectory: join(dirname(this.path), 'tmp'),
+            // Refused the last time: one try, so a quit needn't wait for it.
+            ...(this.refused && { once: true }),
           });
         }
+        this.refused = false;
         if (this.next === null) this.safe = true;
       } catch (error) {
+        this.refused = true;
         this.log(`unwritten changes not kept for the next start: ${String(error)}`);
         // Neither lost for the next start, nor left behind once they are written.
         if (this.next === null) {

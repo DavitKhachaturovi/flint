@@ -500,7 +500,30 @@
   border-radius: var(--fl-radius-tile);
   box-shadow: 0 0 0 1px var(--fl-edge-card);
   object-fit: contain;
+}
+
+/* D-205: only a picture that is there can be seen large. Flint's own cursor (docs/09), drawn at each
+   scaling; its hot spot in the lens. High contrast keeps the system's (a larger Windows cursor too:
+   the desktop app's cursor-size.ts). */
+.cm-fl-image img.fl-loaded,
+.body-view img.fl-loaded {
   cursor: zoom-in;
+  cursor:
+    image-set(
+        url('./cursors/zoom-in-32.png') 1x,
+        url('./cursors/zoom-in-48.png') 1.5x,
+        url('./cursors/zoom-in-64.png') 2x,
+        url('./cursors/zoom-in-96.png') 3x
+      )
+      6 6,
+    zoom-in;
+}
+
+@media (forced-colors: active) {
+  .cm-fl-image img.fl-loaded,
+  .body-view img.fl-loaded {
+    cursor: zoom-in;
+  }
 }
 
 .cm-fl-image.missing {

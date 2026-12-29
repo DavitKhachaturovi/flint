@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { UnsavedState } from '../shared/ipc.js';
-import { beforeLosing, named, UnsavedNotice, type WaitingList } from './unsaved.js';
+import {
+  beforeLosing,
+  named,
+  UnsavedNotice,
+  type QuitAnswer,
+  type WaitingList,
+} from './unsaved.js';
 
 const waiting = (name: string, since: number): WaitingList => ({
   listId: name.toLowerCase(),
@@ -54,20 +60,42 @@ describe('saying that something isn’t saved (D-201)', () => {
   });
 
   it('before quitting: asks only while something is nowhere on disk, again after each answer but Quit', async () => {
-    const answers = ['again', 'copy', 'quit'] as const;
+    const answers: QuitAnswer[] = ['again', 'copy', 'quit'];
     let at = 0;
     const copy = vi.fn(() => Promise.resolve());
     const ask = vi.fn(() => Promise.resolve(answers[at++] ?? 'quit'));
-    await beforeLosing({ lost: () => Promise.resolve(['Trip', 'Work', 'Home']), ask, copy });
+    const three = (): Promise<string[]> => Promise.resolve(['Trip', 'Work', 'Home']);
+    expect(await beforeLosing({ lost: three, ask, copy })).toBe(true);
     expect(ask).toHaveBeenCalledTimes(3);
-    expect(ask).toHaveBeenCalledWith('“Trip” and 2 others');
+    expect(ask).toHaveBeenCalledWith('“Trip” and 2 others', false);
     expect(copy).toHaveBeenCalledTimes(1);
     // Room was made: the second look finds nothing.
     const lost = [['Trip'], []];
     ask.mockClear();
     at = 0;
-    await beforeLosing({ lost: () => Promise.resolve(lost.shift() ?? []), ask, copy });
+    expect(await beforeLosing({ lost: () => Promise.resolve(lost.shift() ?? []), ask, copy })).toBe(
+      true,
+    );
     expect(ask).toHaveBeenCalledTimes(1);
+    // The clipboard refused: said, and asked again; never taken for a yes.
+    const failing: [string, boolean][] = [];
+    const next: QuitAnswer[] = ['copy', 'copy', 'stay'];
+    const refused = [true, false];
+    expect(
+      await beforeLosing({
+        lost: three,
+        ask: (names, copyFailed) => {
+          failing.push([names, copyFailed]);
+          return Promise.resolve(next.shift() ?? 'quit');
+        },
+        copy: () => (refused.shift() ? Promise.reject(new Error('busy')) : Promise.resolve()),
+      }),
+    ).toBe(false);
+    expect(failing.map(([, copyFailed]) => copyFailed)).toEqual([false, true, false]);
+    // Keep Flint open.
+    expect(await beforeLosing({ lost: three, ask: () => Promise.resolve('stay'), copy })).toBe(
+      false,
+    );
     expect(named(['Trip', 'Work'])).toBe('“Trip” and “Work”');
   });
 });

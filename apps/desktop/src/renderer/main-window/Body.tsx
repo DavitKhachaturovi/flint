@@ -260,9 +260,11 @@ function BodyView(props: {
           return;
         }
         const image = (event.target as HTMLElement).closest('img');
+        // D-205: one still loading has nothing to show large yet.
+        if (image && image.naturalWidth === 0) return;
         if (image && onImage && box.current) {
           const all = [...box.current.querySelectorAll('img')].filter(
-            (item) => !item.closest('.fl-media.missing'),
+            (item) => !item.closest('.fl-media.missing') && item.naturalWidth > 0,
           );
           onImage(
             all.map((item) => item.getAttribute('src') ?? ''),

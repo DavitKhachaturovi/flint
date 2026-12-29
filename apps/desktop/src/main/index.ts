@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
-import { basename, dirname, extname, isAbsolute, join } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path';
 import {
   app,
   BrowserWindow,
@@ -21,6 +21,7 @@ import {
   safeStorage,
   session,
   shell,
+  webContents,
 } from 'electron';
 import {
   Channels,
@@ -78,9 +79,15 @@ import {
   saveClipboard,
   type Selection,
 } from './capture/selection.js';
+import { keepLargeCursor } from './cursor-size.js';
 import { UnwrittenFile } from './storage/unwritten.js';
-import { beforeLosing, UnsavedNotice } from './unsaved.js';
-import type { UnsavedState } from '../shared/ipc.js';
+import { beforeLosing, named, UnsavedNotice, type QuitAnswer } from './unsaved.js';
+import type {
+  FolderChangeOutcome,
+  PictureView,
+  RestartState,
+  UnsavedState,
+} from '../shared/ipc.js';
 import { SnapshotStore } from './storage/snapshots.js';
 import { zipFolder } from './storage/zip.js';
 import { displayAccelerator } from '../shared/accelerator.js';
@@ -145,7 +152,8 @@ import {
   type AttachOutcome,
 } from './attachments.js';
 import { prepareFlintFolder } from './storage/flint-folder.js';
-import { checkFolder, clashes, copyFlintFolder } from './storage/folder-change.js';
+import { checkFolder, clashes, isWithin } from './storage/folder-change.js';
+import { copyForMove, finishMove, moveMessage } from './storage/folder-move.js';
 import { searchLists, searchTrash } from './search.js';
 import {
   compileLinkPatterns,
@@ -343,6 +351,18 @@ schemes.registerSchemesAsPrivileged([
  * recorded, never shown as a box on the screen (the tests fail on it); otherwise the box Electron
  * would show, as before.
  */
+/** D-205: pictures a page asks to see large: only Flint's own addresses. */
+function pictureView(value: unknown): PictureView | null {
+  const { images, index } = (value ?? {}) as { images?: unknown; index?: unknown };
+  if (!Array.isArray(images) || images.length > 5000 || typeof index !== 'number') return null;
+  const own = images.filter(
+    (each): each is string => typeof each === 'string' && each.startsWith(`${APP_SCHEME}://`),
+  );
+  return own.length === images.length && Number.isInteger(index) && index in own
+    ? { images: own, index }
+    : null;
+}
+
 let quittingApp = false;
 app.on('before-quit', () => {
   quittingApp = true;
@@ -558,9 +578,39 @@ async function start(): Promise<void> {
   if (tourAtStart.from !== null) log(`walkthrough from step ${tourAtStart.from + 1}`);
   if (tourInterrupted) log('walkthrough: the last one was cut short');
   const testData = testDataDirectory();
-  const folder = await prepareFlintFolder(
-    testData ? join(testData, 'Flint') : settings.flintFolder,
-  );
+  // A test run's folder is always inside its own data, also after a move.
+  let flintFolder =
+    testData && !isWithin(settings.flintFolder, testData)
+      ? join(testData, 'Flint')
+      : settings.flintFolder;
+  /** The setting; refused, it is as it was in memory too, or the next change would write it. */
+  const useFolder = async (path: string): Promise<void> => {
+    const before = settingsFile.current.flintFolder;
+    try {
+      await settingsFile.update({ flintFolder: path });
+    } catch (error) {
+      await settingsFile.update({ flintFolder: before }).catch(() => undefined);
+      throw error;
+    }
+  };
+  // DATA-07, D-209: a move is finished here, before anything of Flint can write to either folder.
+  const moveRecord = join(app.getPath('userData'), 'folder-move.json');
+  const move = await finishMove(
+    flintFolder,
+    async (path) => {
+      await useFolder(path);
+      // Forward, or back to the old one after a power cut: what this start opens.
+      flintFolder = path;
+    },
+    { record: moveRecord, log },
+  ).catch((error: unknown) => {
+    log(`Flint folder: the move wasn't finished: ${String(error)}`);
+    return null;
+  });
+  if (move) log(`Flint folder ${move.moved ? 'moved' : `not moved (${move.problem})`}: ${move.to}`);
+  /** Said once in the main window. */
+  let moveProblem = move && moveMessage(move, flintFolder);
+  const folder = await prepareFlintFolder(flintFolder);
   log(
     `Flint folder ${folder.folder}: ${folder.lists.length} lists, Inbox ${folder.inbox}${folder.inboxCreated ? ' (created)' : ''}`,
   );
@@ -647,7 +697,16 @@ async function start(): Promise<void> {
   // D-201: what a file couldn't take is kept in app data too, tried again by the workspace, on
   // waking up and at the next start.
   const unwrittenFile = new UnwrittenFile(join(app.getPath('userData'), 'unwritten.json'), log);
-  const unwrittenBefore = await unwrittenFile.load();
+  // D-209: what waited for the old folder's files waits for the new one's.
+  const unwrittenBefore = (await unwrittenFile.load()).map((entry) =>
+    move?.moved && isWithin(entry.path, move.from)
+      ? { ...entry, path: join(move.to, relative(move.from, entry.path)) }
+      : entry,
+  );
+  /** The ways out of Flint (D-201: each asks first when text would be lost); set below. */
+  let quitFlint = (): void => app.quit();
+  let restartToUpdate = (): void => undefined;
+  let leaveForAnotherFolder = (): Promise<boolean> => Promise.resolve(true);
   /** Told to the windows once they exist. */
   let tellUnsaved: (state: UnsavedState) => void = () => undefined;
   const unsaved = new UnsavedNotice((state) => tellUnsaved(state));
@@ -1331,7 +1390,7 @@ async function start(): Promise<void> {
   });
   // APP-03, D-106: Quit Flint from the palette (explicit, as the tray's).
   ipcMain.on(Channels.mainQuit, (event) => {
-    if (owns(event.sender)) app.quit();
+    if (owns(event.sender)) quitFlint();
   });
   // NAV-01, D-106: the Ctrl+K palette's search.
   ipcMain.handle(Channels.mainSearch, async (event, query: unknown, scope: unknown) => {
@@ -2025,7 +2084,28 @@ async function start(): Promise<void> {
     log(`give to Claude: ${outcome}`);
     return outcome;
   });
+  ipcMain.handle(Channels.mainFolderMoveProblem, (event) => {
+    if (!owns(event.sender)) return null;
+    const problem = moveProblem;
+    moveProblem = null;
+    return problem;
+  });
+  /** One change of the folder at a time; once it has worked, Flint restarts. */
+  let changingFolder = false;
   ipcMain.handle(Channels.mainChangeFolder, async (event, path: unknown, how: unknown) => {
+    if (changingFolder) return { ok: false, problem: 'Flint is changing its folder already.' };
+    changingFolder = true;
+    const outcome = await changeFolder(event, path, how).finally(() => {
+      changingFolder = false;
+    });
+    changingFolder = outcome?.ok === true && !testHooks;
+    return outcome;
+  });
+  const changeFolder = async (
+    event: Electron.IpcMainInvokeEvent,
+    path: unknown,
+    how: unknown,
+  ): Promise<FolderChangeOutcome | null> => {
     if (
       !owns(event.sender) ||
       typeof path !== 'string' ||
@@ -2039,6 +2119,20 @@ async function start(): Promise<void> {
       return { ok: false, problem: 'That folder has no Flint lists.' };
     if (how !== 'open' && check.state === 'flint')
       return { ok: false, problem: 'That folder already has Flint lists: open them instead.' };
+    // D-201: a move copies the files as they are: what one of them hasn't got would stay behind.
+    const leftBehind = async (): Promise<string | null> => {
+      if (how !== 'move' || (await workspace.retryUnwritten())) return null;
+      const names = workspace.unwrittenLists().map((each) => each.name);
+      return `${named(names)} ${names.length > 1 ? 'aren’t' : 'isn’t'} saved yet, so the folder wasn’t moved. Try again in a moment.`;
+    };
+    const waiting = await leftBehind();
+    if (waiting) return { ok: false, problem: waiting };
+    // D-201: Flint restarts on the other folder: not with text that is nowhere on disk.
+    if (!(await leaveForAnotherFolder()))
+      return { ok: false, problem: 'Something isn’t saved yet, so the folder wasn’t changed.' };
+    // A save still under way before is over now, and may have been refused.
+    const refused = await leftBehind();
+    if (refused) return { ok: false, problem: refused };
     if (how === 'move') {
       const clash = await clashes(folder.folder, path);
       if (clash)
@@ -2046,17 +2140,21 @@ async function start(): Promise<void> {
           ok: false,
           problem: `“${clash}” is already there. Use a Flint subfolder instead.`,
         };
-      const copied = await copyFlintFolder(folder.folder, path);
+      // D-209: Flint goes on on this folder until it has restarted; the next start brings along
+      // what was saved meanwhile, and only then uses the new one.
+      const copied = await copyForMove(folder.folder, path, { record: moveRecord });
       if (!copied.ok) {
-        log(`Flint folder not moved: ${copied.problem ?? ''}`);
-        return { ok: false, problem: copied.problem ?? 'Flint could not move its folder.' };
+        log(`Flint folder not moved: ${copied.problem}`);
+        return { ok: false, problem: `The folder wasn’t moved: ${copied.problem}.` };
       }
       log(`Flint folder copied to ${path}: ${copied.files} files, checked`);
-    } else if (how === 'fresh') await mkdir(path, { recursive: true });
-    await settingsFile.update({ flintFolder: path });
+    } else {
+      if (how === 'fresh') await mkdir(path, { recursive: true });
+      await useFolder(path);
+    }
     // D-119: a walkthrough goes on after the restart (step 1's Change…: at step 2).
     if (tour.running) await tour.restartAt(Math.max(1, tour.currentStep));
-    log(`Flint folder is now ${path} (${how}); restarting`);
+    log(`Flint folder: ${path} (${how}); restarting`);
     if (testHooks) {
       testHooks.relaunched = path;
       return { ok: true };
@@ -2074,7 +2172,7 @@ async function start(): Promise<void> {
       app.quit();
     }, 900);
     return { ok: true };
-  });
+  };
   // D-104: back from that restart: on Settings.
   if (process.argv.includes('--show-settings') && tourAtStart.from === null) {
     showMain();
@@ -2299,6 +2397,8 @@ async function start(): Promise<void> {
     },
     log,
   });
+  // D-205: a larger Windows cursor stays as its user set it.
+  void keepLargeCursor(app, () => webContents.getAllWebContents());
   void agents.start().catch((error: unknown) => log(`agents: start failed: ${String(error)}`));
   // AGENT-04: where Claude Code's skills are; a test run has its own home, never the user's.
   const testHome = testDataDirectory();
@@ -2512,21 +2612,170 @@ async function start(): Promise<void> {
     });
   });
 
-  const askBeforeLosing = async (names: string): Promise<'again' | 'copy' | 'quit'> => {
-    // Tests never show a dialog.
-    if (e2eHooks()) return 'quit';
-    const { response } = await dialog.showMessageBox({
-      type: 'warning',
-      message: `${names} ${names.includes(' and ') ? 'aren’t' : 'isn’t'} saved`,
-      detail:
-        'Flint couldn’t write the changes, nor keep a copy of them: the disk may be full. Make some room and try again, or copy the text first. If you quit now, the changes are lost.',
-      buttons: ['Try again', 'Copy text', 'Quit without saving'],
-      defaultId: 0,
-      cancelId: 0,
-      noLink: true,
-    });
-    return response === 1 ? 'copy' : response === 2 ? 'quit' : 'again';
+  /** D-201: the question before text that is nowhere on disk is lost; `staying`: still possible. */
+  let asking = false;
+  const askBeforeLosing = async (
+    names: string,
+    copyFailed: boolean,
+    staying: boolean,
+  ): Promise<QuitAnswer> => {
+    const message = `${names} ${names.includes(' and ') ? 'aren’t' : 'isn’t'} saved`;
+    const answers: readonly QuitAnswer[] = [staying ? 'stay' : 'again', 'copy', 'quit'];
+    const testing = e2eHooks();
+    let answer: QuitAnswer | 'open';
+    if (testing) {
+      // Tests never show a dialog.
+      (testing.quitQuestions ??= []).push(message);
+      answer = testing.quitAnswers?.shift() ?? 'quit';
+    } else {
+      const box: Electron.MessageBoxOptions = {
+        type: 'warning',
+        message,
+        detail:
+          (copyFailed
+            ? 'The text couldn’t be copied: another program is using the clipboard.\n\n'
+            : '') +
+          (staying
+            ? 'Flint couldn’t write the changes, nor keep a copy of them: the disk may be full. If you quit now, they are lost. Flint keeps trying while it is open.'
+            : 'Flint couldn’t write the changes, nor keep a copy of them: the disk may be full. Make some room and try again, or copy the text first. If you quit now, they are lost.'),
+        buttons: [staying ? 'Keep Flint open' : 'Try again', 'Copy text', 'Quit without saving'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      };
+      // In front of the main window: on its own it could open behind other programs.
+      asking = true;
+      if (!mainWindow.isDestroyed()) showMain();
+      const { response } = await (
+        mainWindow.isDestroyed()
+          ? dialog.showMessageBox(box)
+          : dialog.showMessageBox(mainWindow, box)
+      ).finally(() => {
+        asking = false;
+      });
+      answer = answers[response] ?? answers[0] ?? 'stay';
+    }
+    log(`asked before quitting: something isn’t saved anywhere; answer: ${answer}`);
+    if (answer === 'open') return new Promise(() => undefined);
+    return answer;
   };
+  /** The changes that may be lost, by list: said to the question; newer ones are asked about. */
+  let givenUp: ReadonlyMap<string, string> = new Map();
+  const stillWanted = (): ReturnType<typeof workspace.unwrittenLists> =>
+    workspace.unwrittenLists().filter((each) => givenUp.get(each.path) !== each.result);
+  const askIfLost = (staying: boolean): Promise<boolean> =>
+    beforeLosing({
+      lost: async () => {
+        // None, or all of them given up already.
+        if (stillWanted().length === 0) return [];
+        await unwrittenFile.settled();
+        if (unwrittenFile.safe) return [];
+        await workspace.retryUnwritten();
+        unwrittenFile.set(workspace.unwrittenAll());
+        await unwrittenFile.settled();
+        if (unwrittenFile.safe) return [];
+        return stillWanted().map((each) => each.name);
+      },
+      ask: async (names, copyFailed) => {
+        const answer = await askBeforeLosing(names, copyFailed, staying);
+        if (answer === 'quit')
+          givenUp = new Map(workspace.unwrittenLists().map((each) => [each.path, each.result]));
+        return answer;
+      },
+      copy: () =>
+        copyText(
+          workspace
+            .unwrittenLists()
+            .map((each) => unsaved.text(each.listId) ?? '')
+            .join('\n\n'),
+        ),
+    });
+  /** Until when a way out that may go counts as going (its quit comes a moment later). */
+  let goingUntil = 0;
+  /** The question, once for all who want to leave at the same time. */
+  let question: Promise<boolean> | null = null;
+  /**
+   * D-201: every way out of Flint asks this first, while all of it still runs: `go`, `stay` (the
+   * answer), `quitting` (already, by another way), or `busy`. What is being written is waited for, as
+   * text just typed may be refused only now: at most 3 s for a quit, which waits and asks once more;
+   * `last`: the only chance to ask (an update's installer starts, another folder is used), so
+   * `busy` rather than going without knowing. Each waits for itself: a Quit never for an update.
+   */
+  const mayLeave = async (last = false): Promise<'go' | 'stay' | 'busy' | 'quitting'> => {
+    const under = (): boolean => quitSaves !== 'no' || Date.now() < goingUntil;
+    // The question is open: to it.
+    if (asking && !mainWindow.isDestroyed()) showMain();
+    // Quitting already: it goes on by itself, and what was answered isn't asked again.
+    if (under()) return 'quitting';
+    const settled = await Promise.race([
+      workspace.settled().then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), last ? 20_000 : 3000)),
+    ]);
+    if (under()) return 'quitting';
+    if (!settled && last) {
+      log('not leaving: what is being written takes too long');
+      return 'busy';
+    }
+    if (!question) {
+      // An earlier "Quit without saving" that came to nothing (the folder wasn't changed) is over.
+      givenUp = new Map();
+      question = askIfLost(true)
+        .catch((error: unknown) => {
+          log(`before quitting: ${String(error)}`);
+          return true;
+        })
+        .finally(() => {
+          question = null;
+        });
+    }
+    if (!(await question)) return 'stay';
+    // Until it goes; never for good, or an installer that didn't start would leave no way to quit.
+    goingUntil = Date.now() + 10_000;
+    return 'go';
+  };
+  quitFlint = () => void mayLeave().then((may) => may === 'go' && app.quit());
+  /** Restart to update is waiting (one press or several). */
+  let restarting = false;
+  restartToUpdate = () => {
+    if (restarting) {
+      // To the question it waits for.
+      if (asking && !mainWindow.isDestroyed()) showMain();
+      return;
+    }
+    restarting = true;
+    const say = (state: RestartState): void => {
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send(Channels.mainRestartState, state);
+    };
+    // Said only when it takes a while.
+    let waiting = false;
+    const timer = setTimeout(() => {
+      // Not beside the question: that isn't waiting for a save.
+      if (question) return;
+      waiting = true;
+      say('waiting');
+    }, 1000);
+    void mayLeave(true)
+      .then((may) => {
+        if (may === 'busy') {
+          // Also from the tray, with the window hidden: what was asked for didn't happen.
+          if (!mainWindow.isVisible()) showMain();
+          say('busy');
+        } else if (waiting) say('over');
+        if (may === 'go') updates?.restart();
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        restarting = false;
+      });
+  };
+  leaveForAnotherFolder = async () => {
+    const may = (await mayLeave(true)) === 'go';
+    // Copying a folder may take minutes: a Quit meanwhile quits (the old folder is still the one).
+    goingUntil = 0;
+    return may;
+  };
+  const quitHooks = e2eHooks();
+  if (quitHooks) quitHooks.quit = quitFlint;
 
   // D-138: a quit waits (at most 3 s) for what is still being written: a capture handed over a
   // moment ago, the draft Esc just sent, a list change, the pins and Today's order.
@@ -2558,25 +2807,8 @@ async function start(): Promise<void> {
     void Promise.race([saved, cap])
       // D-201: a full disk may have refused both the file and Flint's own copy.
       .then(() =>
-        beforeLosing({
-          lost: async () => {
-            if (workspace.unwrittenLists().length === 0) return [];
-            await unwrittenFile.settled();
-            if (unwrittenFile.safe) return [];
-            await workspace.retryUnwritten();
-            unwrittenFile.set(workspace.unwrittenAll());
-            await unwrittenFile.settled();
-            return unwrittenFile.safe ? [] : workspace.unwrittenLists().map((each) => each.name);
-          },
-          ask: askBeforeLosing,
-          copy: () =>
-            copyText(
-              workspace
-                .unwrittenLists()
-                .map((each) => unsaved.text(each.listId) ?? '')
-                .join('\n\n'),
-            ),
-        }),
+        // Nearly always asked already (`mayLeave`); some of Flint has stopped: no way back from here.
+        askIfLost(false),
       )
       .catch((error: unknown) => log(`quitting: ${String(error)}`))
       .then(() => {
@@ -2866,8 +3098,8 @@ async function start(): Promise<void> {
       if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send);
       else send();
     },
-    quit: () => app.quit(),
-    restartToUpdate: () => updates?.restart(),
+    quit: () => quitFlint(),
+    restartToUpdate: () => restartToUpdate(),
   });
   // APP-06, D-136: updates from GitHub Releases. Installed builds only; test runs get a fake that
   // contacts nothing; development and benchmark builds have none (Settings says so).
@@ -3594,7 +3826,7 @@ async function start(): Promise<void> {
     if (owns(event.sender)) void updates?.check();
   });
   ipcMain.handle(Channels.mainUpdatesRestart, (event) => {
-    if (owns(event.sender)) updates?.restart();
+    if (owns(event.sender)) restartToUpdate();
   });
   ipcMain.handle(Channels.mainUpdatesToastSeen, (event) => {
     if (owns(event.sender)) updates?.toastSeen();
@@ -3894,10 +4126,19 @@ async function start(): Promise<void> {
   // Open, double-click or Enter in mini: the main window at that place; mini stays.
   ipcMain.on(Channels.miniOpen, (event, place: unknown) => {
     if (!mini.owns(event.sender) || typeof place !== 'object' || place === null) return;
-    const { listId, key } = place as { listId?: unknown; key?: unknown };
+    const { listId, key, picture } = place as {
+      listId?: unknown;
+      key?: unknown;
+      picture?: unknown;
+    };
     if (typeof listId !== 'string') return;
     showMain();
-    const target = { listId, key: typeof key === 'string' ? key : '' };
+    const shown = pictureView(picture);
+    const target = {
+      listId,
+      key: typeof key === 'string' ? key : '',
+      ...(shown && { picture: shown }),
+    };
     const send = (): void => mainWindow.webContents.send(Channels.mainReveal, target);
     if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send);
     else send();

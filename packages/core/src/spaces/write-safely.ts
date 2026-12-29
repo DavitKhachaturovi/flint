@@ -139,9 +139,14 @@ export interface WriteOptions {
   /**
    * What this device had when it made the write still in the journal. When that write landed with
    * nothing beside it, the file has all of this: it is then the merge's base, and `landed` is called
-   * (its caller keeps it as the base) before anything else is written.
+   * (its caller keeps it as the base) before anything else is written. `older`: the base from before
+   * that write, when it is no longer `base`.
    */
-  readonly sent?: { readonly content: Uint8Array; landed(): Promise<void> };
+  readonly sent?: {
+    readonly content: Uint8Array;
+    readonly older?: Uint8Array;
+    landed(): Promise<void>;
+  };
 }
 
 /** A file's revisions as listed, with their contents read when needed. */
@@ -299,6 +304,8 @@ export async function writeSafely(
   };
   const pending = store.conditionalWrites ? null : ((await journal?.read()) ?? null);
   let content: Uint8Array;
+  /** What this device had synced before `mine` was changed. */
+  let synced = base;
   /** Whether no other device can be merging the same copies: nothing of ours was side by side. */
   let alone = true;
   if (pending) {
@@ -342,12 +349,13 @@ export async function writeSafely(
     if (plain && options.sent) {
       await options.sent.landed();
       from = options.sent.content;
+      synced = options.sent.older ?? base;
       alone = true;
       unsettled = [];
     }
     content = merge(from, mine, await holds(from, mine), current.ref.modifiedTime, {
       ...(written && { known: written }),
-      ...(base && from !== base && { synced: base }),
+      ...(synced && from !== base && { synced }),
       combine: alone ? 'arrival' : 'agreed',
     });
     for (const { from, own } of found) {
@@ -395,7 +403,10 @@ export async function writeSafely(
             combine: 'agreed',
           })
         : merge(had, content, await holds(had, content), uploaded, {
-            known: content,
+            // A list deleted when it was read may be back now: what was changed here is told by the
+            // copy synced. Nobody has `content` yet, unless a write of the last run landed.
+            ...(synced && { synced }),
+            ...(!alone && { known: content }),
             combine: alone ? 'arrival' : 'agreed',
           });
       continue;

@@ -26,6 +26,8 @@ import {
   type EditCommand,
   type ListAction,
   type ListActionOutcome,
+  type PictureView,
+  type RestartState,
   type UnsavedAction,
   type UnsavedState,
   type ListChange,
@@ -115,6 +117,10 @@ export const main = {
     return invoke(Channels.mainReserveId) as Promise<string | null>;
   },
   /** AGENT-01, D-198: Copy ID (a task, a list, a note). */
+  /** D-209: why the Flint folder wasn't moved at this start; answered once. */
+  folderMoveProblem(): Promise<string | null> {
+    return invoke(Channels.mainFolderMoveProblem) as Promise<string | null>;
+  },
   /** D-201: the lists and notes that couldn't be saved yet. */
   unsaved(): Promise<UnsavedState | null> {
     return invoke(Channels.mainUnsaved) as Promise<UnsavedState | null>;
@@ -272,6 +278,10 @@ export const main = {
   /** D-136: Check for updates; resolves when the check has started (the view follows). */
   updatesCheck(): Promise<void> {
     return invoke(Channels.mainUpdatesCheck) as Promise<void>;
+  },
+  /** D-201: Restart to update waits, or didn't restart. */
+  onRestartState(listener: (state: RestartState) => void): void {
+    ipcRenderer.on(Channels.mainRestartState, (_event, state: RestartState) => listener(state));
   },
   /** D-136: install the downloaded update and start again. */
   updatesRestart(): Promise<void> {
@@ -679,9 +689,16 @@ export const main = {
   onZoomed(listener: (factor: number) => void): void {
     ipcRenderer.on(Channels.mainZoomed, (_event, factor: number) => listener(factor));
   },
-  onReveal(listener: (target: { readonly listId: string; readonly key: string }) => void): void {
-    ipcRenderer.on(Channels.mainReveal, (_event, target: { listId: string; key: string }) =>
-      listener(target),
+  onReveal(
+    listener: (target: {
+      readonly listId: string;
+      readonly key: string;
+      readonly picture?: PictureView;
+    }) => void,
+  ): void {
+    ipcRenderer.on(
+      Channels.mainReveal,
+      (_event, target: { listId: string; key: string; picture?: PictureView }) => listener(target),
     );
   },
   /** REM-07, D-94: the missed-reminders toast's Open: show Today's Overdue card. */
