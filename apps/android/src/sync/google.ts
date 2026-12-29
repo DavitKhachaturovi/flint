@@ -45,7 +45,10 @@ export function googleDrive(email: string, signal: AbortSignal): GoogleDrive {
   };
   const guarded: HttpFetch = (url, init) => {
     if (!url.startsWith(HOST)) return Promise.reject(new Error(`not Google Drive: ${url}`));
-    return fetch(TEST === null ? url : url.replace(HOST, TEST), { ...init, signal });
+    // Never an answer Android saved earlier: an old one can say that the folder is in the trash.
+    // (Not `cache`: React Native would add a parameter to Google's address.)
+    const headers = { ...init?.headers, 'Cache-Control': 'no-store' };
+    return fetch(TEST === null ? url : url.replace(HOST, TEST), { ...init, headers, signal });
   };
   const pace = paces.get(email) ?? new RequestPace();
   paces.set(email, pace);
