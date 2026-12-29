@@ -625,7 +625,7 @@ function Sheets(props: {
   readonly onConverted: (id: string, mode: 'tasks' | 'note') => void;
   readonly onGone: (id: string) => void;
 }): ReactElement {
-  const { act, workspace, say, sync, syncView } = useFlint();
+  const { act, workspace, now, say, sync, syncView } = useFlint();
   /** One list, note or group on or off (SYNC-01); nothing while Drive isn't connected. */
   const syncChoice = (
     id: string,
@@ -784,6 +784,7 @@ function Sheets(props: {
     }
     case 'list': {
       const { list } = sheet;
+      const named = shownName(list.name, now);
       const inbox = list.id === INBOX;
       const items = workspace.listsView().items;
       const group =
@@ -797,7 +798,7 @@ function Sheets(props: {
       const other = list.mode === 'note' ? 'task list' : 'note';
       return (
         <ChoiceSheet
-          title={list.name}
+          title={named}
           onClose={onClose}
           choices={[
             ...(inbox
@@ -834,7 +835,7 @@ function Sheets(props: {
                   },
                 ]
               : []),
-            ...syncChoice(list.id, list.name),
+            ...syncChoice(list.id, named),
             {
               label: 'Duplicate',
               icon: 'copy',
@@ -857,7 +858,7 @@ function Sheets(props: {
                     icon: 'trash' as const,
                     onPress: () =>
                       Alert.alert(
-                        `Delete ${list.name}?`,
+                        `Delete ${named}?`,
                         syncView.synced.includes(list.id)
                           ? 'On all your devices. It goes to Trash for 30 days.'
                           : 'It goes to Trash for 30 days.',
@@ -888,7 +889,7 @@ function Sheets(props: {
         void act((flint) => flint.placeList(list.id, { group: to, index }));
       return (
         <ChoiceSheet
-          title={`Move ${list.name} to`}
+          title={`Move ${shownName(list.name, now)} to`}
           onClose={onClose}
           choices={[
             ...groups.map(({ id, name, lists }) => ({

@@ -88,7 +88,11 @@ export function Lists(props: {
         <Text numberOfLines={1} style={styles.name}>
           {name}
         </Text>
-        {(words !== null || untitled) && <Text style={styles.where}>{words ?? 'untitled'}</Text>}
+        {(untitled || words !== null) && (
+          <Text style={styles.where}>
+            {[untitled ? 'untitled' : null, words].filter(Boolean).join(' · ')}
+          </Text>
+        )}
         {syncView.conflicts[list.id] !== undefined && (
           <Icon name="cloudAlert" size={18} color={color.textHighlight} />
         )}

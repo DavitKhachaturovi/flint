@@ -9,6 +9,7 @@ import { color, font, radius, shadow } from '../theme';
 import { Icon } from '../ui/icons';
 import { Sheet } from '../ui/Sheet';
 import { Shorthand } from '../ui/Shorthand';
+import { shownName } from '../workspace/names';
 import { LINK, readShare } from '../workspace/share';
 import { INBOX } from '../workspace/workspace';
 import { ChoiceSheet } from './Sheets';
@@ -33,7 +34,10 @@ export function Share(props: {
     () => notes.find(({ id }) => id === appState().lastSharedNote)?.id ?? notes[0]?.id ?? '',
   );
   const parsed = workspace.parse(title, now);
-  const target = infos.find(({ id }) => id === (asNote ? noteId : listId))?.name;
+  const target = shownName(
+    infos.find(({ id }) => id === (asNote ? noteId : listId))?.name ?? '',
+    now,
+  );
   const link = LINK.exec(start.notes)?.[0];
   const onlyLink = link !== undefined && start.notes === link;
 
@@ -79,7 +83,7 @@ export function Share(props: {
         choices={infos
           .filter(({ mode }) => mode === (asNote ? 'note' : 'tasks'))
           .map(({ id, name }) => ({
-            label: name,
+            label: shownName(name, now),
             icon: asNote ? 'note' : id === INBOX ? 'inbox' : 'lists',
             on: id === (asNote ? noteId : listId),
             onPress: () => (asNote ? setNoteId : setListId)(id),
@@ -168,13 +172,13 @@ export function Share(props: {
           <Text style={styles.to}>to</Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`To ${target ?? ''}`}
+            accessibilityLabel={`To ${target}`}
             hitSlop={4}
             onPress={() => setChoosing(true)}
             style={({ pressed }) => [styles.target, pressed && styles.pressed]}
           >
             <Text numberOfLines={1} style={styles.targetText}>
-              {target ?? ''}
+              {target}
             </Text>
             <Icon name="down" size={12} color={color.textPrimary} weight={2.4} />
           </Pressable>

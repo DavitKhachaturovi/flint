@@ -124,6 +124,7 @@ export function Trash(props: { readonly onBack: () => void }): ReactElement {
                       </View>
                       <Button
                         size="small"
+                        tight
                         label="Restore"
                         hint={`Restore ${title}`}
                         onPress={() => void act((flint, at) => flint.restore(item.file, at))}

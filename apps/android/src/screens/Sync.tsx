@@ -8,6 +8,7 @@ import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon, type IconName } from '../ui/icons';
 import { Button, IconButton, Label } from '../ui/parts';
 import { Sheet, SheetRow } from '../ui/Sheet';
+import { shownName } from '../workspace/names';
 import type { ListSummary } from '../workspace/views';
 
 /** Sync's screens (SYNC-01, MOB-13): the sheet with its state, what syncs, and what to choose. */
@@ -145,7 +146,7 @@ export function SyncSheet(props: {
               <SheetRow
                 key={id}
                 icon="cloudAlert"
-                text={`${count} ${count === 1 ? 'conflict' : 'conflicts'} in ${name}`}
+                text={`${count} ${count === 1 ? 'conflict' : 'conflicts'} in ${shownName(name, now)}`}
                 onPress={() => {
                   props.onClose();
                   props.onOpen({ id, mode });
@@ -280,7 +281,7 @@ interface Choice {
 
 /** Choose what syncs: what is on this phone, and what your other devices sync that isn't. */
 export function ChooseSync(props: { readonly onBack: () => void }): ReactElement {
-  const { sync, syncView, workspace } = useFlint();
+  const { sync, syncView, workspace, now } = useFlint();
   const [ids, setIds] = useState<ReadonlySet<string>>(() =>
     // From Everything, what syncs now is what is chosen.
     syncView.mode === 'everything'
@@ -341,7 +342,7 @@ export function ChooseSync(props: { readonly onBack: () => void }): ReactElement
             key={id}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: on, disabled: implied }}
-            accessibilityLabel={name}
+            accessibilityLabel={shownName(name, now)}
             disabled={implied}
             onPress={() => toggle(id)}
             style={({ pressed }) => [
@@ -365,7 +366,7 @@ export function ChooseSync(props: { readonly onBack: () => void }): ReactElement
               color={color.textHeadingSoft}
             />
             <Text numberOfLines={1} style={styles.rowText}>
-              {name}
+              {shownName(name, now)}
             </Text>
             <View style={[styles.box, on && styles.boxOn]}>
               {on && <Icon name="check" size={14} color={color.strongFg} weight={3} />}
@@ -627,7 +628,8 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, fontFamily: font.regular, fontSize: 16, color: color.textBody },
   body: { fontFamily: font.regular, fontSize: 15.5, color: color.textBody },
   quiet: { fontFamily: font.regular, fontSize: 15.5, color: color.textSecondary },
-  value: { fontFamily: font.regular, fontSize: 14, color: color.textSecondary },
+  // 8 px before the chevron (mockup 14), in a row with 12 px between its parts.
+  value: { marginRight: -4, fontFamily: font.regular, fontSize: 14, color: color.textSecondary },
   actions: { gap: 10, paddingHorizontal: 16, paddingBottom: 14 },
   box: {
     width: 24,

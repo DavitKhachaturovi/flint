@@ -151,6 +151,8 @@ export function Button(props: {
   readonly primary?: boolean;
   /** Small in a row beside its words, large on the first screen (mockup 14). */
   readonly size?: 'small' | 'large';
+  /** A little narrower, beside longer words. */
+  readonly tight?: boolean;
   readonly icon?: IconName;
   readonly count?: number;
   readonly disabled?: boolean;
@@ -170,6 +172,7 @@ export function Button(props: {
       style={({ pressed }) => [
         styles.button,
         small && styles.buttonSmall,
+        props.tight && styles.buttonTight,
         large && styles.buttonLarge,
         props.primary && styles.buttonPrimary,
         (pressed || props.disabled) && styles.pressed,
@@ -311,6 +314,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.groundTile,
     boxShadow: 'none',
   },
+  buttonTight: { paddingHorizontal: 11 },
   buttonLarge: {
     minHeight: 54,
     borderRadius: 16,

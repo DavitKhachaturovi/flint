@@ -64,23 +64,32 @@ function Code(props: { readonly text: string }): ReactElement {
   );
 }
 
+/** Inline code this short is a tile of its own; longer, it wraps with the text. */
+const TILE_AT_MOST = 28;
+
 function Spans(props: { readonly spans: readonly Span[]; readonly active: boolean }): ReactElement {
   return (
     <>
-      {props.spans.map(({ text, bold, code, href }, index) => (
-        <Text
-          key={index}
-          style={[bold && styles.bold, code && styles.inline, href !== undefined && styles.link]}
-          {...(href !== undefined &&
-            props.active &&
-            /^(https?|mailto|tel):/i.test(href) && {
-              accessibilityRole: 'link',
-              onPress: () => void Linking.openURL(href).catch(() => undefined),
-            })}
-        >
-          {text}
-        </Text>
-      ))}
+      {props.spans.map(({ text, bold, code, href }, index) =>
+        code && text.length <= TILE_AT_MOST ? (
+          <View key={index} style={styles.tile}>
+            <Text style={styles.tileText}>{text}</Text>
+          </View>
+        ) : (
+          <Text
+            key={index}
+            style={[bold && styles.bold, code && styles.inline, href !== undefined && styles.link]}
+            {...(href !== undefined &&
+              props.active &&
+              /^(https?|mailto|tel):/i.test(href) && {
+                accessibilityRole: 'link',
+                onPress: () => void Linking.openURL(href).catch(() => undefined),
+              })}
+          >
+            {text}
+          </Text>
+        ),
+      )}
     </>
   );
 }
@@ -215,6 +224,16 @@ const styles = StyleSheet.create({
     color: color.textHighlight,
   },
   bold: { fontFamily: font.semibold, color: color.textHighlight },
+  // A view in a text stands on its line: moved down so that its words do.
+  tile: {
+    height: 21,
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+    borderRadius: 5,
+    backgroundColor: color.groundTile,
+    transform: [{ translateY: 5 }],
+  },
+  tileText: { fontFamily: font.mono, fontSize: 14, lineHeight: 18, color: color.textBody },
   inline: { fontFamily: font.mono, fontSize: 14, backgroundColor: color.groundTile },
   link: {
     color: color.textHighlight,

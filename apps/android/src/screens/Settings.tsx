@@ -60,7 +60,9 @@ function Row(props: {
       </View>
       {props.children}
       {props.onPress && !props.bare && (
-        <Icon name="chevron" size={12} color={color.textSecondary} weight={2.4} />
+        <View style={styles.chevron}>
+          <Icon name="chevron" size={12} color={color.textSecondary} weight={2.4} />
+        </View>
       )}
     </>
   );
@@ -434,6 +436,8 @@ const styles = StyleSheet.create({
   body: { fontFamily: font.regular, fontSize: 15.5, color: color.textBody },
   small: { fontFamily: font.regular, fontSize: size.meta, lineHeight: 16, color: color.textMuted },
   value: { fontFamily: font.regular, fontSize: 14, color: color.textSecondary },
+  /** 8 px after a value (mockup 14), in a row with 12 px between its parts. */
+  chevron: { marginLeft: -4 },
   mono: { fontFamily: font.mono },
   about: { flexDirection: 'row', marginHorizontal: 20, marginTop: 18 },
   aboutText: { fontFamily: font.regular, fontSize: size.meta, color: color.textMuted },

@@ -56,6 +56,7 @@ import {
   type LocalItem,
   type TaskTimes,
 } from '@flint/core/sync';
+import { shownName } from './names';
 import { search, type SearchResult } from './search';
 import {
   dayStamp,
@@ -377,7 +378,7 @@ export class Workspace {
     };
   }
 
-  search(query: string): SearchResult {
+  search(query: string, now = new Date()): SearchResult {
     const inbox = this.inboxOrNone();
     const lists = [...this.lists].sort((a, b) => Number(b === inbox) - Number(a === inbox));
     return search(
@@ -386,7 +387,8 @@ export class Workspace {
         const mode = this.modeOf(list);
         const { document } = list.file;
         const noteText = mode === 'note' ? serializeDocument(document).replace(HEADER, '') : '';
-        return { id: listId, name: listName, mode, document, noteText };
+        // A quick note as the Lists screen names it.
+        return { id: listId, name: shownName(listName, now), mode, document, noteText };
       }),
       query,
     );
