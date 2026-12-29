@@ -124,6 +124,26 @@ describe('a list (MOB-05)', () => {
     expect(await flint.editTitle('cc11', '  ', NOW)).toBeNull();
   });
 
+  it('moves a task to the ##list typed in its title, one undo with the rest (D-111)', async () => {
+    const { flint, text } = await open({ 'Infra.md': head('inf1') });
+    const done = await flint.editTitle('cc11', 'Rotate the keys !h ##infra', NOW);
+    expect(done).toMatchObject({ label: 'Moved to Infra', listId: 'inf1' });
+    expect(flint.task('cc11', NOW)).toMatchObject({
+      title: 'Rotate the keys',
+      priority: 'high',
+      listName: 'Infra',
+    });
+    await flint.undo(NOW);
+    expect(text('Unicorn.md')).toBe(UNICORN);
+    expect(text('Infra.md')).toBe(head('inf1'));
+    await flint.editTitle('cc11', 'Rotate the storage keys ##Later', NOW);
+    expect(text('Later.md')).toContain('Rotate the storage keys');
+    await flint.undo(NOW);
+    expect(text('Later.md')).toBeUndefined();
+    // Its own list: only the name goes from the title.
+    expect(await flint.editTitle('cc11', 'Rotate the storage keys ##unicorn', NOW)).toBeNull();
+  });
+
   it('edits a title from its source: links and formatting stay (LIST-02, MOB-14)', async () => {
     const line = 'Review [the PR](https://example.com/pr/42) **today**, \\[a::b]';
     const { flint, text } = await open({

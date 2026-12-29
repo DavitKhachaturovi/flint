@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactElement } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
+import { appState, saveAppState } from '../app-state';
 import { useFlint } from '../flint';
 import { color, duration, font, radius } from '../theme';
 import { Icon } from '../ui/icons';
 import { IconButton, Label } from '../ui/parts';
+import { shownName } from '../workspace/names';
+import { forgotten, recentPlaces, searched } from '../workspace/recent-places';
 import type { Found, Part } from '../workspace/search';
+import { INBOX } from '../workspace/workspace';
 
 /** MOB-11: names, tasks and note texts, the words that match shown bright. */
 export function Search(props: {
   readonly onBack: () => void;
   /** A list or a note; a match in a note's text opens it at that line (`found.line`). */
-  readonly onList: (found: Found) => void;
+  readonly onList: (found: Pick<Found, 'listId' | 'mode' | 'line'>) => void;
   readonly onTask: (key: string) => void;
 }): ReactElement {
   const { workspace, now } = useFlint();
@@ -21,6 +25,20 @@ export function Search(props: {
     // Looked again when a list changed (`now`).
     return workspace.search(query, now);
   }, [workspace, query, now]);
+  const [searches, setSearches] = useState<readonly string[]>(() => appState().searches ?? []);
+  const keep = (next: readonly string[]): void => {
+    setSearches(next);
+    saveAppState({ searches: next });
+  };
+  /** Before anything is typed, as the PC's Ctrl+K: where one was last. */
+  const [places] = useState(() =>
+    recentPlaces(
+      appState().places ?? [],
+      workspace.summaries().map((list) => ({ ...list, name: shownName(list.name, now) })),
+      (key) => workspace.task(key, now),
+    ),
+  );
+  const empty = query.trim() === '';
   // Once it has slid in: the keyboard over a moving screen stutters.
   useEffect(() => {
     const timer = setTimeout(() => field.current?.focus(), duration.page);
@@ -70,6 +88,103 @@ export function Search(props: {
         keyboardDismissMode="on-drag"
         contentContainerStyle={styles.content}
       >
+        {empty && searches.length > 0 && (
+          <Animated.View
+            entering={FadeIn.duration(duration.state)}
+            exiting={FadeOut.duration(duration.fast)}
+            layout={LinearTransition.duration(duration.state)}
+          >
+            <View style={styles.label}>
+              <Label>Recent searches</Label>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear recent searches"
+                hitSlop={14}
+                onPress={() => keep([])}
+              >
+                <Text style={styles.clear}>Clear</Text>
+              </Pressable>
+            </View>
+            <View style={styles.card}>
+              {searches.map((words, index) => (
+                <Animated.View
+                  key={words}
+                  exiting={FadeOut.duration(duration.fast)}
+                  layout={LinearTransition.duration(duration.state)}
+                  style={[styles.again, index > 0 && styles.line]}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Search for ${words}`}
+                    onPress={() => setQuery(words)}
+                    style={({ pressed }) => [styles.row, styles.grow, pressed && styles.pressed]}
+                  >
+                    <Icon name="clock" size={17} color={color.textMuted} />
+                    <Text numberOfLines={1} style={[styles.title, styles.grow]}>
+                      {words}
+                    </Text>
+                  </Pressable>
+                  <IconButton
+                    icon="close"
+                    size={14}
+                    tint={color.textMuted}
+                    label={`Forget ${words}`}
+                    onPress={() => keep(forgotten(searches, words))}
+                  />
+                </Animated.View>
+              ))}
+            </View>
+          </Animated.View>
+        )}
+        {empty && places.length > 0 && (
+          <Animated.View
+            entering={FadeIn.duration(duration.state)}
+            exiting={FadeOut.duration(duration.fast)}
+            layout={LinearTransition.duration(duration.state)}
+          >
+            <View style={styles.label}>
+              <Label>Recent</Label>
+            </View>
+            <View style={styles.card}>
+              {places.map(({ id, kind, name, detail }, index) => (
+                <Pressable
+                  key={`${kind}:${id}`}
+                  accessibilityRole="button"
+                  onPress={() =>
+                    kind === 'task'
+                      ? props.onTask(id)
+                      : props.onList({ listId: id, mode: kind, line: null })
+                  }
+                  style={({ pressed }) => [
+                    styles.row,
+                    index > 0 && styles.line,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Icon
+                    name={
+                      id === INBOX
+                        ? 'inbox'
+                        : kind === 'tasks'
+                          ? 'lists'
+                          : kind === 'note'
+                            ? 'note'
+                            : 'task'
+                    }
+                    size={17}
+                    color={color.textMuted}
+                  />
+                  <View style={styles.words}>
+                    <Text numberOfLines={1} style={[styles.title, styles.place]}>
+                      {name}
+                    </Text>
+                    {detail !== null && <Text style={styles.detail}>{detail}</Text>}
+                  </View>
+                </Pressable>
+              ))}
+            </View>
+          </Animated.View>
+        )}
         {groups.map(({ label, items, icon }) => (
           <Animated.View key={label} entering={FadeIn.duration(duration.fast)}>
             <View style={styles.label}>
@@ -80,7 +195,11 @@ export function Search(props: {
                 <Pressable
                   key={`${item.listId}:${item.id}`}
                   accessibilityRole="button"
-                  onPress={() => (icon === 'task' ? props.onTask(item.id) : props.onList(item))}
+                  onPress={() => {
+                    keep(searched(searches, query));
+                    if (icon === 'task') props.onTask(item.id);
+                    else props.onList(item);
+                  }}
                   style={({ pressed }) => [
                     styles.row,
                     index > 0 && styles.line,
@@ -151,7 +270,17 @@ const styles = StyleSheet.create({
   },
   field: { flex: 1, padding: 0, fontFamily: font.regular, fontSize: 16, color: color.textPrimary },
   content: { paddingBottom: 40 },
-  label: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 8 },
+  label: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 8,
+  },
+  clear: { fontFamily: font.regular, fontSize: 13, color: color.textSecondary },
+  grow: { flex: 1 },
+  again: { flexDirection: 'row', alignItems: 'center', paddingRight: 4 },
+  place: { color: color.textBody },
   card: {
     marginHorizontal: 16,
     overflow: 'hidden',

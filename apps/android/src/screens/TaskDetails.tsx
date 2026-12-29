@@ -3,13 +3,17 @@ import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react
 import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
+import { rememberList } from '../app-state';
 import { tick, useFlint } from '../flint';
 import { color, duration, font, shadow } from '../theme';
 import { Icon } from '../ui/icons';
+import { ListChoices } from '../ui/ListChoices';
 import { Check, Chip, IconButton, Label, PriorityMark, Stripe } from '../ui/parts';
 import { NotesPreview } from '../ui/NotesPreview';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
+import { Shorthand } from '../ui/Shorthand';
 import { Meta } from '../ui/TaskRow';
+import { readEdit, startEdit, toSave, typed, type TitleEdit } from '../workspace/title-edit';
 import type { TaskRow } from '../workspace/views';
 
 export type Picker = 'priority' | 'move' | 'reminder' | 'menu';
@@ -26,9 +30,11 @@ export function TaskDetails(props: {
 }): ReactElement {
   const { workspace, now, act, say } = useFlint();
   const task = workspace.task(props.taskKey, now);
-  /** The title being edited, as written in the file (LIST-02): what it was, and what it is now. */
-  const [editing, setEditing] = useState<{ readonly from: string; readonly text: string } | null>(
-    null,
+  /** The title being edited, as written in the file (LIST-02); null while it isn't. */
+  const [editing, setEditing] = useState<TitleEdit | null>(null);
+  const read = useMemo(
+    () => editing && readEdit(editing, (text) => workspace.parse(text, now)),
+    [editing, now, workspace],
   );
   const edit = useRef(0);
   const [subtask, setSubtask] = useState('');
@@ -58,7 +64,23 @@ export function TaskDetails(props: {
       </View>
     );
 
-  const { key, priority, reminder, subtasks } = task;
+  const { key, subtasks } = task;
+  // The chips say what the typed shorthand will do, before it is saved (CAP-04).
+  const {
+    priority: typedPriority,
+    reminderLabel,
+    target,
+  } = read?.parsed ?? {
+    priority: null,
+    reminderLabel: null,
+    target: { kind: 'inbox' } as const,
+  };
+  const priority = typedPriority ?? task.priority;
+  const reminder = reminderLabel === null ? task.reminder : { label: reminderLabel, state: 'on' };
+  const listText =
+    target.kind === 'new'
+      ? `New list ${target.name}`
+      : `# ${target.kind === 'existing' || target.kind === 'close-match' ? target.list.name : task.listName}`;
   const copy = subtasks.find((each) => each.key === reorder.lifted);
   const toggle = (row: TaskRow): void => {
     tick();
@@ -72,9 +94,14 @@ export function TaskDetails(props: {
     }
     // The new text stays until it is saved, or the old title would flash.
     const turn = edit.current;
-    void act((flint, at) => flint.editTitle(key, editing.text, at)).then(() => {
-      if (edit.current === turn) setEditing(null);
-    });
+    void act((flint, at) => flint.editTitle(key, toSave(editing), at))
+      .then((done) => {
+        if (done && done.listId !== task.listId) rememberList(done.listId);
+      })
+      .catch(() => say('That list couldn’t be made'))
+      .finally(() => {
+        if (edit.current === turn) setEditing(null);
+      });
   };
   const add = (): void => {
     if (subtask.trim() === '') return;
@@ -111,12 +138,11 @@ export function TaskDetails(props: {
             <TextInput
               accessibilityLabel="Title"
               // Without its markdown to read, with it to edit: links and formatting stay.
-              value={editing?.text ?? task.title}
               onFocus={() => {
                 edit.current += 1;
-                setEditing({ from: task.source, text: task.source });
+                setEditing(startEdit(task.source));
               }}
-              onChangeText={(text) => setEditing((now) => now && { ...now, text })}
+              onChangeText={(text) => setEditing((now) => now && typed(now, text))}
               // The keyboard's Done leaves the field too.
               onBlur={rename}
               multiline
@@ -125,38 +151,54 @@ export function TaskDetails(props: {
               cursorColor={color.accent}
               selectionColor={color.accent}
               style={[styles.title, task.done && styles.titleDone]}
-            />
+            >
+              <Shorthand text={editing?.text ?? task.title} tokens={read?.tokens ?? []} size={17} />
+            </TextInput>
           </View>
+          {editing && (
+            <View style={styles.choices}>
+              <ListChoices
+                line={editing.text}
+                onLine={(line) => setEditing((now) => now && typed(now, line, true))}
+              />
+            </View>
+          )}
           <View style={styles.chips}>
-            <Chip
-              large
-              empty={!priority}
-              label={`Priority: ${priority ?? 'none'}`}
-              text={priority ? priority[0]?.toUpperCase() + priority.slice(1) : 'Priority'}
-              {...(priority && { mark: <PriorityMark priority={priority} /> })}
-              onPress={() => props.onPick('priority', task)}
-            />
-            <Chip
-              large
-              label={`List: ${task.listName}`}
-              text={`# ${task.listName}`}
-              onPress={() => props.onPick('move', task)}
-            />
-            <Chip
-              large
-              empty={!reminder || reminder.state === 'off'}
-              label={`Reminder: ${reminder?.label ?? 'none'}`}
-              text={reminder?.label ?? 'Reminder'}
-              mark={
-                <Icon
-                  name="bell"
-                  size={14}
-                  color={reminder ? color.textPrimary : color.textSecondary}
-                  weight={2}
-                />
-              }
-              onPress={() => props.onPick('reminder', task)}
-            />
+            <Fresh words={priority ?? ''}>
+              <Chip
+                large
+                empty={!priority}
+                label={`Priority: ${priority ?? 'none'}`}
+                text={priority ? priority[0]?.toUpperCase() + priority.slice(1) : 'Priority'}
+                {...(priority && { mark: <PriorityMark priority={priority} /> })}
+                onPress={() => props.onPick('priority', task)}
+              />
+            </Fresh>
+            <Fresh words={listText}>
+              <Chip
+                large
+                label={`List: ${task.listName}`}
+                text={listText}
+                onPress={() => props.onPick('move', task)}
+              />
+            </Fresh>
+            <Fresh words={reminder?.label ?? ''}>
+              <Chip
+                large
+                empty={!reminder || reminder.state === 'off'}
+                label={`Reminder: ${reminder?.label ?? 'none'}`}
+                text={reminder?.label ?? 'Reminder'}
+                mark={
+                  <Icon
+                    name="bell"
+                    size={14}
+                    color={reminder ? color.textPrimary : color.textSecondary}
+                    weight={2}
+                  />
+                }
+                onPress={() => props.onPick('reminder', task)}
+              />
+            </Fresh>
             {links.map(({ label, href }) => (
               <Animated.View
                 key={href}
@@ -262,6 +304,19 @@ export function TaskDetails(props: {
   );
 }
 
+/** A chip whose words change while the title is typed fades into the new ones. */
+function Fresh(props: { readonly words: string; readonly children: ReactElement }): ReactElement {
+  return (
+    <Animated.View
+      key={props.words}
+      entering={FadeIn.duration(duration.base)}
+      layout={LinearTransition.duration(duration.base)}
+    >
+      {props.children}
+    </Animated.View>
+  );
+}
+
 /** A subtask's row: tap for its details, the box to complete, hold to move it or for its menu. */
 function Subtask(props: {
   readonly task: TaskRow;
@@ -304,6 +359,7 @@ const styles = StyleSheet.create({
   },
   content: { flexGrow: 1, paddingBottom: 90 },
   head: { flexDirection: 'row', gap: 14, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 14 },
+  choices: { paddingLeft: 60, paddingBottom: 12 },
   headCheck: { marginTop: 3 },
   title: {
     flex: 1,

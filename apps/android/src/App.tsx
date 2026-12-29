@@ -39,7 +39,7 @@ import {
   openExactAlarmSettings,
   takeOpenedReminder,
 } from '../modules/flint-reminders';
-import { appState, rememberList, saveAppState } from './app-state';
+import { appState, rememberList, rememberPlace, saveAppState } from './app-state';
 import { FlintProvider, tick, useFlint } from './flint';
 import { flintSystem, type Launch } from '../modules/flint-system';
 import { pickAttachments } from './attachments';
@@ -248,7 +248,10 @@ function Main(): ReactElement {
 
   const actions = useMemo<RowActions>(
     () => ({
-      open: (task) => push({ kind: 'task', key: task.key }),
+      open: (task) => {
+        rememberPlace(`task:${task.key}`);
+        push({ kind: 'task', key: task.key });
+      },
       toggle: (task) => void act((flint, at) => flint.setDone(task.key, !task.done, at)),
       move: (task) => setSheet({ kind: 'move', task }),
       remove: (task) => void act((flint, at) => flint.deleteTask(task.key, at)),
@@ -264,6 +267,7 @@ function Main(): ReactElement {
   const openList = (list: Pick<ListSummary, 'id' | 'mode'>, line: number | null = null): void => {
     // "No longer synced" was seen.
     if (syncView.notices.includes(list.id)) void sync.dismissNotice(list.id);
+    rememberPlace(`list:${list.id}`);
     push(
       list.mode === 'note'
         ? { kind: 'note', id: list.id, ...(line !== null && { line }) }
@@ -455,7 +459,10 @@ function Main(): ReactElement {
           <Search
             onBack={pop}
             onList={({ listId, mode, line }) => openList({ id: listId, mode }, line)}
-            onTask={(key) => push({ kind: 'task', key })}
+            onTask={(key) => {
+              rememberPlace(`task:${key}`);
+              push({ kind: 'task', key });
+            }}
           />
         );
       case 'trash':
