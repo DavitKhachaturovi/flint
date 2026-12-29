@@ -2,6 +2,14 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
+## 1.12.4 (29 Dec 2026)
+
+- **Undo in Triage:** Ctrl+Z after Keep now only goes back to the card you kept. Before, it also took back the change before it without showing you.
+- **Shared spaces:** a rare way to lose words or a tick is fixed, when a deleted list was restored right after Flint had been closed. If Flint can't tell which of two versions of a task is right, it keeps both, so you may now and then see a task twice.
+- **Fields that end with a backslash,** such as a folder path you typed into a task, stay fields when Flint saves the task.
+
+Please ask the people in your shared spaces to update too.
+
 ## 1.12.3 (29 Dec 2026)
 
 - **Moving your Flint folder is safe, even if something interrupts it:** what you write during the move comes along. If your PC shuts down halfway, Flint finishes the move at the next start or goes back to your old folder, and tells you.

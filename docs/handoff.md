@@ -2,7 +2,13 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0. 1.12.3: released (29 Dec 2026)
+## 0. 1.12.4: released (29 Dec 2026)
+
+`main` and `v1.12.4` are at `6594382`: undo in triage (D-214), old and unseen copies of a task in a space (D-211), fields that end with a backslash (D-210), Google Drive's client in core.
+
+**Next:** Flint for Android 1.0.0, released by its own tag (`android-v…`), prepared by its own session. Nothing is under way for the desktop app; what is known and rare is in docs/06 §0.
+
+## 0-0. 1.12.3: released (29 Dec 2026)
 
 `main` and `v1.12.3` are at `f5f5826`: moving the Flint folder (D-209; tried by Davit in a test copy), a list brought back by Undo in a space (D-208), the rest of D-202, node-forge 1.5.0 (D-30).
 

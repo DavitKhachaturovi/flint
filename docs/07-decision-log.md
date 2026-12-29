@@ -2021,7 +2021,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Tests:** both cases stopped before and after every step of the round, the second also stopped twice; the two runs that found them. The random runs can't show the price: nobody in them takes words out.
 
 ### D-212 — The phone's screens match mockup 14 (MOB-*)
-- **Date:** 29 Dec 2026 · **Status:** Decided (Davit: "exactly as the mockups"); the details below Proposed.
+- **Date:** 29 Dec 2026 · **Status:** Decided (Davit: "exactly as the mockups", and the note's name large on its page, not small in the header); the other details below Proposed.
 - **Compared** screen by screen, with the mockup's own content and at the phone's density. The mockup file's own rule for buttons (09 §12) is not part of the design.
 - **Changed:** the bottom bar over the whole width; the note's name large on its page, no longer small in the header; Save to Flint with the icon, the white segment and "to Inbox ⌄"; Settings with a switch, values at the right and one last line for the version, Privacy and What's new; the sync cloud in a list's and a note's header while it syncs; quick notes as "Quick note, 08:55", "untitled" beside them; Trash's counts and times; a hint in Inbox about swiping, until the first swipe; the line being written in on a soft strip; a stack trace in a task's notes in its grays; and sizes, spacing, edges, shadows and icons throughout.
 - **A quick note** that doesn't sync says "untitled · on this phone": the mockup's "untitled" alone would read as synced (MOB-01).
