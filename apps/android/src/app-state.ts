@@ -1,5 +1,6 @@
 import type { LinkPattern } from '@flint/core/links';
 import { File, Paths } from 'expo-file-system';
+import { usedList } from './workspace/recent-lists';
 import type { Rung } from './workspace/reminder-plan';
 
 /**
@@ -31,6 +32,10 @@ export interface AppState {
   readonly monoNotes?: readonly string[];
   /** The note something was shared to last (MOB-03). */
   readonly lastSharedNote?: string;
+  /** The task lists moved or captured to, last used first (CAP-05). */
+  readonly recentLists?: readonly string[];
+  /** The draft is for a note (CAP-12): its ID, `+` for a new one, or null for today's latest. */
+  readonly draftNote?: { readonly id: string | null } | null;
   /** The newest release seen, and when it was looked for (MOB-12). */
   readonly newest?: { readonly version: string; readonly at: number };
 }
@@ -57,3 +62,7 @@ export function saveAppState(change: AppState): void {
     // Harmless to lose: a full phone must not stop the user.
   }
 }
+
+/** Something was moved or captured to this list. */
+export const rememberList = (id: string): void =>
+  saveAppState({ recentLists: usedList(appState().recentLists ?? [], id) });

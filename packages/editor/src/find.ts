@@ -26,7 +26,7 @@ const ICON = {
 } as const;
 
 /** "2 of 5", or "No matches"; at most 999 are counted. */
-function countText(view: EditorView): string {
+export function countText(view: EditorView): string {
   const query = getSearchQuery(view.state);
   if (!query.valid || query.search === '') return '';
   const head = view.state.selection.main;
@@ -171,6 +171,26 @@ export function findInNote(): Extension {
     keymap.of([{ key: 'Mod-f', run: openSearchPanel, preventDefault: true }]),
   ];
 }
+
+/**
+ * Find with a bar of the app's own (the phone's, MOB-15): the words to look for. The match is the
+ * one at the cursor or the next after it, so typing on keeps the match while it still fits.
+ */
+export function findText(view: EditorView, text: string): void {
+  openSearchPanel(view);
+  view.dispatch({
+    selection: { anchor: view.state.selection.main.from },
+    effects: setSearchQuery.of(new SearchQuery({ search: text })),
+  });
+  if (text !== '') findNext(view);
+}
+
+/** The next match, or the previous one. */
+export const findAgain = (view: EditorView, way: 'next' | 'previous'): boolean =>
+  way === 'next' ? findNext(view) : findPrevious(view);
+
+/** The bar is closed: nothing is marked any more, the cursor stays on the last match. */
+export const endFind = (view: EditorView): boolean => closeSearchPanel(view);
 
 /** Ctrl+F on a note's page while the editor isn't focused: the find bar of the note there. */
 export function openFindIn(root: ParentNode): boolean {

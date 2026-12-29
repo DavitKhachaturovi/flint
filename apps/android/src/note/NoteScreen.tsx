@@ -14,11 +14,13 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
 import Animated, {
   Easing,
+  FadeIn,
   FadeOut,
   useAnimatedStyle,
   useReducedMotion,
@@ -27,7 +29,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { flintSystem } from '../../modules/flint-system';
 import { SyncButton } from '../screens/Sync';
-import { color, duration, font, size } from '../theme';
+import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon, type IconName } from '../ui/icons';
 import { NotesPreview } from '../ui/NotesPreview';
 import { IconButton } from '../ui/parts';
@@ -56,6 +58,8 @@ export interface NoteSession {
   readonly text: string;
   readonly mono: boolean;
   readonly readOnly: boolean;
+  /** The line it opens at, from 0 (MOB-14); null: its top. */
+  readonly line: number | null;
   /**
    * Saves it over `base`, the text the editor started from. What is stored then (a task's notes
    * lose the spaces around them), 'merged' with another device's change, or null: not saved (yet).
@@ -93,11 +97,14 @@ export function NoteScreen(props: {
   readonly device: string;
   readonly onBack: () => void;
   readonly onSync: () => void;
+  /** Find in the note (MOB-15): its bar is open. */
+  readonly finding: boolean;
+  readonly onFind: (on: boolean) => void;
   readonly onOpenFile: (link: string) => void;
   /** Asks for a photo or a file; its link, or null. */
   readonly onAttach: () => Promise<readonly string[]>;
 }): ReactElement {
-  const { session, links } = props;
+  const { session, links, finding } = props;
   const editor = useRef<NoteEditorHandle>(null);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -105,6 +112,7 @@ export function NoteScreen(props: {
   const [warm, setWarm] = useState(false);
   const [keyboard, setKeyboard] = useState(false);
   const [formats, setFormats] = useState('');
+  const [found, setFound] = useState('');
   const [note, setNote] = useState<OpenNote | null>(null);
   const [ready, setReady] = useState(0);
   const latest = useRef(props);
@@ -126,7 +134,14 @@ export function NoteScreen(props: {
     turn.current += 1;
     turns.current.set(turn.current, { session: next, base: text, stored: text });
     for (const old of turns.current.keys()) if (old < turn.current - 4) turns.current.delete(old);
-    setNote({ turn: turn.current, text, mono: next.mono, readOnly: next.readOnly });
+    setNote({
+      turn: turn.current,
+      text,
+      mono: next.mono,
+      readOnly: next.readOnly,
+      line: next.line,
+    });
+    setFound('');
     setFormats('');
   }, []);
 
@@ -164,6 +179,15 @@ export function NoteScreen(props: {
     setTimeout(back, LEAVE_MS);
   }, [back]);
 
+  const endFind = useCallback((): void => {
+    editor.current?.run('findEnd');
+    latest.current.onFind(false);
+  }, []);
+  // Opened from the note's menu: the keyboard goes from the text to the bar's field.
+  useEffect(() => {
+    if (finding) editor.current?.run('blur');
+  }, [finding]);
+
   useEffect(() => {
     if (id === undefined) return undefined;
     const listeners = [
@@ -174,7 +198,8 @@ export function NoteScreen(props: {
         if (state !== 'active') editor.current?.run('flush', 'away');
       }),
       BackHandler.addEventListener('hardwareBackPress', () => {
-        leave();
+        if (latest.current.finding) endFind();
+        else leave();
         return true;
       }),
     ];
@@ -182,7 +207,7 @@ export function NoteScreen(props: {
       listeners.forEach((listener) => listener.remove());
       setKeyboard(false);
     };
-  }, [id, leave]);
+  }, [endFind, id, leave]);
 
   // Stable, so the editor is told only of what changed.
   const calls = useMemo(
@@ -224,6 +249,7 @@ export function NoteScreen(props: {
         await flintSystem.showEditorKeyboard().catch(() => false);
       },
       onFormats: (now: string): Promise<void> => Promise.resolve(setFormats(now)),
+      onFound: (count: string): Promise<void> => Promise.resolve(setFound(count)),
       onOpenLink: async (href: string): Promise<void> => {
         if (/^(https?|mailto|tel):/i.test(href)) await Linking.openURL(href).catch(() => undefined);
       },
@@ -279,30 +305,46 @@ export function NoteScreen(props: {
         // The screen starts under the status bar; the keyboard is measured from the top.
         keyboardVerticalOffset={insets.top}
       >
-        <View style={styles.header}>
-          <IconButton icon="back" label="Back" size={22} onPress={leave} />
-          <View style={styles.space} />
-          {session?.synced && (
-            <SyncButton
-              onPress={() => {
-                editor.current?.run('blur');
-                props.onSync();
-              }}
-            />
-          )}
-          {session?.onMore && (
-            <IconButton
-              icon="more"
-              label="More"
-              onPress={() => {
-                // The menu may rename or delete it: what was typed is saved first.
-                editor.current?.run('flush', 'away');
-                editor.current?.run('blur');
-                session.onMore?.();
-              }}
-            />
-          )}
-        </View>
+        {finding ? (
+          <FindBar
+            found={found}
+            onText={(words) => editor.current?.run('find', words)}
+            onAgain={(way) => editor.current?.run(way)}
+            onClose={endFind}
+          />
+        ) : (
+          <Animated.View entering={FadeIn.duration(duration.base)} style={styles.header}>
+            <IconButton icon="back" label="Back" size={22} onPress={leave} />
+            <View style={styles.space} />
+            {session?.ofTask && (
+              <IconButton
+                icon="search"
+                label="Find in these notes"
+                onPress={() => props.onFind(true)}
+              />
+            )}
+            {session?.synced && (
+              <SyncButton
+                onPress={() => {
+                  editor.current?.run('blur');
+                  props.onSync();
+                }}
+              />
+            )}
+            {session?.onMore && (
+              <IconButton
+                icon="more"
+                label="More"
+                onPress={() => {
+                  // The menu may rename or delete it: what was typed is saved first.
+                  editor.current?.run('flush', 'away');
+                  editor.current?.run('blur');
+                  session.onMore?.();
+                }}
+              />
+            )}
+          </Animated.View>
+        )}
         <View style={styles.screen}>
           {warm && (
             <NoteEditorDom
@@ -319,7 +361,7 @@ export function NoteScreen(props: {
             />
           )}
           {/* The text at once, until the web view has it. */}
-          {session && note && ready !== note.turn && (
+          {session && note && note.line === null && ready !== note.turn && (
             <Animated.View
               exiting={FadeOut.duration(duration.fast)}
               pointerEvents="none"
@@ -332,7 +374,7 @@ export function NoteScreen(props: {
             </Animated.View>
           )}
         </View>
-        {keyboard && session && !session.readOnly && (
+        {keyboard && session && !session.readOnly && !finding && (
           <View style={styles.bar} accessibilityRole="toolbar" accessibilityLabel="Formatting">
             <ScrollView
               horizontal
@@ -379,6 +421,51 @@ export function NoteScreen(props: {
   );
 }
 
+/** MOB-15: find in the note, in place of its header: the words, which match it is, the next one. */
+function FindBar(props: {
+  readonly found: string;
+  readonly onText: (words: string) => void;
+  readonly onAgain: (way: 'findNext' | 'findPrevious') => void;
+  readonly onClose: () => void;
+}): ReactElement {
+  const [words, setWords] = useState('');
+  const { found, onAgain } = props;
+  const none = found === '' || found === 'No matches';
+  return (
+    <Animated.View entering={FadeIn.duration(duration.base)} style={[styles.header, styles.find]}>
+      <View style={styles.findBox}>
+        <TextInput
+          autoFocus
+          accessibilityLabel="Find in this note"
+          placeholder="Find in this note"
+          placeholderTextColor={color.textFaint}
+          cursorColor={color.accent}
+          selectionColor={color.accent}
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="search"
+          submitBehavior="submit"
+          value={words}
+          onChangeText={(text) => {
+            setWords(text);
+            props.onText(text);
+          }}
+          onSubmitEditing={() => {
+            if (!none) onAgain('findNext');
+          }}
+          style={styles.findField}
+        />
+        <Text accessibilityLiveRegion="polite" style={styles.findCount}>
+          {found}
+        </Text>
+      </View>
+      <IconButton icon="up" label="Previous match" onPress={() => onAgain('findPrevious')} />
+      <IconButton icon="down" label="Next match" onPress={() => onAgain('findNext')} />
+      <IconButton icon="close" label="Close find" size={18} onPress={props.onClose} />
+    </Animated.View>
+  );
+}
+
 const styles = StyleSheet.create({
   over: {
     position: 'absolute',
@@ -395,6 +482,26 @@ const styles = StyleSheet.create({
     paddingTop: 10,
   },
   space: { flex: 1 },
+  find: { paddingLeft: 16 },
+  findBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 44,
+    paddingHorizontal: 14,
+    borderRadius: radius.bar,
+    backgroundColor: color.groundCard,
+    boxShadow: shadow.ring,
+  },
+  findField: {
+    flex: 1,
+    height: 44,
+    padding: 0,
+    fontFamily: font.regular,
+    fontSize: 16,
+    color: color.textPrimary,
+  },
+  findCount: { fontFamily: font.mono, fontSize: 12, color: color.textMuted },
   title: {
     marginTop: 9.6,
     marginBottom: 11.6,

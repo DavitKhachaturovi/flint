@@ -64,7 +64,7 @@ export function MoveSheet(props: {
 const DAYS = 21;
 
 /** CAP-11, D-70: a day, then the time with wheels; it starts at the reminder's own time. */
-function DayAndTime(props: {
+export function DayAndTime(props: {
   readonly at: number | null;
   readonly onPick: (at: LocalDateTime) => void;
 }): ReactElement {

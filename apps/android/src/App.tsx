@@ -37,7 +37,7 @@ import {
   openExactAlarmSettings,
   takeOpenedReminder,
 } from '../modules/flint-reminders';
-import { appState, saveAppState } from './app-state';
+import { appState, rememberList, saveAppState } from './app-state';
 import { FlintProvider, useFlint } from './flint';
 import { flintSystem, type Launch } from '../modules/flint-system';
 import { pickAttachments } from './attachments';
@@ -70,7 +70,9 @@ import { INBOX } from './workspace/workspace';
 
 type Tab = 'today' | 'inbox' | 'lists';
 type Route =
-  | { readonly kind: 'list' | 'note'; readonly id: string }
+  | { readonly kind: 'list'; readonly id: string }
+  /** `line`: a line the search found, from 0 (MOB-14). */
+  | { readonly kind: 'note'; readonly id: string; readonly line?: number }
   | { readonly kind: 'task' | 'body'; readonly key: string }
   | { readonly kind: 'settings' | 'trash' | 'search' | 'links' | 'chooseSync' };
 type Named = Pick<ListSummary, 'id' | 'name' | 'mode'>;
@@ -79,7 +81,8 @@ interface TempSort {
   readonly by: TaskSort;
 }
 type SheetState =
-  | { readonly kind: 'capture'; readonly listId: string }
+  /** `pinned`: from Today (MOB-14). */
+  | { readonly kind: 'capture'; readonly listId: string; readonly pinned?: boolean }
   | { readonly kind: Picker; readonly task: TaskRow }
   | { readonly kind: 'new' }
   | { readonly kind: 'list'; readonly list: Named; readonly group: string | null }
@@ -147,6 +150,8 @@ function Main(): ReactElement {
   const [mono, setMono] = useState<readonly string[]>(() => appState().monoNotes ?? []);
   const [snooze, setSnooze] = useState(() => appState().snoozeMinutes ?? 15);
   const [picture, setPicture] = useState<string | null>(null);
+  /** Find's bar is open in the note on top (MOB-15). */
+  const [finding, setFinding] = useState(false);
   const [hint, setHint] = useState(() => !(appState().swiped ?? false));
   const [started, setStarted] = useState(() => appState().started ?? false);
   // The rows and previews outside the editor read the patterns from core (NOTE-07).
@@ -242,10 +247,14 @@ function Main(): ReactElement {
     }),
     [act, push],
   );
-  const openList = (list: Pick<ListSummary, 'id' | 'mode'>): void => {
+  const openList = (list: Pick<ListSummary, 'id' | 'mode'>, line: number | null = null): void => {
     // "No longer synced" was seen.
     if (syncView.notices.includes(list.id)) void sync.dismissNotice(list.id);
-    push({ kind: list.mode === 'note' ? 'note' : 'list', id: list.id });
+    push(
+      list.mode === 'note'
+        ? { kind: 'note', id: list.id, ...(line !== null && { line }) }
+        : { kind: 'list', id: list.id },
+    );
   };
 
   const top = stack.at(-1);
@@ -262,6 +271,7 @@ function Main(): ReactElement {
         text: note.noteText ?? '',
         mono: mono.includes(id),
         readOnly: note.readOnly !== null,
+        line: top.line ?? null,
         onMore: () => listMenu(id),
         current: () => workspace.list(noteIds.current.get(top.id) ?? top.id, now)?.noteText ?? null,
         onTyping: () => typingIn(noteIds.current.get(top.id) ?? top.id),
@@ -290,6 +300,7 @@ function Main(): ReactElement {
         text: task.body,
         mono: false,
         readOnly: false,
+        line: null,
         current: () => workspace.task(top.key, now)?.body ?? null,
         onTyping: () => typingIn(workspace.locate(top.key)),
         onSave: async (text, moment, base) => {
@@ -315,6 +326,9 @@ function Main(): ReactElement {
     }
     return null;
   })();
+  // Another note, or none: find's bar was the last one's.
+  const sessionId = session?.id;
+  useEffect(() => setFinding(false), [sessionId]);
   const leaveNote = (): void => {
     pop();
     if (top?.kind === 'note') void workspace.dropEmptyQuick(noteIds.current.get(top.id) ?? top.id);
@@ -392,7 +406,7 @@ function Main(): ReactElement {
         return (
           <Search
             onBack={pop}
-            onList={({ listId, mode }) => openList({ id: listId, mode })}
+            onList={({ listId, mode, line }) => openList({ id: listId, mode }, line)}
             onTask={(key) => push({ kind: 'task', key })}
           />
         );
@@ -458,7 +472,13 @@ function Main(): ReactElement {
         <Lifted bottom={addBottom} over={bottom + UNDO_HEIGHT + 18}>
           <AddButton
             label={captureInto === INBOX ? 'New task' : 'New task in this list'}
-            onPress={() => setSheet({ kind: 'capture', listId: captureInto })}
+            onPress={() =>
+              setSheet({
+                kind: 'capture',
+                listId: captureInto,
+                pinned: top === undefined && tab === 'today',
+              })
+            }
           />
         </Lifted>
       )}
@@ -466,6 +486,8 @@ function Main(): ReactElement {
         session={session}
         links={links}
         device={workspace.device}
+        finding={finding}
+        onFind={setFinding}
         onBack={leaveNote}
         onSync={openSync}
         onOpenFile={openFile}
@@ -508,6 +530,7 @@ function Main(): ReactElement {
               ),
             )
           }
+          onFind={top?.kind === 'note' ? () => setFinding(true) : undefined}
           onTaskGone={(key) =>
             setStack((before) => before.filter((route) => !('key' in route) || route.key !== key))
           }
@@ -628,6 +651,8 @@ function Sheets(props: {
   readonly onTempSort: (sort: TempSort | null) => void;
   readonly onConverted: (id: string, mode: 'tasks' | 'note') => void;
   readonly onGone: (id: string) => void;
+  /** Find in the open note; undefined while none is open. */
+  readonly onFind: (() => void) | undefined;
   /** A task was deleted or became a note: its own screens close. */
   readonly onTaskGone: (key: string) => void;
 }): ReactElement {
@@ -654,7 +679,7 @@ function Sheets(props: {
   const { sheet, onSheet, onClose } = props;
   switch (sheet.kind) {
     case 'capture':
-      return <Capture listId={sheet.listId} onClose={onClose} />;
+      return <Capture listId={sheet.listId} pinned={sheet.pinned ?? false} onClose={onClose} />;
     case 'priority':
       return (
         <PrioritySheet
@@ -674,7 +699,9 @@ function Sheets(props: {
           onClose={onClose}
           onPick={(listId) => {
             onClose();
-            void act((flint, at) => flint.moveTo(sheet.task.key, listId, at));
+            void act((flint, at) => flint.moveTo(sheet.task.key, listId, at)).then((done) => {
+              if (done) rememberList(listId);
+            });
           }}
         />
       );
@@ -836,6 +863,15 @@ function Sheets(props: {
                 ]),
             ...(list.mode === 'note'
               ? [
+                  ...(props.onFind
+                    ? [
+                        {
+                          label: 'Find in this note',
+                          icon: 'search' as const,
+                          onPress: props.onFind,
+                        },
+                      ]
+                    : []),
                   {
                     label: 'Monospace',
                     icon: 'text' as const,
