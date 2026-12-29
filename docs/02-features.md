@@ -1204,10 +1204,10 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - **Find** in an open note's More: a bar with the field, "2 of 7", previous, next and close, over the keyboard's place at the top (**Proposed**). Matches are highlighted by the editor's own search; the current one is scrolled into view. Android's back closes the bar first. Also in a task's notes.
 
 ### MOB-16 — Triage (1.2, TASK-14, D-213)
-- Inbox's tasks one large card at a time, oldest first, opened from a quiet "Triage · N" line in Inbox. Move, Done and Delete go on to the next; priority, pin and reminder stay on the card; Keep goes on; back to the one before; a summary at the end. The rules are the PC's (D-113 to D-115). **A mockup Davit has seen comes first.**
+- Inbox's tasks one large card at a time, oldest first, opened from a quiet "Triage · N" line in Inbox. Move, Done and Delete go on to the next; priority, pin and reminder stay on the card; Keep goes on; back to the one before; a summary at the end. The rules are the PC's (D-113 to D-115). Mockup 20 (**Proposed**, for Davit's review): the last three lists used are buttons, so moving is one tap; Undo is in the header; no swipes on the card (in a list, right completes); a tap on the card opens the task.
 
 ### MOB-17 — Selecting several tasks (1.2, TASK-07, D-213)
-- **Select** in a task's long-press menu starts it with that task marked; a tap then marks or unmarks a row, and a bar at the bottom has the count, Move, Done, Pin, Priority and Delete. Each action is one change with one Undo. Back or × ends it; dragging and swipes rest meanwhile (**Proposed**). **A mockup Davit has seen comes first.**
+- **Select** in a task's long-press menu starts it with that task marked; a tap then marks or unmarks a row, and a bar at the bottom has the count, Move, Done, Pin, Priority and Delete. Each action is one change with one Undo. Back or × ends it; dragging and swipes rest meanwhile. Mockup 20 (**Proposed**, for Davit's review): round marks in place of the checkboxes, All in the header; Move, Done and Delete end the selection, Pin and Priority leave it.
 
 ---
 
