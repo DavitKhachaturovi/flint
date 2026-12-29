@@ -18,6 +18,8 @@ export interface TaskRow {
   readonly listName: string;
   /** The title as shown: without markdown, or a label for an untitled task (D-45). */
   readonly title: string;
+  /** The title as it is in the file: what editing it starts from (LIST-02, MOB-14). */
+  readonly source: string;
   readonly priority: Priority | null;
   readonly done: boolean;
   /** When it was completed, `09:12` today, else empty. */
@@ -144,6 +146,7 @@ export function taskRow(
     key: task.key,
     ...home,
     title: taskLabel(titlePlain(line.title.trim()), body, 400),
+    source: line.title.trim(),
     priority: line.fields.priority?.value ?? null,
     done,
     doneAt: done && completion ? toDate(completion).getTime() : null,
