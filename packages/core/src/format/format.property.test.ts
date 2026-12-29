@@ -9,7 +9,13 @@ import {
   type FlintDocument,
   type TaskNode,
 } from './document.js';
-import { escapeTitle, flintField, parseTaskContent, type TaskContent } from './fields.js';
+import {
+  escapeTitle,
+  flintField,
+  formatTaskContent,
+  parseTaskContent,
+  type TaskContent,
+} from './fields.js';
 import { formatTaskLine, parseTaskLine, type TaskLine } from './task-line.js';
 
 const RUNS = Number(process.env.FLINT_FUZZ_RUNS ?? 2000);
@@ -73,6 +79,9 @@ const field = fc.constantFrom(
   '[note::x]',
   '[source:: [[Note]]]',
   '[cmd:: `npm test`]',
+  '[ fix :: \\ ]',
+  '(path:: C:\\dir\\ )',
+  '[cmd:: `]` (]',
   '^cache-review',
 );
 
@@ -273,6 +282,52 @@ describe('property: a written task line reads back the same', () => {
           if (!reread) return;
           sameContent(line, reread);
           expect(formatTaskLine(reread)).toBe(written);
+        }),
+        { numRuns: RUNS },
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    'an unknown field keeps its key and value, whatever backslashes, brackets and code it holds (D-210)',
+    () => {
+      const value = fc
+        .array(
+          fc.constantFrom(
+            'a',
+            '\\',
+            '\\',
+            '`',
+            '``',
+            '[',
+            ']',
+            '(',
+            ')',
+            ' ',
+            '\t',
+            '\u00a0',
+            '::',
+          ),
+          { maxLength: 8 },
+        )
+        .map((pieces) => pieces.join(''));
+      const brackets = fc.constantFrom(['[', ']'] as const, ['(', ')'] as const);
+      const fields = fc.array(
+        fc.tuple(brackets, value).map(([[open, close], text]) => `${open}key:: ${text}${close}`),
+        { minLength: 1, maxLength: 3 },
+      );
+      fc.assert(
+        fc.property(fields, fc.constantFrom('', ' [id:: a1b2]', ' ^blk'), (written, end) => {
+          const before = parseTaskContent(`Title ${written.join(' ')}${end}`);
+          fc.pre(before.unknown.length > 0);
+          const changed = { ...before.fields, priority: flintField('high' as const) };
+          const after = parseTaskContent(formatTaskContent({ ...before, fields: changed }));
+          expect(after.unknown).toEqual(before.unknown);
+          expect(after.blockId).toBe(before.blockId);
+          expect(after.fields.id?.value).toBe(before.fields.id?.value);
+          expect(after.fields.priority?.value).toBe('high');
+          expect(isOriginalWithBackslashes(before.title, after.title)).toBe(true);
         }),
         { numRuns: RUNS },
       );
