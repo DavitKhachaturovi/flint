@@ -44,7 +44,9 @@ import {
 import {
   atDefaultTime,
   formatLocalDateTime,
+  describeTime,
   fromDate,
+  nextSameTime,
   toDate,
   type LocalDateTime,
 } from '@flint/core/time';
@@ -109,14 +111,8 @@ interface Loaded {
 
 type Undo = (now: Date) => Promise<void>;
 
-/** The same time of day, the next time it comes. */
-function sameTimeNext(at: number, now: Date): Date {
-  const then = new Date(at);
-  const on = (day: number): Date =>
-    new Date(now.getFullYear(), now.getMonth(), day, then.getHours(), then.getMinutes());
-  const today = on(now.getDate());
-  return today > now ? today : on(now.getDate() + 1);
-}
+/** `today 15:00`, inside a sentence. */
+const lowerDay = (time: string): string => time.replace(/^To/, 'to');
 
 /** Tasks of one list, for a change to several. */
 interface Chosen {
@@ -806,11 +802,13 @@ export class Workspace {
     });
   }
 
-  /** REM-11 (D-220): every overdue reminder to the same time, today if that is still to come. */
-  rollOverdue(now: Date): Promise<Done | null> {
+  /** REM-11 (D-220): overdue reminders to their own time, today or tomorrow; all without `key`. */
+  moveOverdue(now: Date, key?: string): Promise<Done | null> {
     return this.run(async () => {
       const due = new Map(
-        this.todayView(now).overdue.map(({ key, reminder }) => [key, reminder?.at ?? 0]),
+        this.todayView(now)
+          .overdue.filter((row) => key === undefined || row.key === key)
+          .map((row) => [row.key, nextSameTime(fromDate(new Date(row.reminder?.at ?? 0)), now)]),
       );
       const chosen = this.taskLists().flatMap((list) => {
         if (list.file.readOnly !== null) return [];
@@ -824,14 +822,17 @@ export class Workspace {
         chosen.map(({ list, tasks }) => ({
           list,
           op: bulk(
-            tasks.map(({ key }) =>
-              setReminder(list.file.path, key, fromDate(sameTimeNext(due.get(key) ?? 0, now))),
-            ),
+            tasks.map((task) => setReminder(list.file.path, task.key, due.get(task.key) ?? null)),
           ),
         })),
         now,
       );
-      return this.said(chosen, 'Rolled over', 'rolled over');
+      const to = key === undefined ? undefined : due.get(key);
+      return this.said(
+        chosen,
+        to ? `Moved to ${lowerDay(describeTime(to, now))}` : 'Moved',
+        'moved',
+      );
     });
   }
 

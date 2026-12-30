@@ -15,7 +15,7 @@ import { color, duration, font, shadow, size } from '../theme';
 import type { TaskRow as Row } from '../workspace/views';
 import { Handle } from './EditBar';
 import { Icon } from './icons';
-import { Check, Chip, Mark, Stripe } from './parts';
+import { Button, Check, Chip, Mark, Stripe } from './parts';
 import { Come, Reveal } from './presence';
 
 /** What stands beside something that comes or goes moves over. */
@@ -42,6 +42,8 @@ export interface RowActions {
 export const TaskRow = memo(function TaskRow(props: {
   readonly task: Row;
   readonly actions: RowActions;
+  /** Overdue on Today (D-220): what it was under the title, and a button with where it goes. */
+  readonly move?: { readonly was: string; readonly to: string; readonly onPress: () => void };
   /** Today: the list as a chip, no line under the title (mockup 14). */
   readonly today?: boolean;
   /** Just completed, on its way to Completed: its line stays with it. */
@@ -198,12 +200,25 @@ export const TaskRow = memo(function TaskRow(props: {
             >
               {task.title}
             </Text>
+            {props.move && (
+              <Text numberOfLines={1} style={styles.was}>
+                {props.move.was}
+              </Text>
+            )}
             {!today && <Meta task={task} on={!task.done || props.leaving === true} />}
           </Pressable>
           {today &&
             !selecting &&
             (task.done ? (
               <Text style={styles.doneAt}>{task.doneAt === null ? '' : clock(task.doneAt)}</Text>
+            ) : props.move ? (
+              <Button
+                size="small"
+                tight
+                label={props.move.to}
+                hint={`Move ${task.title} to ${props.move.to}`}
+                onPress={props.move.onPress}
+              />
             ) : (
               <Chip text={task.listName} />
             ))}
@@ -309,6 +324,7 @@ const styles = StyleSheet.create({
   text: { flex: 1, minHeight: 24 },
   textToday: { justifyContent: 'center' },
   pressed: { opacity: 0.6 },
+  was: { marginTop: 3, fontFamily: font.regular, fontSize: size.meta, color: color.textMuted },
   title: { fontFamily: font.regular, fontSize: size.body, lineHeight: 20.4, color: color.textBody },
   titleDone: {
     color: color.textFaint,

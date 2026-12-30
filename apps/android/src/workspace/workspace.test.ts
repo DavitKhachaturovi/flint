@@ -273,12 +273,19 @@ describe('Today (MOB-04)', () => {
     expect(again.todayView(tomorrow).rollover).toEqual([]);
   });
 
-  it('rolls overdue reminders over to the next time their hour comes, in one undo (D-220)', async () => {
+  it('moves overdue reminders to the next time their hour comes, in one undo (D-220)', async () => {
     const { flint } = await open();
     const before = flint.todayView(NOW).overdue.map(({ key, reminder }) => [key, reminder?.at]);
     expect(before.length).toBeGreaterThan(0);
     const early = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate(), 0, 1);
-    await flint.rollOverdue(NOW);
+    const first = String(before[0]?.[0]);
+    expect((await flint.moveOverdue(NOW, first))?.label).toMatch(
+      /^Moved to (today|tomorrow) \d\d:\d\d$/,
+    );
+    expect(flint.todayView(NOW).overdue.map(({ key }) => key)).not.toContain(first);
+    expect(flint.todayView(NOW).overdue).toHaveLength(before.length - 1);
+    await flint.undo(NOW);
+    await flint.moveOverdue(NOW);
     expect(flint.todayView(NOW).overdue).toEqual([]);
     for (const [key, at] of before) {
       const was = new Date(Number(at));
@@ -291,7 +298,7 @@ describe('Today (MOB-04)', () => {
     expect(flint.todayView(NOW).overdue.map(({ key, reminder }) => [key, reminder?.at])).toEqual(
       before,
     );
-    expect(await flint.rollOverdue(early)).toBeNull();
+    expect(await flint.moveOverdue(early)).toBeNull();
   });
 
   it('has today’s other reminders after the next one, soonest first (MOB-14)', async () => {

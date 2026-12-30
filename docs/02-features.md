@@ -452,7 +452,7 @@ Interaction details (keys, visuals, motion) live in [03](03-ux-and-design-langua
 - In Today, overdue items sit at the **top of the Reminders section** (TODAY-03). **D-94:** as the Overdue card, under the rollover card and above the reminder cards (REM-07).
 - Milestones: the row display in M4; the Today grouping and snooze presets in M6. Reminders fire as notifications from M4 step 3 (D-64, REM-05).
 - A reminder turned off (REM-12) is never overdue.
-- **On the phone (Davit, D-220):** the open Overdue card ends with **Roll over**: every overdue reminder goes to the same time, today if that is still to come, else tomorrow, with one Undo.
+- **One press to its next time (Davit, D-220):** each overdue task has a button that says where it goes: **Today 15:00** while that time is still to come, else **Tomorrow 09:00**. From two on, **Move all** at the foot of the card moves each to its own next time, with one Undo. On the phone the button takes the list's place at the right, and a line under the title says the list and when it was; on the PC it stands between Done and Snooze.
 
 ### REM-12 — Turn a reminder off without deleting it (v1, D-66)
 - **Clicking the bell** on a task turns its reminder **off**: the time stays, but it won't fire. A quick animation draws a **strike line** through the bell, and the time turns faint. Clicking again turns it back **on**; a time that has already passed then shows as overdue (REM-11). Undoable. Also in the task's right-click menu (**Proposed**: "Turn reminder off" / "Turn reminder on").

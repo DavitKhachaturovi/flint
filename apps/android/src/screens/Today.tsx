@@ -1,13 +1,14 @@
 import { useCallback, useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, useAnimatedStyle, withTiming } from 'react-native-reanimated';
-import { fromDate } from '@flint/core/time';
+import { describeTime, fromDate, nextSameTime } from '@flint/core/time';
 import { appState, saveAppState } from '../app-state';
 import { useFlint } from '../flint';
 import { color, duration, font, radius, shadow, size } from '../theme';
 import { EditBar, EditButton } from '../ui/EditBar';
 import { Icon } from '../ui/icons';
 import { Button, Chip, IconButton, Label } from '../ui/parts';
+import { overdueWhen } from '../workspace/names';
 import { Reveal, Rows } from '../ui/presence';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
 import { Timeline } from '../ui/Timeline';
@@ -105,6 +106,17 @@ export function Today(props: {
                 drag={drag}
                 {...(mine && selected && { selected: selected.has(task.key), onSelect: select })}
                 today
+                {...(part === 'overdue' &&
+                  task.reminder && {
+                    move: {
+                      was: `${task.listName} · ${overdueWhen(task.reminder.at, now)}`,
+                      to: describeTime(
+                        nextSameTime(fromDate(new Date(task.reminder.at)), now),
+                        now,
+                      ),
+                      onPress: () => void act((flint, at) => flint.moveOverdue(at, task.key)),
+                    },
+                  })}
               />
             )}
           </ReorderRow>
@@ -202,16 +214,16 @@ export function Today(props: {
             <Reveal on={showOverdue} live>
               <View>
                 {rows(today.overdue, 'overdue')}
-                <View style={styles.roll}>
-                  <Text style={[styles.foldText, styles.grow]}>
-                    To the same time, today or tomorrow
-                  </Text>
-                  <Button
-                    size="small"
-                    label="Roll over"
-                    onPress={() => void act((flint, at) => flint.rollOverdue(at))}
-                  />
-                </View>
+                <Reveal on={today.overdue.length > 1}>
+                  <View style={styles.roll}>
+                    <Text style={[styles.foldText, styles.grow]}>Each to its next time</Text>
+                    <Button
+                      size="small"
+                      label="Move all"
+                      onPress={() => void act((flint, at) => flint.moveOverdue(at))}
+                    />
+                  </View>
+                </Reveal>
               </View>
             </Reveal>
           </View>

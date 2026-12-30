@@ -24,6 +24,23 @@ export function shownName(name: string, now: Date): string {
     : `Quick note, ${dayName(made, now)}`;
 }
 
+/** When an overdue reminder was, as on the PC: `14:00` today, `Yesterday 17:00`, `Mon 2 Nov 09:30`. */
+export function overdueWhen(at: number, now: Date): string {
+  const when = new Date(at);
+  const two = (value: number): string => String(value).padStart(2, '0');
+  const time = `${two(when.getHours())}:${two(when.getMinutes())}`;
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const days = Math.ceil((midnight - at) / 86_400_000);
+  if (days <= 0) return time;
+  if (days === 1) return `Yesterday ${time}`;
+  const day = when.toLocaleDateString('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+  return `${day.replace(',', '')} ${time}`;
+}
+
 /** On a Triage card: `Captured today, 08:41`, `Captured 7 March, 18:20`; null when not known. */
 export function capturedWhen(added: string, now: Date): string | null {
   const at = new Date(added);

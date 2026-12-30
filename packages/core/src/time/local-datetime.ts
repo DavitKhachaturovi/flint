@@ -97,6 +97,17 @@ export function toDate(value: LocalDateTime): Date {
   return new Date(value.year, value.month - 1, value.day, value.hour, value.minute, value.second);
 }
 
+/**
+ * The same time of day, the next time it comes: today if that is still ahead, else tomorrow. Where
+ * an overdue reminder goes with one press (REM-11, D-220).
+ */
+export function nextSameTime(value: LocalDateTime, now: Date): LocalDateTime {
+  const on = (day: number): Date =>
+    new Date(now.getFullYear(), now.getMonth(), day, value.hour, value.minute);
+  const today = on(now.getDate());
+  return fromDate(today > now ? today : on(now.getDate() + 1));
+}
+
 export function compareLocalDateTime(a: LocalDateTime, b: LocalDateTime): number {
   return (
     a.year - b.year ||
