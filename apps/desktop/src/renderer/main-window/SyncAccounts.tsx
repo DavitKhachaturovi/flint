@@ -6,8 +6,15 @@
  */
 import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import type { AccountView, ListSummary, SpaceView } from '../../shared/ipc.js';
-import { otherPlace, PROVIDERS, providerOf, type Provider } from '../../shared/providers.js';
+import {
+  NEEDS_APPROVAL,
+  otherPlace,
+  PROVIDERS,
+  providerOf,
+  type Provider,
+} from '../../shared/providers.js';
 import { syncedAgo, type SyncMode, type SyncStatusView } from '../../shared/sync.js';
+import { announce } from '../media/media.js';
 import { durationMs, reducedMotion } from '../ui/motion.js';
 import { CloudIcon, PeopleIcon, PlusIcon } from './icons.js';
 import { Choice, Row, rowMatches } from './SettingsRow.js';
@@ -172,6 +179,12 @@ const Says = (props: { readonly state: string; readonly children: ReactNode }): 
   </span>
 );
 
+/** Copies Microsoft's approval page, to send to an organisation's administrator (D-190 Q17). */
+export const copyApproval = (): void => {
+  void window.flintMain.spaceJoinAnswer('copy');
+  announce('Approval link copied');
+};
+
 /** A sign-in open in the browser. `why`: what Microsoft's page asks for, when it isn't everything. */
 const Waiting = (props: { readonly provider: Provider; readonly why?: string }): ReactElement => (
   <>
@@ -180,7 +193,17 @@ const Waiting = (props: { readonly provider: Provider; readonly why?: string }):
       Waiting for {PROVIDERS[props.provider].account}. Finish signing in in your browser.
     </span>
     {props.provider === 'microsoft' && (
-      <span className="sync-waiting-why">{props.why ?? MICROSOFT_ACCESS}</span>
+      <>
+        <span className="sync-waiting-why">{props.why ?? MICROSOFT_ACCESS}</span>
+        {/* Microsoft's page for that doesn't come back to Flint (D-222). */}
+        <span className="sync-waiting-why">
+          If it says that an administrator has to approve Flint,{' '}
+          <button type="button" className="subtitle-link" onClick={copyApproval}>
+            copy the approval link
+          </button>{' '}
+          and send it to them.
+        </span>
+      </>
     )}
   </>
 );
@@ -427,9 +450,16 @@ export function SyncAccounts(props: {
             </span>
           )}
         </>,
-        <Button kind="primary" onClick={failed === null ? props.onStart : props.onStartAgain}>
-          {failed !== null ? 'Try again' : 'Start syncing…'}
-        </Button>,
+        <>
+          <Button kind="primary" onClick={failed === null ? props.onStart : props.onStartAgain}>
+            {failed !== null ? 'Try again' : 'Start syncing…'}
+          </Button>
+          {failed === NEEDS_APPROVAL && (
+            <Button kind="quiet" onClick={copyApproval}>
+              Copy approval link
+            </Button>
+          )}
+        </>,
         failed === null ? null : `${notConnected(props.startedWith, failed)} Nothing changed.`,
       );
     }

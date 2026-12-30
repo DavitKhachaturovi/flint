@@ -59,3 +59,6 @@ export const PLACE_PATHS: Readonly<Record<Provider, string>> = {
   google: 'My Drive › Flint',
   microsoft: 'OneDrive › Apps › Flint',
 };
+
+/** Why a work or school account couldn't sign in: Microsoft's approval link helps there (Q17). */
+export const NEEDS_APPROVAL = 'your organisation has to approve Flint first';

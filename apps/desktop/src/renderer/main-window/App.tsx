@@ -147,7 +147,7 @@ import {
   type SyncEverythingPreview,
   type SyncStatusView,
 } from '../../shared/sync.js';
-import { DisconnectDialog, StopOwnDialog } from './SyncAccounts.js';
+import { copyApproval, DisconnectDialog, StopOwnDialog } from './SyncAccounts.js';
 import { StartDialog, SwitchDialog } from './SyncPlaces.js';
 import {
   accountLabel,
@@ -5677,6 +5677,12 @@ export function App(): ReactElement {
         label: 'Add a Microsoft account…',
         keywords: 'space account sign in onedrive',
         run: () => void addAccount('microsoft', { toast: listId !== SETTINGS_ID }),
+      },
+      {
+        id: 'spaces:approval-link',
+        label: 'Copy Microsoft’s approval link',
+        keywords: 'onedrive work school organisation administrator admin consent approve account',
+        run: copyApproval,
       },
       ...accounts.flatMap((account) => [
         ...(account.signedOut
