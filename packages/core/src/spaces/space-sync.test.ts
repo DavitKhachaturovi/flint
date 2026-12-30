@@ -640,6 +640,8 @@ describe('a space’s sync rounds, fuzzed (SPACE-02, D-190)', () => {
         const people = [alex, sam, nino];
         const added = new Set(['eg01', 'mi01']);
         const pinned: Set<string>[] = [new Set(), new Set(), new Set()];
+        /** Pins that went with a list their member deleted: they may come back with it. */
+        const gone: Set<string>[] = [new Set(), new Set(), new Set()];
         /** Lists someone deleted (their tasks may rightly be gone): by list ID. */
         const deletedLists = new Set<string>();
         /** Tasks that were in a file someone deleted. */
@@ -677,6 +679,7 @@ describe('a space’s sync rounds, fuzzed (SPACE-02, D-190)', () => {
             const match = /\[pinned:: true\] \[id:: ([a-z0-9]+)\]/.exec(text);
             if (!match) continue;
             pinned[s.who]?.delete(match[1] ?? '');
+            gone[s.who]?.delete(match[1] ?? '');
             files.set(name, text.replace(match[0], `[id:: ${match[1]}]`));
           } else if (s.kind === 'list') {
             const listId = `l${n++}`;
@@ -699,9 +702,10 @@ describe('a space’s sync rounds, fuzzed (SPACE-02, D-190)', () => {
             if (listId) deletedLists.add(listId);
             for (const match of (files.get(name) ?? '').matchAll(/\[id:: ([a-z0-9]+)\]/g))
               excused.add(match[1] ?? '');
-            // The member's own pins went with the file they deleted.
+            // The member's own pins went with the file they deleted (another's edit may bring the
+            // list back, and a round had noted them already: back with their pin, or without it).
             for (const match of (files.get(name) ?? '').matchAll(/\[id:: ([a-z0-9]+)\]/g))
-              pinned[s.who]?.delete(match[1] ?? '');
+              if (pinned[s.who]?.delete(match[1] ?? '')) gone[s.who]?.add(match[1] ?? '');
             files.delete(name);
           } else if (s.kind === 'move') {
             // The first task of the first list moved to the end of the second.
@@ -781,16 +785,33 @@ describe('a space’s sync rounds, fuzzed (SPACE-02, D-190)', () => {
         // member's pins in it, restorable there, even if another's edit brings the list back.)
         people.forEach((person, index) => {
           const text = [...person.folder.files.values()].join('\n');
-          // Any pin here is one this member set and didn't clear (never another's, never back).
+          // Any pin here is one this member set and didn't clear (never another's).
           for (const match of text.matchAll(/\[pinned:: true\] \[id:: ([a-z0-9]+)\]/g))
-            expect(pinned[index]?.has(match[1] ?? '')).toBe(true);
+            expect(
+              pinned[index]?.has(match[1] ?? '') === true ||
+                gone[index]?.has(match[1] ?? '') === true,
+            ).toBe(true);
           if (person.folder.trashed.length > 0) return;
           for (const task of pinned[index] ?? [])
             if (text.includes(`[id:: ${task}]`))
               expect(text).toContain(`[pinned:: true] [id:: ${task}]`);
         });
       }),
-      { numRuns: Math.max(100, Math.ceil(Number(process.env.FLINT_FUZZ_RUNS ?? 2000) / 10)) },
+      {
+        numRuns: Math.max(100, Math.ceil(Number(process.env.FLINT_FUZZ_RUNS ?? 2000) / 10)),
+        examples: [
+          // CI, 30 Dec 2026: a pin that was noted, its list deleted, and back through another's edit.
+          [
+            [
+              { kind: 'done', who: 2 },
+              { kind: 'pin', who: 1 },
+              { kind: 'round', who: 2, typing: false },
+              { kind: 'crash', who: 1, after: 0 },
+              { kind: 'delete', who: 1 },
+            ],
+          ],
+        ],
+      },
     );
   }, 300_000);
 });
