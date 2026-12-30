@@ -540,7 +540,7 @@ Interaction details (keys, visuals, motion) live in [03](03-ux-and-design-langua
 Details are Proposed where D-216 doesn't settle them.
 - **Which:** notes and quick notes of your own (the personal space). Not task lists, groups or anything in a shared space.
 - **Locking:** **Lock** in the note's right-click menu and in Ctrl+K ("Lock this note"). The first time on a device Flint says what it is: "Only its title shows until you unlock it with Windows Hello. The file itself isn't encrypted: anyone who can open your Flint folder or your Drive can read it. Don't keep passwords in it." (Lock / Cancel). A note locked while it is open stays open until you leave it.
-- **What shows:** the title, with a padlock in place of the note's icon in the sidebar. An untitled quick note is called by its first line elsewhere; locked, it is called by when it was made ("Quick note, 14:05").
+- **What shows:** the title, with a padlock in place of the note's icon in the sidebar. An untitled quick note is called by its first line elsewhere; locked, it is called by when it was made ("Quick note · 14:05").
 - **Opening:** a click or Enter on it asks Windows Hello at once (face, fingerprint or PIN). Cancelled or refused, the page keeps the title, "This note is locked" and **Unlock**. Going through the sidebar with the arrow keys asks nothing. An unlocked note's header has a padlock: **Lock now**.
 - **Locking again:** as soon as you leave it: another place in Flint, the window closed or hidden, the PC locked or asleep. A note left open and untouched for 5 minutes locks too. What you wrote is saved first. Another app in front doesn't lock it on the PC.
 - **Remove lock** (the same menu) asks first, as opening does.

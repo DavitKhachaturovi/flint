@@ -483,6 +483,26 @@ describe('Hidden from agents (AGENT-06): hidden items don’t exist for agents',
   });
 });
 
+describe('Locked notes (NOTE-11, D-216): they don’t exist for agents', () => {
+  it('neither in find nor read, nor for a change', async () => {
+    await workspace.lockNote('plan', true, now);
+    const overview = await ok<FindResult>('find', {});
+    expect(JSON.stringify(overview)).not.toMatch(/"plan"/i);
+    const found = await ok<FindResult>('find', { query: 'Ship on Friday' });
+    expect('hits' in found && found.hits).toEqual([]);
+    expect(await refused('read', { items: [{ ref: 'Plan' }] })).toBe('not_found');
+    expect(await refused('read', { items: [{ ref: 'plan' }] })).toBe('not_found');
+    expect(
+      await refused('update', { items: [{ kind: 'note', ref: 'plan', append: 'more' }] }),
+    ).toBe('not_found');
+    expect(await refused('delete', { items: [{ ref: 'plan' }] })).toBe('not_found');
+    expect(JSON.stringify(await call('read', { items: [{ ref: 'plan' }] }))).not.toMatch(/lock/i);
+    expect(await file('Plan.md')).toBe(PLAN);
+    await workspace.lockNote('plan', false, now);
+    await ok('read', { items: [{ ref: 'plan' }] });
+  });
+});
+
 describe('Recent agent changes (AGENT-07)', () => {
   it('records one change per request and undoes it as the user', async () => {
     await ok('create', {
