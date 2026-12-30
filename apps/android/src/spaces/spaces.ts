@@ -1,0 +1,292 @@
+import {
+  currentPeople,
+  readSpacePeople,
+  SpaceStoreError,
+  type SpaceDevice,
+  type SpaceStore,
+  type ZipCodec,
+} from '@flint/core/spaces';
+import {
+  accountKey,
+  readAccountKey,
+  spaceOffer,
+  SpaceSyncService,
+  type SpaceLink,
+  type SpaceOffer,
+  type SpaceStatus,
+  type SpaceTimers,
+} from '@flint/core/space-sync';
+import { conflictTime } from '@flint/core/sync';
+import { readText, type FlintFiles } from '../workspace/files';
+import type { Workspace } from '../workspace/workspace';
+import { phoneAttachments, PhoneSpace } from './phone-space';
+import { linkedSpaces, PhoneSpaceData } from './space-data';
+
+/** A space on this phone, with who is in it and how its sync is. */
+export interface SpaceView {
+  readonly id: string;
+  readonly name: string;
+  /** The account it syncs with (`accountKey`); null: only on this phone. */
+  readonly account: string | null;
+  /** The others in it, by name; empty for one of yours alone. */
+  readonly people: readonly string[];
+  readonly status: SpaceStatus | null;
+}
+
+export interface PhoneSpacesOptions {
+  readonly workspace: Workspace;
+  /** What sync remembers, beside the Flint folder. */
+  readonly files: FlintFiles;
+  /** The connected accounts, by `accountKey`. */
+  readonly accounts: () => readonly string[];
+  /** An account's space files; null when its spaces can't be opened with it now. */
+  readonly storeFor: (account: string) => SpaceStore | null;
+  readonly device: SpaceDevice;
+  readonly typing: (listId: string) => boolean;
+  readonly codec: ZipCodec;
+  /** SHA-256 as hex. */
+  readonly hash: (data: Uint8Array) => string;
+  readonly now?: () => number;
+  readonly timers?: SpaceTimers;
+  readonly log?: (message: string) => void;
+}
+
+const LEFT = 'spaces-left.json';
+
+/**
+ * The spaces on this phone (SPACE-11, D-224): which there are, those your other devices have, and
+ * their sync, the same service as the desktop's (`@flint/core/space-sync`).
+ */
+export class PhoneSpaces {
+  readonly sync: SpaceSyncService;
+  private readonly options: PhoneSpacesOptions;
+  private readonly listeners = new Set<() => void>();
+  /** Looking and adding: one at a time, so nothing is added twice. */
+  private turn: Promise<unknown> = Promise.resolve();
+  private links = new Map<string, SpaceLink>();
+  private people = new Map<string, readonly string[]>();
+  offers: readonly SpaceOffer[] = [];
+  view: readonly SpaceView[] = [];
+
+  constructor(options: PhoneSpacesOptions) {
+    this.options = options;
+    const { workspace, files, typing, codec, hash, device } = options;
+    this.sync = new SpaceSyncService({
+      links: () => this.readLinks(),
+      storeFor: (link) => options.storeFor(accountKey(link.provider, link.account)),
+      local: (space) =>
+        new PhoneSpace({
+          workspace,
+          space,
+          data: new PhoneSpaceData(files, space),
+          typing,
+          ...(options.now && { now: options.now }),
+        }),
+      attachments: (space) => phoneAttachments(workspace, space),
+      hash,
+      data: (space) => new PhoneSpaceData(files, space),
+      name: (space) => workspace.spaces().find(({ id }) => id === space)?.name ?? null,
+      codec,
+      context: () => ({
+        mineDevice: device.device,
+        theirsDevice: () => 'another device',
+        when: () => conflictTime(new Date(this.now())),
+        touched: () => null,
+        isTaken: (id) => workspace.taken(id),
+      }),
+      device,
+      here: 'this phone',
+      ...(options.now && { now: options.now }),
+      ...(options.timers && { timers: options.timers }),
+      log: (message) => options.log?.(message),
+      onStatus: () => void this.look(),
+      onGone: (space) => this.ended(space),
+    });
+  }
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  /** The spaces that sync: linked, there, and not ended. One stopped half-way is added again. */
+  private async readLinks(): Promise<SpaceLink[]> {
+    const here = new Set(this.options.workspace.spaces().map(({ id }) => id));
+    const links = (await linkedSpaces(this.options.files)).filter(({ space }) => here.has(space));
+    this.links = new Map(links.map((link) => [link.space, link]));
+    return links.filter(({ extra }) => extra?.['ended'] === undefined);
+  }
+
+  private looking: Promise<void> = Promise.resolve();
+
+  /** Resolves once `view` has everything that happened until now. */
+  shown(): Promise<void> {
+    return this.look();
+  }
+
+  /** What the screens show, after anything changed: one after another, the newest last. */
+  private look(): Promise<void> {
+    this.looking = this.looking
+      .then(() => this.lookNow())
+      .catch((error: unknown) => {
+        this.options.log?.(`spaces: not shown: ${String(error)}`);
+      });
+    return this.looking;
+  }
+
+  private async lookNow(): Promise<void> {
+    const { workspace, files } = this.options;
+    const statuses = new Map(this.sync.statuses().map((status) => [status.space, status]));
+    const spaces = workspace.spaces().slice(1);
+    for (const { id } of spaces) {
+      const link = this.links.get(id);
+      if (!link) continue;
+      const text = await new PhoneSpaceData(files, id).readMeta('people.json');
+      const others = [...currentPeople(readSpacePeople(text ?? undefined))]
+        .filter(([address]) => address !== link.account.toLowerCase())
+        .map(([, { name }]) => name);
+      this.people.set(
+        id,
+        others.sort((a, b) => a.localeCompare(b)),
+      );
+    }
+    this.view = spaces.map(({ id, name }) => {
+      const link = this.links.get(id);
+      return {
+        id,
+        name,
+        account: link ? accountKey(link.provider, link.account) : null,
+        people: this.people.get(id) ?? [],
+        status: statuses.get(id) ?? null,
+      };
+    });
+    for (const listener of this.listeners) listener();
+  }
+
+  /** Reads what is there and syncs it, then looks for what your other devices have. */
+  async start(): Promise<void> {
+    await this.sync.start();
+    await this.findMore();
+  }
+
+  /** The owner ended it, or took you out: what is here stays, and no longer syncs (SPACE-08). */
+  private async ended(space: string): Promise<void> {
+    const link = this.links.get(space);
+    if (!link) return;
+    const ended = new Date(this.now()).toISOString();
+    await new PhoneSpaceData(this.options.files, space).writeLink({
+      ...link,
+      extra: { ...link.extra, ended },
+    });
+    void this.sync.reload();
+  }
+
+  /** Spaces taken off this phone: yours alone among them don't come back by themselves (D-195). */
+  private async left(): Promise<ReadonlySet<string>> {
+    try {
+      const { left } = JSON.parse((await readText(this.options.files, LEFT)) ?? '{}') as {
+        left?: unknown;
+      };
+      return new Set(Array.isArray(left) ? left.filter((id) => typeof id === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.turn.then(work);
+    this.turn = next.catch(() => undefined);
+    return next;
+  }
+
+  /**
+   * Your other devices' spaces (D-190 Q23, D-195): one of yours alone is added at once, one shared
+   * with people is offered. The names of those added.
+   */
+  findMore(): Promise<readonly string[]> {
+    return this.inTurn(async () => {
+      const left = await this.left();
+      const found = await Promise.all(this.options.accounts().map((each) => this.ask(each, left)));
+      const added: string[] = [];
+      const offers: SpaceOffer[] = [];
+      // (Two of your accounts may both be in it: once.)
+      const seen = new Set<string>();
+      for (const offer of found.flat()) {
+        if (seen.has(offer.space)) continue;
+        seen.add(offer.space);
+        if (!offer.own || offer.removed) offers.push(offer);
+        else {
+          await this.put(offer);
+          added.push(offer.name);
+        }
+      }
+      this.offers = offers;
+      await this.look();
+      return added;
+    });
+  }
+
+  private async ask(account: string, left: ReadonlySet<string>): Promise<readonly SpaceOffer[]> {
+    const store = this.options.storeFor(account);
+    if (!store) return [];
+    try {
+      const mines = (await store.mines()).filter(({ space }) => !this.links.has(space));
+      const offers = await Promise.all(
+        mines.map((mine) =>
+          spaceOffer(store, account, mine, left.has(mine.space), new Date(this.now())).catch(
+            (error: unknown) => {
+              // One that can't be asked hides no other; the network or the sign-in stops them all.
+              if (!(error instanceof SpaceStoreError) || !['other', 'gone'].includes(error.problem))
+                throw error;
+              return null;
+            },
+          ),
+        ),
+      );
+      return offers.flatMap((offer) => offer ?? []);
+    } catch (error) {
+      this.options.log?.(`spaces: not looked for: ${String(error)}`);
+      return [];
+    }
+  }
+
+  /** Adds an offered space; resolves once its first round ran. */
+  async add(offer: SpaceOffer): Promise<void> {
+    await this.inTurn(async () => {
+      if (this.links.has(offer.space)) return;
+      await this.put(offer);
+      this.offers = this.offers.filter(({ space }) => space !== offer.space);
+    });
+    await this.sync.request(offer.space);
+    await this.look();
+  }
+
+  private async put({
+    space,
+    name,
+    account,
+    fileId,
+    filesId,
+    mineId,
+    own,
+  }: SpaceOffer): Promise<void> {
+    const { provider, address } = readAccountKey(account);
+    await this.options.workspace.addSpace({ id: space, name, extra: {} });
+    // (Stopped in between: the space has no link, and is found and linked at the next look.)
+    await new PhoneSpaceData(this.options.files, space).writeLink({
+      space,
+      provider,
+      account: address,
+      fileId,
+      mineId,
+      ...(filesId !== undefined && { filesId }),
+      extra: { owned: own },
+    });
+    await this.sync.reload();
+    void this.sync.request(space);
+  }
+}

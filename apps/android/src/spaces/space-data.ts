@@ -1,0 +1,157 @@
+import { ID_PATTERN } from '@flint/core/format';
+import {
+  readPendingWrite,
+  SPACE_ID,
+  SPACE_META,
+  type SpaceMetaName,
+  type WriteJournal,
+} from '@flint/core/spaces';
+import {
+  accountKey,
+  readSpaceLink,
+  sharedName,
+  type SpaceLink,
+  type SpaceSyncData,
+} from '@flint/core/space-sync';
+import { readText, type FlintFiles } from '../workspace/files';
+
+/** A list another member took out of the space (D-190 Q15): who, and when. */
+export interface Detached {
+  readonly by: string;
+  readonly at: number;
+}
+
+/**
+ * What a space's sync keeps on this phone (docs/04 §9), in `sync/spaces/<space>/` beside the Flint
+ * folder, as the desktop's `SpaceData`: its link, the last synced shared copy (the merge base), the
+ * round's state, your `.flintmine` as last applied, the attachments as last synced. Losing any of
+ * it makes the next round a first meeting, never lost data.
+ */
+export class PhoneSpaceData implements SpaceSyncData {
+  private readonly files: FlintFiles;
+  private readonly space: string;
+  private readonly folder: string;
+
+  constructor(files: FlintFiles, space: string) {
+    if (!SPACE_ID.test(space)) throw new Error(`not a space ID: ${space}`);
+    this.files = files;
+    this.space = space;
+    this.folder = `spaces/${space}`;
+  }
+
+  private text(name: string): Promise<string | null> {
+    return readText(this.files, `${this.folder}/${name}`);
+  }
+
+  private save(name: string, text: string): Promise<void> {
+    return this.files.write(`${this.folder}/${name}`, text);
+  }
+
+  async readLink(): Promise<SpaceLink | null> {
+    return readSpaceLink(this.space, await this.text('state.json'));
+  }
+
+  writeLink(link: SpaceLink): Promise<void> {
+    const { space: _space, extra, ...fields } = link;
+    void _space;
+    const account = accountKey(link.provider, link.account);
+    return this.save(
+      'state.json',
+      JSON.stringify({ flint: 1, ...fields, account, ...extra }, null, 2),
+    );
+  }
+
+  read(): Promise<Uint8Array | null> {
+    return this.files.readBytes(`${this.folder}/base.flintspace`);
+  }
+
+  write(content: Uint8Array): Promise<void> {
+    return this.files.writeBytes(`${this.folder}/base.flintspace`, content);
+  }
+
+  readState(): Promise<string | null> {
+    return this.text('round.json');
+  }
+
+  writeState(text: string): Promise<void> {
+    return this.save('round.json', text);
+  }
+
+  readMine(): Promise<string | null> {
+    return this.text('mine.json');
+  }
+
+  writeMine(text: string): Promise<void> {
+    return this.save('mine.json', text);
+  }
+
+  readFiles(): Promise<string | null> {
+    return this.text('files.json');
+  }
+
+  writeFiles(text: string): Promise<void> {
+    return this.save('files.json', text);
+  }
+
+  /** A `.flintmine` write whose check afterwards didn't run (D-190 Q9). */
+  readonly mineJournal: WriteJournal = {
+    read: async () => {
+      try {
+        return readPendingWrite(JSON.parse((await this.text('mine-pending.json')) ?? 'null'));
+      } catch {
+        return null;
+      }
+    },
+    write: (pending) => this.save('mine-pending.json', JSON.stringify(pending)),
+  };
+
+  /** Its name for everyone, when it has another on this phone. */
+  async readSharedName(): Promise<string | null> {
+    return sharedName(await this.readLink());
+  }
+
+  async readDetached(): Promise<ReadonlyMap<string, Detached>> {
+    const out = new Map<string, Detached>();
+    try {
+      const { detached } = JSON.parse((await this.text('detached.json')) ?? '{}') as {
+        detached?: Record<string, { by?: unknown; at?: unknown } | null>;
+      };
+      for (const [id, value] of Object.entries(detached ?? {})) {
+        const { by, at } = value ?? {};
+        if (ID_PATTERN.test(id) && typeof by === 'string' && typeof at === 'number')
+          out.set(id, { by, at });
+      }
+    } catch {
+      // Unreadable: as if empty.
+    }
+    return out;
+  }
+
+  writeDetached(detached: ReadonlyMap<string, Detached>): Promise<void> {
+    return this.save(
+      'detached.json',
+      JSON.stringify({ flint: 1, detached: Object.fromEntries(detached) }, null, 2),
+    );
+  }
+
+  async readMeta(name: SpaceMetaName): Promise<string | null> {
+    return (SPACE_META as readonly string[]).includes(name) ? this.text(`meta/${name}`) : null;
+  }
+
+  writeMeta(name: SpaceMetaName, text: string): Promise<void> {
+    if (!(SPACE_META as readonly string[]).includes(name))
+      return Promise.reject(new Error(`not a space file: ${name}`));
+    return this.save(`meta/${name}`, text);
+  }
+}
+
+/** Every space with a link on this phone. */
+export async function linkedSpaces(files: FlintFiles): Promise<SpaceLink[]> {
+  const folders = (await files.list('spaces')).filter(
+    ({ name, directory }) => directory && SPACE_ID.test(name),
+  );
+  const links = await Promise.all(
+    folders.map(({ name }) => new PhoneSpaceData(files, name).readLink()),
+  );
+  return links.flatMap((link) => link ?? []).sort((a, b) => (a.space < b.space ? -1 : 1));
+}

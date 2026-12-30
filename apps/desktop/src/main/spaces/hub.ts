@@ -13,7 +13,6 @@ import {
   gmailComposeUrl,
   inviteEmail,
   joinPageLink,
-  readMineFile,
   readSpaceArchive,
   readSpaceFile,
   readSpaceGroups,
@@ -34,11 +33,14 @@ import {
 } from '@flint/core/spaces';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { conflictTime, decodeUtf8, isTaskList } from '@flint/core/sync';
+import { conflictTime, isTaskList } from '@flint/core/sync';
 import { writeFileAtomic } from '../storage/atomic.js';
 import type { Workspace } from '../capture/workspace.js';
 import { FolderSpace, SpaceAttachments } from './local-space.js';
 import { SpaceData, linkedSpaces, spaceDataFolder, type SpaceLink } from './space-data.js';
+import { spaceOffer, type SpaceOffer } from '@flint/core/space-sync';
+
+export type { SpaceOffer };
 import { SpaceSyncService, type SpaceStatus, type SpaceTimers } from './service.js';
 import { GraphError } from '../sync/onedrive.js';
 import { PROVIDER_NAMES, accountKey, readAccountKey } from './accounts.js';
@@ -84,21 +86,6 @@ export interface SpaceDetails {
     readonly by: string;
     readonly at: string;
   }[];
-}
-
-/** A space your other devices have and this PC doesn't (D-190 Q23). */
-export interface SpaceOffer {
-  readonly space: string;
-  readonly name: string;
-  readonly account: string;
-  readonly fileId: string;
-  readonly filesId?: string;
-  /** Your `.flintmine` for it. */
-  readonly mineId: string;
-  /** Yours alone (no one else is in it): it comes to your other devices by itself (D-195). */
-  readonly own: boolean;
-  /** Removed from this PC only: offered, and never brought back by itself. */
-  readonly removed: boolean;
 }
 
 /** A look for your other devices' spaces that takes longer than this is logged (s). */
@@ -587,15 +574,20 @@ export class SpaceHub {
         const mines = (await store.mines()).filter((mine) => !here.has(mine.space));
         const found = await Promise.all(
           mines.map((mine) =>
-            this.offerOf(store, account, mine, left.has(mine.space)).catch((error: unknown) => {
-              // One that can't be asked hides no other; the network or the sign-in stops them all.
-              if (!(error instanceof SpaceStoreError) || !['other', 'gone'].includes(error.problem))
-                throw error;
-              this.options.log(
-                `spaces: your space ${mine.space} couldn't be read: ${String(error)}`,
-              );
-              return null;
-            }),
+            spaceOffer(store, account, mine, left.has(mine.space), new Date(this.now())).catch(
+              (error: unknown) => {
+                // One that can't be asked hides no other; the network or the sign-in stops them all.
+                if (
+                  !(error instanceof SpaceStoreError) ||
+                  !['other', 'gone'].includes(error.problem)
+                )
+                  throw error;
+                this.options.log(
+                  `spaces: your space ${mine.space} couldn't be read: ${String(error)}`,
+                );
+                return null;
+              },
+            ),
           ),
         );
         return found.filter((offer) => offer !== null);
@@ -614,52 +606,6 @@ export class SpaceHub {
         `spaces: looking for your other devices' spaces took ${seconds.toFixed(1)} s (${out.length} found)`,
       );
     return out;
-  }
-
-  private async offerOf(
-    store: SpaceStore,
-    account: string,
-    mine: { readonly fileId: string; readonly space: string },
-    removed: boolean,
-  ): Promise<SpaceOffer | null> {
-    const read = await store.read(mine.fileId);
-    const file = readMineFile(decodeUtf8(read.content), mine.space, new Date(this.now()));
-    if (file.kind !== 'ok' || !file.file.about) return null;
-    const { name, fileId, filesId } = file.file.about;
-    // A space that ended (its files gone) is no offer.
-    const asked = store.members(fileId);
-    const owned = store.owned?.(fileId);
-    // (Answered below; a failure of theirs is only news when the space is there.)
-    asked.catch(() => undefined);
-    owned?.catch(() => undefined);
-    const there = await store.info(fileId).then(
-      () => true,
-      (error: unknown) => {
-        if (error instanceof SpaceStoreError && error.problem === 'gone') return false;
-        throw error;
-      },
-    );
-    if (!there) return null;
-    // Yours alone: no one else in it, and its owner is this account (a provider may name only the
-    // owner of someone else's).
-    const { address } = readAccountKey(account);
-    const members = await asked;
-    const mineToo = owned
-      ? await owned
-      : members.some((member) => member.owner && member.address.toLowerCase() === address);
-    const own = mineToo && members.every((member) => member.owner);
-    // One you left stays away; your own, removed from this PC, can be added again.
-    if (removed && !own) return null;
-    return {
-      own,
-      removed,
-      space: mine.space,
-      name,
-      account,
-      fileId,
-      ...(filesId !== undefined && { filesId }),
-      mineId: mine.fileId,
-    };
   }
 
   /** Looking for them: one at a time, so that nothing is added twice. */

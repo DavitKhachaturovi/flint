@@ -60,7 +60,14 @@ import {
   type LocalItem,
   type TaskTimes,
 } from '@flint/core/sync';
-import { PERSONAL_SPACE, readSpaceFile } from '@flint/core/spaces';
+import {
+  PERSONAL_SPACE,
+  readSpaceFile,
+  windowsKeys,
+  writeSpaceFile,
+  type SpaceFile,
+  type SpaceItem,
+} from '@flint/core/spaces';
 import { shownName } from './names';
 import { noteStart, type NoteStart } from './notes-view';
 import { search, type SearchResult } from './search';
@@ -91,6 +98,7 @@ import {
 
 export const INBOX = 'inbox';
 const TRASH = '.flint/trash';
+const SPACE_FILE = '.flint/space.json';
 const TRASH_DAYS = 30;
 const QUICK = /^quick:\s*(?:true|\d{4}-\d{2}-\d{2})\s*$/;
 const TRASH_NAME = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})-(.+)\.md$/;
@@ -260,7 +268,7 @@ export class Workspace {
     const found: Space[] = [];
     for (const { name } of folders) {
       const folder = `${SPACES}/${name}`;
-      const said = readSpaceFile(await readText(this.files, `${folder}/.flint/space.json`));
+      const said = readSpaceFile(await readText(this.files, `${folder}/${SPACE_FILE}`));
       if (said && !found.some(({ id }) => id === said.id))
         found.push(new Space(this.files, said.id, said.name, folder));
     }
@@ -1992,8 +2000,8 @@ export class Workspace {
     });
   }
 
-  syncGroups(): LocalGroup[] {
-    return this.arranged().flatMap((item) =>
+  syncGroups(spaceId: string = PERSONAL_SPACE): LocalGroup[] {
+    return this.arranged(this.space(spaceId)).flatMap((item) =>
       item.kind === 'group' ? [{ id: item.id, name: item.name, lists: item.lists }] : [],
     );
   }
@@ -2074,25 +2082,32 @@ export class Workspace {
 
   /** A task deleted on another device: its lines into the Trash here. */
   syncTrashTask(listId: string, block: string, now: Date): Promise<void> {
-    return this.run(async () => {
-      const task = parseDocument(`${block}\n`).blocks.find(
-        (each): each is TaskNode => each.kind === 'task',
-      );
-      const list = this.known(listId);
-      if (!task || !list) return;
-      const text = this.trashText(task, list, now);
-      const path = `${TRASH}/${stamp(now)}-task-${task.key.replace(/[^\w-]/g, '')}.md`;
-      const again = (await this.files.read(path)).kind !== 'missing';
-      await this.files.write(path, text);
-      if (!again) this.personal.trashCount++;
-      this.remember(text);
-    }, 'sync');
+    return this.run(() => this.trashBlock(this.known(listId), block, now), 'sync');
+  }
+
+  private async trashBlock(list: Loaded | undefined, block: string, now: Date): Promise<void> {
+    const task = parseDocument(`${block}\n`).blocks.find(
+      (each): each is TaskNode => each.kind === 'task',
+    );
+    if (!task || !list) return;
+    const text = this.trashText(task, list, now);
+    const name = `${TRASH}/${stamp(now)}-task-${task.key.replace(/[^\w-]/g, '')}.md`;
+    const path = list.space.path(name);
+    const again = (await this.files.read(path)).kind !== 'missing';
+    await this.files.write(path, text);
+    if (!again) list.space.trashCount++;
+    this.remember(text);
   }
 
   /** Synced groups made so here (D-161 Q3): new ones last; a list that left one stays beside it. */
-  applySyncGroups(groups: readonly LocalGroup[], removed: readonly string[]): Promise<void> {
+  applySyncGroups(
+    groups: readonly LocalGroup[],
+    removed: readonly string[],
+    spaceId: string = PERSONAL_SPACE,
+  ): Promise<void> {
     return this.run(() => {
-      const before = this.arranged();
+      const space = this.space(spaceId);
+      const before = this.arranged(space);
       const known = new Set(
         before.flatMap((item) => (item.kind === 'group' ? item.lists : [item.id])),
       );
@@ -2117,7 +2132,7 @@ export class Workspace {
             items = placeItem(items, list, { group: id, index });
           });
       }
-      if (JSON.stringify(items) !== JSON.stringify(before)) this.personal.sidebar.setItems(items);
+      if (JSON.stringify(items) !== JSON.stringify(before)) space.sidebar.setItems(items);
       return Promise.resolve();
     }, 'sync');
   }
@@ -2146,6 +2161,164 @@ export class Workspace {
       this.today.setOrder(this.today.order.map((id) => renamed.get(id) ?? id));
       return Promise.resolve();
     }, 'sync');
+  }
+
+  // ── A space's sync (SPACE-02): what `spaces/phone-space.ts` needs; its changes are others' ──
+
+  /** Whether an ID is any list's or task's here, the Trash's too (D-29). */
+  taken(id: string): boolean {
+    return this.isTaken(id);
+  }
+
+  /** A space's list by its file's name, as Windows tells names apart: others' devices do. */
+  private named(space: Space, name: string): Loaded | undefined {
+    const [key] = windowsKeys(name);
+    return this.inSpace(space).find((list) => windowsKeys(list.name)[0] === key);
+  }
+
+  /** A space's list's ID by its file's name; null when there is none. */
+  spaceList(spaceId: string, name: string): string | null {
+    const list = this.named(this.space(spaceId), name);
+    return list ? this.idOf(list) : null;
+  }
+
+  /** Its files as they are now: null for one that can't be read. */
+  async spaceTexts(spaceId: string): Promise<ReadonlyMap<string, string | null>> {
+    const texts = await Promise.all(
+      this.inSpace(this.space(spaceId)).map(
+        async ({ name, file }) => [name, await readText(this.files, file.path)] as const,
+      ),
+    );
+    return new Map(texts);
+  }
+
+  /** A merged list, only over what the round read (`expected`). False: it changed here since. */
+  spaceWrite(spaceId: string, name: string, text: string, expected: string): Promise<boolean> {
+    return this.run(async () => {
+      const list = this.named(this.space(spaceId), name);
+      if (!list || (await readText(this.files, list.file.path)) !== expected) return false;
+      await this.files.write(list.file.path, text);
+      if (this.undoText === list.file) this.lastUndo = null;
+      await list.file.reload(this.files);
+      list.edited = Date.now();
+      return true;
+    }, 'sync');
+  }
+
+  /** A new list from the space; false when its name is taken. */
+  spaceCreate(spaceId: string, name: string, text: string): Promise<boolean> {
+    return this.run(async () => {
+      const space = this.space(spaceId);
+      const path = space.path(`${name}.md`);
+      if (this.named(space, name) || (await this.files.read(path)).kind !== 'missing') return false;
+      await this.files.write(path, text);
+      const file = await ListFile.open(this.files, path);
+      this.lists.push({ space, name, file, edited: Date.now() });
+      return true;
+    }, 'sync');
+  }
+
+  /** Renamed by another member; only while it is as the round read it. */
+  spaceRename(
+    spaceId: string,
+    from: string,
+    to: string,
+    expected: string,
+  ): Promise<'done' | 'changed' | 'taken'> {
+    return this.run(async () => {
+      const space = this.space(spaceId);
+      const list = this.named(space, from);
+      if (!list || (await readText(this.files, list.file.path)) !== expected) return 'changed';
+      const other = this.named(space, to);
+      if (other && other !== list) return 'taken';
+      await this.moveFile(list, to);
+      return 'done';
+    }, 'sync');
+  }
+
+  /** Deleted by another member: into the space's Trash. False: it changed here since. */
+  spaceTrash(spaceId: string, name: string, expected: string, now: Date): Promise<boolean> {
+    return this.run(async () => {
+      const list = this.named(this.space(spaceId), name);
+      if (!list) return true;
+      if ((await readText(this.files, list.file.path)) !== expected) return false;
+      if (this.undoText === list.file) this.lastUndo = null;
+      await this.trashFile(list, now);
+      return true;
+    }, 'sync');
+  }
+
+  spaceTrashTask(spaceId: string, name: string, block: string, now: Date): Promise<void> {
+    return this.run(
+      () => this.trashBlock(this.named(this.space(spaceId), name), block, now),
+      'sync',
+    );
+  }
+
+  /** Who made and changed its lists and tasks, and when (D-190 Q12). */
+  spaceItems(spaceId: string): ReadonlyMap<string, SpaceItem> {
+    const space = this.space(spaceId);
+    const out = new Map<string, SpaceItem>();
+    for (const list of this.inSpace(space)) {
+      const listId = this.idOf(list);
+      const tasks = new Map(
+        [...allTasks(list.file.document)].flatMap(({ task }) => {
+          const times = space.meta.times(task.key);
+          return times ? [[task.key, times] as const] : [];
+        }),
+      );
+      const own = space.meta.times(listId);
+      if (own || tasks.size > 0) out.set(listId, { ...own, tasks });
+    }
+    return out;
+  }
+
+  adoptSpaceItems(spaceId: string, items: ReadonlyMap<string, SpaceItem>): Promise<void> {
+    return this.run(() => {
+      const { meta } = this.space(spaceId);
+      for (const [listId, { tasks, ...own }] of items) {
+        meta.adopt(listId, own);
+        for (const [id, times] of tasks) meta.adopt(id, times);
+      }
+      return Promise.resolve();
+    }, 'sync');
+  }
+
+  /** Its `space.json` as it is; null when it can't be read. */
+  async spaceFile(spaceId: string): Promise<string | null> {
+    return readText(this.space(spaceId).files, SPACE_FILE);
+  }
+
+  /** Its `space.json` as the space has it now: its name may be another. */
+  writeSpaceFile(spaceId: string, file: SpaceFile): Promise<void> {
+    return this.run(async () => {
+      const space = this.space(spaceId);
+      if (file.id !== space.id) throw new Error('another space');
+      await space.files.write(SPACE_FILE, writeSpaceFile(file));
+      space.name = file.name;
+    }, 'sync');
+  }
+
+  /** A space from another device, empty until its first round (SPACE-11). */
+  addSpace(file: SpaceFile): Promise<void> {
+    return this.run(async () => {
+      if (this.all.some(({ id }) => id === file.id)) return;
+      const there = new Set(
+        (await this.files.list(SPACES)).flatMap(({ name }) => windowsKeys(name)),
+      );
+      const base = isValidListName(file.name) ? file.name : 'Space';
+      let name = base;
+      for (let count = 2; windowsKeys(name).some((key) => there.has(key)); count++)
+        name = `${base} ${count}`;
+      const space = new Space(this.files, file.id, file.name, `${SPACES}/${name}`);
+      await space.files.write(SPACE_FILE, writeSpaceFile(file));
+      const [own, ...others] = [...this.all, space];
+      this.all = [...(own ? [own] : []), ...others.sort((a, b) => a.name.localeCompare(b.name))];
+    }, 'sync');
+  }
+
+  spaceAttachments(spaceId: string): FlintFiles {
+    return this.space(spaceId).files;
   }
 
   /** An attachment's file: a plain name in `attachments/`, never a way out of it. */

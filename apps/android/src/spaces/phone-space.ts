@@ -1,0 +1,234 @@
+import {
+  isSafeAttachmentName,
+  listIdOf,
+  readSpaceFile,
+  readSpaceGroups,
+  readSpaceItems,
+  windowsKeys,
+  writeSpaceFile,
+  writeSpaceGroups,
+  writeSpaceItems,
+  type LocalFiles,
+  type LocalSpace,
+  type SpaceMetaName,
+  type SpaceRemoval,
+} from '@flint/core/spaces';
+import { SpaceFolderError } from '@flint/core/space-sync';
+import type { Workspace } from '../workspace/workspace';
+import type { PhoneSpaceData } from './space-data';
+
+const keyOf = (name: string): string => windowsKeys(name)[0] ?? name;
+
+/**
+ * A space's folder as its sync round sees it (SPACE-02, SPACE-11), as the desktop's `FolderSpace`:
+ * through the workspace, each write in its queue together with the check that allows it. Nothing
+ * replaces a file: a list changed here since the round read it is left for the next one, and a name
+ * that is taken throws.
+ */
+export class PhoneSpace implements LocalSpace {
+  private readonly options: {
+    readonly workspace: Workspace;
+    readonly space: string;
+    readonly data: PhoneSpaceData;
+    /** Its text is in an open editor and may not be saved yet. */
+    readonly typing: (listId: string) => boolean;
+    readonly now?: () => number;
+  };
+  /** What each list held when the round last read or wrote it. */
+  private readonly seen = new Map<string, string>();
+
+  constructor(options: PhoneSpace['options']) {
+    this.options = options;
+  }
+
+  private now(): Date {
+    return new Date(this.options.now?.() ?? Date.now());
+  }
+
+  /** A space gone from this phone stops the round. */
+  private get here(): { readonly workspace: Workspace; readonly space: string } {
+    const { workspace, space } = this.options;
+    if (!workspace.spaces().some(({ id }) => id === space))
+      throw new SpaceFolderError('gone', `space ${space} isn't on this phone`);
+    return { workspace, space };
+  }
+
+  private typedIn(name: string): boolean {
+    const { workspace, space } = this.here;
+    const id = workspace.spaceList(space, name);
+    return id !== null && this.options.typing(id);
+  }
+
+  async lists(): Promise<ReadonlyMap<string, string>> {
+    const { workspace, space } = this.here;
+    const out = new Map<string, string>();
+    this.seen.clear();
+    const detached = await this.options.data.readDetached();
+    const present = new Set<string>();
+    for (const [name, text] of await workspace.spaceTexts(space)) {
+      // One that can't be read, or is empty, would read as deleted for everyone: the round waits.
+      if (text === null || text === '')
+        throw new SpaceFolderError('unreadable', `${name} couldn't be read just now`);
+      const id = listIdOf(name, text);
+      present.add(id);
+      // (Taken out by another member: it stays here, out of the space's sync.)
+      if (detached.has(id)) continue;
+      out.set(name, text);
+      this.seen.set(keyOf(name), text);
+    }
+    const kept = new Map([...detached].filter(([id]) => present.has(id)));
+    if (kept.size !== detached.size) await this.options.data.writeDetached(kept);
+    return out;
+  }
+
+  async meta(): Promise<ReadonlyMap<SpaceMetaName, string>> {
+    const { workspace, space } = this.here;
+    const { data } = this.options;
+    const out = new Map<SpaceMetaName, string>();
+    const text = await workspace.spaceFile(space);
+    const file = readSpaceFile(text);
+    if (text !== null) {
+      const shared = await data.readSharedName();
+      out.set(
+        'space.json',
+        file && shared !== null ? writeSpaceFile({ ...file, name: shared }) : text,
+      );
+    }
+    out.set('groups.json', writeSpaceGroups(workspace.syncGroups(space)));
+    out.set('items.json', writeSpaceItems(workspace.spaceItems(space)));
+    for (const name of ['removed.json', 'compat.json', 'people.json'] as const) {
+      const kept = await data.readMeta(name);
+      if (kept !== null) out.set(name, kept);
+    }
+    return out;
+  }
+
+  async changedSince(name: string, text: string): Promise<boolean> {
+    if (this.typedIn(name)) return true;
+    const { workspace, space } = this.here;
+    const texts = await workspace.spaceTexts(space);
+    for (const [each, now] of texts) if (keyOf(each) === keyOf(name)) return now !== text;
+    return true;
+  }
+
+  async write(name: string, text: string): Promise<boolean> {
+    const before = this.seen.get(keyOf(name));
+    if (before === undefined || this.typedIn(name)) return false;
+    const { workspace, space } = this.here;
+    if (!(await workspace.spaceWrite(space, name, text, before))) return false;
+    this.seen.set(keyOf(name), text);
+    return true;
+  }
+
+  async create(name: string, text: string): Promise<void> {
+    const { workspace, space } = this.here;
+    if (!(await workspace.spaceCreate(space, name, text))) {
+      await this.moveDetachedAside(name);
+      if (!(await workspace.spaceCreate(space, name, text)))
+        throw new SpaceFolderError('taken', `${name} exists`);
+    }
+    this.seen.set(keyOf(name), text);
+  }
+
+  async rename(from: string, to: string): Promise<void> {
+    const { workspace, space } = this.here;
+    const text = this.seen.get(keyOf(from));
+    if (text === undefined) throw new SpaceFolderError('changed', `${from} isn't there`);
+    let done = await workspace.spaceRename(space, from, to, text);
+    if (done === 'taken') {
+      await this.moveDetachedAside(to);
+      done = await workspace.spaceRename(space, from, to, text);
+    }
+    if (done === 'taken') throw new SpaceFolderError('taken', `${to} exists`);
+    if (done === 'changed')
+      throw new SpaceFolderError('changed', `${from} changed during the round`);
+    this.seen.delete(keyOf(from));
+    this.seen.set(keyOf(to), text);
+  }
+
+  async trash(name: string): Promise<void> {
+    const { workspace, space } = this.here;
+    if (workspace.spaceList(space, name) === null) return;
+    const text = this.seen.get(keyOf(name));
+    if (text === undefined || !(await workspace.spaceTrash(space, name, text, this.now())))
+      throw new SpaceFolderError('changed', `${name} changed during the round`);
+    this.seen.delete(keyOf(name));
+  }
+
+  trashTask(name: string, block: string): Promise<void> {
+    const { workspace, space } = this.here;
+    return workspace.spaceTrashTask(space, name, block, this.now());
+  }
+
+  /** D-190 Q15: another member took this list out: it stays here as it is, out of the sync. */
+  async detach(name: string, id: string, removal: SpaceRemoval): Promise<void> {
+    const { data } = this.options;
+    const detached = new Map(await data.readDetached());
+    detached.set(id, { by: removal.by, at: removal.at });
+    await data.writeDetached(detached);
+    this.seen.delete(keyOf(name));
+  }
+
+  /** A list that is only on this phone now gives its name to the space's: "… (not shared)". */
+  private async moveDetachedAside(name: string): Promise<void> {
+    const { workspace, space } = this.here;
+    const detached = await this.options.data.readDetached();
+    const id = workspace.spaceList(space, name);
+    if (id === null || !detached.has(id)) return;
+    const texts = await workspace.spaceTexts(space);
+    const text = [...texts].find(([each]) => keyOf(each) === keyOf(name))?.[1];
+    if (text === null || text === undefined) return;
+    for (let count = 1; count < 100; count++) {
+      const aside = count === 1 ? `${name} (not shared)` : `${name} (not shared ${count})`;
+      if ((await workspace.spaceRename(space, name, aside, text)) !== 'taken') return;
+    }
+  }
+
+  async writeMeta(name: SpaceMetaName, text: string): Promise<void> {
+    const { workspace, space } = this.here;
+    if (name === 'items.json') return workspace.adoptSpaceItems(space, readSpaceItems(text));
+    if (name === 'groups.json') {
+      const groups = readSpaceGroups(text);
+      const kept = new Set(groups.map(({ id }) => id));
+      const removed = workspace
+        .syncGroups(space)
+        .map(({ id }) => id)
+        .filter((id) => !kept.has(id));
+      return workspace.applySyncGroups(groups, removed, space);
+    }
+    if (name !== 'space.json') return this.options.data.writeMeta(name, text);
+    // Its name may be another now, never its ID; what this version doesn't know stays as it came.
+    const mine = readSpaceFile(await workspace.spaceFile(space));
+    if (!mine) throw new SpaceFolderError('gone', "the space's file can't be read");
+    const theirs = readSpaceFile(text);
+    const came = theirs?.id === mine.id ? theirs : mine;
+    const shared = await this.options.data.readSharedName();
+    await workspace.writeSpaceFile(
+      space,
+      shared !== null && came.name === shared ? { ...came, name: mine.name } : came,
+    );
+  }
+}
+
+/** A space's `attachments/`: only plain names, and never over a file that is there. */
+export function phoneAttachments(workspace: Workspace, space: string): LocalFiles {
+  const files = workspace.spaceAttachments(space);
+  const at = (name: string): string | null =>
+    isSafeAttachmentName(name) ? `attachments/${name}` : null;
+  return {
+    size: (name) => {
+      const path = at(name);
+      return path === null ? Promise.resolve(null) : files.size(path);
+    },
+    read: (name) => {
+      const path = at(name);
+      return path === null ? Promise.resolve(null) : files.readBytes(path);
+    },
+    write: async (name, data) => {
+      const path = at(name);
+      if (path === null) throw new SpaceFolderError('taken', `${name} isn't an attachment name`);
+      if ((await files.size(path)) !== null) throw new SpaceFolderError('taken', `${name} exists`);
+      await files.writeBytes(path, data);
+    },
+  };
+}

@@ -3,5 +3,6 @@ export * from './accounts.js';
 export * from './folder-error.js';
 export * from './google-store.js';
 export * from './link.js';
+export * from './offers.js';
 export * from './onedrive-store.js';
 export * from './service.js';

@@ -1,4 +1,5 @@
-import type { TaskTimes } from '@flint/core/sync';
+import type { ItemTimes } from '@flint/core/spaces';
+import { isSafeLabel } from '@flint/core/spaces';
 import { formatLocalDateTime, fromDate } from '@flint/core/time';
 import { readText, type FlintFiles } from './files';
 
@@ -45,6 +46,12 @@ const agentName = (value: unknown): string | undefined => {
     .trim();
   return text === '' ? undefined : text.slice(0, 32);
 };
+
+/** A member's address from the space's file: a short plain text, or nothing. */
+const person = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.length <= 254 && isSafeLabel(value) && value !== ''
+    ? value
+    : undefined;
 
 /** A bookkeeping file: read once, written when something in it changed. */
 abstract class SideFile {
@@ -106,21 +113,23 @@ export class MetaFile extends SideFile {
   }
 
   /** What sync carries of a task (docs/04 §7), its times by the minute as the desktop's. */
-  times(id: string): TaskTimes | null {
+  times(id: string): ItemTimes | null {
     const entry = this.entry(id);
     if (!entry) return null;
     const [c, t] = [at(entry['created']), at(entry['lastTouched'])];
-    const { createdBy, touchedBy } = entry;
+    const { createdBy, touchedBy, createdPerson, touchedPerson } = entry;
     return {
       ...(c !== null && { c }),
       ...(t !== null && { t }),
       ...(typeof createdBy === 'string' && { cb: createdBy }),
       ...(typeof touchedBy === 'string' && { tb: touchedBy }),
+      ...(typeof createdPerson === 'string' && { cp: createdPerson }),
+      ...(typeof touchedPerson === 'string' && { tp: touchedPerson }),
     };
   }
 
   /** Another device's: the earlier `created` and the later `lastTouched` win (D-161 Q3). */
-  adopt(id: string, { c, t, cb, tb }: TaskTimes): void {
+  adopt(id: string, { c, t, cb, tb, cp, tp }: ItemTimes): void {
     if (id.startsWith('~')) return;
     const known = this.entry(id);
     const stamp = (ms: number | undefined): string[] =>
@@ -133,8 +142,16 @@ export class MetaFile extends SideFile {
     if (created === undefined) return;
     const lastTouched = [...mine('lastTouched'), ...stamp(t)].sort().at(-1) ?? created;
     // AGENT-01: who made it stays; who changed it last is as the other device says (nobody: the user).
-    const { createdBy = agentName(cb), touchedBy: _before, ...rest } = known ?? {};
-    void _before;
+    // SPACE-02: the people are as the space has them.
+    const {
+      createdBy = agentName(cb),
+      touchedBy: _before,
+      createdPerson: _made,
+      touchedPerson: _changed,
+      ...rest
+    } = known ?? {};
+    void [_before, _made, _changed];
+    const [createdPerson, touchedPerson] = [person(cp), person(tp)];
     const touchedBy = agentName(tb);
     const next: Json = {
       ...rest,
@@ -142,9 +159,12 @@ export class MetaFile extends SideFile {
       lastTouched,
       ...(createdBy !== undefined && { createdBy }),
       ...(touchedBy !== undefined && { touchedBy }),
+      ...(createdPerson !== undefined && { createdPerson }),
+      ...(touchedPerson !== undefined && { touchedPerson }),
     };
     const same = (key: string): boolean => known?.[key] === next[key];
-    if (known && ['created', 'lastTouched', 'createdBy', 'touchedBy'].every(same)) return;
+    const keys = ['created', 'lastTouched', 'createdBy', 'touchedBy'];
+    if (known && [...keys, 'createdPerson', 'touchedPerson'].every(same)) return;
     this.set('tasks', { ...this.tasks, [id]: next });
   }
 
