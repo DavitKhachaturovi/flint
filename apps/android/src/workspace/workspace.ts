@@ -60,18 +60,12 @@ import {
   type LocalItem,
   type TaskTimes,
 } from '@flint/core/sync';
+import { PERSONAL_SPACE, readSpaceFile } from '@flint/core/spaces';
 import { shownName } from './names';
 import { noteStart, type NoteStart } from './notes-view';
 import { search, type SearchResult } from './search';
-import {
-  dayStamp,
-  MetaFile,
-  placeItem,
-  SidebarFile,
-  TodayFile,
-  type Destination,
-  type SidebarItem,
-} from './side-files';
+import { Space, SPACES } from './space';
+import { dayStamp, placeItem, TodayFile, type Destination, type SidebarItem } from './side-files';
 import {
   HEADER,
   listView,
@@ -104,6 +98,8 @@ const TRASH_NAME = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})-(.+)\.md$/;
 type Mode = 'tasks' | 'note';
 
 interface Loaded {
+  /** Whose it is (SPACE-11): its file is in that space's folder. */
+  readonly space: Space;
   name: string;
   file: ListFile;
   /** Last written, epoch ms (LIST-06, Recently edited). */
@@ -197,17 +193,18 @@ const wholeText = (op: Op): boolean =>
 
 export class Workspace {
   private readonly files: FlintFiles;
+  /** Your own lists: the Flint folder itself. */
+  private readonly personal: Space;
+  /** Your own first, then the others by name. */
+  private all: Space[];
   private lists: Loaded[] = [];
-  private readonly meta = new MetaFile();
   private readonly today = new TodayFile();
-  private readonly sidebar = new SidebarFile();
   /** NOTE-11 (D-216): the locked notes, and the one that is open now. */
   private readonly locks = new LockMarks();
   private locksSaved = '';
   private openNow: string | null = null;
   /** IDs in the Trash stay taken (D-29). */
   private readonly trashedIds = new Set<string>();
-  private trashCount = 0;
   private lastUndo: Undo | null = null;
   /** The file whose whole text the last undo puts back: over a sync's changes it must not. */
   private undoText: ListFile | null = null;
@@ -225,24 +222,17 @@ export class Workspace {
 
   private constructor(files: FlintFiles) {
     this.files = files;
+    this.personal = new Space(files);
+    this.all = [this.personal];
   }
 
   static async open(files: FlintFiles, now: Date): Promise<Workspace> {
     const workspace = new Workspace(files);
-    const entries = (await files.list('')).filter(
-      ({ name, directory }) => !directory && name.toLowerCase().endsWith('.md'),
-    );
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    workspace.lists = await Promise.all(
-      entries.map(async ({ name, modified }) => ({
-        name: name.slice(0, -3),
-        file: await ListFile.open(files, name),
-        edited: modified,
-      })),
-    );
-    await Promise.all(
-      [workspace.meta, workspace.today, workspace.sidebar].map((file) => file.load(files)),
-    );
+    workspace.all = [workspace.personal, ...(await workspace.findSpaces())];
+    workspace.lists = (
+      await Promise.all(workspace.all.map((space) => workspace.load(space)))
+    ).flat();
+    await workspace.today.load(files);
     await workspace.readLocks();
     // LIST-03, D-23: `id: inbox`, else a file called Inbox (made a task list), else a new one.
     const inbox = workspace.inboxOrNone();
@@ -253,10 +243,70 @@ export class Workspace {
       await workspace.apply(inbox, { type: 'setText', list: inbox.file.path, text }, now);
     }
     await workspace.expireTrash(now);
-    workspace.meta.seen(workspace.taskKeys(), now);
-    workspace.meta.seen(workspace.listIds(), now);
+    for (const space of workspace.all) {
+      space.meta.seen(workspace.taskKeys(space), now);
+      space.meta.seen(workspace.listIds(space), now);
+    }
     await workspace.saveSideFiles();
     return workspace;
+  }
+
+  // ── Spaces (SPACE-11, docs/04 §9) ──
+
+  /** The folders in `Spaces/` that are spaces: those with a `space.json`, each ID once. */
+  private async findSpaces(): Promise<Space[]> {
+    const folders = (await this.files.list(SPACES)).filter(({ directory }) => directory);
+    folders.sort((a, b) => a.name.localeCompare(b.name));
+    const found: Space[] = [];
+    for (const { name } of folders) {
+      const folder = `${SPACES}/${name}`;
+      const said = readSpaceFile(await readText(this.files, `${folder}/.flint/space.json`));
+      if (said && !found.some(({ id }) => id === said.id))
+        found.push(new Space(this.files, said.id, said.name, folder));
+    }
+    return found.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** A space's bookkeeping, and its lists and notes. */
+  private async load(space: Space): Promise<Loaded[]> {
+    const entries = (await space.files.list('')).filter(
+      ({ name, directory }) => !directory && name.toLowerCase().endsWith('.md'),
+    );
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    await Promise.all([space.meta, space.sidebar].map((file) => file.load(space.files)));
+    return Promise.all(
+      entries.map(async ({ name, modified }) => ({
+        space,
+        name: name.slice(0, -3),
+        file: await ListFile.open(this.files, space.path(name)),
+        edited: modified,
+      })),
+    );
+  }
+
+  /** The spaces on this phone, your own lists first. */
+  spaces(): readonly { readonly id: string; readonly name: string }[] {
+    return this.all.map(({ id, name }) => ({ id, name }));
+  }
+
+  private space(id: string): Space {
+    const space = this.all.find((each) => each.id === id);
+    if (!space) throw new Error('That space is gone');
+    return space;
+  }
+
+  /** The space a list is in; your own when it is gone. */
+  spaceOf(id: string): string {
+    return this.lists.find((list) => this.idOf(list) === id)?.space.id ?? PERSONAL_SPACE;
+  }
+
+  /** Where a list's attachments are, from the Flint folder: ``, or `Spaces/Home`. */
+  folderOf(id: string): string {
+    return this.lists.find((list) => this.idOf(list) === id)?.space.folder ?? '';
+  }
+
+  private inSpace(space: Space): Loaded[] {
+    return this.lists.filter((list) => list.space === space);
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -311,6 +361,8 @@ export class Workspace {
       if (this.locks.broken) await this.readLocks();
       const list = this.find(id);
       // (A file without Flint's header is known by its name, which can change: it gets an ID first.)
+      // Only your own notes: a lock would seem to keep others out (D-216).
+      if (!list.space.own) return null;
       if (this.locks.broken || this.modeOf(list) !== 'note' || id.startsWith('file:')) return null;
       this.locks.set(id, lock, now);
       this.lastUndo = (later) => {
@@ -340,9 +392,10 @@ export class Workspace {
   // ── Finding things ──
 
   private inboxOrNone(): Loaded | undefined {
+    const own = this.inSpace(this.personal);
     return (
-      this.lists.find(({ file }) => file.document.frontmatter?.id === INBOX) ??
-      this.lists.find(({ name }) => name.toLowerCase() === 'inbox')
+      own.find(({ file }) => file.document.frontmatter?.id === INBOX) ??
+      own.find(({ name }) => name.toLowerCase() === 'inbox')
     );
   }
 
@@ -350,9 +403,11 @@ export class Workspace {
   private idOf(list: Loaded): string {
     if (list === this.inboxOrNone()) return INBOX;
     const id = list.file.document.frontmatter?.id;
-    if (!id) return `file:${list.name}`;
+    const byName = `file:${list.space.path(list.name)}`;
+    // (Inbox is only ever your own.)
+    if (!id || id === INBOX) return byName;
     const first = this.lists.find(({ file }) => file.document.frontmatter?.id === id);
-    return first === list ? id : `file:${list.name}`;
+    return first === list ? id : byName;
   }
 
   private nameOf(list: Loaded): string {
@@ -373,26 +428,43 @@ export class Workspace {
     return list.file.document.frontmatter?.lines.some(({ text }) => QUICK.test(text)) ?? false;
   }
 
-  private home(list: Loaded): { readonly listId: string; readonly listName: string } {
-    return { listId: this.idOf(list), listName: this.nameOf(list) };
+  private home(list: Loaded): {
+    readonly listId: string;
+    readonly listName: string;
+    readonly space?: string;
+  } {
+    const { space } = list;
+    return {
+      listId: this.idOf(list),
+      listName: this.nameOf(list),
+      ...(!space.own && { space: space.name }),
+    };
   }
 
   private taskLists(): Loaded[] {
     return this.lists.filter((list) => this.modeOf(list) === 'tasks');
   }
 
-  private taskKeys(): string[] {
-    return this.taskLists().flatMap(({ file }) =>
-      [...allTasks(file.document)].map(({ task }) => task.key),
+  private taskKeys(space: Space): string[] {
+    return this.taskLists().flatMap((list) =>
+      list.space === space ? [...allTasks(list.file.document)].map(({ task }) => task.key) : [],
     );
   }
 
   /** The lists with an ID of their own: their first sight is kept as tasks' is. */
-  private listIds(): string[] {
-    return this.lists.map((list) => this.idOf(list)).filter((id) => !id.startsWith('file:'));
+  private listIds(space: Space): string[] {
+    return this.inSpace(space)
+      .map((list) => this.idOf(list))
+      .filter((id) => !id.startsWith('file:'));
   }
 
-  private readonly added = (key: string): string | null => this.meta.created(key);
+  private readonly added = (key: string): string | null => {
+    for (const { meta } of this.all) {
+      const at = meta.created(key);
+      if (at !== null) return at;
+    }
+    return null;
+  };
 
   /** The list a task is in now: a moved task keeps its ID (docs/04 §3). */
   locate(key: string): string | null {
@@ -453,13 +525,17 @@ export class Workspace {
       quick: this.isQuick(list),
       ...(this.lockedNote(list) && { locked: true as const }),
       edited: list.edited,
-      created: this.meta.created(this.idOf(list)) ?? '',
+      created: list.space.meta.created(this.idOf(list)) ?? '',
+      ...(!list.space.own && { space: list.space.name }),
     };
   }
 
-  /** The groups and lists as the screen shows them; under a sort, groups keep their places. */
-  listsView(sort: ListsSort = 'manual'): ListsView {
-    const all = this.lists.map((list) => this.summary(list)).filter(({ id }) => id !== INBOX);
+  /** A space's groups and lists as the screen shows them; under a sort, groups keep their places. */
+  listsView(sort: ListsSort = 'manual', spaceId: string = PERSONAL_SPACE): ListsView {
+    const space = this.all.find(({ id }) => id === spaceId) ?? this.personal;
+    const all = this.inSpace(space)
+      .map((list) => this.summary(list))
+      .filter(({ id }) => id !== INBOX);
     const byId = new Map(all.filter(({ quick }) => !quick).map((list) => [list.id, list]));
     const pick = (ids: readonly string[]): ListSummary[] => {
       const lists = ids.flatMap((id) => byId.get(id) ?? []);
@@ -467,7 +543,7 @@ export class Workspace {
       if (sort === 'created') lists.sort((a, b) => b.created.localeCompare(a.created));
       return lists;
     };
-    const order = this.sidebar.arrange([...byId.keys()]);
+    const order = space.sidebar.arrange([...byId.keys()]);
     const loose = pick(order.flatMap((item) => (item.kind === 'list' ? [item.id] : [])));
     return {
       items: order.flatMap((item): ListsItem[] => {
@@ -479,7 +555,7 @@ export class Workspace {
       quick: all
         .filter(({ quick }) => quick)
         .sort((a, b) => b.created.localeCompare(a.created) || b.name.localeCompare(a.name)),
-      trash: this.trashCount,
+      trash: this.all.reduce((count, { trashCount }) => count + trashCount, 0),
     };
   }
 
@@ -624,7 +700,10 @@ export class Workspace {
   }
 
   private async saveSideFiles(): Promise<void> {
-    await Promise.all([this.meta, this.today, this.sidebar].map((file) => file.save(this.files)));
+    await Promise.all([
+      this.today.save(this.files),
+      ...this.all.flatMap(({ meta, sidebar, files }) => [meta.save(files), sidebar.save(files)]),
+    ]);
     // A write that failed is tried again with the next change.
     const locks = this.locks.broken ? this.locksSaved : this.locks.text();
     if (locks === this.locksSaved) return;
@@ -639,11 +718,12 @@ export class Workspace {
     const { applied, renamed } = await list.file.change(this.files, op, now, this.isTaken);
     list.edited = now.getTime();
     const id = (key: string): string => renamed.get(key) ?? key;
-    this.meta.touch(
+    const { meta } = list.space;
+    meta.touch(
       applied.touched.map(({ key }) => id(key)),
       now,
     );
-    this.meta.seen(
+    meta.seen(
       [...allTasks(list.file.document)].map(({ task }) => task.key),
       now,
     );
@@ -940,7 +1020,10 @@ export class Workspace {
       if (chosen.length === 0) return null;
       const kept = chosen.flatMap(({ list, tasks }) =>
         tasks.map((task) => ({
-          path: `${TRASH}/${stamp(now)}-task-${task.key.replace(/[^\w-]/g, '')}.md`,
+          space: list.space,
+          path: list.space.path(
+            `${TRASH}/${stamp(now)}-task-${task.key.replace(/[^\w-]/g, '')}.md`,
+          ),
           text: this.trashText(task, list, now),
         })),
       );
@@ -962,12 +1045,16 @@ export class Workspace {
         for (const path of written) await this.files.remove(path).catch(() => undefined);
         throw error;
       }
-      this.trashCount += kept.length;
-      for (const { text } of kept) this.remember(text);
+      for (const { space, text } of kept) {
+        space.trashCount++;
+        this.remember(text);
+      }
       this.lastUndo = async (later) => {
         await back(later);
-        for (const { path } of kept) await this.files.remove(path);
-        this.trashCount -= kept.length;
+        for (const { space, path } of kept) {
+          await this.files.remove(path);
+          space.trashCount--;
+        }
       };
       return this.said(chosen, 'Task deleted', 'deleted');
     });
@@ -1209,6 +1296,7 @@ export class Workspace {
       const { listId, listName } = this.home(list);
       return { id: listId, name: listName, mode: this.modeOf(list) };
     });
+    // (Your own before a space's: of two with one name, `##` means yours.)
     return infos.sort((a, b) => Number(b.id === INBOX) - Number(a.id === INBOX));
   }
 
@@ -1254,7 +1342,7 @@ export class Workspace {
         pinned,
       });
       const done = await this.change(list, op, `Added to ${this.nameOf(list)}`, id, now);
-      this.meta.touch([id], now, true);
+      list.space.meta.touch([id], now, true);
       if (pinned) this.today.pinnedNow(id, now);
       const undo = this.lastUndo;
       if (created && undo)
@@ -1273,7 +1361,8 @@ export class Workspace {
     for (const list of this.lists) {
       const id = this.idOf(list);
       // (NOTE-11: nothing is written into a note you can't see.)
-      const at = this.isQuick(list) && !this.lockedNote(list) ? (this.meta.created(id) ?? '') : '';
+      const at =
+        this.isQuick(list) && !this.lockedNote(list) ? (list.space.meta.created(id) ?? '') : '';
       // Made in the same minute, the later one in the list was made last.
       if (at.startsWith(today) && list.file.readOnly === null && at >= (latest?.at ?? ''))
         latest = { id, at };
@@ -1328,12 +1417,13 @@ export class Workspace {
   // ── Lists and notes (LIST-01, LIST-03, MOB-10) ──
 
   /** Why a name can't be used, or null. */
-  nameProblem(name: string, except?: string): string | null {
+  nameProblem(name: string, except?: string, spaceId: string = PERSONAL_SPACE): string | null {
     const wanted = name.trim();
     if (wanted === '') return 'It needs a name';
     if (!isValidListName(wanted)) return 'That can’t be a file name on every device';
     const same = this.lists.some(
       (list) =>
+        list.space.id === spaceId &&
         this.idOf(list) !== except &&
         normalizeListName(this.nameOf(list)) === normalizeListName(wanted),
     );
@@ -1345,14 +1435,15 @@ export class Workspace {
     mode: Mode,
     id = this.newId(),
     text = header(id, mode),
+    space = this.personal,
   ): Promise<Loaded> {
-    const path = `${name}.md`;
+    const path = space.path(`${name}.md`);
     if ((await this.files.read(path)).kind !== 'missing')
       throw new NameProblem('A list with that name exists');
     await this.files.write(path, text);
-    const list = { name, file: await ListFile.open(this.files, path), edited: Date.now() };
+    const list = { space, name, file: await ListFile.open(this.files, path), edited: Date.now() };
     this.lists.push(list);
-    this.meta.seen([id], new Date());
+    space.meta.seen([id], new Date());
     return list;
   }
 
@@ -1369,12 +1460,12 @@ export class Workspace {
     this.lists = this.lists.filter((each) => each !== list);
   }
 
-  newList(name: string, mode: Mode, now: Date): Promise<Done> {
+  newList(name: string, mode: Mode, now: Date, spaceId: string = PERSONAL_SPACE): Promise<Done> {
     void now;
     return this.run(async () => {
-      const problem = this.nameProblem(name);
+      const problem = this.nameProblem(name, undefined, spaceId);
       if (problem) throw new NameProblem(problem);
-      const list = await this.create(name.trim(), mode);
+      const list = await this.create(name.trim(), mode, undefined, undefined, this.space(spaceId));
       this.lastUndo = () => this.dropEmpty(list);
       return { label: `Created ${list.name}`, listId: this.idOf(list), key: null };
     });
@@ -1385,7 +1476,7 @@ export class Workspace {
       const list = this.find(id);
       const wanted = name.trim();
       if (id === INBOX || wanted === list.name) return null;
-      const problem = this.nameProblem(wanted, id);
+      const problem = this.nameProblem(wanted, id, list.space.id);
       if (problem) throw new NameProblem(problem);
       const before = list.name;
       const text = serializeDocument(list.file.document);
@@ -1409,9 +1500,10 @@ export class Workspace {
   }
 
   private async moveFile(list: Loaded, name: string): Promise<void> {
-    await this.files.rename(list.file.path, `${name}.md`);
+    const path = list.space.path(`${name}.md`);
+    await this.files.rename(list.file.path, path);
     list.name = name;
-    list.file = await ListFile.open(this.files, `${name}.md`);
+    list.file = await ListFile.open(this.files, path);
   }
 
   deleteList(id: string, now: Date): Promise<Done | null> {
@@ -1429,7 +1521,7 @@ export class Workspace {
         for (let last = gone.at(-1); last; last = gone.at(-1)) {
           await this.files.rename(last.trashed, last.path);
           this.lists.push(last.list);
-          this.trashCount--;
+          last.list.space.trashCount--;
           gone.pop();
         }
       };
@@ -1450,7 +1542,9 @@ export class Workspace {
   /** Lists and notes by their IDs, in the sidebar's order, quick notes last; never Inbox. */
   private chosenLists(ids: readonly string[]): Loaded[] {
     const wanted = new Set(ids);
-    const order = this.arranged().flatMap((item) => (item.kind === 'group' ? item.lists : item.id));
+    const order = this.all.flatMap((space) =>
+      this.arranged(space).flatMap((item) => (item.kind === 'group' ? item.lists : item.id)),
+    );
     const place = (list: Loaded): number => {
       const at = order.indexOf(this.idOf(list));
       return at < 0 ? order.length : at;
@@ -1470,10 +1564,10 @@ export class Workspace {
 
   private async trashFile(list: Loaded, now: Date): Promise<string> {
     const { path } = list.file;
-    const trashed = `${TRASH}/${stamp(now)}-${path}`;
+    const trashed = list.space.path(`${TRASH}/${stamp(now)}-${list.name}.md`);
     await this.files.rename(path, trashed);
     this.lists = this.lists.filter((each) => each !== list);
-    this.trashCount++;
+    list.space.trashCount++;
     this.remember(serializeDocument(list.file.document));
     return trashed;
   }
@@ -1505,11 +1599,12 @@ export class Workspace {
       if (!task || list.file.readOnly !== null) return null;
       const base = noteName(taskLabel(titlePlain(task.line.title.trim()), getBody(task)));
       let name = base;
-      for (let count = 2; this.nameProblem(name) !== null; count++) name = `${base} ${count}`;
+      for (let count = 2; this.nameProblem(name, undefined, list.space.id) !== null; count++)
+        name = `${base} ${count}`;
       const id = this.newId();
       const body = taskAsNoteText(task);
       const text = header(id, 'note') + (body === '' ? '' : `${body}\n`);
-      const note = await this.create(name, 'note', id, text);
+      const note = await this.create(name, 'note', id, text, list.space);
       const label = `Converted to note ${name}`;
       const done = await this.change(list, deleteTask(list.file.path, key), label, key, now);
       const back = this.lastUndo;
@@ -1562,7 +1657,7 @@ export class Workspace {
     const id = this.idOf(list);
     const base = `${this.nameOf(list)} copy`;
     let name = base;
-    for (let count = 2; this.nameProblem(name) !== null; count++) {
+    for (let count = 2; this.nameProblem(name, undefined, list.space.id) !== null; count++) {
       if (count > 99) throw new NameProblem('The copy needs a shorter name');
       name = `${base} ${count}`;
     }
@@ -1577,33 +1672,50 @@ export class Workspace {
     // NOTE-11: a locked note's copy is locked from the first moment.
     if (this.lockedNote(list) && !this.locks.set(copyId, true, now))
       throw new NameProblem('Flint can’t read which notes are locked');
-    const copy = await this.create(name, this.modeOf(list), copyId, text);
-    this.meta.seen([...made], now);
-    const items = this.arranged();
+    const { space } = list;
+    const copy = await this.create(name, this.modeOf(list), copyId, text, space);
+    space.meta.seen([...made], now);
+    const items = this.arranged(space);
     const group = items.find((item) => item.kind === 'group' && item.lists.includes(id));
     const place: Destination =
       group?.kind === 'group'
         ? { group: group.id, index: group.lists.indexOf(id) + 1 }
         : { group: null, index: items.findIndex((item) => item.id === id) + 1 };
-    if (id !== INBOX) this.sidebar.setItems(placeItem(items, copyId, place));
+    if (id !== INBOX) space.sidebar.setItems(placeItem(items, copyId, place));
     return { copy, text };
   }
 
   // ── Groups and the order of lists (LIST-05, LIST-06) ──
 
-  private arranged(): SidebarItem[] {
-    return this.sidebar.arrange(
-      this.lists
+  private arranged(space: Space = this.personal): SidebarItem[] {
+    return space.sidebar.arrange(
+      this.inSpace(space)
         .filter((list) => this.idOf(list) !== INBOX && !this.isQuick(list))
         .map((list) => this.idOf(list)),
     );
   }
 
-  private arrange(items: readonly SidebarItem[], label: string, listId: string = INBOX): Done {
-    const before = this.arranged();
-    this.sidebar.setItems(items);
+  /** The space a group or a list is in: no order ever mixes two of them. */
+  private spaceWith(id: string): Space {
+    return (
+      this.all.find((space) =>
+        this.arranged(space).some(
+          (item) => item.id === id || (item.kind === 'group' && item.lists.includes(id)),
+        ),
+      ) ?? this.personal
+    );
+  }
+
+  private arrange(
+    space: Space,
+    items: readonly SidebarItem[],
+    label: string,
+    listId: string = INBOX,
+  ): Done {
+    const before = this.arranged(space);
+    space.sidebar.setItems(items);
     this.lastUndo = () => {
-      this.sidebar.setItems(before);
+      space.sidebar.setItems(before);
       return Promise.resolve();
     };
     return { label, listId, key: null };
@@ -1612,10 +1724,11 @@ export class Workspace {
   /** A list or a group to a place among the others, or a list into a group. */
   placeList(id: string, to: Destination): Promise<Done | null> {
     return this.run(() => {
-      const before = this.arranged();
+      const space = this.spaceWith(id);
+      const before = this.arranged(space);
       const after = placeItem(before, id, to);
       const same = JSON.stringify(after) === JSON.stringify(before);
-      return Promise.resolve(same ? null : this.arrange(after, 'Moved', id));
+      return Promise.resolve(same ? null : this.arrange(space, after, 'Moved', id));
     });
   }
 
@@ -1625,12 +1738,15 @@ export class Workspace {
    */
   moveLists(ids: readonly string[], to: GroupTarget): Promise<Done | null> {
     return this.run(() => {
+      const [first] = ids;
+      if (first === undefined) return Promise.resolve(null);
+      const space = this.spaceWith(first);
       const wanted = new Set(ids);
-      let items = this.arranged();
+      let items = this.arranged(space);
       let group: string | null;
       let where: string;
       if (to !== null && typeof to !== 'string') {
-        const problem = this.groupNameProblem(to.newGroup);
+        const problem = this.groupNameProblem(to.newGroup, undefined, space.id);
         if (problem) return Promise.reject(new NameProblem(problem));
         const made = this.groupOf(to.newGroup, items);
         items = [made, ...items];
@@ -1657,7 +1773,7 @@ export class Workspace {
         items = placeItem(items, id, { group, index: from + at });
       });
       const label = this.saidLists(this.chosenLists(moving), () => `M${where.slice(1)}`, where);
-      return Promise.resolve(this.arrange(items, label, moving[0]));
+      return Promise.resolve(this.arrange(space, items, label, moving[0]));
     });
   }
 
@@ -1670,11 +1786,11 @@ export class Workspace {
     return { kind: 'group', id, name: name.trim(), lists: [] };
   }
 
-  groupNameProblem(name: string, except?: string): string | null {
+  groupNameProblem(name: string, except?: string, spaceId: string = PERSONAL_SPACE): string | null {
     const wanted = name.trim().toLowerCase();
     if (wanted === '') return 'It needs a name';
     if ([...wanted].length > 60) return 'That name is too long';
-    return this.arranged().some(
+    return this.arranged(this.space(spaceId)).some(
       (item) =>
         item.kind === 'group' && item.id !== except && item.name.trim().toLowerCase() === wanted,
     )
@@ -1683,15 +1799,17 @@ export class Workspace {
   }
 
   /** D-80: a new group goes to the top; `listId` goes into it. */
-  newGroup(name: string, listId?: string): Promise<Done> {
+  newGroup(name: string, listId?: string, spaceId: string = PERSONAL_SPACE): Promise<Done> {
     return this.run(() => {
-      const problem = this.groupNameProblem(name);
+      const space = listId === undefined ? this.space(spaceId) : this.spaceWith(listId);
+      const problem = this.groupNameProblem(name, undefined, space.id);
       if (problem) return Promise.reject(new NameProblem(problem));
-      const items = this.arranged();
+      const items = this.arranged(space);
       const group = this.groupOf(name, items);
       const made = [group, ...items];
       return Promise.resolve(
         this.arrange(
+          space,
           listId ? placeItem(made, listId, { group: group.id, index: 0 }) : made,
           `Created ${group.name}`,
         ),
@@ -1701,25 +1819,27 @@ export class Workspace {
 
   renameGroup(id: string, name: string): Promise<Done> {
     return this.run(() => {
-      const problem = this.groupNameProblem(name, id);
+      const space = this.spaceWith(id);
+      const problem = this.groupNameProblem(name, id, space.id);
       if (problem) return Promise.reject(new NameProblem(problem));
-      const items = this.arranged().map((item) =>
+      const items = this.arranged(space).map((item) =>
         item.kind === 'group' && item.id === id ? { ...item, name: name.trim() } : item,
       );
-      return Promise.resolve(this.arrange(items, `Renamed to ${name.trim()}`));
+      return Promise.resolve(this.arrange(space, items, `Renamed to ${name.trim()}`));
     });
   }
 
   /** Its lists stay, in its place (D-73). */
   deleteGroup(id: string): Promise<Done | null> {
     return this.run(() => {
-      const items = this.arranged();
+      const space = this.spaceWith(id);
+      const items = this.arranged(space);
       const group = items.find((item) => item.kind === 'group' && item.id === id);
       if (group?.kind !== 'group') return Promise.resolve(null);
       const after = items.flatMap((item): SidebarItem[] =>
         item === group ? group.lists.map((list) => ({ kind: 'list', id: list })) : [item],
       );
-      return Promise.resolve(this.arrange(after, `Deleted ${group.name} · its lists stay`));
+      return Promise.resolve(this.arrange(space, after, `Deleted ${group.name} · its lists stay`));
     });
   }
 
@@ -1764,7 +1884,7 @@ export class Workspace {
     let name = base;
     for (let count = 2; this.nameProblem(name) !== null; count++) name = `${base} (${count})`;
     const id = this.newId();
-    this.meta.seen([id], now);
+    this.personal.meta.seen([id], now);
     return this.create(name, 'note', id, quickHeader(id));
   }
 
@@ -1782,7 +1902,7 @@ export class Workspace {
   /**
    * MEDIA-04: attachments nothing mentions any more are deleted: no list, note, archive or Trash
    * file has their name, and `kept` (a draft's) doesn't either. Only ones over a day old, when Flint
-   * starts, so no undo can want them back.
+   * starts, so no undo can want them back. A space's own go with its sync, never here.
    */
   async cleanAttachments(now: Date, kept: readonly string[]): Promise<string[]> {
     const files = (await this.files.list('attachments')).filter(({ directory }) => !directory);
@@ -1858,11 +1978,12 @@ export class Workspace {
   }
 
   // ── Sync (SYNC-01, MOB-13): what `sync/side.ts` needs; its changes are the other devices' ──
+  // Of your own lists only: a space syncs through its own files (SPACE-02).
 
   /** What can sync: everything with an ID of its own (D-23); an empty quick note doesn't (D-161). */
   syncEntries(): LocalItem[] {
     const groups = this.syncGroups();
-    return this.lists.flatMap((list) => {
+    return this.inSpace(this.personal).flatMap((list) => {
       const listId = this.idOf(list);
       if (listId.startsWith('file:') || !list.file.document.frontmatter?.id) return [];
       const group = groups.find(({ lists }) => lists.includes(listId))?.id ?? null;
@@ -1878,7 +1999,7 @@ export class Workspace {
   }
 
   private known(id: string): Loaded | undefined {
-    return this.lists.find((list) => this.idOf(list) === id);
+    return this.inSpace(this.personal).find((list) => this.idOf(list) === id);
   }
 
   /** The file as it is now. */
@@ -1898,7 +2019,9 @@ export class Workspace {
       .replace(/[. ]+$/, '');
     const wanted = isValidListName(clean) ? clean : 'Synced list';
     const taken = new Set(
-      this.lists.filter((list) => this.idOf(list) !== id).map((list) => list.name.toLowerCase()),
+      this.inSpace(this.personal)
+        .filter((list) => this.idOf(list) !== id)
+        .map((list) => list.name.toLowerCase()),
     );
     let free = wanted;
     for (let count = 2; taken.has(free.toLowerCase()); count++) free = `${wanted} ${count}`;
@@ -1921,7 +2044,7 @@ export class Workspace {
       await this.files.write(path, text);
       if (!list) {
         const file = await ListFile.open(this.files, path);
-        this.lists.push({ name: free, file, edited: Date.now() });
+        this.lists.push({ space: this.personal, name: free, file, edited: Date.now() });
         return free;
       }
       if (this.undoText === list.file) this.lastUndo = null;
@@ -1961,7 +2084,7 @@ export class Workspace {
       const path = `${TRASH}/${stamp(now)}-task-${task.key.replace(/[^\w-]/g, '')}.md`;
       const again = (await this.files.read(path)).kind !== 'missing';
       await this.files.write(path, text);
-      if (!again) this.trashCount++;
+      if (!again) this.personal.trashCount++;
       this.remember(text);
     }, 'sync');
   }
@@ -1994,7 +2117,7 @@ export class Workspace {
             items = placeItem(items, list, { group: id, index });
           });
       }
-      if (JSON.stringify(items) !== JSON.stringify(before)) this.sidebar.setItems(items);
+      if (JSON.stringify(items) !== JSON.stringify(before)) this.personal.sidebar.setItems(items);
       return Promise.resolve();
     }, 'sync');
   }
@@ -2004,7 +2127,7 @@ export class Workspace {
     const keys = list ? [...allTasks(list.file.document)].map(({ task }) => task.key) : [];
     return new Map(
       keys.flatMap((key) => {
-        const times = this.meta.times(key);
+        const times = this.personal.meta.times(key);
         return times ? [[key, times] as const] : [];
       }),
     );
@@ -2012,7 +2135,7 @@ export class Workspace {
 
   adoptTimes(times: ReadonlyMap<string, TaskTimes>): Promise<void> {
     return this.run(() => {
-      for (const [id, time] of times) this.meta.adopt(id, time);
+      for (const [id, time] of times) this.personal.meta.adopt(id, time);
       return Promise.resolve();
     }, 'sync');
   }
@@ -2054,8 +2177,8 @@ export class Workspace {
     for (const { task } of allTasks(document)) this.trashedIds.add(task.key);
   }
 
-  private async trashFiles(): Promise<{ readonly file: string; readonly at: Date }[]> {
-    return (await this.files.list(TRASH)).flatMap(({ name, directory }) => {
+  private async trashFiles(space: Space): Promise<{ readonly file: string; readonly at: Date }[]> {
+    return (await space.files.list(TRASH)).flatMap(({ name, directory }) => {
       const at = directory ? null : trashedAt(name);
       return at ? [{ file: name, at }] : [];
     });
@@ -2063,22 +2186,31 @@ export class Workspace {
 
   private async expireTrash(now: Date): Promise<void> {
     const oldest = now.getTime() - TRASH_DAYS * 86_400_000;
-    this.trashCount = 0;
-    for (const { file, at } of await this.trashFiles()) {
-      if (at.getTime() < oldest) await this.files.remove(`${TRASH}/${file}`);
-      else {
-        this.trashCount++;
-        this.remember((await readText(this.files, `${TRASH}/${file}`)) ?? '');
+    for (const space of this.all) {
+      space.trashCount = 0;
+      for (const { file, at } of await this.trashFiles(space)) {
+        if (at.getTime() < oldest) await space.files.remove(`${TRASH}/${file}`);
+        else {
+          space.trashCount++;
+          this.remember((await readText(space.files, `${TRASH}/${file}`)) ?? '');
+        }
       }
     }
   }
 
   async trash(): Promise<TrashItem[]> {
+    const files = await Promise.all(
+      this.all.map(async (space) =>
+        (await this.trashFiles(space)).map((each) => ({ ...each, space })),
+      ),
+    );
     const items = await Promise.all(
-      (await this.trashFiles()).map(async ({ file, at }): Promise<TrashItem | null> => {
-        const text = await readText(this.files, `${TRASH}/${file}`);
+      files.flat().map(async ({ file: name_, at, space }): Promise<TrashItem | null> => {
+        const text = await readText(space.files, `${TRASH}/${name_}`);
         if (text === null) return null;
-        const name = TRASH_NAME.exec(file)?.[7] ?? file;
+        const name = TRASH_NAME.exec(name_)?.[7] ?? name_;
+        const file = space.own ? name_ : `${space.id}/${name_}`;
+        const from_ = !space.own && { space: space.name };
         const deleted = deletedTask(text);
         if (!deleted) {
           const document = parseDocument(text);
@@ -2090,6 +2222,7 @@ export class Workspace {
             from: null,
             tasks: list ? document.blocks.filter(({ kind }) => kind === 'task').length : null,
             at: at.getTime(),
+            ...from_,
           };
         }
         const { task, listId, listName } = deleted;
@@ -2101,6 +2234,7 @@ export class Workspace {
           from: home ? this.nameOf(home) : listName,
           tasks: null,
           at: at.getTime(),
+          ...from_,
         };
       }),
     );
@@ -2110,7 +2244,7 @@ export class Workspace {
   /** A task to the top of its list (Inbox if that is gone); a list or note under its own name. */
   restore(file: string, now: Date): Promise<Done | null> {
     return this.run(async () => {
-      const path = trashPath(file);
+      const { space, path } = this.trashed(file);
       const text = await readText(this.files, path);
       if (text === null) return null;
       const deleted = deletedTask(text);
@@ -2121,31 +2255,33 @@ export class Workspace {
         const op: Op = { type: 'insert', list: list.file.path, task, where: { at: 'top' } };
         const done = await this.change(list, op, `Restored to ${this.nameOf(list)}`, task.key, now);
         await this.files.remove(path);
-        this.trashCount--;
+        space.trashCount--;
         const undo = this.lastUndo;
         this.lastUndo = async (later) => {
           await this.files.write(path, text);
           await undo?.(later);
-          this.trashCount++;
+          space.trashCount++;
         };
         return done;
       }
-      const name = TRASH_NAME.exec(file)?.[7] ?? 'Restored';
+      const name = TRASH_NAME.exec(file.split('/').at(-1) ?? '')?.[7] ?? 'Restored';
       let free = name;
-      for (let count = 1; this.nameProblem(free) !== null; count++)
+      for (let count = 1; this.nameProblem(free, undefined, space.id) !== null; count++)
         free = `${name} (restored${count > 1 ? ` ${count}` : ''})`;
-      await this.files.rename(path, `${free}.md`);
+      const back = space.path(`${free}.md`);
+      await this.files.rename(path, back);
       const list = {
+        space,
         name: free,
-        file: await ListFile.open(this.files, `${free}.md`),
+        file: await ListFile.open(this.files, back),
         edited: now.getTime(),
       };
       this.lists.push(list);
-      this.trashCount--;
+      space.trashCount--;
       this.lastUndo = async () => {
         await this.files.rename(list.file.path, path);
         this.lists = this.lists.filter((each) => each !== list);
-        this.trashCount++;
+        space.trashCount++;
       };
       return { label: `Restored ${free}`, listId: this.idOf(list), key: null };
     });
@@ -2155,16 +2291,19 @@ export class Workspace {
   deleteForever(files: readonly string[]): Promise<void> {
     return this.run(async () => {
       this.lastUndo = null;
-      for (const file of files) await this.files.remove(trashPath(file));
-      this.trashCount = (await this.trashFiles()).length;
+      for (const file of files) await this.files.remove(this.trashed(file).path);
+      for (const space of this.all) space.trashCount = (await this.trashFiles(space)).length;
     });
   }
-}
 
-/** Only a name Flint gives, directly in the Trash. */
-function trashPath(file: string): string {
-  if (!TRASH_NAME.test(file) || /[\\/]/.test(file)) throw new Error('not in the Trash');
-  return `${TRASH}/${file}`;
+  /** A Trash file, `<space>/<name>` or a name in your own; only a name Flint gives, directly in it. */
+  private trashed(file: string): { readonly space: Space; readonly path: string } {
+    const [name = '', id = PERSONAL_SPACE, ...more] = file.split('/').reverse();
+    if (more.length > 0 || !TRASH_NAME.test(name) || name.includes('\\'))
+      throw new Error('not in the Trash');
+    const space = this.space(id);
+    return { space, path: space.path(`${TRASH}/${name}`) };
+  }
 }
 
 /** A deleted task's file says when and from where; a list's or note's is the file as it was. */

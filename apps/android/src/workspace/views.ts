@@ -16,6 +16,8 @@ export interface TaskRow {
   readonly key: string;
   readonly listId: string;
   readonly listName: string;
+  /** The space's name, when it isn't one of your own lists (SPACE-11): its letter shows. */
+  readonly space?: string;
   /** The title as shown: without markdown, or a label for an untitled task (D-45). */
   readonly title: string;
   /** The title as it is in the file: what editing it starts from (LIST-02, MOB-14). */
@@ -89,6 +91,8 @@ export interface ListSummary {
   /** For Recently edited and Created (LIST-06), newest first. */
   readonly edited: number;
   readonly created: string;
+  /** The space's name, when it isn't your own (SPACE-11). */
+  readonly space?: string;
 }
 
 export type ListsSort = 'manual' | 'edited' | 'created';
@@ -133,6 +137,8 @@ export interface TrashItem {
   /** How many tasks a list has. */
   readonly tasks: number | null;
   readonly at: number;
+  /** The space it was in, when it isn't your own (SPACE-04). */
+  readonly space?: string;
 }
 
 const IMAGE = /!\[[^\]\n]*\]\([^)\n]+\)/g;
