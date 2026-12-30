@@ -2,6 +2,18 @@
 
 Detailed notes for every build handed out (D-64). Newest first. The app's What's new card shows the shorter, plain-language [`whats-new.md`](whats-new.md) instead (D-117).
 
+## 1.15.0 (31 Dec 2026)
+
+Spaces on the phone (Flint for Android 1.4.0), what happens to the old copy of a moved list, and updates that don't wait for each other.
+
+- **Moved lists (SPACE-07; D-224 Q5):** a list moved into a space, between two, or out of one goes to the Trash on your other devices once it is where it went, and only if nothing in it would be missing: a line, a pin or a reminder of its own keeps it. Your own drive lets a list go only once the space's provider has it. Restored from the Trash, a copy stays. Where a list went is only in your own files (`removed.json` in your drive, `moved` in `.flintmine`). An older Flint keeps its copy, as before.
+- **Taking a list out of a space (SPACE-07):** the record waits until its time is up and is changed by one at a time, so a round under way can't make it read as deleted for everyone; a space added again starts with a fresh merge base.
+- **Updates (APP-06; D-225):** Check for updates stays beside Restart now, the automatic checks go on, and the ready installer is kept until a newer one is whole. **Not tried:** with two real releases.
+- **One space service for both apps (SPACE-02; D-224):** the spaces' sync, both stores and the change feeds moved from the desktop to `packages/core/src/space-sync/`.
+- **Flint for Android 1.4.0 (SPACE-11, MOB-13; D-224):** the spaces you have, on Google Drive and OneDrive; several accounts; moving lists and notes; three choices for mobile data; Get now with its progress. Tried by Davit on their phone with real accounts.
+- **Known limits:** a space's pictures file near 100 MB may be too much for a phone; its leftover attachments are cleaned up on the PC only; joining, making, inviting and leaving are done on the PC.
+- **Tests:** three devices of two people with random changes, moves, Undo, restarts and a connection cut off at any request; the reviews' findings, each with a test of its own.
+
 ## 1.14.0 (30 Dec 2026)
 
 OneDrive with a work or school account, tried by Davit on a real one, and OneDrive on the phone (Flint for Android 1.3.0).

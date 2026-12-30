@@ -2,6 +2,15 @@
 
 The text of each phone release on GitHub (D-165), which Settings → About → What's new opens. The phone has its own version numbers and its own tags, `android-v<version>`. Newest first, 2–5 highlights in plain language, as in [`whats-new.md`](whats-new.md); written with every version bump of `apps/android/package.json`.
 
+## 1.4.0 (31 Dec 2026)
+
+- **Your spaces are here:** tap the title at the top of **Lists** or **Notes** to switch between them. Your own appear by themselves; ones shared with other people wait there for you to add them. Today, reminders and search cover them all.
+- **More accounts:** Settings → **Accounts** takes several Google and Microsoft accounts and shows the spaces in each. For OneDrive, turn on **Its spaces on this phone**.
+- **Move to a space:** in the menu of a list or note. If other people are in that space, Flint first says who will see it, and Undo takes it back before they do.
+- **Your mobile data:** lists and notes sync on any network, pictures and files wait for Wi-Fi or for **Get now**. Settings → Sync → **On mobile data** changes that.
+
+Not yet on the phone: making a space, inviting people and joining from a link. Do that in Flint on your PC, and update it too, to 1.15.0.
+
 ## 1.3.0 (30 Dec 2026)
 
 - **Sync through OneDrive:** your lists and notes can now sync through your own OneDrive instead of Google Drive. In Settings → **Sync**, choose **Set up sync** and pick OneDrive; you sign in on Microsoft's page, and Flint only gets a folder of its own there.

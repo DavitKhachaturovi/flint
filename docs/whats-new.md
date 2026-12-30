@@ -2,6 +2,14 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
+## 1.15.0 (31 Dec 2026)
+
+- **Spaces on your phone:** Flint for Android 1.4.0 shows your spaces too, your own and the ones shared with you. Make, share and join them here on the PC.
+- **Moving a list to another space:** its old copy on your other devices now goes to the Trash by itself, once the list has arrived. A copy with something the moved list doesn't have stays.
+- **Straight to the newest version:** when an update is ready, Settings → About has **Check for updates** next to **Restart now**, and Flint keeps looking by itself. You no longer install one version just to get the next.
+
+Update Flint on all your devices: an older one keeps the old copy of a moved list.
+
 ## 1.14.0 (30 Dec 2026)
 
 - **OneDrive with a work or school account:** your own lists now sync through it, if your organisation allows Flint. Before, sync stopped and said "Offline". A space for your own devices works too; people outside your organisation can't be invited to it, and Flint now says so.

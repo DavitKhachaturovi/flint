@@ -2,6 +2,10 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
+## 0c. 1.15.0 and Flint for Android 1.4.0: prepared (31 Dec 2026)
+
+Both from one commit: spaces on the phone, moved lists that take their old copies along (D-224), and updates that don't wait for each other (D-225). Tried by Davit on their phone and a test copy on the PC. Next on the phone: joining from a link, then making, sharing and leaving a space; the Play Store.
+
 ## 0b. 1.14.0 and Flint for Android 1.3.0: released (30 Dec 2026)
 
 Both from one commit: work accounts in OneDrive, late pictures and the messages around a move (D-222), OneDrive on the phone and one client for both apps (D-223). Tried by Davit on a real work account (PC) and on their phone. `main` and both tags are at `52a7e75`; the published files were checked. Next: shared spaces on the phone, for Google Drive and OneDrive at once, starting with questions for Davit.
