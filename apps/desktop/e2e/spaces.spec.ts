@@ -865,6 +865,8 @@ test('D-195: a space for your devices, made on another one, comes by itself, on 
   await spacesNow();
   await main.locator('.nav', { hasText: 'Today' }).first().click();
   await main.locator('.sidebar-foot .nav', { hasText: 'Settings' }).click();
+  // The space that leaves and the offer to add it again stand there together for a moment.
+  await expect(row).toHaveCount(1);
   await expect(row).toContainText('you removed it from this PC');
   await row.locator('button', { hasText: 'Add to this PC' }).click();
   await expect(row.locator('button', { hasText: 'Leave…' })).toBeVisible();
