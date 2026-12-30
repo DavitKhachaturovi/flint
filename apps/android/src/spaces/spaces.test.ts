@@ -638,6 +638,10 @@ describe('a space that couldn’t be read, or is added again (SPACE-11)', () => 
     const at = { year: 2026, month: 3, day: 11, hour: 9, minute: 0, second: 0 };
     for (const key of milk) await phone.flint.setReminder(key, at, NOW);
     expect(phone.flint.reminders(NOW)).toHaveLength(1);
+    // Done in your old copy only, it still rings for the space's.
+    await phone.flint.setDone('mi01', true, NOW);
+    expect(phone.flint.reminders(NOW)).toMatchObject([{ listName: 'Groceries' }]);
+    await phone.flint.undo(NOW);
     for (const key of milk) await phone.flint.setReminder(key, null, NOW);
     await phone.flint.setDone(shared, true, NOW);
     expect(phone.text()).toContain('[x] Milk');

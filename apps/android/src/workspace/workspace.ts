@@ -765,10 +765,11 @@ export class Workspace {
         // A provisional key isn't in the file yet: a notification couldn't name the task by it.
         if (!reminder || task.key.startsWith('~')) return [];
         const at = toDate(atDefaultTime(reminder.value)).getTime();
-        if (known.has(`${task.key} ${at}`)) return [];
-        known.add(`${task.key} ${at}`);
-        const { title, listName, priority } = taskRow(task, this.home(list), now);
         const off = Boolean(muted) || task.line.status !== ' ';
+        // (Done or off in one of them, it still rings for the other.)
+        if (known.has(`${task.key} ${at}`)) return [];
+        if (!off) known.add(`${task.key} ${at}`);
+        const { title, listName, priority } = taskRow(task, this.home(list), now);
         return [
           {
             key: this.prefixOf(list) + task.key,

@@ -1284,7 +1284,11 @@ export class SyncEngine {
     for (const [id, { to, as = id }] of Object.entries(movedAway))
       if (this.local.arrived?.(to, as) === true) return true;
     for (const [id, { to, as = id, due }] of Object.entries(movedOut))
-      if (due !== undefined && due <= this.local.now() && (await this.local.delivered?.(to, as)))
+      if (
+        due !== undefined &&
+        due <= this.local.now() &&
+        (await this.local.delivered?.(to, as, due))
+      )
         return true;
     return false;
   }
@@ -1725,7 +1729,8 @@ export class SyncEngine {
       for (const id of mayBeBack)
         if (here.has(id)) {
           this.start([id]);
-          if (!remote.has(id)) delete removedFile.removed[id];
+          // (Whether or not its file went: stopped later by the user, it must stay stopped.)
+          if (removedFile.removed[id]?.to !== undefined) delete removedFile.removed[id];
         }
     }
 
@@ -2547,7 +2552,7 @@ export class SyncEngine {
         continue;
       }
       // Never before the space's provider has it: until then this is the only copy off this device.
-      if ((await local.delivered?.(to, as ?? id)) !== true) continue;
+      if ((await local.delivered?.(to, as ?? id, due)) !== true) continue;
       if (sha256(await this.readListed(file)) !== was) {
         delete state.movedOut[id];
         continue;

@@ -86,7 +86,14 @@ async function open(): Promise<OpenFlint> {
       workspace,
       device,
       typing: isTypedIn,
-      delivered: (space, id) => delivered(new PhoneSpaceData(syncFiles, space), phoneCodec, id),
+      delivered: (space, id, since) =>
+        delivered(
+          new PhoneSpaceData(syncFiles, space),
+          phoneCodec,
+          id,
+          spaces.sync.statuses().find((status) => status.space === space)?.lastSync,
+          since,
+        ),
     }),
     mayRun,
     mayCarry,

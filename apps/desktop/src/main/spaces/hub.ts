@@ -393,8 +393,9 @@ export class SpaceHub {
   }
 
   /** D-224 Q5: whether that space's provider has the list by now. */
-  delivered(space: string, listId: string): Promise<boolean> {
-    return delivered(this.data(space), this.options.codec, listId);
+  delivered(space: string, listId: string, since: number): Promise<boolean> {
+    const status = this.service.statuses().find((each) => each.space === space);
+    return delivered(this.data(space), this.options.codec, listId, status?.lastSync, since);
   }
 
   /** Whether that space syncs: your other devices have it, or can. */

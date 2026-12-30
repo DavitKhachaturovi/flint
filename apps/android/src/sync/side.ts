@@ -19,7 +19,7 @@ export class PhoneSide implements LocalSide {
     /** Its text is in an open editor and may not be saved yet. */
     readonly typing: (listId: string) => boolean;
     /** Whether a space's provider has a list by now (D-224 Q5). */
-    readonly delivered?: (space: string, listId: string) => Promise<boolean>;
+    readonly delivered?: (space: string, listId: string, since: number) => Promise<boolean>;
   }) {
     this.workspace = options.workspace;
     this.device = options.device;
@@ -40,7 +40,7 @@ export class PhoneSide implements LocalSide {
     return this.workspace.spaceOf(listId) !== PERSONAL_SPACE;
   }
 
-  readonly delivered: (space: string, listId: string) => Promise<boolean>;
+  readonly delivered: (space: string, listId: string, since: number) => Promise<boolean>;
 
   arrived(space: string, listId: string): boolean {
     return (

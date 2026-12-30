@@ -183,8 +183,11 @@ export interface LocalSide {
   elsewhere?(listId: string): boolean;
   /** D-224 Q5: whether that space is on this device and has the list by now. */
   arrived?(space: string, listId: string): boolean;
-  /** D-224 Q5: whether that space's provider has the list: its last round here brought it there. */
-  delivered?(space: string, listId: string): Promise<boolean>;
+  /**
+   * D-224 Q5: whether that space's provider has the list as it is: a round that ended after `since`
+   * brought it there (before that, it may have an older version of one that was there before).
+   */
+  delivered?(space: string, listId: string, since: number): Promise<boolean>;
   read(listId: string): Promise<string | null>;
   /** Writes a list or note (creating it as `name`, or a free variant, when new); returns its name. */
   write(listId: string, text: string, name: string): Promise<string>;

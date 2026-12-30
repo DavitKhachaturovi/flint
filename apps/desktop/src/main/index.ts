@@ -3337,7 +3337,8 @@ async function start(): Promise<void> {
             busy: (listId) => noteEditors.busy(listId),
             // AGENT-06 (D-185 Q15): Hidden from agents syncs with the items it's on.
             hidden: () => agents.hidden(),
-            delivered: async (space, id) => (await spaceHub?.delivered(space, id)) === true,
+            delivered: async (space, id, since) =>
+              (await spaceHub?.delivered(space, id, since)) === true,
           }),
           folderName: BUILD === 'installed' ? 'Flint' : 'Flint (development)',
           // SYNC-02 (D-166): this app in Drive's device list; Update Flint checks for an update.

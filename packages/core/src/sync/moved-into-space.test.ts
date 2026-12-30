@@ -247,11 +247,31 @@ describe('a list moved into a space, on your other devices (D-224 Q5)', () => {
     await phone.sync();
     await pc.sync();
     expect(pc.lists.get('plan')?.text).toContain('Sails');
-    // Stopped by the user after that, it stays stopped.
+    // Stopped by the user after that, it stays stopped, also when the drive's file had never gone.
+    const removed = phone.engine as unknown as { state: { stopped: string[] } };
+    expect(removed.state.stopped).toEqual([]);
     phone.engine.stop(['plan'], false, () => []);
     await phone.sync();
     await phone.sync();
     expect(phone.engine.state.stopped).toEqual(['plan']);
+  });
+
+  it('can be stopped for good though the connection dropped before its file went', async () => {
+    for (let requests = 0; requests < 30; requests++) {
+      const { time, phone } = await two();
+      await phone.move('plan');
+      time.now += MOVED_AFTER_MS;
+      phone.left = requests;
+      await phone.sync().catch(() => undefined);
+      phone.left = Number.POSITIVE_INFINITY;
+      phone.back('plan');
+      await phone.sync();
+      await phone.sync();
+      phone.engine.stop(['plan'], false, () => []);
+      for (let run = 0; run < 3; run++) await phone.sync();
+      expect(phone.engine.state.stopped, `after ${requests} requests`).toEqual(['plan']);
+      expect(phone.lists.get('plan')?.text).toBe(PLANS);
+    }
   });
 
   it('is told apart from a run that was under way as it moved', async () => {
