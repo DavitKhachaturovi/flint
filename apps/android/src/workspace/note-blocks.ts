@@ -5,6 +5,7 @@ import {
   withoutEndPunctuation,
 } from '@flint/core/links';
 import { titlePlain } from '@flint/core/markdown';
+import { filesOf, HEADING, ITEM, tokensOf, withoutFiles } from './note-tokens';
 
 /**
  * A task's or note's text for the native preview (TASK-05, MOB-06, MOB-09): what the editor shows
@@ -57,9 +58,6 @@ export function fileName(link: string): string {
   }
 }
 
-const TOKENS =
-  /(`+)(.+?)\1|\*\*(.+?)\*\*|__(.+?)__|(?<!!)\[([^\]\n]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]+)/g;
-
 /** Plain text with the user's short forms (`AB#12`) as links (NOTE-07). */
 function plain(text: string): Span[] {
   const shown = titlePlain(text);
@@ -85,27 +83,28 @@ function plain(text: string): Span[] {
 
 export function spansOf(text: string): Span[] {
   const spans: Span[] = [];
+  // One at a time: a long line can have more spans than a call takes arguments.
+  const addPlain = (part: string): void => {
+    for (const span of plain(part)) spans.push(span);
+  };
   let at = 0;
-  for (const match of text.matchAll(TOKENS)) {
-    if (match.index > at) spans.push(...plain(text.slice(at, match.index)));
-    at = match.index + match[0].length;
-    const [, , code, bold, under, label, target, url] = match;
-    if (code !== undefined) spans.push({ text: code, code: true });
-    else if (bold !== undefined || under !== undefined)
-      spans.push({ text: titlePlain(bold ?? under ?? ''), bold: true });
-    else if (label !== undefined && target !== undefined)
-      spans.push({ text: titlePlain(label), href: target });
-    else if (url !== undefined) {
+  for (const token of tokensOf(text)) {
+    if (token.from > at) addPlain(text.slice(at, token.from));
+    at = token.to;
+    if (token.kind === 'code') spans.push({ text: token.text, code: true });
+    else if (token.kind === 'bold') spans.push({ text: titlePlain(token.text), bold: true });
+    else if (token.href !== undefined)
+      spans.push({ text: titlePlain(token.text), href: token.href });
+    else {
+      const url = token.text;
       const href = withoutEndPunctuation(url);
       spans.push({ text: linkTitle(href, activeLinkPatterns()), href });
       if (href.length < url.length) spans.push({ text: url.slice(href.length) });
     }
   }
-  if (at < text.length) spans.push(...plain(text.slice(at)));
+  if (at < text.length) addPlain(text.slice(at));
   return spans;
 }
-
-const FILE = /!\[[^\]\n]*\]\(<?([^)\n>]+?)>?\)/g;
 
 /** A block with what the editor also shows of it: the blank lines before it, a heading's level. */
 export interface Part {
@@ -137,10 +136,11 @@ export function noteParts(text: string): Part[] {
       fence = { mark, lines: [] };
       continue;
     }
-    const files = [...line.matchAll(FILE)].map((match) => match[1]?.trim() ?? '');
-    const rest = files.length > 0 ? line.replace(FILE, '').trimEnd() : line;
-    const [, marks, heading] = /^ {0,3}(#{1,6})\s+(.*)$/.exec(rest) ?? [];
-    const item = /^(\s*)(?:[-*+]|(\d+)[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/.exec(rest);
+    const found = filesOf(line);
+    const files = found.map(({ link }) => link.trim());
+    const rest = files.length > 0 ? withoutFiles(line, found).trimEnd() : line;
+    const [, marks, heading] = HEADING.exec(rest) ?? [];
+    const item = ITEM.exec(rest);
     if (heading !== undefined) add({ kind: 'heading', spans: spansOf(heading) }, marks?.length);
     else if (item)
       add({

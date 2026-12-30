@@ -125,17 +125,22 @@ export interface FoundLink {
 
 /** The short forms in `text` (`AB#1234` → its URL), in order, never overlapping. */
 export function findShortForms(text: string, compiled: readonly CompiledPattern[]): FoundLink[] {
-  const found: FoundLink[] = [];
+  let found: FoundLink[] = [];
   for (const each of compiled) {
     each.shortForm.lastIndex = 0;
+    // Both in order: only the first one found before that ends after this one starts can overlap.
+    const added: FoundLink[] = [];
+    let next = 0;
     for (const match of text.matchAll(each.shortForm)) {
       const from = match.index;
       const to = from + match[0].length;
-      if (found.some((other) => from < other.to && to > other.from)) continue;
-      found.push({ from, to, text: match[0], href: fill(each.pattern.url, match.groups ?? {}) });
+      while ((found[next]?.to ?? Infinity) <= from) next++;
+      if (to > (found[next]?.from ?? Infinity)) continue;
+      added.push({ from, to, text: match[0], href: fill(each.pattern.url, match.groups ?? {}) });
     }
+    found = [...found, ...added].sort((a, b) => a.from - b.from);
   }
-  return found.sort((a, b) => a.from - b.from);
+  return found;
 }
 
 /** TASK-10, D-84: a full URL's short form when one of the patterns knows it, else null. */
@@ -621,7 +626,6 @@ export function knownLinks(text: string): { readonly label: string; readonly hre
   }
   for (const link of findShortForms(text, active))
     links.push({ label: link.text, href: link.href });
-  return links.filter(
-    (link, index) => links.findIndex((other) => other.label === link.label) === index,
-  );
+  const shown = new Set<string>();
+  return links.filter(({ label }) => !shown.has(label) && shown.add(label));
 }
