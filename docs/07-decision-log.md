@@ -2070,7 +2070,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Minimizing the window locks too (Proposed).**
 - **One new permission on the phone:** USE_BIOMETRIC, to ask for the fingerprint, face or PIN; Android grants it without a question. It is in the list `build-release.sh` checks.
 - **How the lock is asked for:** Windows' `UserConsentVerifier` for Flint's own window, called through koffi, which Flint has already; on Android the system's `BiometricPrompt` with the device's PIN allowed, in Flint's own native module (Android 12 and newer have both). No new dependency: the npm package for Windows Hello is a small, new native binary from one author. The Windows call is the risky piece and is built first.
-- **After trying it (Davit, 30 Dec 2026):** while Android asks, the page has only the note's title, so the locked page doesn't flash before the text.
+- **After trying it (Davit, 30 Dec 2026):** while Android asks, the page has only the note's title, so the locked page doesn't flash before the text. The page is the same one before and after: only its text is added, once, where the note was left.
 
 ### D-217 — One way on every tab of the phone, and a timeline on Today (MOB-19, MOB-20)
 - **Date:** 30 Dec 2026 · **Status:** Decided (Davit, from trying 1.0.0 on the phone; mockup 22, one question at a time), for Flint for Android 1.1.0; details Proposed in 02.
