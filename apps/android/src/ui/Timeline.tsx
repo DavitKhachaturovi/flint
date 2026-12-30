@@ -176,15 +176,9 @@ export function Timeline(props: {
   const scrolls = held === null && shape.height > WINDOW;
   const touch = useMemo(
     () =>
-      Gesture.Manual()
+      Gesture.Native()
         .onTouchesDown(() => {
           inside.value = scrolls;
-        })
-        .onTouchesUp((event, manager) => {
-          if (event.numberOfTouches === 0) manager.fail();
-        })
-        .onTouchesCancelled((_event, manager) => {
-          manager.fail();
         })
         .onFinalize(() => {
           inside.value = false;
@@ -202,9 +196,9 @@ export function Timeline(props: {
   }));
 
   return (
-    <GestureDetector gesture={touch}>
-      <Animated.View collapsable={false} style={[styles.window, place]}>
-        <Animated.View style={[styles.grow, rest]}>
+    <Animated.View style={[styles.window, place]}>
+      <Animated.View style={[styles.grow, rest]}>
+        <GestureDetector gesture={touch}>
           <Animated.ScrollView
             ref={scrollRef}
             // Not nested: Android would hand the page what is left of a swipe at its end.
@@ -239,49 +233,49 @@ export function Timeline(props: {
               ))}
             </View>
           </Animated.ScrollView>
-          {!ended && shape.height > WINDOW && <FadeDown ground={color.groundNext} height={44} />}
-        </Animated.View>
-        {held && (
-          <>
-            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, hours]}>
-              <View style={{ height: held.rail.height }}>
-                <View style={styles.rail} />
-                {held.rail.hours.map(({ label, place: top }) => (
-                  <View key={label} style={[styles.hour, { top: top - 8 }]}>
-                    <Text style={styles.hourText}>{label}</Text>
-                    <View style={styles.hourLine} />
-                  </View>
-                ))}
-                <Now at={held.rail.now} now={now} quiet />
-                {held.rail.rows.map(({ task, place: top, more }) => (
-                  <View key={task.key} style={[styles.row, styles.dim, { top: top - HALF }]}>
-                    <View style={styles.time} />
-                    <View style={styles.dot} />
-                    <View style={styles.box}>
-                      <Text numberOfLines={1} style={styles.title}>
-                        {task.title}
-                      </Text>
-                      {more > 0 && <Text style={styles.more}>+{more}</Text>}
-                    </View>
-                  </View>
-                ))}
-              </View>
-            </Animated.View>
-            <Animated.View pointerEvents="none" style={[styles.row, copy]}>
-              <Text accessibilityLiveRegion="polite" style={[styles.time, styles.timeHeld]}>
-                {clock(minutes)}
-              </Text>
-              <View style={[styles.dot, styles.dotNext]} />
-              <View style={[styles.box, styles.boxHeld]}>
-                <Text numberOfLines={1} style={[styles.title, styles.titleNext]}>
-                  {held.row.task.title}
-                </Text>
-              </View>
-            </Animated.View>
-          </>
-        )}
+        </GestureDetector>
+        {!ended && shape.height > WINDOW && <FadeDown ground={color.groundNext} height={44} />}
       </Animated.View>
-    </GestureDetector>
+      {held && (
+        <>
+          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, hours]}>
+            <View style={{ height: held.rail.height }}>
+              <View style={styles.rail} />
+              {held.rail.hours.map(({ label, place: top }) => (
+                <View key={label} style={[styles.hour, { top: top - 8 }]}>
+                  <Text style={styles.hourText}>{label}</Text>
+                  <View style={styles.hourLine} />
+                </View>
+              ))}
+              <Now at={held.rail.now} now={now} quiet />
+              {held.rail.rows.map(({ task, place: top, more }) => (
+                <View key={task.key} style={[styles.row, styles.dim, { top: top - HALF }]}>
+                  <View style={styles.time} />
+                  <View style={styles.dot} />
+                  <View style={styles.box}>
+                    <Text numberOfLines={1} style={styles.title}>
+                      {task.title}
+                    </Text>
+                    {more > 0 && <Text style={styles.more}>+{more}</Text>}
+                  </View>
+                </View>
+              ))}
+            </View>
+          </Animated.View>
+          <Animated.View pointerEvents="none" style={[styles.row, copy]}>
+            <Text accessibilityLiveRegion="polite" style={[styles.time, styles.timeHeld]}>
+              {clock(minutes)}
+            </Text>
+            <View style={[styles.dot, styles.dotNext]} />
+            <View style={[styles.box, styles.boxHeld]}>
+              <Text numberOfLines={1} style={[styles.title, styles.titleNext]}>
+                {held.row.task.title}
+              </Text>
+            </View>
+          </Animated.View>
+        </>
+      )}
+    </Animated.View>
   );
 }
 
