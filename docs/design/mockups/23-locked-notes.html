@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Locked notes on the PC and the phone — Flint mockup</title>
+<link href="../tokens.css" rel="stylesheet">
+<style>
+@font-face{font-family:'Onest';src:url('../../../apps/desktop/src/renderer/fonts/Onest-Variable.woff2') format('woff2');font-weight:100 900}
+@font-face{font-family:'Geist Mono';src:url('../../../apps/desktop/src/renderer/fonts/GeistMono-Variable.woff2') format('woff2');font-weight:100 900}
+
+*{box-sizing:border-box}
+body{margin:0;background:#070708;font-family:var(--fl-font-ui);color:var(--fl-text-primary)}
+button{font:inherit;color:inherit;background:none;border:0;padding:0}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+.page{padding:32px 40px 60px;width:max-content}
+.head{display:flex;align-items:baseline;gap:14px}
+.head h1{margin:0;font-size:22px;font-weight:600}
+.head span,.lead{font-size:13px;color:var(--fl-text-muted)}
+.page h2{margin:36px 0 4px;font-size:15px;font-weight:600;color:#C9CCCF}
+.lead{margin:0 0 16px;max-width:900px;line-height:1.5}
+.screens{display:flex;gap:32px}
+figure{margin:0;width:412px}
+figcaption{height:62px;font-size:13px;line-height:1.5;color:var(--fl-text-secondary)}
+figcaption b{display:block;font-weight:600;color:var(--fl-text-primary)}
+
+.ph{position:relative;width:412px;height:915px;overflow:hidden;border-radius:28px;background:var(--fl-ground-window);box-shadow:0 0 0 1px var(--fl-edge-card),0 20px 50px -20px rgba(0,0,0,.8)}
+.mono{font-family:var(--fl-font-mono)}
+.icon{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:#C9CCCF}
+.icon svg{width:21px;height:21px}
+.card{margin:10px 16px 0;padding:2px 0;border-radius:18px;background:var(--fl-ground-card);box-shadow:var(--fl-shadow-card)}
+.lbl{font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--fl-text-muted)}
+
+/* A list's screen (mockup 14) */
+.top{display:flex;align-items:center;justify-content:space-between;padding:26px 8px 8px 20px}
+.top h3{margin:0;font-size:28px;font-weight:700;letter-spacing:-.025em;color:var(--fl-text-heading-soft)}
+.top h3 span{color:#fff}
+.top div{display:flex}
+.triage{display:inline-flex;align-items:center;gap:8px;height:40px;margin:-6px 0 0 20px;font-size:15px;color:var(--fl-text-secondary)}
+.triage svg{width:12px;height:12px;stroke-width:2.6;color:var(--fl-text-muted)}
+.row{position:relative;display:flex;align-items:flex-start;gap:14px;min-height:56px;padding:16px 16px 14px 20px;font-size:16px;color:var(--fl-text-body)}
+.row+.row{border-top:1px solid var(--fl-edge-divider)}
+.row p{flex:1;margin:0;line-height:1.4}
+.sub{display:flex;align-items:center;gap:6px;margin-top:5px;font-size:12.5px;color:var(--fl-text-muted)}
+.sub svg{width:13px;height:13px}
+.row i{position:absolute;left:4px;top:16px;bottom:14px;border-radius:3px}
+.hi{width:4px;background:#fff}.md{width:3px;background:var(--fl-accent)}.lo{width:2px;background:#55585D}
+.box{width:24px;height:24px;border-radius:8px;border:1.5px solid var(--fl-checkbox-border);flex:0 0 auto}
+.nav{position:absolute;left:0;right:0;bottom:0;height:80px;display:flex;padding:0 8px;background:var(--fl-ground-sidebar);border-top:1px solid var(--fl-edge-divider)}
+.nav span{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;padding-top:13px;font-size:12.5px;color:var(--fl-text-secondary)}
+.nav b{width:60px;height:32px;border-radius:16px;display:flex;align-items:center;justify-content:center}
+.nav .on{color:#fff;font-weight:500}.nav .on b{background:var(--fl-strong-bg);color:var(--fl-strong-fg)}
+.fab{position:absolute;right:18px;bottom:98px;width:60px;height:60px;border-radius:18px;background:var(--fl-strong-bg);color:var(--fl-strong-fg);display:flex;align-items:center;justify-content:center;box-shadow:0 6px 16px rgba(0,0,0,.55)}
+.fab svg{width:26px;height:26px;stroke-width:2.2}
+.undo{position:absolute;left:12px;right:12px;bottom:94px;height:54px;padding:0 22px 0 18px;border-radius:14px;background:var(--fl-ground-tile);box-shadow:0 0 0 1px var(--fl-edge-chip),0 10px 24px -6px rgba(0,0,0,.7);display:flex;align-items:center;justify-content:space-between;font-size:15px}
+.undo b{font-weight:600;color:#fff}
+
+
+/* Notes */
+.body{position:absolute;left:0;right:0;top:78px;bottom:80px;overflow:hidden}
+.search{height:46px;margin:2px 16px 0;padding:0 16px;border-radius:14px;display:flex;align-items:center;gap:12px;font-size:15px;color:var(--fl-text-muted);background:var(--fl-ground-card);box-shadow:0 0 0 1px var(--fl-edge-card)}
+.search svg{width:19px;height:19px}
+.filter{display:flex;gap:8px;padding:14px 16px 0}
+.filter span{height:36px;padding:0 14px;border-radius:10px;display:flex;align-items:center;font-size:14px;color:var(--fl-text-secondary);box-shadow:inset 0 0 0 1px var(--fl-edge-float)}
+.filter .on{background:var(--fl-strong-bg);color:var(--fl-strong-fg);font-weight:500;box-shadow:none}
+.month{padding:20px 20px 10px;font-size:15px;font-weight:600;color:var(--fl-text-heading-soft)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px 12px;padding:0 16px}
+.note{min-width:0;display:flex;flex-direction:column}
+.paper{position:relative;height:196px;padding:14px 14px 0;overflow:hidden;border-radius:18px;background:var(--fl-ground-card);box-shadow:var(--fl-shadow-card);font-size:12.5px;line-height:1.5;color:var(--fl-text-secondary)}
+.paper p{margin:0 0 7px}
+.paper h6{margin:0 0 3px;font-size:13px;font-weight:600;color:var(--fl-text-primary)}
+.paper pre{margin:0 0 7px;padding:7px 8px;border-radius:8px;font:11px/1.4 var(--fl-font-mono);white-space:pre-wrap;background:var(--fl-ground-well);color:var(--fl-code-plain)}
+.paper .pic{height:104px;margin:-14px -14px 11px;display:flex;align-items:center;justify-content:center;background:var(--fl-ground-tile);color:var(--fl-text-muted)}
+.paper .task{display:flex;align-items:center;gap:8px}
+.paper .task i{width:14px;height:14px;border-radius:4px;border:1.3px solid var(--fl-checkbox-border);display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.paper .task.on{color:var(--fl-text-faint);text-decoration:line-through}
+.paper .task.on i{background:var(--fl-accent);border-color:var(--fl-accent);color:var(--fl-strong-fg)}
+.paper .task svg{width:10px;height:10px;stroke-width:3.4}
+.paper .fade{position:absolute;left:0;right:0;bottom:0;height:44px;background:linear-gradient(transparent,var(--fl-ground-card))}
+.note>b{margin:10px 4px 0;font-size:14.5px;font-weight:500;color:var(--fl-text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.note>.mono{margin:2px 4px 0;font-size:12px;color:var(--fl-text-muted)}
+.group{margin:14px 16px 0;padding:4px;border-radius:18px;background:#121315;box-shadow:0 0 0 1px var(--fl-edge-divider)}
+.group.plain{background:none;box-shadow:none}
+.ghead{display:flex;align-items:center;gap:10px;height:42px;padding:0 12px}
+.ghead svg{width:12px;height:12px;stroke-width:2.6;color:var(--fl-text-muted)}
+.turn{transform:rotate(90deg)}
+.lrow{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 12px 0 8px;font-size:16px;color:var(--fl-text-body)}
+.lrow p{flex:1;min-width:0;margin:0}
+.lrow small{display:block;margin-top:1px;font-size:12.5px;color:var(--fl-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lrow .mono{font-size:12.5px;color:var(--fl-text-muted)}
+.tile{width:32px;height:32px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:var(--fl-ground-tile);color:var(--fl-text-heading-soft)}
+.tile svg{width:16px;height:16px;stroke-width:2}
+.pair{position:absolute;left:16px;right:16px;bottom:96px;display:flex;gap:10px}
+.pair span{flex:1;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;gap:10px;font-size:15px;color:var(--fl-text-primary);background:var(--fl-ground-card);box-shadow:0 0 0 1px var(--fl-edge-card)}
+.pair svg{width:18px;height:18px}
+
+.pc .caps{position:absolute;right:0;top:0;height:40px;display:flex;align-items:center;color:var(--fl-text-faint);z-index:4}
+.pc .caps span{width:46px;display:flex;justify-content:center}
+.pc .tbtns{position:absolute;right:146px;top:6px;display:flex;gap:4px;z-index:4}
+.pc .tbtns span{width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--fl-text-faint)}
+
+/* Sidebar (app.css .sidebar, .nav, .tile, .nav-group, .sidebar-foot) */
+.pc .sidebar{flex:0 0 236px;display:flex;flex-direction:column;gap:3px;padding:14px 12px;background:var(--fl-ground-sidebar);border-right:1px solid var(--fl-edge-divider);position:relative;overflow:hidden}
+.pc .brand{display:flex;align-items:center;gap:10px;padding:6px 8px 20px;font-weight:600;font-size:17px;letter-spacing:-.01em;color:var(--fl-text-primary)}
+.pc .brand img{width:34px;height:34px;display:block}
+.pc .brand .search{margin-left:auto;width:30px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:8px;color:var(--fl-text-faint)}
+.pc .nav{position:relative;display:flex;align-items:center;gap:10px;width:100%;padding:7px 10px 7px 7px;border-radius:var(--fl-radius-row);text-align:left;font-size:14px;transition:background-color var(--fl-dur-fast),box-shadow var(--fl-dur-fast)}
+.pc .nav:hover{background:var(--fl-ground-hover)}
+.pc .nav.on{background:var(--fl-ground-float);box-shadow:var(--fl-shadow-selected)}
+.pc .nav.on .nav-name{color:var(--fl-text-highlight);font-weight:500}
+.pc .nav.on .tile{background:var(--fl-strong-bg);color:var(--fl-strong-fg);box-shadow:var(--fl-shadow-strong-tile)}
+.pc .nav.ctx{background:var(--fl-ground-hover);box-shadow:inset 0 0 0 1px var(--fl-edge-chip)}
+.pc .nav-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fl-text-heading-soft)}
+.pc .nav-count{font-family:var(--fl-font-mono);font-size:var(--fl-size-meta);color:var(--fl-text-faint)}
+.pc .nav.quick .nav-name,.pc .nav.quick .tile{color:var(--fl-text-muted)}
+.pc .tile{width:26px;height:26px;flex:0 0 auto;border-radius:var(--fl-radius-tile);display:flex;align-items:center;justify-content:center;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);color:var(--fl-text-heading-soft)}
+.pc .tile svg{display:block}
+.pc .cl{display:flex;color:var(--fl-text-secondary);position:relative}
+.pc .section-label{display:flex;align-items:center;gap:4px;padding:20px 2px 6px 10px;font-size:var(--fl-size-label);letter-spacing:.07em;text-transform:uppercase;color:var(--fl-text-faint)}
+.pc .section-label .grow{flex:1}
+.pc .nav-group{margin:2px 0;padding:3px;border-radius:14px;background:var(--fl-ground-card);box-shadow:0 0 0 1px var(--fl-edge-divider),inset 0 1px 0 color-mix(in srgb,var(--fl-text-highlight) 3%,transparent)}
+.pc .nav-group-head{display:flex;align-items:center;gap:6px;width:100%;padding:7px 10px 3px 6px;font-size:var(--fl-size-label);letter-spacing:.07em;text-transform:uppercase;color:var(--fl-text-faint)}
+.pc .nav-group-head .g{flex:1}
+.pc .nav-group-head .nav-count{letter-spacing:0}
+.pc .nav-group-head .chev{display:flex;transform:rotate(90deg);color:var(--fl-text-faint)}
+.pc .nav-group .nav{padding-left:15px}
+.pc .sidebar-foot{margin-top:auto;display:flex;gap:6px;padding-top:12px;position:relative;background:var(--fl-ground-sidebar)}
+.pc .sidebar-foot::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:32px;background:linear-gradient(to bottom,transparent,var(--fl-ground-sidebar));pointer-events:none}
+.pc .sidebar-foot .nav{flex:1 1 0;height:36px;justify-content:center;gap:6px;padding:0 8px;border-radius:12px;background:var(--fl-ground-card);box-shadow:0 0 0 1px var(--fl-edge-card)}
+.pc .sidebar-foot .nav.on{background:var(--fl-ground-float);box-shadow:0 0 0 1px var(--fl-edge-float),var(--fl-shadow-selected)}
+.pc .sidebar-foot .nav.on .tile{background:var(--fl-ground-tile);color:var(--fl-text-highlight);box-shadow:inset 0 0 0 1px var(--fl-edge-chip)}
+.pc .sidebar-foot .tile{width:22px;height:22px}
+.pc .sidebar-foot .nav-name{flex:0 1 auto;font-size:13px}
+
+.pc .titlebar{flex:0 0 40px}
+.pc .scroller{flex:1;min-height:0;overflow:hidden}
+.pc .pair{display:flex;justify-content:center;align-items:flex-start;gap:28px;padding:8px 24px 0}
+.pc .content{flex:0 0 820px;display:flex;flex-direction:column;gap:16px}
+.pc .content.in{animation:page-in var(--fl-dur-page) cubic-bezier(.2,.9,.3,1)}
+@keyframes page-in{from{opacity:0;transform:translateY(8px)}}
+.pc .tcol{flex:0 0 440px;display:flex;flex-direction:column;gap:16px}
+.pc .card{background:var(--fl-ground-card);border-radius:var(--fl-radius-card);box-shadow:var(--fl-shadow-card)}
+.pc .lhead{display:flex;flex-direction:column;gap:6px;padding:0 4px 2px}
+.pc .ltitle{margin:0;font-size:var(--fl-size-title);font-weight:700;letter-spacing:-.025em;color:var(--fl-text-heading-soft);line-height:1.2}
+.pc .ltitle b{color:var(--fl-text-highlight);font-weight:700}
+.pc .lsub{display:flex;align-items:center;gap:7px;font-size:13.5px;color:var(--fl-text-secondary)}
+.pc .lsub .cl{color:var(--fl-text-secondary)}
+
+
+/* The PC */
+.pc{font-size:14px}.pc *{box-sizing:border-box}
+.pc.win{position:relative;width:900px;height:600px;display:flex;overflow:hidden;background:var(--fl-ground-window);border-radius:8px;box-shadow:0 0 0 1px var(--fl-edge-card)}
+.pc .nav{position:relative;left:auto;right:auto;bottom:auto;height:auto;border-top:0;background:none}
+.pc .nav.on{background:var(--fl-ground-float)}.pc .nav.ctx{background:var(--fl-ground-hover)}
+.pc .nav span{flex:none;display:flex;padding:0;flex-direction:row;font-size:14px}
+.pc .nav{padding:7px 10px 7px 7px}.pc .nav .nav-name{flex:1;display:block}
+.pc .tile{width:26px;height:26px}.pc .tile svg{width:15px;height:15px}.pc .sidebar-foot .nav{height:36px;background:var(--fl-ground-card)}
+.pc .brand{padding:6px 8px 14px}.pc .content{flex:1 1 auto;width:100%;padding:6px 32px 0;gap:16px;display:flex;flex-direction:column}
+.pc .card{margin:0;padding:0}.pc .lsub{font-size:13px;color:var(--fl-text-muted)}
+.pc .main{flex:1;min-width:0;display:flex;flex-direction:column}.pc .paperpc{width:100%;height:360px;display:flex;align-items:center;justify-content:center;border-radius:var(--fl-radius-card)}
+.pc .paperpc.text{display:block;padding:22px 26px;color:var(--fl-text-body);line-height:1.65}
+.paperpc p{margin:0 0 14px}.paperpc h4{margin:0 0 6px;font-size:16px;font-weight:600;color:var(--fl-text-primary)}
+.lrow2{display:flex;align-items:center;justify-content:space-between}
+.pcs{display:grid;grid-template-columns:900px 900px;gap:28px 32px}.pcs figure{width:900px}.pcs figcaption{height:46px}
+.shut{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center}
+.shut .pad{width:52px;height:52px;border-radius:16px;display:flex;align-items:center;justify-content:center;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);color:var(--fl-text-heading-soft)}
+.shut .pad svg{width:24px;height:24px}.shut b{font-size:15px;font-weight:500;color:var(--fl-text-secondary)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:34px;padding:0 16px;border-radius:10px;font-size:14px;color:var(--fl-text-primary);background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip)}
+.btn.strong{background:var(--fl-strong-bg);color:var(--fl-strong-fg);font-weight:500;box-shadow:none}
+.btn.small{height:30px;padding:0 12px;font-size:13px;color:var(--fl-text-secondary)}.btn.small svg{width:15px;height:15px}
+.btn.big{height:52px;border-radius:14px;font-size:16px}
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.45)}
+.dlg{position:absolute;left:50%;top:50%;width:420px;transform:translate(-50%,-50%);padding:22px 24px;border-radius:var(--fl-radius-card);background:var(--fl-ground-float);box-shadow:var(--fl-shadow-float)}
+.dlg h3,.sheet h3{margin:0 0 10px;font-size:17px;font-weight:600}.dlg p,.sheet p{margin:0 0 10px;line-height:1.55;color:var(--fl-text-secondary)}
+.dlg .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.menu{position:absolute;left:190px;top:318px;width:216px;padding:6px;border-radius:14px;background:var(--fl-ground-float);box-shadow:var(--fl-shadow-float)}
+.menu span{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border-radius:9px;color:var(--fl-text-body)}.menu svg{width:16px;height:16px;color:var(--fl-text-muted)}
+.menu .hot{background:var(--fl-ground-hover);color:var(--fl-text-highlight)}.menu hr{margin:5px 8px;border:0;border-top:1px solid var(--fl-edge-divider)}
+.mini{width:364px;height:330px;padding:14px;border-radius:18px;background:var(--fl-ground-card);box-shadow:var(--fl-shadow-card)}
+.mtabs{display:flex;gap:4px}.mtabs span{padding:6px 12px;border-radius:9px;font-size:13px;color:var(--fl-text-muted)}.mtabs .on{background:var(--fl-ground-float);color:var(--fl-text-primary)}
+.mname{margin:16px 6px 26px;font-size:16px;font-weight:600}
+/* The phone */
+.shutp{display:flex;align-items:center;justify-content:center;padding:0;color:var(--fl-text-muted)}.shutp svg{width:28px;height:28px}
+.nbar{display:flex;justify-content:space-between;padding:20px 8px 4px}.ntitle.ntitle{margin:4px 20px 0;font-size:24px;font-weight:700;color:var(--fl-text-primary)}
+.phshut{position:absolute;left:16px;right:16px;top:150px;bottom:24px;display:flex;align-items:center;justify-content:center;border-radius:18px;background:var(--fl-ground-card);box-shadow:var(--fl-shadow-card)}
+.phshut .btn{height:48px;padding:0 26px;border-radius:14px;font-size:16px}.phshut b{font-size:16px}
+.shade{position:absolute;inset:0;background:rgba(0,0,0,.55)}
+.sys{position:absolute;left:10px;right:10px;bottom:10px;padding:26px 24px;border-radius:28px;background:#26282c;display:flex;flex-direction:column;align-items:center;gap:18px}
+.sys b{font-size:18px;font-weight:500}.sys small{font-size:14px;color:var(--fl-text-secondary)}.sys em{font-style:normal;font-size:15px;color:#C9CCCF}
+.fp{width:72px;height:72px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#363a40}.fp svg{width:40px;height:40px;stroke-width:1.5}
+.sheet{position:absolute;left:0;right:0;bottom:0;padding:12px 20px 28px;border-radius:24px 24px 0 0;background:var(--fl-ground-float);display:flex;flex-direction:column}
+.sheet i{align-self:center;width:38px;height:4px;margin-bottom:18px;border-radius:2px;background:var(--fl-edge-float)}.sheet .btn{margin-top:10px}.sheet p{font-size:15px}
+</style>
+</head>
+<body>
+<svg style="display:none">
+<symbol id="sort" viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></symbol>
+<symbol id="more" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></g></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+<symbol id="keep" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
+<symbol id="pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7"/></symbol>
+<symbol id="bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4"/></symbol>
+<symbol id="flag" viewBox="0 0 24 24"><path d="M6 21V4h11l-2 4 2 4H6"/></symbol>
+<symbol id="hash" viewBox="0 0 24 24"><path d="M9 4 7 20M17 4l-2 16M4 9h16M4 15h16"/></symbol>
+<symbol id="lists" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5"/></symbol>
+<symbol id="inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+<symbol id="move" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 13h6M12.5 10.5 15 13l-2.5 2.5"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
+<symbol id="note" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM9 12h7M9 16h5"/></symbol>
+<symbol id="image" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m5 18 5-5 3 3 3-3 4 4"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+<symbol id="pick" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.3 2.4 2.4 4.6-5"/></symbol>
+<symbol id="grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+<symbol id="rows" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="5" rx="1.5"/><rect x="4" y="14" width="16" height="5" rx="1.5"/></symbol>
+<symbol id="cloud" viewBox="0 0 24 24"><path d="M7 18.5a4.5 4.5 0 0 1-.5-8.97A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 10ZM9.85 13.5l2 2 3.5-3.5"/></symbol>
+<symbol id="gear" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9.5" rx="2.2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="open" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9.5" rx="2.2"/><path d="M8 11V7.5a4 4 0 0 1 7.6-1.8"/></symbol>
+<symbol id="finger" viewBox="0 0 24 24"><path d="M12 11v3a9 9 0 0 1-1 4.5M8.5 19.5A10 10 0 0 0 9 15v-3.5a3 3 0 0 1 6 0V14a14 14 0 0 1-.8 5M5.5 16.5A9 9 0 0 0 6 13v-1.5a6 6 0 0 1 12 0V14a16 16 0 0 1-.3 3M5 7.5a9 9 0 0 1 14 0"/></symbol>
+<symbol id="plusq" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+</svg>
+<div class="page">
+<div class="head"><h1>Locked notes</h1><span>D-216 · NOTE-11 · MOB-21</span></div>
+<h2>On the PC</h2>
+<p class="lead">Hidden in Flint until Windows Hello says it is you. Not encrypted.</p>
+<div class="pcs">
+<figure data-name="pc-locked"><figcaption><b>Locked</b>A padlock in place of the note’s icon. Opening it asks Windows Hello at once; this is what stays when you cancel.</figcaption>
+<div class="pc win"><aside class="sidebar"><div class="brand">Flint</div><div class="nav"><span class="tile"><svg><use href="#sun"/></svg></span><span class="nav-name">Today</span></div><div class="nav"><span class="tile"><svg><use href="#inbox"/></svg></span><span class="nav-name">Inbox</span></div>
+<div class="section-label"><span class="grow">Quick notes</span></div><div class="nav"><span class="tile"><svg><use href="#lock"/></svg></span><span class="nav-name">Quick note, 14:05</span></div><div class="nav"><span class="tile"><svg><use href="#note"/></svg></span><span class="nav-name">Ask about the test account</span></div>
+<div class="section-label"><span class="grow">Lists and notes</span></div>
+<div class="nav-group"><div class="nav-group-head"><span class="g">Unicorn</span></div><div class="nav"><span class="tile"><svg><use href="#lists"/></svg></span><span class="nav-name">Launch</span></div><div class="nav"><span class="tile"><svg><use href="#note"/></svg></span><span class="nav-name">Sprint planning</span></div><div class="nav on"><span class="tile"><svg><use href="#lock"/></svg></span><span class="nav-name">Birthday surprise</span></div></div>
+<div class="sidebar-foot"><div class="nav"><span class="tile"><svg><use href="#gear"/></svg></span><span class="nav-name">Settings</span></div><div class="nav"><span class="tile"><svg><use href="#trash"/></svg></span><span class="nav-name">Trash</span></div></div></aside><div class="main"><div class="titlebar"></div><div class="content"><div class="lhead"><h1 class="ltitle">Birthday surprise</h1><span class="lsub">Changed yesterday 17:20</span></div><div class="card paperpc"><div class="shut"><span class="pad"><svg><use href="#lock"/></svg></span><b>This note is locked</b><span class="btn strong">Unlock</span></div></div></div></div></div></figure>
+<figure data-name="pc-open"><figcaption><b>Open</b>It locks as soon as you go elsewhere in Flint, close it, or lock the PC. The padlock locks it now.</figcaption>
+<div class="pc win"><aside class="sidebar"><div class="brand">Flint</div><div class="nav"><span class="tile"><svg><use href="#sun"/></svg></span><span class="nav-name">Today</span></div><div class="nav"><span class="tile"><svg><use href="#inbox"/></svg></span><span class="nav-name">Inbox</span></div>
+<div class="section-label"><span class="grow">Quick notes</span></div><div class="nav"><span class="tile"><svg><use href="#lock"/></svg></span><span class="nav-name">Quick note, 14:05</span></div><div class="nav"><span class="tile"><svg><use href="#note"/></svg></span><span class="nav-name">Ask about the test account</span></div>
+<div class="section-label"><span class="grow">Lists and notes</span></div>
+<div class="nav-group"><div class="nav-group-head"><span class="g">Unicorn</span></div><div class="nav"><span class="tile"><svg><use href="#lists"/></svg></span><span class="nav-name">Launch</span></div><div class="nav"><span class="tile"><svg><use href="#note"/></svg></span><span class="nav-name">Sprint planning</span></div><div class="nav on"><span class="tile"><svg><use href="#lock"/></svg></span><span class="nav-name">Birthday surprise</span></div></div>
+<div class="sidebar-foot"><div class="nav"><span class="tile"><svg><use href="#gear"/></svg></span><span class="nav-name">Settings</span></div><div class="nav"><span class="tile"><svg><use href="#trash"/></svg></span><span class="nav-name">Trash</span></div></div></aside><div class="main"><div class="titlebar"></div><div class="content"><div class="lhead"><div class="lrow2"><h1 class="ltitle">Birthday surprise</h1><span class="btn small"><svg><use href="#open"/></svg>Lock now</span></div><span class="lsub">Changed yesterday 17:20 · Locks when you leave it</span></div><div class="card paperpc text"><p>Alex still thinks we are only going out for dinner. The table is booked for eight, under my name.</p><h4>Still to do</h4><p>Pick up the cake at five. Ask everyone to come a little earlier.</p></div></div></div></div></figure>
+<figure data-name="pc-first"><figcaption><b>Locking the first time</b>Said once on each device. After that, Lock in the menu locks at once.</figcaption>
+<div class="pc win"><aside class="sidebar"><div class="brand">Flint</div><div class="nav"><span class="tile"><svg><use href="#sun"/></svg></span><span class="nav-name">Today</span></div><div class="nav"><span class="tile"><svg><use href="#inbox"/></svg></span><span class="nav-name">Inbox</span></div>
+<div class="section-label"><span class="grow">Quick notes</span></div><div class="nav"><span class="tile"><svg><use href="#lock"/></svg></span><span class="nav-name">Quick note, 14:05</span></div><div class="nav"><span class="tile"><svg><use href="#note"/></svg></span><span class="nav-name">Ask about the test account</span></div>
+<div class="section-label"><span class="grow">Lists and notes</span></div>
+<div class="nav-group"><div class="nav-group-head"><span class="g">Unicorn</span></div><div class="nav"><span class="tile"><svg><use href="#lists"/></svg></span><span class="nav-name">Launch</span></div><div class="nav"><span class="tile"><svg><use href="#note"/></svg></span><span class="nav-name">Sprint planning</span></div><div class="nav ctx"><span class="tile"><svg><use href="#note"/></svg></span><span class="nav-name">Birthday surprise</span></div></div>
+<div class="sidebar-foot"><div class="nav"><span class="tile"><svg><use href="#gear"/></svg></span><span class="nav-name">Settings</span></div><div class="nav"><span class="tile"><svg><use href="#trash"/></svg></span><span class="nav-name">Trash</span></div></div></aside><div class="main"><div class="titlebar"></div><div class="content"><div class="lhead"><h1 class="ltitle">Birthday surprise</h1><span class="lsub">Changed yesterday 17:20</span></div><div class="card paperpc text"><p>Alex still thinks we are only going out for dinner. The table is booked for eight, under my name.</p></div></div></div><div class="dim"></div><div class="dlg"><h3>Lock “Birthday surprise”?</h3><p>Only its title shows until you unlock it with Windows Hello.</p><p>The file itself isn’t encrypted: anyone who can open your Flint folder or your Drive can read it. Don’t keep passwords in it.</p><div class="acts"><span class="btn">Cancel</span><span class="btn strong">Lock</span></div></div></div></figure>
+<figure data-name="pc-menu"><figcaption><b>The menu</b>Lock sits beside Hidden from agents. On a locked note it says Remove lock and asks first.</figcaption>
+<div class="pc win"><aside class="sidebar"><div class="brand">Flint</div><div class="nav"><span class="tile"><svg><use href="#sun"/></svg></span><span class="nav-name">Today</span></div><div class="nav"><span class="tile"><svg><use href="#inbox"/></svg></span><span class="nav-name">Inbox</span></div>
+<div class="section-label"><span class="grow">Quick notes</span></div><div class="nav"><span class="tile"><svg><use href="#lock"/></svg></span><span class="nav-name">Quick note, 14:05</span></div><div class="nav"><span class="tile"><svg><use href="#note"/></svg></span><span class="nav-name">Ask about the test account</span></div>
+<div class="section-label"><span class="grow">Lists and notes</span></div>
+<div class="nav-group"><div class="nav-group-head"><span class="g">Unicorn</span></div><div class="nav"><span class="tile"><svg><use href="#lists"/></svg></span><span class="nav-name">Launch</span></div><div class="nav"><span class="tile"><svg><use href="#note"/></svg></span><span class="nav-name">Sprint planning</span></div><div class="nav ctx"><span class="tile"><svg><use href="#note"/></svg></span><span class="nav-name">Birthday surprise</span></div></div>
+<div class="sidebar-foot"><div class="nav"><span class="tile"><svg><use href="#gear"/></svg></span><span class="nav-name">Settings</span></div><div class="nav"><span class="tile"><svg><use href="#trash"/></svg></span><span class="nav-name">Trash</span></div></div></aside><div class="main"><div class="titlebar"></div><div class="content"><div class="lhead"><h1 class="ltitle">Birthday surprise</h1><span class="lsub">Changed yesterday 17:20</span></div><div class="card paperpc text"><p>Alex still thinks we are only going out for dinner. The table is booked for eight, under my name.</p></div></div></div><div class="menu"><span class=""><svg><use href="#note"/></svg>Rename</span><span class=""><svg><use href="#copy"/></svg>Duplicate</span><span class=""><svg><use href="#move"/></svg>Move to group</span><hr><span class="hot"><svg><use href="#lock"/></svg>Lock</span><span class=""><svg><use href="#note"/></svg>Hidden from agents</span><hr><span class=""><svg><use href="#trash"/></svg>Delete</span></div></div></figure>
+<figure data-name="pc-none"><figcaption><b>No Windows Hello on this PC</b>The note stays closed here and opens on your other devices.</figcaption>
+<div class="pc win"><aside class="sidebar"><div class="brand">Flint</div><div class="nav"><span class="tile"><svg><use href="#sun"/></svg></span><span class="nav-name">Today</span></div><div class="nav"><span class="tile"><svg><use href="#inbox"/></svg></span><span class="nav-name">Inbox</span></div>
+<div class="section-label"><span class="grow">Quick notes</span></div><div class="nav"><span class="tile"><svg><use href="#lock"/></svg></span><span class="nav-name">Quick note, 14:05</span></div><div class="nav"><span class="tile"><svg><use href="#note"/></svg></span><span class="nav-name">Ask about the test account</span></div>
+<div class="section-label"><span class="grow">Lists and notes</span></div>
+<div class="nav-group"><div class="nav-group-head"><span class="g">Unicorn</span></div><div class="nav"><span class="tile"><svg><use href="#lists"/></svg></span><span class="nav-name">Launch</span></div><div class="nav"><span class="tile"><svg><use href="#note"/></svg></span><span class="nav-name">Sprint planning</span></div><div class="nav on"><span class="tile"><svg><use href="#lock"/></svg></span><span class="nav-name">Birthday surprise</span></div></div>
+<div class="sidebar-foot"><div class="nav"><span class="tile"><svg><use href="#gear"/></svg></span><span class="nav-name">Settings</span></div><div class="nav"><span class="tile"><svg><use href="#trash"/></svg></span><span class="nav-name">Trash</span></div></div></aside><div class="main"><div class="titlebar"></div><div class="content"><div class="lhead"><h1 class="ltitle">Birthday surprise</h1><span class="lsub">Changed yesterday 17:20</span></div><div class="card paperpc"><div class="shut"><span class="pad"><svg><use href="#lock"/></svg></span><b>Set up Windows Hello to open this note here</b><span class="btn">Open Windows settings</span></div></div></div></div></div></figure>
+<figure data-name="pc-mini"><figcaption><b>Mini mode</b>Only the title. The button opens the note in the main window, which asks there.</figcaption>
+<div class="pc mini"><div class="mtabs"><span>Today</span><span>Inbox</span><span class="on">Note</span></div><div class="mname">Birthday surprise</div><div class="shut"><span class="pad"><svg><use href="#lock"/></svg></span><b>This note is locked</b><span class="btn">Open in Flint</span></div></div></figure>
+</div>
+<h2>On the phone</h2>
+<p class="lead">The same, with the phone’s own fingerprint, face or PIN.</p>
+<div class="screens">
+<figure data-name="ph-cards"><figcaption><b>Notes, as cards</b>A locked note’s card is empty but for the padlock. The name and the day stay.</figcaption>
+<div class="ph"><div class="top"><h3>Notes</h3><div><span class="icon"><svg><use href="#rows"/></svg></span><span class="icon"><svg><use href="#sort"/></svg></span></div></div><div class="body"><div class="filter"><span class="on">All</span><span>Quick notes</span><span>Unicorn</span></div><div class="month">December</div><div class="grid"><div class="note"><div class="paper shutp"><svg><use href="#lock"/></svg></div><b>Quick note, 14:05</b><span class="mono">today</span></div><div class="note"><div class="paper"><p>Ask acme whether the test account can be reset without a ticket.</p><div class="fade"></div></div><b>Ask acme whether the…</b><span class="mono">today</span></div><div class="note"><div class="paper shutp"><svg><use href="#lock"/></svg></div><b>Birthday surprise</b><span class="mono">yesterday</span></div><div class="note"><div class="paper"><h6>Goals</h6><p>Ship the billing page to everyone on staging.</p><h6>Decisions</h6><p>No new flags until the old ones are gone.</p><div class="fade"></div></div><b>Sprint planning</b><span class="mono">28 Dec</span></div></div></div><div class="nav"><span class=""><b><svg><use href="#sun"/></svg></b>Today</span><span class=""><b><svg><use href="#inbox"/></svg></b>Inbox</span><span class=""><b><svg><use href="#lists"/></svg></b>Lists</span><span class="on"><b><svg><use href="#note"/></svg></b>Notes</span><span class=""><b><svg><use href="#gear"/></svg></b>Settings</span></div></div></figure>
+<figure data-name="ph-compact"><figcaption><b>Notes, compact</b>The padlock is in the tile, and there is no first line under the name.</figcaption>
+<div class="ph"><div class="top"><h3>Notes</h3><div><span class="icon"><svg><use href="#grid"/></svg></span><span class="icon"><svg><use href="#sort"/></svg></span></div></div><div class="body"><div class="group"><div class="ghead"><svg class="turn"><use href="#chev"/></svg><span class="lbl">Quick notes</span></div><div class="lrow"><span class="tile"><svg><use href="#lock"/></svg></span><p>Quick note, 14:05</p><span class="mono">today</span></div><div class="lrow"><span class="tile"><svg><use href="#note"/></svg></span><p>Ask acme whether the…<small>Ask acme whether the test account can be reset</small></p><span class="mono">today</span></div></div><div class="group"><div class="ghead"><svg class="turn"><use href="#chev"/></svg><span class="lbl">Unicorn</span></div><div class="lrow"><span class="tile"><svg><use href="#note"/></svg></span><p>Sprint planning<small>Ship the billing page to everyone on staging</small></p><span class="mono">28 Dec</span></div><div class="lrow"><span class="tile"><svg><use href="#lock"/></svg></span><p>Birthday surprise</p><span class="mono">yesterday</span></div></div></div><div class="nav"><span class=""><b><svg><use href="#sun"/></svg></b>Today</span><span class=""><b><svg><use href="#inbox"/></svg></b>Inbox</span><span class=""><b><svg><use href="#lists"/></svg></b>Lists</span><span class="on"><b><svg><use href="#note"/></svg></b>Notes</span><span class=""><b><svg><use href="#gear"/></svg></b>Settings</span></div></div></figure>
+<figure data-name="ph-ask"><figcaption><b>Opening it</b>Android’s own sheet comes at once: fingerprint or face, or your PIN. The phone draws it.</figcaption>
+<div class="ph"><div class="nbar"><span class="icon"><svg><use href="#back"/></svg></span><span class="icon"><svg><use href="#more"/></svg></span></div><h2 class="ntitle">Birthday surprise</h2><div class="phshut"><div class="shut"><span class="pad"><svg><use href="#lock"/></svg></span><b>This note is locked</b><span class="btn strong">Unlock</span></div></div><div class="shade"></div><div class="sys"><b>Unlock “Birthday surprise”</b><span class="fp"><svg><use href="#finger"/></svg></span><small>Touch the fingerprint sensor</small><em>Use PIN</em></div></div></figure>
+<figure data-name="ph-locked"><figcaption><b>Cancelled</b>The title, and a button to try again.</figcaption>
+<div class="ph"><div class="nbar"><span class="icon"><svg><use href="#back"/></svg></span><span class="icon"><svg><use href="#more"/></svg></span></div><h2 class="ntitle">Birthday surprise</h2><div class="phshut"><div class="shut"><span class="pad"><svg><use href="#lock"/></svg></span><b>This note is locked</b><span class="btn strong">Unlock</span></div></div></div></figure>
+<figure data-name="ph-first"><figcaption><b>Locking the first time</b>Said once on each device.</figcaption>
+<div class="ph"><div class="top"><h3>Notes</h3><div><span class="icon"><svg><use href="#rows"/></svg></span><span class="icon"><svg><use href="#sort"/></svg></span></div></div><div class="body"><div class="filter"><span class="on">All</span><span>Quick notes</span><span>Unicorn</span></div><div class="month">December</div><div class="grid"><div class="note"><div class="paper shutp"><svg><use href="#lock"/></svg></div><b>Quick note, 14:05</b><span class="mono">today</span></div><div class="note"><div class="paper"><p>Ask acme whether the test account can be reset without a ticket.</p><div class="fade"></div></div><b>Ask acme whether the…</b><span class="mono">today</span></div><div class="note"><div class="paper shutp"><svg><use href="#lock"/></svg></div><b>Birthday surprise</b><span class="mono">yesterday</span></div><div class="note"><div class="paper"><h6>Goals</h6><p>Ship the billing page to everyone on staging.</p><h6>Decisions</h6><p>No new flags until the old ones are gone.</p><div class="fade"></div></div><b>Sprint planning</b><span class="mono">28 Dec</span></div></div></div><div class="nav"><span class=""><b><svg><use href="#sun"/></svg></b>Today</span><span class=""><b><svg><use href="#inbox"/></svg></b>Inbox</span><span class=""><b><svg><use href="#lists"/></svg></b>Lists</span><span class="on"><b><svg><use href="#note"/></svg></b>Notes</span><span class=""><b><svg><use href="#gear"/></svg></b>Settings</span></div><div class="shade"></div><div class="sheet"><i></i><h3>Lock “Birthday surprise”?</h3><p>Only its title shows until you unlock it with your fingerprint, face or PIN.</p><p>The file itself isn’t encrypted: anyone who can open your Drive can read it. Don’t keep passwords in it.</p><span class="btn strong big">Lock</span><span class="btn big">Cancel</span></div></div></figure>
+<figure data-name="ph-none"><figcaption><b>No screen lock on the phone</b>The note stays closed here and opens on your other devices.</figcaption>
+<div class="ph"><div class="nbar"><span class="icon"><svg><use href="#back"/></svg></span><span class="icon"><svg><use href="#more"/></svg></span></div><h2 class="ntitle">Birthday surprise</h2><div class="phshut"><div class="shut"><span class="pad"><svg><use href="#lock"/></svg></span><b>Set up a screen lock to open this note here</b><span class="btn">Open settings</span></div></div></div></figure>
+</div>
+</div>
+</body>
+</html>
