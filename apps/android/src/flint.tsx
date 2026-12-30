@@ -89,6 +89,8 @@ export function FlintProvider(props: {
 function Running({
   workspace,
   sync,
+  accounts,
+  setFront,
   children,
 }: OpenFlint & { readonly children: ReactNode }): ReactElement {
   const syncView = useSyncExternalStore(sync.subscribe, () => sync.view);
@@ -129,11 +131,12 @@ function Running({
 
   // Sync knows whether Flint is in front, and goes on in the background while something syncs.
   useEffect(() => {
-    sync.setFront(AppState.currentState === 'active');
-    const state = AppState.addEventListener('change', (next) => sync.setFront(next === 'active'));
+    setFront(AppState.currentState === 'active');
+    const state = AppState.addEventListener('change', (next) => setFront(next === 'active'));
     return () => state.remove();
-  }, [sync]);
-  const syncing = syncView.email !== null && syncView.mode !== null;
+  }, [setFront]);
+  const forSpaces = useSyncExternalStore(accounts.subscribe, () => accounts.forSpaces().length);
+  const syncing = (syncView.email !== null && syncView.mode !== null) || forSpaces > 0;
   useEffect(() => void syncInBackground(syncing), [syncing]);
 
   // Coming back to Flint: what was done from notifications, then the alarms.

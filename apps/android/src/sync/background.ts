@@ -10,10 +10,10 @@ const TASK = 'flint-sync';
 // Defined whenever the app's code is loaded: Android may start it with no screen.
 defineTask(TASK, async () => {
   try {
-    const { workspace, sync, started } = await openFlint();
+    const { workspace, sync, spaces, started } = await openFlint();
     await applyReminderActions(workspace);
     await started;
-    await sync.request();
+    await Promise.all([sync.request(), spaces.sync.requestAll()]);
     // What another device changed: its reminders ring here too, a done one's no longer.
     syncReminders(workspace, sync.view.email, new Date());
     return BackgroundTaskResult.Success;

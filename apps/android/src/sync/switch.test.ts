@@ -69,9 +69,9 @@ class Device {
             if (this.microsoft !== null) kept.safe.address = this.microsoft;
             return Promise.resolve(this.microsoft);
           },
-          kept: () => Promise.resolve(kept.safe.address),
-          forget: () => {
-            kept.safe.address = null;
+          has: (email) => Promise.resolve(kept.safe.address === email),
+          keepOnly: (emails) => {
+            if (!emails.includes(kept.safe.address ?? '')) kept.safe.address = null;
             return Promise.resolve();
           },
         },

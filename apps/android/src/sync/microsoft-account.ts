@@ -7,6 +7,7 @@ import {
   OneDrive,
   oneDriveFiles,
   refreshMicrosoft,
+  type MicrosoftAccess,
   type MicrosoftRenewed,
 } from '@flint/core/microsoft';
 import type { HttpFetch, HttpRequest, HttpResponse } from '@flint/core/google';
@@ -39,7 +40,11 @@ export interface MicrosoftOptions {
 interface SignedIn {
   readonly address: string;
   readonly refreshToken: string;
+  /** What it lets Flint open: its own folder (your lists), or all its files (spaces, D-224 Q2). */
+  readonly access: MicrosoftAccess;
 }
+
+const same = (one: string, other: string): boolean => one.toLowerCase() === other.toLowerCase();
 
 /** Tokens are renewed this long before they end. */
 const EARLY_MS = 2 * 60_000;
@@ -60,49 +65,82 @@ function answered(address: string): ReadonlyMap<string, string> {
 }
 
 /**
- * OneDrive as one of the phone's two places (D-223): Microsoft's sign-in in the browser, kept in the
- * phone's safe, with access to Flint's own folder only, and the desktop's OneDrive client.
+ * OneDrive on the phone (D-223, D-224): Microsoft's sign-in in the browser, one per account in the
+ * phone's safe, with access to Flint's own folder only until its spaces are turned on, and the
+ * desktop's OneDrive client.
  */
 export class MicrosoftPlace implements SyncPlace {
   private readonly options: MicrosoftOptions;
-  /** The access token of the sign-in kept now. */
-  private current: {
-    readonly refreshToken: string;
-    readonly token: string;
-    readonly expires: number;
-  } | null = null;
-  /** Requests go side by side: one renewal for all that wait for a token. */
-  private asking: Promise<string> | null = null;
+  /** The access tokens, by address. */
+  private readonly current = new Map<
+    string,
+    { readonly refreshToken: string; readonly token: string; readonly expires: number }
+  >();
+  /** Requests go side by side: one renewal for all of an account's that wait for a token. */
+  private readonly asking = new Map<string, Promise<string>>();
+  /** Reading the safe and writing it again, one after another: no sign-in is lost to another's. */
+  private turn: Promise<unknown> = Promise.resolve();
 
   constructor(options: MicrosoftOptions) {
     this.options = options;
   }
 
-  private async signedIn(): Promise<SignedIn | null> {
+  private async all(): Promise<readonly SignedIn[]> {
     try {
-      const value = JSON.parse(
-        (await this.options.safe.kept()) ?? 'null',
-      ) as Partial<SignedIn> | null;
-      const { address, refreshToken } = value ?? {};
-      return typeof address === 'string' && typeof refreshToken === 'string'
-        ? { address, refreshToken }
-        : null;
+      const value = JSON.parse((await this.options.safe.kept()) ?? 'null') as {
+        accounts?: unknown;
+      } | null;
+      // (1.3.0 kept one, by itself.)
+      const list: unknown[] = Array.isArray(value?.accounts) ? value.accounts : [value];
+      return list.flatMap((each) => {
+        const { address, refreshToken, access } = (each ?? {}) as Partial<SignedIn>;
+        return typeof address === 'string' && typeof refreshToken === 'string'
+          ? [{ address, refreshToken, access: access === 'all' ? 'all' : 'own' }]
+          : [];
+      });
     } catch {
-      return null;
+      return [];
     }
   }
 
-  private async keep(address: string, tokens: MicrosoftRenewed): Promise<void> {
-    const { refreshToken, accessToken, expires } = tokens;
-    await this.options.safe.keep(JSON.stringify({ address, refreshToken }));
-    this.current = { refreshToken, token: accessToken, expires };
+  private async signedIn(email: string): Promise<SignedIn | null> {
+    return (await this.all()).find(({ address }) => same(address, email)) ?? null;
   }
 
-  readonly kept = async (): Promise<string | null> => (await this.signedIn())?.address ?? null;
+  /** Changes what is in the safe, by what it holds then; an empty one goes. */
+  private change(next: (all: readonly SignedIn[]) => readonly SignedIn[] | null): Promise<void> {
+    const done = this.turn.then(async () => {
+      const accounts = next(await this.all());
+      if (accounts === null) return;
+      if (accounts.length === 0) await this.options.safe.forget();
+      else await this.options.safe.keep(JSON.stringify({ accounts }));
+    });
+    this.turn = done.catch(() => undefined);
+    return done;
+  }
 
-  readonly forget = async (): Promise<void> => {
-    this.current = null;
-    await this.options.safe.forget();
+  private async keep(address: string, tokens: MicrosoftRenewed): Promise<void> {
+    const { refreshToken, accessToken, expires, access } = tokens;
+    await this.change((all) => [
+      ...all.filter((each) => !same(each.address, address)),
+      { address, refreshToken, access },
+    ]);
+    this.current.set(address.toLowerCase(), { refreshToken, token: accessToken, expires });
+  }
+
+  /** Whether an account's sign-in is on this phone. */
+  readonly has = async (email: string): Promise<boolean> => (await this.signedIn(email)) !== null;
+
+  /** What it lets Flint open; null when it isn't signed in here. */
+  readonly access = async (email: string): Promise<MicrosoftAccess | null> =>
+    (await this.signedIn(email))?.access ?? null;
+
+  /** Forgets every sign-in but these. */
+  readonly keepOnly = async (emails: readonly string[]): Promise<void> => {
+    const needed = ({ address }: SignedIn): boolean => emails.some((email) => same(email, address));
+    for (const address of [...this.current.keys()])
+      if (!emails.some((email) => same(email, address))) this.current.delete(address);
+    await this.change((all) => (all.every(needed) ? null : all.filter(needed)));
   };
 
   /** Only Microsoft's own hosts, and never an answer Android saved earlier. */
@@ -114,11 +152,15 @@ export class MicrosoftPlace implements SyncPlace {
     };
   }
 
-  readonly signIn = async (hint: string | null): Promise<string | null> => {
+  /** `access`: `all` for spaces; asked again for an account that gave its folder only. */
+  readonly signIn = async (
+    hint: string | null,
+    access: MicrosoftAccess = 'own',
+  ): Promise<string | null> => {
     const { open, secrets, redirect } = this.options;
     const { verifier, challenge, state } = secrets();
     const answer = await open(
-      microsoftSignInPage({ redirect, challenge, state, access: 'own', hint: hint ?? undefined }),
+      microsoftSignInPage({ redirect, challenge, state, access, hint: hint ?? undefined }),
     );
     if (answer === null) return null;
     const said = answered(answer);
@@ -133,7 +175,7 @@ export class MicrosoftPlace implements SyncPlace {
     }
     let tokens;
     try {
-      tokens = await exchangeMicrosoft({ code, verifier, redirect }, this.guarded(), 'own');
+      tokens = await exchangeMicrosoft({ code, verifier, redirect }, this.guarded(), access);
     } catch (error) {
       if (
         error instanceof TypeError ||
@@ -149,34 +191,44 @@ export class MicrosoftPlace implements SyncPlace {
   };
 
   private async renew(email: string): Promise<string> {
-    const signedIn = await this.signedIn();
-    if (signedIn?.address !== email) throw new DriveError('auth', 'no sign-in is kept');
+    const signedIn = await this.signedIn(email);
+    if (!signedIn) throw new DriveError('auth', 'no sign-in is kept');
     let tokens: MicrosoftRenewed;
     try {
       // (Never cut short: Microsoft replaces the sign-in, and the new one has to be kept.)
-      tokens = await refreshMicrosoft(signedIn.refreshToken, this.guarded(), 'own');
+      tokens = await refreshMicrosoft(signedIn.refreshToken, this.guarded(), signedIn.access);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new DriveError(error instanceof AuthExpired ? 'auth' : 'offline', message);
     }
     // Disconnected, or signed in again, meanwhile: this one isn't brought back.
-    if ((await this.signedIn())?.refreshToken !== signedIn.refreshToken)
-      throw new DriveError('auth', 'signed out meanwhile');
-    await this.keep(email, tokens);
+    let still = false;
+    const { refreshToken, access } = tokens;
+    await this.change((all) => {
+      still = all.some((each) => each.refreshToken === signedIn.refreshToken);
+      return still
+        ? all.map((each) =>
+            same(each.address, email) ? { address: each.address, refreshToken, access } : each,
+          )
+        : null;
+    });
+    if (!still) throw new DriveError('auth', 'signed out meanwhile');
+    this.current.set(email.toLowerCase(), {
+      refreshToken,
+      token: tokens.accessToken,
+      expires: tokens.expires,
+    });
     return tokens.accessToken;
   }
 
   private readonly token = async (email: string, fresh: boolean): Promise<string> => {
-    const { current } = this;
-    if (
-      !fresh &&
-      current &&
-      Date.now() < current.expires - EARLY_MS &&
-      (await this.kept()) === email
-    )
+    const key = email.toLowerCase();
+    const current = this.current.get(key);
+    if (!fresh && current && Date.now() < current.expires - EARLY_MS && (await this.has(email)))
       return current.token;
-    this.asking ??= this.renew(email).finally(() => (this.asking = null));
-    return this.asking;
+    const asking = this.asking.get(key) ?? this.renew(email).finally(() => this.asking.delete(key));
+    this.asking.set(key, asking);
+    return asking;
   };
 
   /**
@@ -195,12 +247,16 @@ export class MicrosoftPlace implements SyncPlace {
     return this.guarded(signal)(to);
   }
 
-  readonly drive = (email: string, signal: AbortSignal): Drive & Changes => {
-    const client = new OneDrive({
+  /** An account's OneDrive, for its spaces too. */
+  readonly client = (email: string, signal: AbortSignal): OneDrive =>
+    new OneDrive({
       fetch: this.guarded(signal),
       token: (fresh) => this.token(email, fresh),
       download: (url, headers) => this.download(url, headers, signal),
     });
+
+  readonly drive = (email: string, signal: AbortSignal): Drive & Changes => {
+    const client = this.client(email, signal);
     const files: Changes = {
       // Asked about the app's folder: the whole drive's changes don't show it to an account that
       // gave Flint only that (measured, D-197).

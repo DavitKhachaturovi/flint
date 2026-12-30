@@ -1,6 +1,19 @@
 import Constants from 'expo-constants';
-import { phoneFiles, syncFiles } from '../modules/flint-files';
+
+import {
+  accountKey,
+  ChangeFeed,
+  googleSpaceStore,
+  oneDriveFeed,
+  oneDriveSpaceStore,
+  readAccountKey,
+  type FeedSource,
+} from '@flint/core/space-sync';
+import type { SpaceStore } from '@flint/core/spaces';
+import { phoneCodec, phoneFiles, phoneHash, syncFiles } from '../modules/flint-files';
 import { flintSystem } from '../modules/flint-system';
+import { Accounts } from './spaces/accounts';
+import { PhoneSpaces } from './spaces/spaces';
 import { googleDrive, signInToGoogle } from './sync/google';
 import { microsoft } from './sync/microsoft';
 import { SyncService } from './sync/service';
@@ -12,12 +25,22 @@ import { Workspace } from './workspace/workspace';
 export interface OpenFlint {
   readonly workspace: Workspace;
   readonly sync: SyncService;
+  /** The accounts whose spaces are here (D-224). */
+  readonly accounts: Accounts;
+  readonly spaces: PhoneSpaces;
   /** The first sync since the start is done. */
   readonly started: Promise<void>;
+  /** Flint came to the front, or left it: what waits goes up then, and nothing is watched after. */
+  readonly setFront: (front: boolean) => void;
 }
+
+/** How often each account is asked for changes while Flint is in front, as for your own lists. */
+const PACE_MS = 5_000;
 
 const folderName = (Constants.expoConfig?.extra?.['driveFolder'] as string | undefined) ?? 'Flint';
 const version = Constants.expoConfig?.version ?? '';
+/** As on the PC: `Flint spaces`, or `Flint spaces (development)`. */
+const spacesFolder = folderName.replace(/^Flint/, 'Flint spaces');
 let opening: Promise<OpenFlint> | null = null;
 
 async function open(): Promise<OpenFlint> {
@@ -25,10 +48,33 @@ async function open(): Promise<OpenFlint> {
   // As Windows names a PC: upper case, how every device's callouts and lists show it (docs/04 §7).
   const device = flintSystem.deviceName().trim().toUpperCase() || 'PHONE';
   workspace.device = device;
-  const sync = new SyncService({
+  const accounts = new Accounts({
+    files: syncFiles,
+    own: () => {
+      const { email, provider } = sync.view;
+      return email === null ? null : accountKey(provider, email);
+    },
+    signIn: (provider, hint) =>
+      provider === 'google' ? signInToGoogle(hint) : microsoft.signIn(hint, 'all'),
+    opens: async (key) => {
+      const { provider, address } = readAccountKey(key);
+      return provider === 'google' || (await microsoft.access(address)) === 'all';
+    },
+    tidy: (needed) => microsoft.keepOnly(microsoftOf(needed)),
+  });
+  const sync: SyncService = new SyncService({
     store: new SyncStore(syncFiles),
     local: new PhoneSide({ workspace, device, typing: isTypedIn }),
-    places: { google: { drive: googleDrive, signIn: signInToGoogle }, microsoft },
+    places: {
+      google: { drive: googleDrive, signIn: signInToGoogle },
+      microsoft: {
+        drive: microsoft.drive,
+        signIn: (hint) => microsoft.signIn(hint),
+        has: microsoft.has,
+        // (What a space needs stays, when your own lists let go of it.)
+        keepOnly: (emails) => microsoft.keepOnly([...emails, ...microsoftOf(accounts.forSpaces())]),
+      },
+    },
     folderName,
     app: { name: 'Flint for Android', version },
     log: (message) => console.log(message),
@@ -36,7 +82,102 @@ async function open(): Promise<OpenFlint> {
   workspace.onOwnChange(() => sync.changed());
   // Known before the first screen: it must not take a connected phone for one that isn't.
   await sync.load();
-  return { workspace, sync, started: sync.request() };
+  await accounts.load();
+
+  // ── Spaces (SPACE-11, D-224) ──
+  const reach = new Map<string, { readonly store: SpaceStore; readonly feed: FeedSource }>();
+  /** An account's spaces, and what changes in it: one client each, for as long as Flint runs. */
+  const at = (key: string): { readonly store: SpaceStore; readonly feed: FeedSource } | null => {
+    if (!accounts.forSpaces().includes(key)) return null;
+    const known = reach.get(key);
+    if (known) return known;
+    const { provider, address } = readAccountKey(key);
+    const { signal } = new AbortController();
+    let made;
+    if (provider === 'google') {
+      const drive = googleDrive(address, signal);
+      made = {
+        store: googleSpaceStore({ drive, folderName: spacesFolder, device }),
+        feed: drive,
+      };
+    } else {
+      const drive = microsoft.client(address, signal);
+      made = {
+        store: oneDriveSpaceStore({ drive, folderName: spacesFolder }),
+        feed: oneDriveFeed(drive, () => spaces.sync.spaceFileIds(key)),
+      };
+    }
+    reach.set(key, made);
+    return made;
+  };
+  const spaces: PhoneSpaces = new PhoneSpaces({
+    workspace,
+    files: syncFiles,
+    accounts: () => accounts.forSpaces(),
+    storeFor: (key) => at(key)?.store ?? null,
+    device: { device, app: 'Flint for Android', version },
+    typing: isTypedIn,
+    codec: phoneCodec,
+    hash: phoneHash,
+    log: (message) => console.log(message),
+  });
+  const feed = new ChangeFeed({
+    sources: () =>
+      new Map(
+        accounts.forSpaces().flatMap((key) => {
+          const there = at(key);
+          return there ? [[key, there.feed] as const] : [];
+        }),
+      ),
+    pace: () => PACE_MS,
+    onChanges: (account, fileIds, mines) => {
+      spaces.sync.remoteChanged(account, fileIds);
+      const known = spaces.sync.spaceFileIds(account);
+      // One of your other devices may have made a space, or was given one (D-195).
+      if (mines && [...fileIds].some((id) => !known.has(id))) void spaces.findMore();
+    },
+    onGap: (account) => {
+      spaces.sync.accountGap(account);
+      void spaces.findMore();
+    },
+    log: (message) => console.log(message),
+  });
+  workspace.onOwnChange(() => spaces.sync.changed());
+  let own = sync.view.email;
+  sync.subscribe(() => {
+    if (sync.view.email === own) return;
+    own = sync.view.email;
+    void accounts.settle().then(() => spaces.findMore());
+  });
+  accounts.subscribe(() => {
+    void spaces.sync.requestAll();
+    void spaces.findMore();
+    void feed.fresh();
+  });
+  await accounts.settle();
+  await spaces.shown();
+  const started = Promise.all([sync.request(), spaces.start()]).then(() => undefined);
+  return {
+    workspace,
+    sync,
+    accounts,
+    spaces,
+    started,
+    setFront: (front) => {
+      sync.setFront(front);
+      if (front) feed.start();
+      else feed.stop();
+      void spaces.sync.requestAll();
+    },
+  };
+}
+
+/** The addresses of the Microsoft accounts among these. */
+function microsoftOf(keys: readonly string[]): string[] {
+  return keys.flatMap((key) => {
+    const { provider, address } = readAccountKey(key);
+    return provider === 'microsoft' ? [address] : [];
+  });
 }
 
 /** One Flint for the screens and for a sync in the background: the files have one owner. */

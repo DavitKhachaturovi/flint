@@ -2,6 +2,7 @@ package app.flintnotes.files
 
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -10,7 +11,10 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.UUID
+import java.util.zip.Deflater
+import java.util.zip.Inflater
 
 /**
  * The Flint folder on the phone (docs/04 §8): `Flint/` in the app's private storage, and beside it
@@ -68,8 +72,52 @@ class FlintFilesModule : Module() {
     }
   }
 
+  /** Raw deflate, as in a zip. */
+  private fun deflate(data: ByteArray): ByteArray {
+    val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true)
+    try {
+      deflater.setInput(data)
+      deflater.finish()
+      val out = ByteArrayOutputStream(data.size / 2 + 64)
+      val buffer = ByteArray(64 * 1024)
+      while (!deflater.finished()) out.write(buffer, 0, deflater.deflate(buffer))
+      return out.toByteArray()
+    } finally {
+      deflater.end()
+    }
+  }
+
+  /** Never more than `size` bytes: a file made to unpack to gigabytes stops there. */
+  private fun inflate(data: ByteArray, size: Int): ByteArray {
+    val inflater = Inflater(true)
+    try {
+      inflater.setInput(data)
+      val out = ByteArrayOutputStream(minOf(size, 1024 * 1024))
+      val buffer = ByteArray(64 * 1024)
+      while (!inflater.finished()) {
+        val count = inflater.inflate(buffer)
+        if (count == 0 && (inflater.needsInput() || inflater.needsDictionary())) {
+          throw IOException("not deflated data")
+        }
+        if (out.size() + count > size) throw IOException("more than it says")
+        out.write(buffer, 0, count)
+      }
+      return out.toByteArray()
+    } finally {
+      inflater.end()
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("FlintFiles")
+
+    Function("deflate") { data: ByteArray -> deflate(data) }
+
+    Function("inflate") { data: ByteArray, size: Int -> inflate(data, size) }
+
+    Function("sha256") { data: ByteArray ->
+      MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
+    }
 
     AsyncFunction("list") { root: String, path: String ->
       (at(root, path).listFiles() ?: emptyArray()).map {

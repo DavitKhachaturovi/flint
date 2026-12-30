@@ -100,8 +100,11 @@ describe('signing in with Microsoft on the phone (D-223)', () => {
       code_verifier: 'v1',
       redirect_uri: 'app.flintnotes://auth',
     });
-    expect(JSON.parse(safe.secret ?? '')).toEqual({ address: ADDRESS, refreshToken: 'r1' });
-    expect(await place.kept()).toBe(ADDRESS);
+    expect(JSON.parse(safe.secret ?? '')).toEqual({
+      accounts: [{ address: ADDRESS, refreshToken: 'r1', access: 'own' }],
+    });
+    expect(await place.has(ADDRESS)).toBe(true);
+    expect(await place.has('sam@outlook.example')).toBe(false);
   });
 
   it('takes no answer that isn’t this sign-in’s', async () => {
@@ -130,6 +133,88 @@ describe('signing in with Microsoft on the phone (D-223)', () => {
   });
 });
 
+describe('several Microsoft accounts (D-224)', () => {
+  const SAM = 'sam@outlook.example';
+  const both = (): string =>
+    JSON.stringify({
+      accounts: [
+        { address: ADDRESS, refreshToken: 'alex1', access: 'own' },
+        { address: SAM, refreshToken: 'sam1', access: 'all' },
+      ],
+    });
+
+  it('goes on with the sign-in 1.3.0 kept', async () => {
+    const { place, safe } = phone(tokens);
+    safe.secret = JSON.stringify({ address: ADDRESS, refreshToken: 'old' });
+    expect(await place.has(ADDRESS)).toBe(true);
+    expect(await place.access(ADDRESS)).toBe('own');
+  });
+
+  it('asks for all files only for spaces, and then remembers it', async () => {
+    const { place, page } = phone(() =>
+      answer(200, {
+        access_token: 'a1',
+        refresh_token: 'r1',
+        id_token: idToken,
+        scope: 'openid https://graph.microsoft.com/Files.ReadWrite',
+      }),
+    );
+    await place.signIn(ADDRESS, 'all');
+    expect(new URL(page()).searchParams.get('scope')).toMatch(/ Files\.ReadWrite$/);
+    expect(await place.access(ADDRESS)).toBe('all');
+  });
+
+  it('renews each with its own sign-in, side by side, and loses neither', async () => {
+    const { place, asked, safe } = phone((request) => {
+      if (!isToken(request)) return answer(200, { value: [] });
+      const who = /refresh_token=(\w+)1/.exec(String(request.body))?.[1] ?? '';
+      return answer(200, {
+        access_token: `${who}-token`,
+        refresh_token: `${who}2`,
+        scope: who === 'sam' ? 'Files.ReadWrite' : 'Files.ReadWrite.AppFolder',
+      });
+    });
+    safe.secret = both();
+    await Promise.all(
+      [ADDRESS, SAM].map((who) =>
+        place
+          .drive(who, signal())
+          .changes('/drives/d/items/f/delta')
+          .catch(() => null),
+      ),
+    );
+    expect(JSON.parse(safe.secret ?? '')).toEqual({
+      accounts: [
+        { address: ADDRESS, refreshToken: 'alex2', access: 'own' },
+        { address: SAM, refreshToken: 'sam2', access: 'all' },
+      ],
+    });
+    const scopes = asked
+      .filter(isToken)
+      .map(({ body }) => new URLSearchParams(String(body)).get('scope'));
+    expect(scopes.map((scope) => scope?.split(' ').at(-1)).sort()).toEqual([
+      'Files.ReadWrite',
+      'Files.ReadWrite.AppFolder',
+    ]);
+    expect(
+      asked
+        .filter((each) => !isToken(each))
+        .map(({ headers }) => headers?.['Authorization'])
+        .sort(),
+    ).toEqual(['Bearer alex-token', 'Bearer sam-token']);
+  });
+
+  it('forgets only what nothing needs, and all of it at the end', async () => {
+    const { place, safe } = phone(tokens);
+    safe.secret = both();
+    await place.keepOnly([SAM.toUpperCase()]);
+    expect(await place.has(ADDRESS)).toBe(false);
+    expect(await place.access(SAM)).toBe('all');
+    await place.keepOnly([]);
+    expect(safe.secret).toBeNull();
+  });
+});
+
 describe('OneDrive’s requests from the phone (D-223)', () => {
   it('renews once for all that wait, and keeps the new sign-in', async () => {
     const { place, asked, safe } = phone((request) =>
@@ -144,7 +229,7 @@ describe('OneDrive’s requests from the phone (D-223)', () => {
       ),
     );
     expect(asked.filter(isToken)).toHaveLength(2);
-    expect(JSON.parse(safe.secret ?? '')).toMatchObject({ refreshToken: 'r2' });
+    expect(JSON.parse(safe.secret ?? '')).toMatchObject({ accounts: [{ refreshToken: 'r2' }] });
     for (const { headers } of asked.filter((each) => !isToken(each)))
       expect(headers).toMatchObject({ Authorization: 'Bearer a2' });
   });

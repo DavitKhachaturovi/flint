@@ -139,10 +139,10 @@ export interface SyncPlace {
   readonly drive: (email: string, signal: AbortSignal) => Drive & Partial<Changes>;
   /** Its sign-in: the account's address, or null when it was closed. */
   readonly signIn: (hint: string | null) => Promise<string | null>;
-  /** The address of the sign-in kept on this phone; Google's is always at hand (Play services). */
-  readonly kept?: () => Promise<string | null>;
-  /** Forgets that sign-in. */
-  readonly forget?: () => Promise<void>;
+  /** Whether an account's sign-in is on this phone; Google's always is (Play services). */
+  readonly has?: (email: string) => Promise<boolean>;
+  /** Forgets every sign-in that nothing needs: these are what your own lists need. */
+  readonly keepOnly?: (emails: readonly string[]) => Promise<void>;
 }
 
 export interface SyncServiceOptions {
@@ -641,7 +641,7 @@ export class SyncService {
     hint: string | null,
   ): Promise<SyncAccount | null> {
     const place = this.options.places[provider];
-    if (hint !== null && (await place.kept?.()) === hint) return { provider, email: hint };
+    if (hint !== null && (await place.has?.(hint)) === true) return { provider, email: hint };
     this.signing = provider;
     this.emit();
     try {
@@ -659,12 +659,19 @@ export class SyncService {
 
   /** Forgets a sign-in kept on this phone that nothing here needs any more. */
   private async tidy(): Promise<void> {
-    const needed = [this.account?.provider, this.state.moving?.to.provider, this.moved?.provider];
-    for (const provider of ['google', 'microsoft'] as const)
-      if (!needed.includes(provider) && this.signing !== provider)
-        await this.options.places[provider]
-          .forget?.()
-          .catch((error: unknown) => this.options.log?.(`sign-in not forgotten: ${String(error)}`));
+    const { account, moved } = this;
+    const { moving } = this.state;
+    for (const provider of ['google', 'microsoft'] as const) {
+      if (this.signing === provider) continue;
+      const needed = [
+        ...(account?.provider === provider ? [account.email] : []),
+        ...(moving?.to.provider === provider ? [moving.to.account] : []),
+        ...(moved?.provider === provider ? [moved.account] : []),
+      ];
+      await this.options.places[provider]
+        .keepOnly?.(needed)
+        .catch((error: unknown) => this.options.log?.(`sign-in not forgotten: ${String(error)}`));
+    }
   }
 
   /** Moves your lists to the other place, for all your devices. */
@@ -709,8 +716,8 @@ export class SyncService {
     const { moving } = this.state;
     if (!moving) return;
     const { id, to } = moving;
-    const { kept } = this.options.places[to.provider];
-    const there = kept === undefined || (await kept()) === to.account;
+    const { has } = this.options.places[to.provider];
+    const there = has === undefined || (await has(to.account));
     // Asked for twice, it may be done by now: only the very same move goes on.
     if (this.move || this.state.moving?.id !== id || this.state.moving.dropped) return;
     if (there) return this.runMove({ provider: to.provider, email: to.account });
@@ -897,8 +904,8 @@ export class SyncService {
     const { moving } = this.state;
     if (!moving || moving.marked) return;
     const to: SyncAccount = { provider: moving.to.provider, email: moving.to.account };
-    const { kept } = this.options.places[to.provider];
-    const there = kept === undefined || (await kept()) === to.email;
+    const { has } = this.options.places[to.provider];
+    const there = has === undefined || (await has(to.email));
     if (this.state.moving !== moving) return;
     try {
       // (Without its sign-in nothing can be taken away there: Flint's next move there does it.)
