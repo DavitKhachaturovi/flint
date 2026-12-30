@@ -35,7 +35,7 @@ import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon } from '../ui/icons';
 import { Reveal, Rows } from '../ui/presence';
 import { Button, IconButton, Label, Switch } from '../ui/parts';
-import { SyncCard } from './Sync';
+import { mobileChoice, SyncCard } from './Sync';
 import { driveOf, switcherLine } from '../spaces/words';
 import { newestVersion, releasePage } from '../updates';
 import { dayStamp } from '../workspace/side-files';
@@ -163,11 +163,12 @@ export function Settings(props: {
   /** An account, or null for another one; a space (SPACE-10, SPACE-11). */
   readonly onAccount: (key: string | null) => void;
   readonly onSpace: (id: string) => void;
+  readonly onMobile: () => void;
   readonly onLinks: () => void;
   readonly links: LinkSettings;
   readonly snooze: number;
 }): ReactElement {
-  const { workspace, say, syncView } = useFlint();
+  const { workspace, say, syncView, accounts, mobileView } = useFlint();
   const [exact, setExact] = useState(canScheduleExact);
   const [allowed, setAllowed] = useState(notificationsAllowed);
   const [asleep, setAsleep] = useState(() => flintSystem.worksAsleep());
@@ -237,6 +238,14 @@ export function Settings(props: {
       </View>
 
       <AccountsCard onAccount={props.onAccount} onSpace={props.onSpace} />
+
+      <Reveal on={syncView.email !== null || accounts.forSpaces().length > 0}>
+        <Card label="On mobile data">
+          <Row first title="What syncs" onPress={props.onMobile}>
+            <Text style={styles.value}>{mobileChoice(mobileView.choice)}</Text>
+          </Row>
+        </Card>
+      </Reveal>
 
       <Card label="Reminders">
         <Row first title="Snooze for" bare onPress={props.onSnooze}>

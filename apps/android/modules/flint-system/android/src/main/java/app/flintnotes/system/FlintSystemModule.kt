@@ -11,6 +11,9 @@ import android.graphics.Bitmap
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
@@ -59,6 +62,41 @@ class FlintSystemModule : Module() {
 
   /** Started by another app's share or the shortcut, until JavaScript takes it. */
   private var launch: Map<String, Any?>? = null
+
+  private var watching: ConnectivityManager.NetworkCallback? = null
+
+  private fun kindOf(capabilities: NetworkCapabilities?): String =
+    when {
+      capabilities == null -> "none"
+      // A VPN has the transport of what is under it as well.
+      capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
+      capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+      else -> "wifi"
+    }
+
+  private fun network(): String =
+    try {
+      val manager = context.getSystemService(ConnectivityManager::class.java)
+      kindOf(manager.getNetworkCapabilities(manager.activeNetwork))
+    } catch (error: RuntimeException) {
+      "none"
+    }
+
+  private fun watchNetwork() {
+    val callback =
+      object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+          sendEvent("onNetwork", mapOf("network" to kindOf(capabilities)))
+        }
+
+        override fun onLost(network: Network) {
+          sendEvent("onNetwork", mapOf("network" to "none"))
+        }
+      }
+    context.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(callback)
+    watching = callback
+  }
 
   private val context: Context
     get() = requireNotNull(appContext.reactContext) { "Flint isn't running" }
@@ -232,7 +270,22 @@ class FlintSystemModule : Module() {
 
     Constant("root") { Uri.fromFile(root).toString() }
 
+    Events("onNetwork")
+
+    /** `wifi` (or a cable), `mobile` or `none` (D-224 Q3: what syncs on mobile data). */
+    Function("network") { network() }
+
+    OnDestroy {
+      watching?.let { callback ->
+        runCatching {
+          context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(callback)
+        }
+      }
+      watching = null
+    }
+
     OnCreate {
+      runCatching { watchNetwork() }
       runCatching { Fonts.register(context) }
       runCatching {
         ShortcutManagerCompat.setDynamicShortcuts(

@@ -36,6 +36,12 @@ interface FlintSystem {
   open(path: string): Promise<void>;
   firstFrame(path: string): Promise<string | null>;
   deviceName(): string;
+  /** What the phone is on now; `onNetwork` says when that changes. */
+  network(): 'none' | 'wifi' | 'mobile';
+  addListener(
+    event: 'onNetwork',
+    listener: (event: { readonly network: 'none' | 'wifi' | 'mobile' }) => void,
+  ): { remove(): void };
   /** Whether Android lets Flint sync while the phone sleeps (battery use Unrestricted). */
   worksAsleep(): boolean;
   /** Has Android ask the user for it. */

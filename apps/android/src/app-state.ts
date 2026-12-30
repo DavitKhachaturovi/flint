@@ -59,6 +59,8 @@ export interface AppState {
   readonly spots?: readonly (readonly [key: string, line: number, offset: number])[];
   /** The last move of your lists by another device that this phone told about (D-222). */
   readonly toldMoved?: string;
+  /** What syncs on mobile data (D-224 Q3); lists and notes unless chosen. */
+  readonly mobileData?: 'nothing' | 'text' | 'everything';
   /** The newest release seen, and when it was looked for (MOB-12). */
   readonly newest?: { readonly version: string; readonly at: number };
 }

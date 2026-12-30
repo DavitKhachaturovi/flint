@@ -103,6 +103,13 @@ export interface SpaceSyncOptions {
   readonly name: (space: string) => string | null;
   readonly codec: ZipCodec;
   readonly context: (space: string) => ListsMergeContext;
+  /**
+   * Whether a space's pictures and files may go now (D-224 Q3: a phone on mobile data waits for
+   * Wi-Fi). What is held back goes with the first round that may. Always, unless said.
+   */
+  readonly attachmentsNow?: () => boolean;
+  /** Whether anything may sync now; a round asked for meanwhile is not run. Always, unless said. */
+  readonly mayRun?: () => boolean;
   /** What this device is called in a sentence: `this PC` unless said. */
   readonly here?: string;
   /** This PC and this Flint, entered in each space's `compat.json` (SYNC-02). */
@@ -131,6 +138,10 @@ interface Runner {
   holdTimer: unknown;
   /** When your pins and the attachments last synced (a quick round sends only the text). */
   fullAt: number;
+  /** The attachments were held back in the last full round. */
+  filesHeld: boolean;
+  /** They go with the next round, whatever `attachmentsNow` says (Get now). */
+  filesOnce: boolean;
   /** Your `.flintmine` or the attachments changed at the provider: the next round does them. */
   fullNext: boolean;
   /** Your fields and the attachments linked here when they last synced (the round's `beside`). */
@@ -285,6 +296,8 @@ export class SpaceSyncService {
           heldUntil: 0,
           holdTimer: null,
           fullAt: 0,
+          filesHeld: false,
+          filesOnce: false,
           fullNext: true,
           beside: null,
         });
@@ -346,6 +359,24 @@ export class SpaceSyncService {
       }
   }
 
+  /** Get now (D-224 Q3): a space's pictures and files with a round of their own, on any network. */
+  async getFiles(space: string): Promise<void> {
+    const runner = this.runners.get(space);
+    if (!runner) return;
+    // (One under way has decided already.)
+    if (runner.running) await runner.running;
+    runner.filesOnce = runner.filesHeld = true;
+    await this.request(space);
+  }
+
+  /** How much Get now would load: all of a space's pictures are one file. Null: not known. */
+  async filesSize(space: string): Promise<number | null> {
+    const runner = this.runners.get(space);
+    const store = runner && this.options.storeFor(runner.link);
+    if (!store || runner.link.filesId === undefined) return null;
+    return (await store.info(runner.link.filesId)).size;
+  }
+
   /** Woken from sleep, or back online: now. */
   wake(): void {
     void this.requestAll();
@@ -370,7 +401,7 @@ export class SpaceSyncService {
   /** A round for one space; one runs at a time, and one more queues behind it. */
   request(space: string): Promise<void> {
     const runner = this.runners.get(space);
-    if (!runner || this.stopped) return Promise.resolve();
+    if (!runner || this.stopped || this.options.mayRun?.() === false) return Promise.resolve();
     const wait = runner.heldUntil - this.now();
     if (wait > 0) {
       this.timers.clearTimeout(runner.holdTimer);
@@ -467,8 +498,10 @@ export class SpaceSyncService {
         member: runner.link.account,
       });
       // Your pins or the attachments linked changed here: they go now too (not at their turn).
+      const hold = this.options.attachmentsNow?.() === false && !runner.filesOnce;
       const full =
         runner.fullNext ||
+        (runner.filesHeld && !hold) ||
         text.beside !== runner.beside ||
         this.now() - runner.fullAt >= FULL_EVERY_MS;
       if (!full) {
@@ -506,21 +539,24 @@ export class SpaceSyncService {
         yours = error;
         return null;
       });
-      const files = runner.link.filesId
-        ? await filesRound({
-            store,
-            fileId: runner.link.filesId,
-            local,
-            files: this.options.attachments(space),
-            state: data,
-            codec: this.options.codec,
-            hash: this.options.hash,
-            member: runner.link.account,
-          })
-        : null;
+      const files =
+        runner.link.filesId && !hold
+          ? await filesRound({
+              store,
+              fileId: runner.link.filesId,
+              local,
+              files: this.options.attachments(space),
+              state: data,
+              codec: this.options.codec,
+              hash: this.options.hash,
+              member: runner.link.account,
+            })
+          : null;
       if (yours !== null) return await this.failed(runner, store, yours, name, 'yours');
       runner.fullAt = this.now();
       runner.beside = text.beside;
+      runner.filesHeld = runner.link.filesId !== undefined && hold;
+      if (!hold) runner.filesOnce = false;
       this.finished(runner, text, mine, files);
     } catch (error) {
       await this.failed(runner, store, error, name);

@@ -67,6 +67,7 @@ import {
   ConnectSheet,
   StopSyncSheet,
   SwitchSheet,
+  MobileSheet,
   SyncSheet,
   WhatSyncsSheet,
 } from './screens/Sync';
@@ -145,6 +146,8 @@ type SheetState =
   /** Null: another one (SPACE-10). */
   | { readonly kind: 'account'; readonly key: string | null }
   | { readonly kind: 'space'; readonly id: string }
+  /** What syncs on mobile data (D-224 Q3). */
+  | { readonly kind: 'mobileData' }
   | { readonly kind: 'connect' }
   | { readonly kind: 'switchPlace' }
   | { readonly kind: 'whatSyncs' }
@@ -826,6 +829,7 @@ function Main(): ReactElement {
                 onOpen={openList}
                 sort={listsSort}
                 onSpaces={() => setSheet({ kind: 'spaces' })}
+                onSpace={(id) => setSheet({ kind: 'space', id })}
                 onSort={() => setSheet({ kind: 'sortLists', of: 'lists' })}
                 onSearch={() => push({ kind: 'search' })}
                 onSync={listsSync}
@@ -842,6 +846,7 @@ function Main(): ReactElement {
                 onOpen={openList}
                 sort={listsSort}
                 onSpaces={() => setSheet({ kind: 'spaces' })}
+                onSpace={(id) => setSheet({ kind: 'space', id })}
                 onSort={(cards) => setSheet({ kind: 'sortLists', of: 'notes', cards })}
                 onSearch={() => push({ kind: 'search' })}
                 onSync={listsSync}
@@ -863,6 +868,7 @@ function Main(): ReactElement {
                 onSnooze={() => setSheet({ kind: 'snooze' })}
                 onAccount={(key) => setSheet({ kind: 'account', key })}
                 onSpace={(id) => setSheet({ kind: 'space', id })}
+                onMobile={() => setSheet({ kind: 'mobileData' })}
                 onConnect={() => setSheet({ kind: 'connect' })}
                 onSwitchPlace={() => setSheet({ kind: 'switchPlace' })}
                 onWhatSyncs={() => setSheet({ kind: 'whatSyncs' })}
@@ -1827,7 +1833,16 @@ function Sheets(props: {
         />
       );
     case 'sync':
-      return <SyncSheet onClose={onClose} onSettings={props.onSettings} onOpen={props.openList} />;
+      return (
+        <SyncSheet
+          onClose={onClose}
+          onSettings={props.onSettings}
+          onOpen={props.openList}
+          onMobile={() => onSheet({ kind: 'mobileData' })}
+        />
+      );
+    case 'mobileData':
+      return <MobileSheet onClose={onClose} />;
     case 'spaces':
       return <SpacesSheet onClose={onClose} />;
     case 'account':

@@ -2,6 +2,8 @@
   <!-- MOB-13: Android's question whether Flint may sync while the phone sleeps. Google Play allows it
        to few apps: a version for the Play Store opens Android's settings instead (docs/05 §8). -->
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+  <!-- D-224: whether the phone is on Wi-Fi or on mobile data. -->
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <!-- NOTE-11: asking for the fingerprint, face or PIN before a locked note opens. -->
   <uses-permission android:name="android.permission.USE_BIOMETRIC" />
   <application>

@@ -44,8 +44,8 @@ describe('spaces in the phone’s workspace (SPACE-11, D-224)', () => {
   it('finds the folders that are spaces, each with its own lists in its own order', async () => {
     const { flint, names } = await open();
     expect(flint.spaces()).toEqual([
-      { id: 'personal', name: '' },
-      { id: 's-home1', name: 'Home' },
+      { id: 'personal', name: '', folder: '' },
+      { id: 's-home1', name: 'Home', folder: 'Spaces/Home' },
     ]);
     expect(names()).toEqual(['Groceries']);
     expect(names('s-home1')).toEqual(['Repairs', 'Groceries']);
@@ -153,6 +153,49 @@ describe('spaces in the phone’s workspace (SPACE-11, D-224)', () => {
     // Another device's "Repairs" of your own is a list beside the space's.
     await flint.syncWrite('mine2', list('mine2', 'x\n', 'note'), 'Repairs', null);
     expect(flint.spaceOf('mine2')).toBe('personal');
+  });
+
+  it('takes the pictures along into a space, and keeps the originals', async () => {
+    const { files, flint } = await open();
+    const picture = new Uint8Array([1, 2, 3]);
+    for (const name of ['a.png', 'b.png', 'c.png', 'd e.png'])
+      files.bytes.set(`attachments/${name}`, picture);
+    const there = (name: string): Uint8Array | undefined =>
+      files.bytes.get(`Spaces/Home/attachments/${name}`);
+    await flint.capture('Lamp', 'gro1', NOW, ['attachments/a.png']);
+    expect(there('a.png')).toEqual(picture);
+    await flint.appendToNote('rep1', '![](attachments/b.png)', NOW);
+    expect(there('b.png')).toEqual(picture);
+    // One moved in, its picture in a subtask's notes too.
+    const own = await flint.capture('Shelf', 'mine1', NOW, ['attachments/c.png']);
+    expect(there('c.png')).toBeUndefined();
+    await flint.moveTo(own?.key ?? '', 'gro1', NOW);
+    expect(there('c.png')).toEqual(picture);
+    // From the editor, before the text says it.
+    expect(await flint.filesFor('rep1', ['attachments/d%20e.png'])).toEqual([
+      'attachments/d%20e.png',
+    ]);
+    expect(there('d e.png')).toEqual(picture);
+    expect(files.bytes.get('attachments/c.png')).toEqual(picture);
+  });
+
+  it('never writes over a file of that name in the space', async () => {
+    const { files, flint } = await open();
+    files.bytes.set('attachments/a.png', new Uint8Array([1]));
+    files.bytes.set('Spaces/Home/attachments/a.png', new Uint8Array([2]));
+    await flint.capture('Lamp', 'gro1', NOW, ['attachments/a.png']);
+    expect(files.bytes.get('Spaces/Home/attachments/a.png')).toEqual(new Uint8Array([2]));
+  });
+
+  it('means your own list of a name, unless the space’s was picked (SPACE-04)', async () => {
+    const { flint } = await open();
+    const own = await flint.capture('Tea ##groceries', INBOX, NOW);
+    expect(own?.listId).toBe('mine1');
+    const picked = await flint.capture('Tea ##groceries', INBOX, NOW, [], '', false, 'gro1');
+    expect(picked?.listId).toBe('gro1');
+    // The pick counts only while `##` still names it.
+    const other = await flint.capture('Tea', INBOX, NOW, [], '', false, 'gro1');
+    expect(other?.listId).toBe(INBOX);
   });
 
   it('locks only your own notes, and knows Inbox only as yours', async () => {

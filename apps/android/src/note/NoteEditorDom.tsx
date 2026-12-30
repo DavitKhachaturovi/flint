@@ -177,6 +177,9 @@ function NoteEditorDom(props: {
   readonly firstFrame: (link: string) => Promise<string | null>;
   /** Whether an attachment's file is on this phone. */
   readonly isHere: (link: string) => Promise<boolean>;
+  /** What waits for Wi-Fi, with its size; null: nothing does. And loads it (D-224 Q3). */
+  readonly filesWait: string | null;
+  readonly onGetFiles: () => Promise<void>;
   readonly dom?: DOMProps;
 }): ReactElement {
   const host = useRef<HTMLDivElement>(null);
@@ -236,6 +239,13 @@ function NoteEditorDom(props: {
             holder.classList.add('away');
             const say = (): void => note.classList.remove('waiting');
             setTimeout(say, ON_ITS_WAY_MS);
+            // On mobile data it waits for Wi-Fi: said at once, and a tap has it now (D-224 Q3).
+            const { filesWait } = latest.current;
+            if (filesWait !== null) {
+              say();
+              note.textContent = `Waiting for Wi-Fi · ${filesWait} · Get now`;
+              holder.classList.add('wifi');
+            }
             void latest.current.isHere(link).then((here) => {
               if (here) {
                 say();
@@ -245,7 +255,7 @@ function NoteEditorDom(props: {
                 exists: () => latest.current.isHere(link),
                 shown: () => note.isConnected,
                 found: () => {
-                  holder.classList.remove('away');
+                  holder.classList.remove('away', 'wifi');
                   holder.classList.add('found');
                   holder.replaceChildren(picture(source));
                 },
@@ -268,6 +278,21 @@ function NoteEditorDom(props: {
         }
         holder.addEventListener('click', (event) => {
           event.preventDefault();
+          if (holder.classList.contains('wifi')) {
+            if (holder.textContent !== 'Loading…') {
+              const before = holder.textContent;
+              holder.firstElementChild?.replaceChildren('Loading…');
+              // (Once it is there the picture takes its place; else it can be asked for again.)
+              void latest.current
+                .onGetFiles()
+                .finally(
+                  () =>
+                    holder.classList.contains('wifi') &&
+                    holder.firstElementChild?.replaceChildren(before ?? ''),
+                );
+            }
+            return;
+          }
           void latest.current.onOpenFile(link);
         });
         return holder;

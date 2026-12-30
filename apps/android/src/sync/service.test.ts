@@ -18,6 +18,8 @@ class Device {
   readonly typing = new Set<string>();
   readonly flint: Workspace;
   readonly sync: SyncService;
+  /** On mobile data: what may go (D-224 Q3). */
+  may = { run: true, carry: true };
 
   private constructor(
     name: string,
@@ -38,6 +40,8 @@ class Device {
       },
       folderName: 'Flint',
       app: { name: 'Flint for Android', version: '1.0.0' },
+      mayRun: () => this.may.run,
+      mayCarry: () => this.may.carry,
     });
   }
 
@@ -193,6 +197,42 @@ describe('two devices through one Drive (SYNC-01, MOB-13)', () => {
       'task One',
     ]);
     expect(phone.flint.listsView().trash).toBe(2);
+  });
+
+  it('waits for Wi-Fi with pictures, or with everything (D-224 Q3)', async () => {
+    const drive = new FakeDrive();
+    const pc = await Device.open('PC', drive);
+    const phone = await Device.open('PHONE', drive);
+    const add = async (device: Device, name: string): Promise<void> => {
+      device.files.bytes.set(`attachments/${name}`, new Uint8Array([1, 2, 3]));
+      await device.flint.capture(name, INBOX, NOW, [`attachments/${name}`]);
+    };
+    const has = (device: Device, name: string): boolean =>
+      device.files.bytes.has(`attachments/${name}`);
+    phone.may = { run: true, carry: false };
+    await add(pc, 'tiles.png');
+    await add(phone, 'lamp.png');
+    await settle(pc, phone);
+    expect(phone.titles(INBOX).sort()).toEqual(['lamp.png', 'tiles.png']);
+    expect(pc.titles(INBOX).sort()).toEqual(['lamp.png', 'tiles.png']);
+    expect([has(phone, 'tiles.png'), has(pc, 'lamp.png')]).toEqual([false, false]);
+    expect(phone.sync.view.phase).toBe('synced');
+
+    await phone.sync.getFiles();
+    await pc.run();
+    expect([has(phone, 'tiles.png'), has(pc, 'lamp.png')]).toEqual([true, true]);
+
+    // Nothing at all: neither its own change nor another's, until it may again.
+    phone.may = { run: false, carry: false };
+    await add(pc, 'door.png');
+    await phone.flint.capture('Rice', INBOX, NOW);
+    await settle(pc, phone);
+    expect(phone.titles(INBOX)).not.toContain('door.png');
+    expect(pc.titles(INBOX)).not.toContain('Rice');
+    phone.may = { run: true, carry: true };
+    await settle(phone, pc);
+    expect(has(phone, 'door.png')).toBe(true);
+    expect(pc.titles(INBOX)).toContain('Rice');
   });
 
   it('leaves a note alone while it is typed in, and takes both changes after', async () => {

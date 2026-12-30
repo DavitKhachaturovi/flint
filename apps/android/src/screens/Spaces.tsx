@@ -43,16 +43,29 @@ export function useDeleteText(): (ids: readonly string[], one: boolean) => strin
 }
 
 /** Under the title: who is in the space, and how its sync is (mockup 24, screen 1). */
-export function SpaceLine(): ReactElement {
-  const { spaces, space, now } = useFlint();
+export function SpaceLine(props: { readonly onPress: (id: string) => void }): ReactElement {
+  const { spaces, space, now, mobileView } = useFlint();
   const shown = spaces.view.find(({ id }) => id === space);
   const wrong = shown?.status?.phase === 'attention' ? shown.status.problem : null;
   return (
     <Come on={shown !== undefined} style={styles.line}>
       {shown && (
-        <Text style={[styles.lineText, wrong !== null && styles.wrong]}>
-          {wrong ?? spaceLine(shown, now.getTime())}
-        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityHint={`Opens ${shown.name}`}
+          hitSlop={{ top: 6, bottom: 10 }}
+          onPress={() => props.onPress(shown.id)}
+          style={({ pressed }) => [styles.linePart, pressed && styles.dim]}
+        >
+          {wrong !== null && <Icon name="cloudAlert" size={16} color={color.textHighlight} />}
+          <Text style={[styles.lineText, wrong !== null && styles.wrong]}>
+            {wrong !== null
+              ? `${withPeople(shown.people)} · ${wrong}`
+              : mobileView.waits
+                ? `${withPeople(shown.people)} · waiting for Wi-Fi`
+                : spaceLine(shown, now.getTime())}
+          </Text>
+        </Pressable>
       )}
     </Come>
   );
@@ -171,6 +184,8 @@ export function SpacesSheet(props: { readonly onClose: () => void }): ReactEleme
 
 const styles = StyleSheet.create({
   line: { paddingHorizontal: 20, paddingBottom: 12 },
+  linePart: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  dim: { opacity: 0.6 },
   lineText: { fontFamily: font.regular, fontSize: 13, color: color.textSecondary },
   wrong: { color: color.textHighlight },
   title: { fontFamily: font.semibold, fontSize: 17, color: color.textHighlight },

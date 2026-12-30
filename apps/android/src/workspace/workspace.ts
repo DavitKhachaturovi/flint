@@ -294,8 +294,8 @@ export class Workspace {
   }
 
   /** The spaces on this phone, your own lists first. */
-  spaces(): readonly { readonly id: string; readonly name: string }[] {
-    return this.all.map(({ id, name }) => ({ id, name }));
+  spaces(): readonly { readonly id: string; readonly name: string; readonly folder: string }[] {
+    return this.all.map(({ id, name, folder }) => ({ id, name, folder }));
   }
 
   private space(id: string): Space {

@@ -94,6 +94,8 @@ export interface SyncReport {
   readonly conflicts: ReadonlyMap<string, number>;
   /** Attachments that didn't fit in Drive (name and size). */
   readonly didNotFit: readonly { readonly name: string; readonly size: number }[];
+  /** Attachments held back, as `EngineOptions.attachments` said no: to come here and to go up. */
+  readonly heldBack?: readonly { readonly name: string; readonly size: number }[];
   /** Lists and notes whose text waits until Drive has room again (D-199). */
   readonly waiting: readonly RemoteName[];
   /** What Drive has that this PC doesn't sync (for Choose…). */
@@ -225,6 +227,11 @@ export interface EngineOptions {
   readonly folderName: string;
   /** SYNC-02: this app, for the device list (`Flint 1.9.0`). */
   readonly app?: SyncApp;
+  /**
+   * Whether pictures and files may go now (D-224 Q3: a phone on mobile data waits for Wi-Fi). What is
+   * held back is looked at again on every later run. Always, unless said.
+   */
+  readonly attachments?: () => boolean;
   /** Saves the state now (before a write, so a PC that stops finishes its check next time). */
   readonly save?: () => Promise<void>;
   readonly random?: () => number;
@@ -353,6 +360,8 @@ export class SyncEngine {
   /** The bookkeeping files as last read or written, by revision: an idle run reads none. */
   private readonly metaCache = new Map<string, { id: string; revision: string; text: string }>();
 
+  private readonly attachmentsNow: () => boolean;
+
   constructor(options: EngineOptions) {
     this.drive = timed(options.drive, options.state, () => options.local.now());
     this.local = options.local;
@@ -362,6 +371,7 @@ export class SyncEngine {
     this.app = options.app ?? { name: 'Flint', version: '' };
     this.random = options.random;
     this.save = options.save ?? (() => Promise.resolve());
+    this.attachmentsNow = options.attachments ?? (() => true);
   }
 
   /**
@@ -1259,6 +1269,7 @@ export class SyncEngine {
     const uploaded: string[] = [];
     const conflicts = new Map<string, number>();
     const didNotFit: { name: string; size: number }[] = [];
+    const heldBack: { name: string; size: number }[] = [];
     let again = false;
     const againWhy: string[] = [];
     const report = (status: SyncReport['status'], extra: Partial<SyncReport> = {}): SyncReport => ({
@@ -1267,6 +1278,7 @@ export class SyncEngine {
       uploaded,
       conflicts,
       didNotFit,
+      heldBack,
       waiting: [],
       remoteOnly: [],
       remoteGroups: [],
@@ -1280,7 +1292,7 @@ export class SyncEngine {
     try {
       const once = (): Promise<SyncReport> =>
         this.runOnce(
-          { downloaded, uploaded, conflicts, didNotFit },
+          { downloaded, uploaded, conflicts, didNotFit, heldBack },
           (why) => {
             again = true;
             againWhy.push(why);
@@ -1328,6 +1340,7 @@ export class SyncEngine {
       uploaded: string[];
       conflicts: Map<string, number>;
       didNotFit: { name: string; size: number }[];
+      heldBack: { name: string; size: number }[];
     },
     setAgain: (why: string) => void,
     report: (status: SyncStatus, extra?: Partial<SyncReport>) => SyncReport,
@@ -2659,6 +2672,16 @@ export class SyncEngine {
         work,
       );
     };
+    const left = new Set<string>();
+    if (!this.attachmentsNow()) {
+      const waiting = [
+        ...missing.map(({ flintId, size }) => ({ name: flintId, size })),
+        ...uploads,
+      ];
+      for (const { name } of waiting) left.add(name);
+      out.heldBack.splice(0, Infinity, ...waiting);
+      missing.length = uploads.length = 0;
+    }
     await each(missing, READS_AT_ONCE, async (there) => {
       const name = there.flintId;
       await local.writeAttachment(name, await drive.read(there));
@@ -2667,7 +2690,6 @@ export class SyncEngine {
     uploads.sort((a, b) => a.size - b.size);
     /** They go up only once every text has room. */
     let room = !full;
-    const left = new Set<string>();
     await each(uploads, WRITES_AT_ONCE, async ({ name }) => {
       if (!room) return void left.add(name);
       const content = await local.readAttachment(name);

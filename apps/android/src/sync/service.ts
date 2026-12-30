@@ -151,6 +151,9 @@ export interface SyncServiceOptions {
   readonly places: Readonly<Record<SyncProvider, SyncPlace>>;
   readonly folderName: string;
   readonly app: { readonly name: string; readonly version: string };
+  /** Whether anything may sync now, and pictures and files too (D-224 Q3). Always, unless said. */
+  readonly mayRun?: () => boolean;
+  readonly mayCarry?: () => boolean;
   readonly log?: (message: string) => void;
 }
 
@@ -172,6 +175,7 @@ export class SyncService {
   private state: SyncState = emptyState();
   private account: SyncAccount | null = null;
   private engine: SyncEngine | null = null;
+  private filesOnce = false;
   private drive: (Drive & Partial<Changes>) | null = null;
   private phase: SyncPhase = 'disconnected';
   private problem: SyncProblem | null = null;
@@ -320,6 +324,7 @@ export class SyncService {
       state,
       folderName: this.options.folderName,
       app: this.options.app,
+      attachments: () => this.filesOnce || (this.options.mayCarry?.() ?? true),
       save: () => (inCharge() ? this.options.store.writeState(state) : Promise.resolve()),
     });
   }
@@ -403,6 +408,7 @@ export class SyncService {
     // A move syncs by itself what it needs to; one that was cut off goes on before anything else.
     if (this.move) return this.resting;
     if (this.state.moving && !this.state.moving.dropped) return this.resumeMove();
+    if (this.options.mayRun?.() === false) return Promise.resolve();
     if (this.running) {
       this.queued = true;
       return this.running;
@@ -432,6 +438,18 @@ export class SyncService {
     return run;
   }
 
+  /** Get now (D-224 Q3): the pictures and files that wait for Wi-Fi, on any network. */
+  async getFiles(): Promise<void> {
+    this.filesOnce = true;
+    try {
+      // (One under way may have held them back already.)
+      if (this.running) await this.running;
+      await this.request();
+    } finally {
+      this.filesOnce = false;
+    }
+  }
+
   /** While Flint is in front: looks for changes in Drive every few seconds. */
   private watch(): void {
     if (this.front && this.engine)
@@ -441,6 +459,8 @@ export class SyncService {
   private async lookForChanges(): Promise<void> {
     const { drive, engine } = this;
     if (!drive || !engine || this.running || this.looking || this.move) return;
+    // (Asked again once there is Wi-Fi: `request`.)
+    if (this.options.mayRun?.() === false) return;
     let run = Date.now() - this.lastRun > EVERY_MS;
     this.looking = true;
     try {

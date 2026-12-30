@@ -23,18 +23,21 @@ export const COMPANY: Readonly<Record<SyncProvider, string>> = {
 export const otherPlace = (provider: SyncProvider): SyncProvider =>
   provider === 'google' ? 'microsoft' : 'google';
 
-export type SyncMark = 'ok' | 'busy' | 'offline' | 'alert' | 'none';
+export type SyncMark = 'ok' | 'busy' | 'offline' | 'alert' | 'none' | 'wait';
 
-export const markOf = ({ phase }: SyncView): SyncMark =>
-  phase === 'synced'
-    ? 'ok'
-    : phase === 'syncing' || phase === 'signing-in' || phase === 'moving'
-      ? 'busy'
-      : phase === 'offline'
-        ? 'offline'
-        : phase === 'disconnected'
-          ? 'none'
-          : 'alert';
+/** `waits`: for Wi-Fi (D-224 Q3); what is wrong is said before that. */
+export const markOf = ({ phase }: Pick<SyncView, 'phase'>, waits = false): SyncMark =>
+  waits && (phase === 'synced' || phase === 'offline' || phase === 'syncing')
+    ? 'wait'
+    : phase === 'synced'
+      ? 'ok'
+      : phase === 'syncing' || phase === 'signing-in' || phase === 'moving'
+        ? 'busy'
+        : phase === 'offline'
+          ? 'offline'
+          : phase === 'disconnected'
+            ? 'none'
+            : 'alert';
 
 /** One line; `calm`: without "Syncing…", where a word that comes and goes would only distract. */
 export function stateLine(view: SyncView, now: number, calm = false): string {

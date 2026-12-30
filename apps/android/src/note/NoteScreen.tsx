@@ -34,6 +34,7 @@ import { Icon, type IconName } from '../ui/icons';
 import { isHere } from '../ui/look-again';
 import { NotesPreview } from '../ui/NotesPreview';
 import { placed, SpaceFolder } from '../ui/space-folder';
+import { useWaiting } from '../ui/waiting';
 import { Button, IconButton } from '../ui/parts';
 import NoteEditorDom, {
   type LinkSettings,
@@ -268,6 +269,9 @@ export function NoteScreen(props: {
     };
   }, [endFind, id, leave]);
 
+  const wifi = useWaiting(session?.folder ?? '', session !== null);
+  const getFiles = useRef(wifi?.get);
+  getFiles.current = wifi?.get;
   const here = useCallback(
     (link: string): string => placed(latest.current.session?.folder ?? '', link),
     [],
@@ -329,6 +333,7 @@ export function NoteScreen(props: {
       firstFrame: (link: string): Promise<string | null> =>
         flintSystem.firstFrame(decodeURIComponent(here(link))).catch(() => null),
       isHere: (link: string): Promise<boolean> => isHere(here(link)),
+      onGetFiles: (): Promise<void> => getFiles.current?.() ?? Promise.resolve(),
     }),
     [back, here, look, open],
   );
@@ -444,6 +449,7 @@ export function NoteScreen(props: {
             <NoteEditorDom
               ref={editor}
               root={`${flintSystem.root}/${session?.folder ?? ''}`}
+              filesWait={wifi?.what ?? null}
               note={note}
               title={session?.title ?? ''}
               ofTask={session?.ofTask ?? false}

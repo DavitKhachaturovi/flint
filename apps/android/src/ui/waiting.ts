@@ -1,0 +1,52 @@
+import { useEffect, useState } from 'react';
+import { useFlint } from '../flint';
+import { linkFolder } from './space-folder';
+
+const megabytes = (bytes: number): string => {
+  const size = bytes / 1_048_576;
+  return size < 1 ? 'under 1 MB' : `${size < 10 ? size.toFixed(1) : Math.round(size)} MB`;
+};
+
+/** A picture or file that isn't here because it waits for Wi-Fi (D-224 Q3). */
+export interface Waiting {
+  /** What Get now would load: a space's pictures are one file, so all of them. */
+  readonly what: string;
+  /** Loads it on this network, once. */
+  readonly get: () => Promise<void>;
+}
+
+/** Null: nothing waits on this network. `folder`: where the note's files are (`SpaceFolder`). */
+export function useWaiting(folder: string, needed = true): Waiting | null {
+  const { sync, syncView, spaces, workspace, mobileView, say } = useFlint();
+  const space = workspace.spaces().find((each) => linkFolder(each.folder) === folder);
+  const id = space && space.folder !== '' ? space.id : null;
+  const synced = id === null ? syncView.email !== null : spaces.view.some((each) => each.id === id);
+  const waits = needed && mobileView.filesWait && synced;
+  const [size, setSize] = useState<number | null>(null);
+  useEffect(() => {
+    if (!waits || id === null) return undefined;
+    let shown = true;
+    spaces.sync.filesSize(id).then(
+      (bytes) => shown && setSize(bytes),
+      () => undefined,
+    );
+    return () => {
+      shown = false;
+    };
+  }, [id, spaces, waits]);
+  if (!waits) return null;
+  return {
+    what:
+      id === null
+        ? 'Pictures and files of your lists'
+        : `${space?.name ?? ''}’s pictures${size === null ? '' : `, ${megabytes(size)}`}`,
+    get: async () => {
+      await (id === null ? sync.getFiles() : spaces.sync.getFiles(id));
+      const wrong =
+        id === null
+          ? sync.view.phase !== 'synced'
+          : spaces.sync.statuses().find((each) => each.space === id)?.phase !== 'synced';
+      if (wrong) say('That couldn’t be loaded now');
+    },
+  };
+}

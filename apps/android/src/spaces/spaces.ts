@@ -46,6 +46,9 @@ export interface PhoneSpacesOptions {
   readonly codec: ZipCodec;
   /** SHA-256 as hex. */
   readonly hash: (data: Uint8Array) => string;
+  /** What may sync now (D-224 Q3): anything, and pictures and files too. Always, unless said. */
+  readonly mayRun?: () => boolean;
+  readonly mayCarry?: () => boolean;
   readonly now?: () => number;
   readonly timers?: SpaceTimers;
   readonly log?: (message: string) => void;
@@ -96,6 +99,8 @@ export class PhoneSpaces {
       }),
       device,
       here: 'this phone',
+      ...(options.mayRun && { mayRun: options.mayRun }),
+      ...(options.mayCarry && { attachmentsNow: options.mayCarry }),
       ...(options.now && { now: options.now }),
       ...(options.timers && { timers: options.timers }),
       log: (message) => options.log?.(message),
@@ -208,6 +213,7 @@ export class PhoneSpaces {
    * with people is offered. The names of those added.
    */
   findMore(): Promise<readonly string[]> {
+    if (this.options.mayRun?.() === false) return Promise.resolve([]);
     return this.inTurn(async () => {
       const left = await this.left();
       const found = await Promise.all(this.options.accounts().map((each) => this.ask(each, left)));

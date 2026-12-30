@@ -18,6 +18,7 @@ export function Lists(props: {
   readonly onSync: () => void;
   /** The switcher (SPACE-11). */
   readonly onSpaces: () => void;
+  readonly onSpace: (id: string) => void;
   readonly onOpen: (list: ListSummary) => void;
   readonly onMenu: (list: ListSummary, group: string | null) => void;
   readonly onGroupMenu: (group: GroupSummary) => void;
@@ -34,7 +35,7 @@ export function Lists(props: {
       <PageTop
         title="Lists"
         space={any ? { name, onPress: props.onSpaces } : undefined}
-        under={<SpaceLine />}
+        under={<SpaceLine onPress={props.onSpace} />}
         onSearch={props.onSearch}
         editing={
           selected && {

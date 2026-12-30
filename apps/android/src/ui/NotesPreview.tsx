@@ -1,5 +1,5 @@
 import { traceLineKinds } from '@flint/core/shorthand';
-import { useEffect, useState, type ReactElement } from 'react';
+import { useContext, useEffect, useState, type ReactElement } from 'react';
 import {
   Linking,
   Pressable,
@@ -15,7 +15,9 @@ import { color, duration, font, radius } from '../theme';
 import { noteParts, type Block, type Part, type Span } from '../workspace/note-blocks';
 import { Icon } from './icons';
 import { useLateFile } from './look-again';
-import { useHere } from './space-folder';
+import { Button } from './parts';
+import { SpaceFolder, useHere } from './space-folder';
+import { useWaiting } from './waiting';
 
 /** A text as it reads (TASK-05): headings, lists, code, links and files; the editor has the rest. */
 export function NotesPreview(props: {
@@ -205,11 +207,35 @@ export function FileView(props: {
   );
   const [ratio, setRatio] = useState(4 / 3);
   const { missing, waiting, found, lost } = useLateFile(link);
+  const wifi = useWaiting(useContext(SpaceFolder), missing);
+  const [getting, setGetting] = useState(false);
   useEffect(() => {
     if (type !== 'video') return;
     flintSystem.firstFrame(decodeURIComponent(link)).then(setSource, lost);
   }, [found, link, lost, type]);
 
+  if (missing && type !== 'away' && wifi)
+    return (
+      <Animated.View entering={FadeIn.duration(duration.state)} style={styles.wifi}>
+        <Icon name="wifi" size={18} color={color.textSecondary} />
+        <View style={styles.wifiWords}>
+          <Text style={styles.wifiTitle}>{getting ? 'Loading…' : 'Waiting for Wi-Fi'}</Text>
+          <Text style={styles.wifiWhat}>
+            {name} · {wifi.what}
+          </Text>
+        </View>
+        <Button
+          size="small"
+          label="Get now"
+          hint={`Get ${name} on mobile data`}
+          disabled={getting}
+          onPress={() => {
+            setGetting(true);
+            void wifi.get().finally(() => setGetting(false));
+          }}
+        />
+      </Animated.View>
+    );
   // Perhaps only on its way (D-222): the empty card, its words after a while.
   if (missing && waiting && type !== 'away')
     return (
@@ -382,6 +408,20 @@ const styles = StyleSheet.create({
   },
   fileName: { flexShrink: 1, fontFamily: font.regular, fontSize: 14.5, color: color.textPrimary },
   blank: { color: 'transparent' },
+  // D-224 Q3, mockup 24: said calmly, with a way to have it at once.
+  wifi: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+    borderRadius: radius.bar,
+    borderWidth: 1,
+    borderColor: color.edgeCard,
+    backgroundColor: color.groundCard,
+  },
+  wifiWords: { flex: 1, minWidth: 0 },
+  wifiTitle: { fontFamily: font.medium, fontSize: 14.5, color: color.textBody },
+  wifiWhat: { marginTop: 2, fontFamily: font.regular, fontSize: 12.5, color: color.textMuted },
   away: {
     marginVertical: 4,
     padding: 12,

@@ -4,7 +4,9 @@ import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanim
 import { SLOW_SYNC_MS, settledPhase, shownPhase } from '@flint/core/sync';
 import { useFlint } from '../flint';
 import { DRIVE_NAMES, type SyncProvider, type SyncService, type SyncView } from '../sync/service';
+import type { MobileChoice } from '../sync/mobile-data';
 import {
+  ago,
   countsLine,
   explanation,
   markOf,
@@ -27,6 +29,7 @@ const MARKS: Readonly<Record<SyncMark, IconName>> = {
   offline: 'cloudOff',
   alert: 'cloudAlert',
   none: 'cloud',
+  wait: 'cloudWait',
 };
 const PAGES: Readonly<Record<SyncProvider, { readonly trash: string; readonly storage: string }>> =
   {
@@ -59,16 +62,22 @@ function useSteadyPhase<P extends string>(phase: P): P {
   return shownPhase(phase, now.settled, now.slow);
 }
 
+const WAITS = 'Waiting for Wi-Fi';
+
 /** The cloud in a header: how sync is, for a glance. */
 export function SyncButton(props: { readonly onPress: () => void }): ReactElement {
-  const { syncView, now } = useFlint();
+  const { syncView, now, mobileView } = useFlint();
   const shown = { ...syncView, phase: useSteadyPhase(syncView.phase) };
-  const mark = markOf(shown);
+  const mark = markOf(shown, mobileView.waits);
   return (
     <Animated.View key={mark} entering={FadeIn.duration(duration.base)}>
       <IconButton
         icon={MARKS[mark]}
-        label={mark === 'none' ? 'Sync' : `Sync: ${stateLine(shown, now.getTime())}`}
+        label={
+          mark === 'none'
+            ? 'Sync'
+            : `Sync: ${mark === 'wait' ? WAITS : stateLine(shown, now.getTime())}`
+        }
         {...(mark === 'alert' && { tint: color.textHighlight })}
         onPress={props.onPress}
       />
@@ -78,10 +87,10 @@ export function SyncButton(props: { readonly onPress: () => void }): ReactElemen
 
 /** Today's header line: "Synced 2 min ago" (mockup 14); nothing while Drive isn't connected. */
 export function SyncLine(props: { readonly onPress: () => void }): ReactElement | null {
-  const { syncView, now } = useFlint();
+  const { syncView, now, mobileView } = useFlint();
   const shown = { ...syncView, phase: useSteadyPhase(syncView.phase) };
   if (syncView.phase === 'disconnected') return null;
-  const mark = markOf(shown);
+  const mark = markOf(shown, mobileView.waits);
   return (
     <Animated.View
       entering={FadeIn.duration(duration.state)}
@@ -100,7 +109,7 @@ export function SyncLine(props: { readonly onPress: () => void }): ReactElement 
           weight={1.9}
         />
         <Text numberOfLines={1} style={styles.lineText}>
-          {stateLine(shown, now.getTime(), true)}
+          {mark === 'wait' ? WAITS : stateLine(shown, now.getTime(), true)}
         </Text>
       </Pressable>
     </Animated.View>
@@ -181,17 +190,118 @@ function actionsFor(
   }
 }
 
+const CHOICES: readonly {
+  readonly choice: MobileChoice;
+  readonly name: string;
+  readonly what: string;
+}[] = [
+  {
+    choice: 'nothing',
+    name: 'Nothing',
+    what: 'Flint syncs only on Wi-Fi. Changes from others, and reminders set on your PC, wait until then.',
+  },
+  {
+    choice: 'text',
+    name: 'Lists and notes',
+    what: 'Tasks, lists and notes sync on any network. Pictures and files wait for Wi-Fi, or for Get now.',
+  },
+  {
+    choice: 'everything',
+    name: 'Everything',
+    what: 'Pictures and files too. This can use a lot of data.',
+  },
+];
+
+export const mobileChoice = (choice: MobileChoice): string =>
+  CHOICES.find((each) => each.choice === choice)?.name ?? '';
+
+/** D-224 Q3, mockup 24: what syncs on mobile data, for your own lists and for spaces alike. */
+export function MobileSheet(props: { readonly onClose: () => void }): ReactElement {
+  const { mobileView, chooseMobile } = useFlint();
+  return (
+    <Sheet label="On mobile data" onClose={props.onClose}>
+      <Text style={styles.sheetTitle}>On mobile data</Text>
+      <View accessibilityRole="radiogroup" style={styles.modes}>
+        {CHOICES.map(({ choice, name, what }) => {
+          const on = mobileView.choice === choice;
+          return (
+            <Pressable
+              key={choice}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: on }}
+              onPress={() => {
+                chooseMobile(choice);
+                props.onClose();
+              }}
+              style={({ pressed }) => [styles.mode, on && styles.modeOn, pressed && styles.pressed]}
+            >
+              <View style={styles.grow}>
+                <Text style={styles.choiceTitle}>{name}</Text>
+                <Text style={[styles.small, styles.modeWhat]}>{what}</Text>
+              </View>
+              {on && <Icon name="check" size={18} color={color.textHighlight} weight={2.4} />}
+            </Pressable>
+          );
+        })}
+      </View>
+    </Sheet>
+  );
+}
+
+/** The cloud waits for Wi-Fi: why, and what can be done (mockup 24, screen 8). */
+function WaitingSheet(props: {
+  readonly onClose: () => void;
+  readonly onMobile: () => void;
+}): ReactElement {
+  const { sync, spaces, mobile, syncView, now } = useFlint();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Sheet label="Sync" onClose={props.onClose}>
+      <View style={styles.state}>
+        <Icon name="cloudWait" size={24} />
+        <View style={styles.grow}>
+          <Text style={styles.sheetTitle}>{WAITS}</Text>
+          <Text style={styles.small}>
+            {syncView.lastSync === null
+              ? 'Not synced yet'
+              : `Last synced ${ago(syncView.lastSync, now.getTime())}`}
+          </Text>
+        </View>
+      </View>
+      <Text style={styles.text}>
+        You’re on mobile data, and Flint is set to sync only on Wi-Fi. What you change here goes up
+        as soon as you’re back on it.
+      </Text>
+      <Button
+        primary
+        label={busy ? 'Syncing…' : 'Sync once now'}
+        disabled={busy}
+        onPress={() => {
+          setBusy(true);
+          void mobile
+            .once(() => Promise.all([sync.request(), spaces.sync.requestAll()]))
+            .finally(() => setBusy(false));
+        }}
+      />
+      <Button label="Change what syncs on mobile data" onPress={props.onMobile} />
+    </Sheet>
+  );
+}
+
 /** The state, what syncs, unresolved conflicts, and what to do when something is wrong. */
 export function SyncSheet(props: {
+  readonly onMobile: () => void;
   readonly onClose: () => void;
   readonly onSettings: () => void;
   readonly onOpen: (list: Pick<ListSummary, 'id' | 'mode'>) => void;
 }): ReactElement {
-  const { sync, syncView, now, workspace } = useFlint();
+  const { sync, syncView, now, workspace, mobileView } = useFlint();
   const lists = workspace.listInfos();
   const more = explanation(syncView);
   const conflicts = lists.filter(({ id }) => syncView.conflicts[id] !== undefined);
   const busy = markOf(syncView) === 'busy';
+  if (markOf(syncView, mobileView.waits) === 'wait')
+    return <WaitingSheet onClose={props.onClose} onMobile={props.onMobile} />;
   return (
     <Sheet label="Sync" onClose={props.onClose}>
       <View style={styles.state}>
@@ -730,6 +840,17 @@ const styles = StyleSheet.create({
   line: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   lineText: { flexShrink: 1, fontFamily: font.regular, fontSize: 14, color: color.textSecondary },
   state: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 4 },
+  modes: { gap: 2, marginHorizontal: -6 },
+  mode: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderRadius: radius.bar,
+  },
+  modeOn: { backgroundColor: color.groundTile },
+  modeWhat: { lineHeight: 18 },
   sheetTitle: { fontFamily: font.semibold, fontSize: 17, color: color.textHighlight },
   text: { fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: color.textSecondary },
   small: {

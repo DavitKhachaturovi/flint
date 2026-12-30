@@ -19,6 +19,7 @@ import { applyReminderActions, syncReminders } from './reminders';
 import type { Accounts } from './spaces/accounts';
 import type { PhoneSpaces } from './spaces/spaces';
 import { syncInBackground } from './sync/background';
+import type { MobileChoice, MobileData, MobileView } from './sync/mobile-data';
 import { pausedText } from './sync/words';
 import type { SyncService, SyncView } from './sync/service';
 import { NameProblem, type Done, type Workspace } from './workspace/workspace';
@@ -39,6 +40,10 @@ interface Flint {
   /** The accounts and spaces of this phone (SPACE-11, D-224). */
   readonly accounts: Accounts;
   readonly spaces: PhoneSpaces;
+  /** What syncs on mobile data (D-224 Q3). */
+  readonly mobile: MobileData;
+  readonly mobileView: MobileView;
+  readonly chooseMobile: (choice: MobileChoice) => void;
   /** The space Lists and Notes show, `personal` for your own: the same one, also after a restart. */
   readonly space: string;
   readonly showSpace: (id: string) => void;
@@ -100,6 +105,8 @@ function Running({
   sync,
   accounts,
   spaces,
+  mobile,
+  chooseMobile,
   setFront,
   children,
 }: OpenFlint & { readonly children: ReactNode }): ReactElement {
@@ -108,6 +115,7 @@ function Running({
   const [version, setVersion] = useState(0);
   const spacesView = useSyncExternalStore(spaces.subscribe, () => spaces.view);
   const offers = useSyncExternalStore(spaces.subscribe, () => spaces.offers);
+  const mobileView = useSyncExternalStore(mobile.subscribe, () => mobile.view);
   const [chosen, setChosen] = useState(() => appState().space ?? PERSONAL_SPACE);
   // (One that is gone from this phone shows your own again.)
   const space = workspace.spaces().some(({ id }) => id === chosen) ? chosen : PERSONAL_SPACE;
@@ -210,6 +218,9 @@ function Running({
       syncView,
       accounts,
       spaces,
+      mobile,
+      mobileView,
+      chooseMobile,
       space,
       showSpace,
       now,
@@ -239,6 +250,9 @@ function Running({
     syncView,
     accounts,
     spaces,
+    mobile,
+    mobileView,
+    chooseMobile,
     spacesView,
     offers,
     forSpaces,

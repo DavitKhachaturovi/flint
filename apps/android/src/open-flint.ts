@@ -12,10 +12,12 @@ import {
 import type { SpaceStore } from '@flint/core/spaces';
 import { phoneCodec, phoneFiles, phoneHash, syncFiles } from '../modules/flint-files';
 import { flintSystem } from '../modules/flint-system';
+import { appState, saveAppState } from './app-state';
 import { Accounts } from './spaces/accounts';
 import { PhoneSpaces } from './spaces/spaces';
 import { googleDrive, signInToGoogle } from './sync/google';
 import { microsoft } from './sync/microsoft';
+import { MobileData, type MobileChoice } from './sync/mobile-data';
 import { SyncService } from './sync/service';
 import { PhoneSide } from './sync/side';
 import { SyncStore } from './sync/store';
@@ -28,6 +30,9 @@ export interface OpenFlint {
   /** The accounts whose spaces are here (D-224). */
   readonly accounts: Accounts;
   readonly spaces: PhoneSpaces;
+  /** What syncs on mobile data (D-224 Q3). */
+  readonly mobile: MobileData;
+  readonly chooseMobile: (choice: MobileChoice) => void;
   /** The first sync since the start is done. */
   readonly started: Promise<void>;
   /** Flint came to the front, or left it: what waits goes up then, and nothing is watched after. */
@@ -48,6 +53,12 @@ async function open(): Promise<OpenFlint> {
   // As Windows names a PC: upper case, how every device's callouts and lists show it (docs/04 §7).
   const device = flintSystem.deviceName().trim().toUpperCase() || 'PHONE';
   workspace.device = device;
+  const mobile = new MobileData({
+    network: flintSystem.network(),
+    choice: appState().mobileData ?? 'text',
+    keep: (mobileData) => saveAppState({ mobileData }),
+  });
+  const { mayRun, mayCarry } = mobile;
   const accounts = new Accounts({
     files: syncFiles,
     own: () => {
@@ -65,6 +76,8 @@ async function open(): Promise<OpenFlint> {
   const sync: SyncService = new SyncService({
     store: new SyncStore(syncFiles),
     local: new PhoneSide({ workspace, device, typing: isTypedIn }),
+    mayRun,
+    mayCarry,
     places: {
       google: { drive: googleDrive, signIn: signInToGoogle },
       microsoft: {
@@ -119,12 +132,14 @@ async function open(): Promise<OpenFlint> {
     typing: isTypedIn,
     codec: phoneCodec,
     hash: phoneHash,
+    mayRun,
+    mayCarry,
     log: (message) => console.log(message),
   });
   const feed = new ChangeFeed({
     sources: () =>
       new Map(
-        accounts.forSpaces().flatMap((key) => {
+        (mayRun() ? accounts.forSpaces() : []).flatMap((key) => {
           const there = at(key);
           return there ? [[key, there.feed] as const] : [];
         }),
@@ -143,6 +158,14 @@ async function open(): Promise<OpenFlint> {
     log: (message) => console.log(message),
   });
   workspace.onOwnChange(() => spaces.sync.changed());
+  const goOn = (may: boolean): void => {
+    if (!may) return;
+    void sync.request();
+    void spaces.sync.requestAll();
+    void spaces.findMore();
+    void feed.fresh();
+  };
+  flintSystem.addListener('onNetwork', ({ network }) => goOn(mobile.on(network)));
   let own = sync.view.email;
   sync.subscribe(() => {
     if (sync.view.email === own) return;
@@ -162,6 +185,8 @@ async function open(): Promise<OpenFlint> {
     sync,
     accounts,
     spaces,
+    mobile,
+    chooseMobile: (choice) => goOn(mobile.choose(choice)),
     started,
     setFront: (front) => {
       sync.setFront(front);

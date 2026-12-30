@@ -56,6 +56,8 @@ class Device {
   /** Requests it still makes before the connection is gone for good. */
   left = Number.POSITIVE_INFINITY;
   readonly typing = new Set<string>();
+  /** On mobile data: what may go (D-224 Q3). */
+  may = { run: true, carry: true };
   private readonly who: string;
 
   private constructor(
@@ -87,6 +89,8 @@ class Device {
       typing: (id) => this.typing.has(id),
       codec,
       hash: sha256,
+      mayRun: () => this.may.run,
+      mayCarry: () => this.may.carry,
       timers: still,
       now: () => NOW.getTime(),
     });
@@ -268,6 +272,57 @@ describe('spaces on the phone (SPACE-11, D-224)', () => {
     expect(phone.kept.flint.bytes.get('Spaces/Home/attachments/tiles.png')).toEqual(
       new Uint8Array([1, 2, 3]),
     );
+  });
+
+  it('holds pictures back on mobile data, both ways, until Wi-Fi or Get now (D-224 Q3)', async () => {
+    const { cloud, pc } = await home();
+    const phone = await Device.open('PHONE', cloud);
+    const at = (device: Device, name: string): Uint8Array | undefined =>
+      device.kept.flint.bytes.get(`Spaces/Home/attachments/${name}`);
+    const add = async (device: Device, name: string): Promise<void> => {
+      device.kept.flint.bytes.set(`Spaces/Home/attachments/${name}`, new Uint8Array([1, 2, 3]));
+      await device.flint.capture(`${name} ![](attachments/${name})`, 'gro1', NOW);
+    };
+    phone.may = { run: true, carry: false };
+    await add(pc, 'tiles.png');
+    await add(phone, 'lamp.png');
+    await settle(pc, phone);
+    // The text is there on both, the pictures are not.
+    for (const device of [pc, phone]) {
+      expect(device.text()).toContain('tiles.png');
+      expect(device.text()).toContain('lamp.png');
+    }
+    expect([at(phone, 'tiles.png'), at(pc, 'lamp.png')]).toEqual([undefined, undefined]);
+    expect(await phone.spaces.sync.filesSize('s-home1')).toBeGreaterThan(0);
+
+    await phone.spaces.sync.getFiles('s-home1');
+    expect(at(phone, 'tiles.png')).toBeDefined();
+    await add(pc, 'door.png');
+    await settle(pc, phone);
+    expect([at(pc, 'lamp.png') === undefined, at(phone, 'door.png')]).toEqual([false, undefined]);
+
+    // Wi-Fi: the next round has them, though nothing else changed.
+    phone.may = { run: true, carry: true };
+    await phone.spaces.sync.request('s-home1');
+    expect(at(phone, 'door.png')).toBeDefined();
+  });
+
+  it('syncs nothing while nothing may go, and all of it after', async () => {
+    const { cloud, pc } = await home();
+    const phone = await Device.open('PHONE', cloud);
+    phone.may = { run: false, carry: false };
+    await pc.flint.capture('Tea', 'gro1', NOW);
+    await phone.flint.capture('Rice', 'gro1', NOW);
+    await settle(pc, phone);
+    expect(phone.text()).not.toContain('Tea');
+    expect(pc.text()).not.toContain('Rice');
+    expect(await phone.spaces.findMore()).toEqual([]);
+    phone.may = { run: true, carry: true };
+    await settle(pc, phone);
+    for (const device of [pc, phone]) {
+      expect(device.text()).toContain('Tea');
+      expect(device.text()).toContain('Rice');
+    }
   });
 
   it('keeps what is here when you are taken out of the space, and stops syncing it', async () => {
