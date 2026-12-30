@@ -11,6 +11,7 @@ Spaces on the phone (Flint for Android 1.4.0), what happens to the old copy of a
 - **Updates (APP-06; D-225):** Check for updates stays beside Restart now, the automatic checks go on, and the ready installer is kept until a newer one is whole. **Not tried:** with two real releases.
 - **One space service for both apps (SPACE-02; D-224):** the spaces' sync, both stores and the change feeds moved from the desktop to `packages/core/src/space-sync/`.
 - **Flint for Android 1.4.0 (SPACE-11, MOB-13; D-224):** the spaces you have, on Google Drive and OneDrive; several accounts; moving lists and notes; three choices for mobile data; Get now with its progress. Tried by Davit on their phone with real accounts.
+- **Security updates (D-30):** `js-yaml` 4.3.3, with which the updater reads GitHub's update file; `ws` in the phone's development tooling.
 - **Known limits:** a space's pictures file near 100 MB may be too much for a phone; its leftover attachments are cleaned up on the PC only; joining, making, inviting and leaving are done on the PC.
 - **Tests:** three devices of two people with random changes, moves, Undo, restarts and a connection cut off at any request; the reviews' findings, each with a test of its own.
 
