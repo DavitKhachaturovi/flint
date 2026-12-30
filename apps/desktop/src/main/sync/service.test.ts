@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SyncStatusView } from '../../shared/sync.js';
 import { AccountStore } from '../spaces/accounts.js';
 import { testConnection } from './connection.js';
+import { NeedsAdmin } from './microsoft.js';
 import { signInProblem } from './oauth.js';
 import { SyncService, type SyncConnection } from './service.js';
 import { SyncStore, type Account, type Cipher } from './store.js';
@@ -579,11 +580,16 @@ describe('syncing your own lists', () => {
     await here.service.act({ kind: 'connect' });
     expect(here.status()).toMatchObject({
       phase: 'disconnected',
-      connectError: 'the sign-in wasn’t finished within 2 minutes',
+      connectError: 'the sign-in wasn’t finished within 10 minutes',
     });
-    expect(signInProblem(new Error('OneDrive access was declined'))).toBe(
+    expect(signInProblem(new Error('Google Drive access was declined'))).toBe(
       'access was declined in the browser',
     );
+    // Also what Microsoft answers once an administrator was asked to approve Flint (D-222).
+    expect(signInProblem(new Error('OneDrive access was declined'))).toBe(
+      'access wasn’t given in the browser',
+    );
+    expect(signInProblem(new NeedsAdmin())).toBe('your organisation has to approve Flint first');
     expect(signInProblem(new Error('net::ERR_INTERNET_DISCONNECTED'))).toBe(
       'you seem to be offline',
     );

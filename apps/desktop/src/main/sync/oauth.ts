@@ -1,12 +1,13 @@
 /**
  * Signing in to a provider (docs/05 §5): OAuth 2.0 for desktop apps, the authorization in the
  * default browser, PKCE (S256), a `state` check, and the redirect to a loopback listener on
- * 127.0.0.1 that exists only while a sign-in is under way (two minutes at most). `browserSignIn` is
+ * 127.0.0.1 that exists only while a sign-in is under way (ten minutes at most). `browserSignIn` is
  * that round trip; Google's use of it is here (SYNC-01, D-161), Microsoft's in `microsoft.ts` (S5).
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { NEEDS_APPROVAL } from '../../shared/providers.js';
 import { AuthExpired } from '@flint/core/microsoft';
 import { AUTH_URL, DRIVE_SCOPE, TOKEN_URL } from './google.js';
 
@@ -54,8 +55,11 @@ export interface PickOptions {
 /** Drive's file IDs: what `picked_file_ids` may hold (anything else is dropped). */
 const PICKED_ID = /^[A-Za-z0-9_-]{10,200}$/;
 
-/** How long a sign-in waits for the browser before giving up. */
-export const SIGN_IN_TIMEOUT_MS = 2 * 60 * 1000;
+/**
+ * How long a sign-in waits for the browser before giving up. Two minutes ran out while a work
+ * account's second step was done and Microsoft's page was read (D-222); Cancel ends it at any time.
+ */
+export const SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000;
 const TIMED_OUT = 'Sign-in timed out';
 
 const base64url = (bytes: Buffer): string =>
@@ -297,8 +301,11 @@ export async function refresh(client: Client, refreshToken: string, fetch: Fetch
 /** Why a sign-in failed, as the windows say it after "Google wasn’t connected: ". */
 export function signInProblem(error: unknown): string {
   const text = error instanceof Error ? error.message : '';
+  if (error instanceof Error && error.name === 'NeedsAdmin') return NEEDS_APPROVAL;
   if (text === TIMED_OUT)
     return `the sign-in wasn’t finished within ${SIGN_IN_TIMEOUT_MS / 60_000} minutes`;
+  // Microsoft says the same when an administrator was asked to approve Flint, and nothing is given yet.
+  if (text === 'OneDrive access was declined') return 'access wasn’t given in the browser';
   if (/access was declined$/.test(text)) return 'access was declined in the browser';
   if (/ERR_(?:INTERNET|NETWORK|NAME|ADDRESS|CONNECTION|PROXY)/.test(text))
     return 'you seem to be offline';

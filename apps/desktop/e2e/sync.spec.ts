@@ -765,6 +765,8 @@ test('D-197: Switch to OneDrive… says what happens; a sign-in given up, or no 
   await dialog().getByRole('button', { name: 'Switch to OneDrive', exact: true }).click();
   await expect(own()).toContainText('Waiting for Microsoft. Finish signing in in your browser.');
   await expect(own()).toContainText('It asks for one folder of Flint’s own, Apps › Flint.');
+  // A work account's page for its administrator doesn't come back: the link is offered here (D-222).
+  await expect(own().getByRole('button', { name: 'copy the approval link' })).toBeVisible();
   await picture('switch-waiting');
   await own().getByRole('button', { name: 'Cancel' }).click();
   await expect(own()).toContainText('On, with Google Drive · you@gmail.com.');
