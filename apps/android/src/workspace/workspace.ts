@@ -1752,6 +1752,12 @@ export class Workspace {
         this.arriving.delete(id);
         if (waits) this.arriving.set(movedId, waits);
       }
+      // At the end, as on the PC; else a list the order doesn't know yet comes first.
+      const there = this.arranged(target);
+      target.sidebar.setItems([
+        ...there.filter((item) => item.id !== movedId),
+        ...there.filter((item) => item.id === movedId),
+      ]);
       // (A lock would seem to keep the others out, D-216; the question said that it comes off.)
       if (wasLocked && !target.own) this.locks.set(id, false, now);
       const back = async (): Promise<void> => {

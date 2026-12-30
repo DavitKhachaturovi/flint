@@ -510,6 +510,7 @@ describe('moving a list between spaces (SPACE-07, D-224 Q4)', () => {
     const done = await phone.moves.move('pla1', 's-home1', NOW);
     expect(done).toMatchObject({ listId: 'pla1', label: 'Shared with Sam · in Home' });
     expect(phone.told).toEqual(['stop pla1, in personal', 'after pla1: left']);
+    expect(phone.names()).toEqual(['Groceries', 'Plans']);
     await settle(phone, sam);
     expect(sam.names()).toEqual(['Groceries']);
     clock.ahead = MOVE_UNDO_MS;
