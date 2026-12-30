@@ -61,7 +61,14 @@ import { NewSheet, type NewKind } from './screens/NewSheet';
 import { ChoiceSheet, MoveSheet, NameSheet, PrioritySheet, ReminderSheet } from './screens/Sheets';
 import { TaskDetails, type Picker } from './screens/TaskDetails';
 import { TaskList } from './screens/TaskList';
-import { ChooseSync, StopSyncSheet, SyncSheet, WhatSyncsSheet } from './screens/Sync';
+import {
+  ChooseSync,
+  ConnectSheet,
+  StopSyncSheet,
+  SwitchSheet,
+  SyncSheet,
+  WhatSyncsSheet,
+} from './screens/Sync';
 import { Today } from './screens/Today';
 import { Trash } from './screens/Trash';
 import { color, duration, font } from './theme';
@@ -128,6 +135,8 @@ type SheetState =
   | { readonly kind: 'lock'; readonly name: string; readonly onLock: () => void }
   | { readonly kind: 'snooze' }
   | { readonly kind: 'sync' }
+  | { readonly kind: 'connect' }
+  | { readonly kind: 'switchPlace' }
   | { readonly kind: 'whatSyncs' }
   | {
       readonly kind: 'stopSync';
@@ -843,6 +852,8 @@ function Main(): ReactElement {
                 snooze={snooze}
                 onLinks={() => push({ kind: 'links' })}
                 onSnooze={() => setSheet({ kind: 'snooze' })}
+                onConnect={() => setSheet({ kind: 'connect' })}
+                onSwitchPlace={() => setSheet({ kind: 'switchPlace' })}
                 onWhatSyncs={() => setSheet({ kind: 'whatSyncs' })}
                 onChooseSync={() => push({ kind: 'chooseSync' })}
               />
@@ -1261,7 +1272,7 @@ function Sheets(props: {
     const on = (lists === undefined ? syncView.synced : syncView.syncedGroups).includes(id);
     return [
       {
-        label: on ? 'Stop syncing' : 'Sync with Google Drive',
+        label: on ? 'Stop syncing' : `Sync with ${DRIVE_NAMES[syncView.provider]}`,
         icon: on ? 'cloudOff' : 'cloud',
         onPress: () =>
           on
@@ -1779,6 +1790,10 @@ function Sheets(props: {
       );
     case 'sync':
       return <SyncSheet onClose={onClose} onSettings={props.onSettings} onOpen={props.openList} />;
+    case 'connect':
+      return <ConnectSheet onClose={onClose} />;
+    case 'switchPlace':
+      return <SwitchSheet onClose={onClose} />;
     case 'whatSyncs':
       return (
         <WhatSyncsSheet

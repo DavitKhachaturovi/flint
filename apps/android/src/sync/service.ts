@@ -1,10 +1,17 @@
 import {
   DriveError,
+  MoveError,
   SyncEngine,
+  cancelMove,
   countConflicts,
   emptyState,
+  followMove,
+  leftHalfWay,
+  movePlace,
+  sideOf,
   type Drive,
   type LocalSide,
+  type MoveOptions,
   type Moved,
   type RemoteName,
   type RemoteOnlyItem,
@@ -23,6 +30,26 @@ export const AGAIN_MS = 5_000;
 export const LOOK_MS = 5_000;
 export const EVERY_MS = 3 * 60_000;
 const FIRST_RETRY_MS = 2_000;
+/** A move that isn't settled yet is tried again this often before Flint says so. */
+const MOVE_TRIES = 5;
+
+/** Where your own lists sync through (D-197, D-223): one of them at a time. */
+export type SyncProvider = SyncState['provider'];
+
+export const DRIVE_NAMES: Readonly<Record<SyncProvider, string>> = {
+  google: 'Google Drive',
+  microsoft: 'OneDrive',
+};
+const COMPANIES: Readonly<Record<SyncProvider, string>> = {
+  google: 'Google',
+  microsoft: 'Microsoft',
+};
+
+/** The connected account: its sign-in is with Google Play services, or in the phone's safe. */
+export interface SyncAccount {
+  readonly provider: SyncProvider;
+  readonly email: string;
+}
 
 export type SyncMode = 'everything' | 'chosen';
 
@@ -33,6 +60,8 @@ export type SyncPhase =
   | 'setup'
   | 'synced'
   | 'syncing'
+  /** This phone is moving your lists to the other place (D-197): `moving`. */
+  | 'moving'
   | 'offline'
   /** `problem` says what. */
   | 'attention'
@@ -47,8 +76,30 @@ export interface SyncProblem {
   readonly waiting: readonly RemoteName[];
 }
 
+/** A move under way. */
+export interface SyncMoving {
+  readonly to: SyncProvider;
+  readonly done: number;
+  readonly total: number;
+  /** The other devices know: it can only be finished now. */
+  readonly settled: boolean;
+  /** What it waits for before it tries again. */
+  readonly waits: string | null;
+}
+
 export interface SyncView {
   readonly phase: SyncPhase;
+  /** The place your lists are in; before connecting, Google Drive. */
+  readonly provider: SyncProvider;
+  /** Which sign-in is open. */
+  readonly signingAt: SyncProvider | null;
+  readonly moving: SyncMoving | null;
+  /** Why the last switch wasn't made. */
+  readonly switchError: string | null;
+  /** Your lists weren't in that account: another one may have them. */
+  readonly switchOther: boolean;
+  /** The other place was left before: its old copies are replaced on going back (D-197 Q2). */
+  readonly leftOther: boolean;
   readonly email: string | null;
   readonly lastSync: number | null;
   readonly folderPath: string;
@@ -82,17 +133,29 @@ export interface Changes {
   }>;
 }
 
+/** One of the two places, as the service needs it. */
+export interface SyncPlace {
+  /** An account's files; `signal` ends its requests. */
+  readonly drive: (email: string, signal: AbortSignal) => Drive & Partial<Changes>;
+  /** Its sign-in: the account's address, or null when it was closed. */
+  readonly signIn: (hint: string | null) => Promise<string | null>;
+  /** The address of the sign-in kept on this phone; Google's is always at hand (Play services). */
+  readonly kept?: () => Promise<string | null>;
+  /** Forgets that sign-in. */
+  readonly forget?: () => Promise<void>;
+}
+
 export interface SyncServiceOptions {
   readonly store: SyncStore;
   readonly local: LocalSide;
-  /** An account's files; `signal` ends its requests. */
-  readonly drive: (email: string, signal: AbortSignal) => Drive & Partial<Changes>;
-  /** Google's sign-in: the account's address, or null when it was closed. */
-  readonly signIn: (hint: string | null) => Promise<string | null>;
+  readonly places: Readonly<Record<SyncProvider, SyncPlace>>;
   readonly folderName: string;
   readonly app: { readonly name: string; readonly version: string };
   readonly log?: (message: string) => void;
 }
+
+/** The new place couldn't be written down on this phone (a full disk). */
+class CantSave extends Error {}
 
 /** What answers at once and changes nothing, whoever asks. */
 const ASKED = new Set<PropertyKey>(['now', 'busy', 'holds']);
@@ -100,14 +163,14 @@ const ASKED = new Set<PropertyKey>(['now', 'busy', 'holds']);
 /**
  * Sync in the running app (SYNC-01, MOB-13): one run at a time; soon after a change here, when
  * something changed in Drive while Flint is in front, every 3 minutes, on coming back to Flint, and
- * when asked. As the desktop's service, without the moves between places: when another device moved
- * your lists away from Google Drive, the phone pauses and says so. A problem never changes a list.
+ * when asked. As the desktop's service, moves between Google Drive and OneDrive included (D-197, D-223).
+ * A problem never changes a list.
  */
 export class SyncService {
   private readonly options: SyncServiceOptions;
   private readonly listeners = new Set<() => void>();
   private state: SyncState = emptyState();
-  private email: string | null = null;
+  private account: SyncAccount | null = null;
   private engine: SyncEngine | null = null;
   private drive: (Drive & Partial<Changes>) | null = null;
   private phase: SyncPhase = 'disconnected';
@@ -117,7 +180,14 @@ export class SyncService {
   private conflicts: Record<string, number> = {};
   private devices: readonly SyncDevice[] = [];
   private connectError: string | null = null;
-  private signing = false;
+  private signing: SyncProvider | null = null;
+  private move: { done: number; total: number; waits: string | null; tries: number } | null = null;
+  /** Cancel was pressed: until the other devices know, the move is given up. */
+  private giveUp = false;
+  private switchError: string | null = null;
+  private switchOther = false;
+  /** Ends a move's wait early: Cancel, or Flint in front again. */
+  private wakeMove: (() => void) | null = null;
   /** Which engine is in charge: what an earlier one still does comes to nothing. */
   private charge = 0;
   private requests = new AbortController();
@@ -151,12 +221,33 @@ export class SyncService {
   }
 
   private look(): SyncView {
-    const { state, report } = this;
+    const { state, report, move } = this;
+    const { moving, left } = state;
+    const provider = this.provider;
     return {
-      phase: this.signing ? 'signing-in' : this.phase,
-      email: this.email,
+      phase: this.signing ? 'signing-in' : move ? (moving ? 'moving' : 'syncing') : this.phase,
+      provider,
+      signingAt: this.signing,
+      moving:
+        move && moving
+          ? {
+              to: moving.to.provider,
+              done: move.done,
+              total: move.total,
+              settled: moving.marked,
+              waits: move.waits,
+            }
+          : null,
+      switchError: this.switchError,
+      switchOther: this.switchOther,
+      leftOther: left !== null && left.provider !== provider,
+      email: this.account?.email ?? null,
       lastSync: state.lastSync,
-      folderPath: state.folderPath ?? `My Drive › ${this.options.folderName}`,
+      folderPath:
+        state.folderPath ??
+        (provider === 'google'
+          ? `My Drive › ${this.options.folderName}`
+          : 'My files › Apps › Flint'),
       mode: state.mode,
       synced: Object.keys(state.items),
       syncedGroups: state.groups
@@ -169,9 +260,17 @@ export class SyncService {
       remoteOnly: report?.remoteOnly ?? [],
       remoteGroups: report?.remoteGroups ?? state.groups,
       moved: this.moved,
-      devices: this.email === null ? [] : this.devices,
+      devices: this.account === null ? [] : this.devices,
       connectError: this.connectError,
     };
+  }
+
+  private get provider(): SyncProvider {
+    return this.account?.provider ?? 'google';
+  }
+
+  private driveName(provider: SyncProvider = this.provider): string {
+    return DRIVE_NAMES[provider];
   }
 
   /** This phone's name, as the other devices see it. */
@@ -179,11 +278,11 @@ export class SyncService {
     return this.options.local.device;
   }
 
-  /** Reads what was connected before; nothing is asked of Google yet. */
+  /** Reads what was connected before; nothing is asked of the network yet. */
   async load(): Promise<void> {
     this.state = await this.options.store.readState();
-    this.email = await this.options.store.readAccount();
-    if (this.email !== null) {
+    this.account = await this.options.store.readAccount();
+    if (this.account !== null) {
       this.makeEngine();
       this.phase = this.state.mode === null ? 'setup' : 'synced';
     }
@@ -195,14 +294,14 @@ export class SyncService {
   /** A new engine. What the one before still does can't read, write or delete any more. */
   private makeEngine(): void {
     this.release();
-    const { email } = this;
-    if (email === null) return;
+    const { account } = this;
+    if (account === null) return;
     const mine = this.charge;
     const inCharge = (): boolean => this.charge === mine;
     // Its own copy: what an earlier engine still notes isn't in it.
     this.state = JSON.parse(JSON.stringify(this.state)) as SyncState;
     const { state } = this;
-    this.drive = this.options.drive(email, this.requests.signal);
+    this.drive = this.options.places[account.provider].drive(account.email, this.requests.signal);
     this.lookDelay = LOOK_MS;
     this.engine = new SyncEngine({
       drive: this.bound(this.drive, inCharge),
@@ -279,6 +378,7 @@ export class SyncService {
     if (front) {
       this.retryDelay = FIRST_RETRY_MS;
       this.lookDelay = LOOK_MS;
+      this.wakeMove?.();
       void this.request();
     } else {
       clearTimeout(this.timers.get('look'));
@@ -290,6 +390,9 @@ export class SyncService {
   /** Asks for a run; one at a time, and one more behind it. Resolves when nothing is left to do. */
   request(): Promise<void> {
     if (!this.engine || this.state.mode === null) return Promise.resolve();
+    // A move syncs by itself what it needs to; one that was cut off goes on before anything else.
+    if (this.move) return this.resting;
+    if (this.state.moving && !this.state.moving.dropped) return this.resumeMove();
     if (this.running) {
       this.queued = true;
       return this.running;
@@ -327,7 +430,7 @@ export class SyncService {
 
   private async lookForChanges(): Promise<void> {
     const { drive, engine } = this;
-    if (!drive || !engine || this.running || this.looking) return;
+    if (!drive || !engine || this.running || this.looking || this.move) return;
     let run = Date.now() - this.lastRun > EVERY_MS;
     this.looking = true;
     try {
@@ -372,6 +475,10 @@ export class SyncService {
     this.emit();
     await this.leftover;
     if (this.engine !== engine) return;
+    // A move given up before: what it had copied goes, once the other place can be reached.
+    if (this.state.moving?.dropped) await this.clearMove();
+    // (It had been marked after all, and goes on now.)
+    if (this.engine !== engine || this.move) return;
     const report = await engine.run();
     if (this.engine !== engine) return;
     this.lastRun = Date.now();
@@ -408,7 +515,10 @@ export class SyncService {
       this.problem = { kind, message, files: report.didNotFit, waiting: report.waiting };
     };
     this.problem = null;
+    const { moved } = this;
     if (report.status !== 'offline') this.moved = null;
+    // They came back: the sign-in for going along isn't needed.
+    if (moved && report.status === 'synced') void this.tidy();
     switch (report.status) {
       case 'synced':
         this.phase = 'synced';
@@ -421,13 +531,13 @@ export class SyncService {
         this.moved = report.moved ?? null;
         break;
       case 'auth':
-        problem('auth', 'Sign in to Google again');
+        problem('auth', `Sign in to ${COMPANIES[this.provider]} again`);
         break;
       case 'quota':
-        problem('quota', 'Google Drive is full');
+        problem('quota', `${this.driveName()} is full`);
         break;
       case 'folder-gone':
-        problem('folder-gone', 'The Flint folder is in Google Drive’s trash');
+        problem('folder-gone', `The Flint folder is in ${this.driveName()}’s trash`);
         break;
       case 'filling':
         problem('filling', `${report.filling || 'Another device'} is copying your lists here`);
@@ -455,39 +565,434 @@ export class SyncService {
 
   // ── What the user asks for ──
 
-  /** Signs in, or signs in again. What was synced with another account's Drive is forgotten. */
-  async connect(): Promise<void> {
-    if (this.signing) return;
-    this.signing = true;
+  /**
+   * Signs in, or signs in again (then with the place your lists are in: another one is a switch).
+   * What was synced with another account is forgotten.
+   */
+  async connect(provider: SyncProvider = this.provider): Promise<void> {
+    const before = this.account;
+    if (this.signing || this.move || (before && provider !== before.provider)) return;
+    this.signing = provider;
     this.connectError = null;
     this.emit();
     try {
-      const email = await this.options.signIn(this.email);
-      if (email === null) return;
-      if (email !== this.email) {
+      const email = await this.options.places[provider].signIn(before?.email ?? null);
+      if (email === null || this.account !== before) return;
+      if (email !== before?.email) {
         // The records go before the account changes: beside another Drive, they would read as
         // "deleted there".
         const { mode, chosen, stopped } = this.state;
-        const again = this.email !== null;
         this.release();
-        this.state = { ...emptyState(), ...(again && { mode, chosen, stopped }) };
+        this.state = { ...emptyState(), provider, ...(before && { mode, chosen, stopped }) };
         this.forgetView();
         await this.options.store.writeState(this.state);
         await this.options.store.forgetBases();
-        await this.options.store.writeAccount(email);
-        this.email = email;
+        this.account = { provider, email };
+        await this.options.store.writeAccount(this.account);
       }
       this.problem = null;
+      this.switchError = null;
       this.makeEngine();
       this.phase = this.state.mode === null ? 'setup' : 'synced';
     } catch (error) {
       this.connectError = error instanceof Error ? error.message : String(error);
       this.options.log?.(`sign-in: ${this.connectError}`);
     } finally {
-      this.signing = false;
+      this.signing = null;
       this.emit();
     }
     await this.request();
+  }
+
+  // ── From one place to the other (D-197, D-223) ──
+
+  /** Resolves when the move under way ends, or has to wait: a sync in the background ends then. */
+  private resting: Promise<void> = Promise.resolve();
+  private rest: () => void = () => undefined;
+
+  private beginMove(): void {
+    this.move = { done: 0, total: 0, waits: null, tries: 0 };
+    this.giveUp = false;
+    this.resting = new Promise((done) => (this.rest = done));
+    clearTimeout(this.timers.get('again'));
+    this.timers.delete('again');
+    this.emit();
+  }
+
+  private endMove(): void {
+    this.move = null;
+    this.rest();
+    this.emit();
+  }
+
+  /** The account to use there: whoever signs in; null when nobody did. */
+  private async accountAt(
+    provider: SyncProvider,
+    hint: string | null,
+  ): Promise<SyncAccount | null> {
+    const place = this.options.places[provider];
+    if (hint !== null && (await place.kept?.()) === hint) return { provider, email: hint };
+    this.signing = provider;
+    this.emit();
+    try {
+      const email = await place.signIn(hint);
+      return email === null ? null : { provider, email };
+    } catch (error) {
+      this.switchError = error instanceof Error ? error.message : String(error);
+      this.options.log?.(`sign-in: ${this.switchError}`);
+      return null;
+    } finally {
+      this.signing = null;
+      this.emit();
+    }
+  }
+
+  /** Forgets a sign-in kept on this phone that nothing here needs any more. */
+  private async tidy(): Promise<void> {
+    const needed = [this.account?.provider, this.state.moving?.to.provider, this.moved?.provider];
+    for (const provider of ['google', 'microsoft'] as const)
+      if (!needed.includes(provider) && this.signing !== provider)
+        await this.options.places[provider]
+          .forget?.()
+          .catch((error: unknown) => this.options.log?.(`sign-in not forgotten: ${String(error)}`));
+  }
+
+  /** Moves your lists to the other place, for all your devices. */
+  async switchTo(to: SyncProvider): Promise<void> {
+    const from = this.account;
+    if (!from || this.state.mode === null || this.signing || this.move || to === from.provider)
+      return;
+    this.switchError = null;
+    this.switchOther = false;
+    const { moving } = this.state;
+    const account = await this.accountAt(to, moving?.marked === true ? moving.to.account : null);
+    if (!account || this.account !== from || this.move) return;
+    if (this.state.moving?.marked === true && account.email !== this.state.moving.to.account) {
+      this.switchError = `Your lists are moving to ${this.state.moving.to.account}. Sign in with that account.`;
+      this.emit();
+      return;
+    }
+    // One given up before is taken away first; one the other devices know of is finished.
+    if (this.state.moving && !this.state.moving.marked) await this.clearMove();
+    if (this.state.moving && !this.state.moving.marked) {
+      this.switchError = `${this.driveName(to)} can’t be reached now. Nothing changed.`;
+      this.emit();
+      return;
+    }
+    await this.runMove(account);
+  }
+
+  /** Cancel while it copies (too late once the other devices know), or puts its message away. */
+  cancelSwitch(): void {
+    if (this.move) {
+      this.giveUp = true;
+      this.wakeMove?.();
+      return;
+    }
+    this.switchError = null;
+    this.switchOther = false;
+    this.emit();
+  }
+
+  /** A move that Flint was closed in goes on. */
+  private async resumeMove(): Promise<void> {
+    const { moving } = this.state;
+    if (!moving) return;
+    const { id, to } = moving;
+    const { kept } = this.options.places[to.provider];
+    const there = kept === undefined || (await kept()) === to.account;
+    // Asked for twice, it may be done by now: only the very same move goes on.
+    if (this.move || this.state.moving?.id !== id || this.state.moving.dropped) return;
+    if (there) return this.runMove({ provider: to.provider, email: to.account });
+    if (!this.state.moving.marked) {
+      await this.dropMove();
+      return this.request();
+    }
+    this.switchError = `Sign in to ${this.driveName(to.provider)} to finish moving your lists.`;
+    this.emit();
+  }
+
+  /** What moving, cancelling and going along need, for an engine that stays in charge. */
+  private moveOptions(to: SyncAccount): MoveOptions {
+    const { store, local, app, folderName, places } = this.options;
+    const { account, engine, state } = this;
+    if (!account || !engine) throw new Error('not syncing');
+    const mine = this.charge;
+    const { signal } = this.requests;
+    const inCharge = (): boolean => this.charge === mine;
+    return {
+      from: this.bound(places[account.provider].drive(account.email, signal), inCharge),
+      to: this.bound(places[to.provider].drive(to.email, signal), inCharge),
+      place: { provider: to.provider, account: to.email },
+      state,
+      save: () =>
+        inCharge() ? store.writeState(state) : Promise.reject(new Error('sync: stopped meanwhile')),
+      bases: this.bound(store.bases, inCharge),
+      read: (id) => local.read(id),
+      device: local.device,
+      app,
+      now: () => local.now(),
+      folderName,
+      cancelled: () => this.giveUp,
+      gathered: () => engine.gather(),
+      progress: (done, total) => {
+        if (!this.move || !inCharge()) return;
+        this.move = { ...this.move, done, total, waits: null };
+        this.emit();
+      },
+      settled: async () => {
+        for (let run = 0; run < MOVE_TRIES; run++) {
+          const report = await engine.run();
+          if (report.status === 'offline' || report.status === 'auth')
+            throw new DriveError(report.status);
+          // (Something didn't fit into the old place: it goes up in the new one.)
+          if (report.status !== 'synced' && report.status !== 'quota') return false;
+          const { writes, replaced, landing } = state;
+          const left = Object.keys(writes).length + Object.keys(replaced).length + landing.length;
+          if (!report.again && left === 0) return true;
+        }
+        return false;
+      },
+    };
+  }
+
+  /** Moves your lists there; what it can't do now it tries again by itself. */
+  private async runMove(account: SyncAccount): Promise<void> {
+    const { engine } = this;
+    if (this.move || !engine || account.provider === this.provider) return;
+    this.beginMove();
+    /** Still this move's to go on with: not disconnected, or signed in again. */
+    const goesOn = (): boolean => this.engine === engine;
+    // A sync under way finishes first; nothing starts another one while `move` is set.
+    await this.running?.catch(() => undefined);
+    for (let delay = FIRST_RETRY_MS; goesOn(); delay = Math.min(delay * 2, EVERY_MS)) {
+      try {
+        const next = await movePlace(this.moveOptions(account));
+        await this.arrive(engine, account, next);
+        return;
+      } catch (error) {
+        if (!goesOn()) return;
+        this.options.log?.(`move: ${error instanceof Error ? error.message : String(error)}`);
+        const settled = this.state.moving?.marked === true;
+        const cancelled = this.giveUp && !settled;
+        const why = this.movedNot(error, account.provider);
+        if (why === null || cancelled) {
+          // Cancelled (what was copied goes when the place can be reached), or your lists were
+          // moved by another device: as it was, or as that one says.
+          if (cancelled) await this.dropMove();
+          break;
+        }
+        const now: { done: number; total: number; tries: number } = this.move ?? {
+          done: 0,
+          total: 0,
+          tries: 0,
+        };
+        const { done, total } = now;
+        const tries: number = now.tries + 1;
+        const problem = error instanceof DriveError ? error.problem : null;
+        if (settled && problem === 'auth') {
+          // It can only be finished, and only after a sign-in: that is asked for.
+          if (sideOf(error) === 'from') {
+            this.phase = 'attention';
+            this.problem = {
+              kind: 'auth',
+              message: `Sign in to ${COMPANIES[this.provider]} again`,
+              files: [],
+              waiting: [],
+            };
+          } else
+            this.switchError = `Sign in to ${this.driveName(account.provider)} to finish moving your lists.`;
+          this.endMove();
+          return;
+        }
+        const soon =
+          (error instanceof MoveError && error.problem === 'unsettled') || problem === 'changed';
+        if (problem !== 'offline' && !settled && !(soon && tries < MOVE_TRIES)) {
+          this.switchError = `${why} Nothing changed: your lists still sync with ${this.driveName()}.`;
+          await this.dropMove();
+          break;
+        }
+        this.move = { done, total, waits: why, tries };
+        this.rest();
+        this.emit();
+        await this.pause(delay);
+        if (!goesOn()) return;
+        if (this.giveUp && this.state.moving?.marked !== true) {
+          await this.dropMove();
+          break;
+        }
+      }
+    }
+    if (!goesOn()) return;
+    this.endMove();
+    await this.request();
+  }
+
+  /** The move isn't made: what was copied so far is taken away by the next sync that can. */
+  private async dropMove(): Promise<void> {
+    if (!this.state.moving) return;
+    this.state.moving.dropped = true;
+    await this.options.store.writeState(this.state).catch(() => undefined);
+  }
+
+  /** A wait that Cancel and coming back to Flint cut short. */
+  private pause(ms: number): Promise<void> {
+    return new Promise((done) => {
+      const timer = setTimeout(done, ms);
+      this.wakeMove = () => {
+        clearTimeout(timer);
+        done();
+      };
+    });
+  }
+
+  /** Why your lists couldn't be moved, in words; null for what needs none. */
+  private movedNot(error: unknown, to: SyncProvider): string | null {
+    if (error instanceof MoveError)
+      switch (error.problem) {
+        case 'cancelled':
+        case 'moved':
+          return null;
+        case 'busy':
+          return `${error.message === 'busy' || error.message === '' ? 'Another device' : error.message} is copying your lists to ${this.driveName(to)} right now.`;
+        case 'update':
+          return `What is in ${this.driveName(to)} needs a newer Flint.`;
+        case 'not-there':
+          return `Your lists aren’t in this ${this.driveName(to)}.`;
+        case 'unsettled':
+          return 'Some changes couldn’t be synced first.';
+        case 'mismatch':
+          return `A copy in ${this.driveName(to)} didn’t match.`;
+      }
+    // This phone's own files (no room left): neither place's.
+    if (error instanceof CantSave) return 'Flint couldn’t save it on this phone.';
+    if (!(error instanceof DriveError)) return 'Your lists couldn’t be moved.';
+    const drive = this.driveName(sideOf(error) === 'from' ? undefined : to);
+    switch (error.problem) {
+      case 'offline':
+        return `${drive} can’t be reached.`;
+      case 'auth':
+        return `${drive} asks you to sign in again.`;
+      case 'quota':
+        return `Your ${drive} is full.`;
+      case 'folder-gone':
+        return `The Flint folder is in ${drive}’s trash.`;
+      default:
+        return `${drive} didn’t answer as expected.`;
+    }
+  }
+
+  /** What a move that was given up had copied is taken away; left for later when it can't be. */
+  private async clearMove(): Promise<void> {
+    const { moving } = this.state;
+    if (!moving || moving.marked) return;
+    const to: SyncAccount = { provider: moving.to.provider, email: moving.to.account };
+    const { kept } = this.options.places[to.provider];
+    const there = kept === undefined || (await kept()) === to.email;
+    if (this.state.moving !== moving) return;
+    try {
+      // (Without its sign-in nothing can be taken away there: Flint's next move there does it.)
+      if (there) await cancelMove(this.moveOptions(to));
+      else this.state.moving = null;
+      await this.options.store.writeState(this.state);
+      if (this.state.moving === null) await this.tidy();
+    } catch (error) {
+      // The other devices know after all: it is finished then.
+      if (this.state.moving?.marked) {
+        delete this.state.moving.dropped;
+        await this.options.store.writeState(this.state).catch(() => undefined);
+        void this.runMove(to);
+        return;
+      }
+      this.options.log?.(`move not cleared yet: ${String(error)}`);
+    }
+  }
+
+  /** Phase `moved`: this phone goes where the others are. `other`: with another account. */
+  async follow(other = false): Promise<void> {
+    const { moved, engine } = this;
+    if (!moved || !engine || this.signing || this.move) return;
+    this.switchError = null;
+    this.switchOther = false;
+    const account = await this.accountAt(moved.provider, other ? null : moved.account);
+    if (!account || this.engine !== engine || this.move) return;
+    this.beginMove();
+    const goesOn = (): boolean => this.engine === engine;
+    await this.running?.catch(() => undefined);
+    for (let tries = 1, delay = 1_000; goesOn(); tries++, delay *= 2) {
+      try {
+        const next = await followMove(this.moveOptions(account));
+        await this.arrive(engine, account, next);
+        return;
+      } catch (error) {
+        if (!goesOn()) return;
+        this.options.log?.(
+          `not switched: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        // The place's list of versions may lag, or a list is being typed in: once more in a moment.
+        if (error instanceof MoveError && error.problem === 'unsettled' && tries < MOVE_TRIES) {
+          await this.pause(delay);
+          continue;
+        }
+        // The device that moved them is gone since: this one brings it to an end.
+        const busy = error instanceof MoveError && error.problem === 'busy';
+        if (busy && (await leftHalfWay(this.moveOptions(account)).catch(() => false))) {
+          if (!goesOn()) return;
+          this.endMove();
+          return this.runMove(account);
+        }
+        if (!goesOn()) return;
+        this.switchError = this.movedNot(error, moved.provider);
+        this.switchOther = error instanceof MoveError && error.problem === 'not-there';
+        break;
+      }
+    }
+    if (!goesOn()) return;
+    this.phase = 'moved';
+    this.endMove();
+    // They may have moved back meanwhile.
+    await this.request();
+  }
+
+  /**
+   * This phone is at the other place from here on. The state's file is the moment of it (its
+   * `provider` says which account counts): with the old one Flint starts again at the old place.
+   */
+  private async arrive(engine: SyncEngine, account: SyncAccount, next: SyncState): Promise<void> {
+    const { account: before, options } = this;
+    if (this.engine !== engine || !before) return;
+    const left = {
+      provider: before.provider,
+      account: before.email,
+      at: this.moved?.at ?? options.local.now(),
+    };
+    const state: SyncState = { ...next, provider: account.provider, left };
+    this.release();
+    try {
+      await options.store.writeAccount(account);
+      await options.store.writeState(state);
+    } catch (error) {
+      // No room left: still at the old place, and tried again.
+      options.log?.(`not switched on this phone: ${String(error)}`);
+      this.state = await options.store.readState();
+      this.makeEngine();
+      this.phase = this.moved ? 'moved' : 'synced';
+      this.switchError = this.movedNot(new CantSave(), account.provider);
+      this.endMove();
+      this.later('again', this.retryDelay, () => void this.request());
+      return;
+    }
+    this.state = state;
+    this.account = account;
+    this.forgetView();
+    this.switchError = null;
+    this.switchOther = false;
+    this.makeEngine();
+    this.phase = 'synced';
+    this.endMove();
+    await options.store.dropAccount(before.provider).catch(() => undefined);
+    await this.tidy();
+    void this.request();
   }
 
   private forgetView(): void {
@@ -501,14 +1006,20 @@ export class SyncService {
   /** On this phone only: lists stay here and in Drive, and other devices go on. */
   async disconnect(): Promise<void> {
     this.release();
-    this.email = null;
+    this.account = null;
     this.state = emptyState();
     this.forgetView();
+    this.move = null;
+    this.rest();
+    this.wakeMove?.();
+    this.switchError = null;
+    this.switchOther = false;
     this.phase = 'disconnected';
     this.emit();
     // What the last run was still writing ends first: nothing of it comes back after this.
     await this.leftover;
     await this.options.store.forget();
+    await this.tidy();
   }
 
   private async asked(change: (engine: SyncEngine) => void): Promise<void> {
@@ -571,7 +1082,7 @@ export class SyncService {
 
   /** The folder in Drive is gone: what syncs here goes up into a new one. */
   async newFolder(): Promise<void> {
-    if (this.email === null || this.problem?.kind !== 'folder-gone') return;
+    if (this.account === null || this.moved || this.problem?.kind !== 'folder-gone') return;
     this.release();
     Object.assign(this.state, {
       folderId: null,

@@ -1,4 +1,4 @@
-import type { SyncView } from './service';
+import { DRIVE_NAMES, type SyncProvider, type SyncView } from './service';
 
 /** Sync in words (SYNC-01, MOB-13), for every screen that says how it is. */
 
@@ -13,12 +13,21 @@ export function ago(at: number, now: number): string {
   return `on ${date.getDate()} ${MONTHS[date.getMonth()] ?? ''}`;
 }
 
+/** Whose sign-in it is. */
+export const COMPANY: Readonly<Record<SyncProvider, string>> = {
+  google: 'Google',
+  microsoft: 'Microsoft',
+};
+
+export const otherPlace = (provider: SyncProvider): SyncProvider =>
+  provider === 'google' ? 'microsoft' : 'google';
+
 export type SyncMark = 'ok' | 'busy' | 'offline' | 'alert' | 'none';
 
 export const markOf = ({ phase }: SyncView): SyncMark =>
   phase === 'synced'
     ? 'ok'
-    : phase === 'syncing' || phase === 'signing-in'
+    : phase === 'syncing' || phase === 'signing-in' || phase === 'moving'
       ? 'busy'
       : phase === 'offline'
         ? 'offline'
@@ -33,17 +42,19 @@ export function stateLine(view: SyncView, now: number, calm = false): string {
     case 'disconnected':
       return 'Not syncing';
     case 'signing-in':
-      return 'Waiting for Google…';
+      return `Waiting for ${COMPANY[view.signingAt ?? view.provider]}…`;
     case 'setup':
       return 'Choose what syncs';
     case 'synced':
       return last;
     case 'syncing':
       return calm && view.lastSync !== null ? last : 'Syncing…';
+    case 'moving':
+      return `Moving to ${DRIVE_NAMES[view.moving?.to ?? otherPlace(view.provider)]}…`;
     case 'offline':
       return 'Offline · changes sync when you’re back';
     case 'moved':
-      return 'Paused: your lists moved';
+      return `Paused: your lists moved to ${DRIVE_NAMES[view.moved?.provider ?? otherPlace(view.provider)]}`;
     case 'attention':
       return view.problem?.message ?? 'Needs attention';
   }
@@ -76,17 +87,19 @@ export function countsLine(
 /** What to do about it, in a sentence; null when the line says it all. */
 export function explanation(view: SyncView): string | null {
   const { problem, moved } = view;
-  if (view.phase === 'moved' && moved) {
-    const where = moved.provider === 'microsoft' ? 'OneDrive' : `Google Drive (${moved.account})`;
-    return moved.provider === 'microsoft'
-      ? `They moved to ${where} on ${moved.device}. Flint on the phone can’t sync with OneDrive yet, so what you change here stays on this phone.`
-      : `They moved to ${where} on ${moved.device}. Disconnect here, then connect with that account.`;
+  if (view.switchError !== null) return view.switchError;
+  if (view.moving) {
+    const { done, total, waits } = view.moving;
+    if (waits !== null) return `${waits} Flint tries again by itself.`;
+    return total === 0 ? 'Getting ready…' : `${done} of ${total} files copied.`;
   }
+  if (view.phase === 'moved' && moved)
+    return `They moved on ${moved.device}. What you change here waits, and goes along when you switch this phone too.`;
   switch (problem?.kind) {
     case 'auth':
-      return 'Google needs you to sign in again. What you change until then syncs afterwards.';
+      return `${COMPANY[view.provider]} needs you to sign in again. What you change until then syncs afterwards.`;
     case 'folder-gone':
-      return 'Restore it in Drive, or start a new folder with what syncs on this phone. Nothing here was changed.';
+      return `Restore it in ${DRIVE_NAMES[view.provider]}, or start a new folder with what syncs on this phone. Nothing here was changed.`;
     case 'quota': {
       const names = problem.waiting.map(({ name }) => name);
       const files = some(problem.files.length, 'attachment');

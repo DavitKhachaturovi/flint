@@ -1,4 +1,4 @@
-import { useEffect, type ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -6,7 +6,9 @@ import icon from '../../assets/icon.png';
 import { color, font, radius, shadow } from '../theme';
 import { Icon, type IconName } from '../ui/icons';
 import { useFlint } from '../flint';
+import { stateLine } from '../sync/words';
 import { Button } from '../ui/parts';
+import { ConnectSheet } from './Sync';
 
 const POINTS: readonly { readonly icon: IconName; readonly text: string }[] = [
   {
@@ -15,7 +17,7 @@ const POINTS: readonly { readonly icon: IconName; readonly text: string }[] = [
   },
   {
     icon: 'cloud',
-    text: 'Connect Google Drive to sync with Flint on your PCs. Only what you choose goes to your own Drive; there is no Flint server.',
+    text: 'Sync with Flint on your PCs through your own Google Drive or OneDrive. Only what you choose goes there; there is no Flint server.',
   },
   { icon: 'bell', text: 'Reminders arrive as notifications. Android will ask once.' },
 ];
@@ -23,8 +25,9 @@ const POINTS: readonly { readonly icon: IconName; readonly text: string }[] = [
 /** MOB-12: the first start: what Flint keeps, and where. */
 export function FirstUse(props: { readonly onStart: () => void }): ReactElement {
   const insets = useSafeAreaInsets();
-  const { sync, syncView } = useFlint();
+  const { syncView } = useFlint();
   const waiting = syncView.phase === 'signing-in';
+  const [asking, setAsking] = useState(false);
   // Connected: What should sync? comes over the app's first screen.
   const { onStart } = props;
   useEffect(() => {
@@ -66,13 +69,14 @@ export function FirstUse(props: { readonly onStart: () => void }): ReactElement 
           <Button
             primary
             size="large"
-            label={waiting ? 'Waiting for Google…' : 'Connect Google Drive'}
+            label={waiting ? stateLine(syncView, 0) : 'Set up sync'}
             disabled={waiting}
-            onPress={() => void sync.connect()}
+            onPress={() => setAsking(true)}
           />
           <Button size="large" label="Start without sync" disabled={waiting} onPress={onStart} />
         </View>
       </ScrollView>
+      {asking && <ConnectSheet onClose={() => setAsking(false)} />}
     </View>
   );
 }

@@ -32,8 +32,10 @@ class Device {
     this.sync = new SyncService({
       store: new SyncStore(kept),
       local: new PhoneSide({ workspace: flint, device: name, typing: (id) => this.typing.has(id) }),
-      drive: () => drive,
-      signIn: () => Promise.resolve('alex@example.com'),
+      places: {
+        google: { drive: () => drive, signIn: () => Promise.resolve('alex@example.com') },
+        microsoft: { drive: () => drive, signIn: () => Promise.resolve(null) },
+      },
       folderName: 'Flint',
       app: { name: 'Flint for Android', version: '1.0.0' },
     });

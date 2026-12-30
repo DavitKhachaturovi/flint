@@ -3,8 +3,16 @@ import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'r
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { SLOW_SYNC_MS, settledPhase, shownPhase } from '@flint/core/sync';
 import { useFlint } from '../flint';
-import type { SyncService, SyncView } from '../sync/service';
-import { countsLine, explanation, markOf, stateLine, type SyncMark } from '../sync/words';
+import { DRIVE_NAMES, type SyncProvider, type SyncService, type SyncView } from '../sync/service';
+import {
+  COMPANY,
+  countsLine,
+  explanation,
+  markOf,
+  otherPlace,
+  stateLine,
+  type SyncMark,
+} from '../sync/words';
 import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon, type IconName } from '../ui/icons';
 import { Button, IconButton, Label } from '../ui/parts';
@@ -21,8 +29,17 @@ const MARKS: Readonly<Record<SyncMark, IconName>> = {
   alert: 'cloudAlert',
   none: 'cloud',
 };
-const TRASH_URL = 'https://drive.google.com/drive/trash';
-const STORAGE_URL = 'https://one.google.com/storage';
+const PAGES: Readonly<Record<SyncProvider, { readonly trash: string; readonly storage: string }>> =
+  {
+    google: {
+      trash: 'https://drive.google.com/drive/trash',
+      storage: 'https://one.google.com/storage',
+    },
+    microsoft: {
+      trash: 'https://onedrive.live.com/?v=recycle',
+      storage: 'https://onedrive.live.com/?v=managestorage',
+    },
+  };
 
 /**
  * The phase the cloud shows: a run only once it is slow, so that it keeps still while the user types (D-215).
@@ -99,21 +116,49 @@ function useLists(): readonly { readonly id: string; readonly mode: 'tasks' | 'n
 /** What can be done about the state it is in. */
 function actionsFor(
   sync: SyncService,
-  { phase, problem }: SyncView,
-): { readonly label: string; readonly run: () => void; readonly primary?: boolean }[] {
+  { phase, problem, provider, moving, moved, switchError, switchOther }: SyncView,
+): {
+  readonly label: string;
+  readonly run: () => void;
+  readonly primary?: boolean;
+  /** Also while it is busy. */
+  readonly always?: boolean;
+}[] {
   const page = (url: string) => (): void => void Linking.openURL(url).catch(() => undefined);
   if (phase === 'setup' || phase === 'disconnected' || phase === 'signing-in') return [];
+  if (phase === 'moving')
+    return moving?.settled === false
+      ? [{ label: 'Cancel', run: () => sync.cancelSwitch(), always: true }]
+      : [];
+  if (phase === 'moved' && moved)
+    return [
+      { label: 'Switch this phone too', run: () => void sync.follow(), primary: true },
+      ...(switchOther ? [{ label: 'Use another account', run: () => void sync.follow(true) }] : []),
+    ];
+  if (switchError !== null && problem === null)
+    return [
+      {
+        label: 'Try again',
+        run: () => void sync.switchTo(otherPlace(provider)),
+        primary: true,
+      },
+      { label: 'Not now', run: () => sync.cancelSwitch() },
+    ];
   switch (problem?.kind) {
     case 'auth':
       return [{ label: 'Sign in again', run: () => void sync.connect(), primary: true }];
     case 'folder-gone':
       return [
-        { label: 'Restore it in Drive', run: page(TRASH_URL), primary: true },
+        {
+          label: `Restore it in ${DRIVE_NAMES[provider]}`,
+          run: page(PAGES[provider].trash),
+          primary: true,
+        },
         {
           label: 'Start a new folder',
           run: () =>
             Alert.alert(
-              'Start a new folder in Drive?',
+              `Start a new folder in ${DRIVE_NAMES[provider]}?`,
               'What syncs on this phone goes up into it. Your other devices sync with it once they start a new folder too.',
               [
                 { text: 'Cancel', style: 'cancel' },
@@ -125,7 +170,7 @@ function actionsFor(
       ];
     case 'quota':
       return [
-        { label: 'Free up space', run: page(STORAGE_URL), primary: true },
+        { label: 'Free up space', run: page(PAGES[provider].storage), primary: true },
         { label: 'Try again', run: () => void sync.request() },
       ];
     default:
@@ -145,7 +190,7 @@ export function SyncSheet(props: {
   const lists = workspace.listInfos();
   const more = explanation(syncView);
   const conflicts = lists.filter(({ id }) => syncView.conflicts[id] !== undefined);
-  const busy = syncView.phase === 'syncing' || syncView.phase === 'signing-in';
+  const busy = markOf(syncView) === 'busy';
   return (
     <Sheet label="Sync" onClose={props.onClose}>
       <View style={styles.state}>
@@ -178,11 +223,11 @@ export function SyncSheet(props: {
           })}
         </View>
       )}
-      {actionsFor(sync, syncView).map(({ label, run, primary }) => (
+      {actionsFor(sync, syncView).map(({ label, run, primary, always = false }) => (
         <Button
           key={label}
-          label={busy ? 'Syncing…' : label}
-          disabled={busy}
+          label={busy && !always ? 'Syncing…' : label}
+          disabled={busy && !always}
           {...(primary && { primary })}
           onPress={run}
         />
@@ -194,6 +239,85 @@ export function SyncSheet(props: {
           props.onSettings();
         }}
       />
+    </Sheet>
+  );
+}
+
+/** Where your own lists sync through (D-197, D-223): the first question, before any sign-in. */
+export function ConnectSheet(props: { readonly onClose: () => void }): ReactElement {
+  const { sync } = useFlint();
+  const place = (provider: SyncProvider, detail: string): ReactElement => (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => {
+        props.onClose();
+        void sync.connect(provider);
+      }}
+      style={({ pressed }) => [styles.choice, pressed && styles.pressed]}
+    >
+      <Icon name="cloud" size={20} color={color.textHeadingSoft} />
+      <View style={styles.grow}>
+        <Text style={styles.choiceTitle}>{DRIVE_NAMES[provider]}</Text>
+        <Text style={styles.small}>{detail}</Text>
+      </View>
+      <Icon name="chevron" size={12} color={color.textSecondary} weight={2.4} />
+    </Pressable>
+  );
+  return (
+    <Sheet label="Where to sync" onClose={props.onClose}>
+      <View>
+        <Text style={styles.sheetTitle}>Sync your lists through</Text>
+        <Text style={styles.small}>Use the one Flint on your PC syncs with.</Text>
+      </View>
+      {place('google', 'Flint sees only the files it made itself.')}
+      {place('microsoft', 'Flint opens only a folder of its own. You sign in in your browser.')}
+      <Text style={styles.hint}>You can switch later in Settings.</Text>
+    </Sheet>
+  );
+}
+
+/** Switching to the other place (D-197): what happens, before it does. */
+export function SwitchSheet(props: { readonly onClose: () => void }): ReactElement {
+  const { sync, syncView } = useFlint();
+  const { provider, leftOther, synced, devices } = syncView;
+  const to = otherPlace(provider);
+  const [here, there] = [DRIVE_NAMES[provider], DRIVE_NAMES[to]];
+  const others = devices.filter(({ device }) => device !== sync.device).map(({ device }) => device);
+  const fact = (icon: IconName, text: string): ReactElement => (
+    <View style={styles.fact}>
+      <Icon name={icon} size={18} color={color.textIcon} />
+      <Text style={[styles.text, styles.grow]}>{text}</Text>
+    </View>
+  );
+  const count = `${synced.length} ${synced.length === 1 ? 'list or note' : 'lists and notes'}`;
+  return (
+    <Sheet label={`Switch to ${there}`} onClose={props.onClose}>
+      <Text style={styles.sheetTitle}>Switch your lists to {there}?</Text>
+      {leftOther && (
+        <Text style={styles.text}>
+          {there} still has your lists from when you left it. Your lists as they are now replace
+          them; the old ones go to {there}’s trash.
+        </Text>
+      )}
+      {fact('folder', `Flint copies your ${count} to ${there} and checks that they arrived.`)}
+      {fact(
+        'check',
+        `Then this phone syncs there. What’s in ${here} stays, but is no longer updated.`,
+      )}
+      {others.length > 0 &&
+        fact(
+          'phone',
+          `${others.join(', ')} ${others.length === 1 ? 'pauses, and offers' : 'pause, and offer'} to switch too.`,
+        )}
+      <Button
+        primary
+        label={leftOther ? 'Switch and replace' : `Switch to ${there}`}
+        onPress={() => {
+          props.onClose();
+          void sync.switchTo(to);
+        }}
+      />
+      <Button label="Cancel" onPress={props.onClose} />
     </Sheet>
   );
 }
@@ -455,33 +579,39 @@ export function ChooseSync(props: { readonly onBack: () => void }): ReactElement
 
 /** Settings' Sync card. */
 export function SyncCard(props: {
+  readonly onConnect: () => void;
+  readonly onSwitch: () => void;
   readonly onWhat: () => void;
   readonly onChoose: () => void;
 }): ReactElement {
   const { sync, syncView, now } = useFlint();
   const lists = useLists();
-  const { email, phase, mode, folderPath, connectError, devices } = syncView;
+  const { email, phase, mode, folderPath, connectError, devices, provider, switchError } = syncView;
+  const drive = DRIVE_NAMES[provider];
   const waiting = phase === 'signing-in';
   if (email === null)
     return (
       <View style={[styles.card, styles.connect]}>
-        <Text style={styles.choiceTitle}>Sync with Google Drive</Text>
+        <Text style={styles.choiceTitle}>Sync your lists</Text>
         <Text style={styles.small}>
-          Keep chosen lists and notes in step across your devices, through your own Drive. There is
-          no Flint server.
+          Keep chosen lists and notes in step across your devices, through your own Google Drive or
+          OneDrive. There is no Flint server.
         </Text>
         {connectError !== null && <Text style={styles.problem}>{connectError}</Text>}
         <Button
           primary
-          label={waiting ? 'Waiting for Google…' : 'Connect Google Drive'}
+          label={waiting ? stateLine(syncView, now.getTime()) : 'Set up sync'}
           disabled={waiting}
-          onPress={() => void sync.connect()}
+          onPress={props.onConnect}
         />
       </View>
     );
   const others = devices.filter(({ device }) => device !== sync.device);
-  const busy = phase === 'syncing' || waiting;
-  const attention = markOf(syncView) === 'alert' && phase !== 'setup';
+  const busy = markOf(syncView) === 'busy';
+  // Something is said about it, and mostly there is something to do.
+  const attention =
+    phase === 'moving' ||
+    (phase !== 'setup' && (markOf(syncView) === 'alert' || switchError !== null));
   return (
     <View style={styles.card}>
       <View style={styles.row}>
@@ -492,9 +622,19 @@ export function SyncCard(props: {
           <Text numberOfLines={1} style={styles.body}>
             {email}
           </Text>
-          <Text style={styles.small}>Google Drive · {folderPath}</Text>
+          <Text style={styles.small}>{folderPath}</Text>
         </View>
       </View>
+      <Pressable
+        accessibilityRole="button"
+        disabled={mode === null || busy || phase === 'moved'}
+        onPress={props.onSwitch}
+        style={({ pressed }) => [styles.row, styles.divider, pressed && styles.pressed]}
+      >
+        <Text style={[styles.body, styles.grow]}>Where</Text>
+        <Text style={styles.value}>{drive}</Text>
+        <Icon name="chevron" size={12} color={color.textSecondary} weight={2.4} />
+      </Pressable>
       <Pressable
         accessibilityRole="button"
         onPress={props.onWhat}
@@ -567,8 +707,8 @@ export function SyncCard(props: {
         accessibilityRole="button"
         onPress={() =>
           Alert.alert(
-            'Disconnect from Google Drive?',
-            'On this phone only: your lists stay here and in Drive, and your other devices keep syncing.',
+            `Disconnect from ${drive}?`,
+            `On this phone only: your lists stay here and in ${drive}, and your other devices keep syncing.`,
             [
               { text: 'Cancel', style: 'cancel' },
               { text: 'Disconnect', style: 'destructive', onPress: () => void sync.disconnect() },
@@ -598,6 +738,7 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     color: color.textMuted,
   },
+  fact: { flexDirection: 'row', gap: 12, paddingVertical: 2 },
   hint: {
     marginHorizontal: 4,
     marginTop: 10,

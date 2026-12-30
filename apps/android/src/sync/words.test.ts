@@ -5,6 +5,12 @@ import { ago, countsLine, explanation, stateLine } from './words';
 const NOW = new Date(2026, 2, 10, 11, 20).getTime();
 const view = (change: Partial<SyncView>): SyncView => ({
   phase: 'synced',
+  provider: 'google',
+  signingAt: null,
+  moving: null,
+  switchError: null,
+  switchOther: false,
+  leftOther: false,
   email: 'alex@example.com',
   lastSync: NOW - 120_000,
   folderPath: 'My Drive › Flint',
@@ -36,6 +42,35 @@ describe('sync in words (MOB-13)', () => {
     expect(stateLine(view({ phase: 'syncing' }), NOW)).toBe('Syncing…');
     expect(stateLine(view({ phase: 'syncing' }), NOW, true)).toBe('Synced 2 min ago');
     expect(stateLine(view({ phase: 'offline' }), NOW)).toContain('Offline');
+  });
+
+  it('names the place, and says how a move goes (D-223)', () => {
+    const moving = { to: 'microsoft' as const, done: 0, total: 0, settled: false, waits: null };
+    const move = view({ phase: 'moving', moving });
+    expect(stateLine(move, NOW)).toBe('Moving to OneDrive…');
+    expect(explanation(move)).toBe('Getting ready…');
+    expect(explanation({ ...move, moving: { ...moving, done: 4, total: 9 } })).toBe(
+      '4 of 9 files copied.',
+    );
+    expect(
+      explanation({ ...move, moving: { ...moving, waits: 'OneDrive can’t be reached.' } }),
+    ).toBe('OneDrive can’t be reached. Flint tries again by itself.');
+    expect(stateLine(view({ phase: 'signing-in', signingAt: 'microsoft' }), NOW)).toBe(
+      'Waiting for Microsoft…',
+    );
+    const gone = view({
+      phase: 'moved',
+      moved: {
+        id: 'm',
+        provider: 'microsoft',
+        account: 'a',
+        folder: 'f',
+        device: 'DESKTOP',
+        at: 1,
+      },
+    });
+    expect(stateLine(gone, NOW)).toBe('Paused: your lists moved to OneDrive');
+    expect(explanation(gone)).toContain('DESKTOP');
   });
 
   it('counts what syncs, and names what waits in a full Drive', () => {

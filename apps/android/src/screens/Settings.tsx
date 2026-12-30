@@ -98,6 +98,8 @@ export function Settings(props: {
   readonly onTrash: () => void;
   readonly onWhatSyncs: () => void;
   readonly onChooseSync: () => void;
+  readonly onConnect: () => void;
+  readonly onSwitchPlace: () => void;
   readonly onSnooze: () => void;
   readonly onLinks: () => void;
   readonly links: LinkSettings;
@@ -162,7 +164,12 @@ export function Settings(props: {
         <Label>Sync</Label>
       </View>
       <View style={styles.sync}>
-        <SyncCard onWhat={props.onWhatSyncs} onChoose={props.onChooseSync} />
+        <SyncCard
+          onConnect={props.onConnect}
+          onSwitch={props.onSwitchPlace}
+          onWhat={props.onWhatSyncs}
+          onChoose={props.onChooseSync}
+        />
       </View>
 
       <Card label="Reminders">
