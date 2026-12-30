@@ -2632,6 +2632,12 @@ a.auto-link {
   vertical-align: top;
 }
 
+/* A file that came after the text that shows it (D-222). */
+.fl-media.fl-found > *,
+img.fl-found {
+  animation: locked-in var(--fl-dur-state) ease;
+}
+
 .fl-media video {
   display: block;
   max-width: 100%;

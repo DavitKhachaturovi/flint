@@ -51,6 +51,16 @@ const LONG = [
   'The end.',
   '',
 ].join('\n');
+/** Its picture isn't there yet, as when sync has brought only the text (D-222). */
+const SYNCED = [
+  '---\nflint: 1\nid: synced\nmode: note\n---',
+  'Text first.',
+  '',
+  '![late](attachments/late.png)',
+  '',
+  'The end.',
+  '',
+].join('\n');
 
 let dataDirectory: string;
 let flint: string;
@@ -76,6 +86,7 @@ test.beforeAll(async () => {
   await writeFile(join(flint, 'attachments', 'image-01.png'), PIXEL);
   await writeFile(join(flint, 'Preview.md'), NOTE);
   await writeFile(join(flint, 'Long read.md'), LONG);
+  await writeFile(join(flint, 'Synced.md'), SYNCED);
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && key !== 'ELECTRON_RUN_AS_NODE') env[key] = value;
@@ -461,4 +472,19 @@ test('a pasted picture: the caret is beside it at once, not inside it while it l
   });
   await expect.poll(() => image.evaluate((element) => element.clientWidth)).toBe(240);
   await expect.poll(gap, { timeout: 2_000 }).toBeLessThanOrEqual(8);
+});
+
+test('a picture that comes after its note’s text shows by itself (MEDIA-01, D-222)', async () => {
+  await main.locator('.nav:not(.flip-ghost)', { hasText: 'Synced' }).first().click();
+  await expect(line('Text first.')).toBeVisible();
+  const holder = editor().locator('.cm-fl-image .fl-media');
+  await expect(holder.locator('.fl-media-missing-title')).toHaveText('File not found');
+  // Sync writes it, a moment after the text.
+  await writeFile(join(flint, 'attachments', 'late.png'), PIXEL);
+  const picture = holder.locator('img');
+  await expect(picture).toHaveCount(1, { timeout: 40_000 });
+  await expect(holder.locator('.fl-media-missing')).toHaveCount(0);
+  await expect
+    .poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
 });

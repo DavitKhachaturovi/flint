@@ -1,12 +1,13 @@
 import { announce } from '@flint/editor';
 import { mediaUrl } from '../../shared/body-markdown.js';
+import { lookAgain } from './look-again.js';
 
 /**
  * Pictures, videos and other attachments in notes and task bodies (MEDIA-01, MEDIA-03, D-84), one
  * element for the editor and the rendered body alike. A video plays inline with a first-frame
  * thumbnail; one that can't (HEVC from a phone) offers its default player; a large file linked where
- * it is carries a "Linked" badge; a file that is no longer there shows "File not found" with its
- * path, never a broken player. Documents show as a file chip that opens in their default app.
+ * it is carries a "Linked" badge; a file that isn't there shows "File not found" with its path,
+ * never a broken player, and itself once it is there (sync brings a note's text first, D-222). Documents show as a file chip that opens in their default app.
  */
 
 const VIDEO = /\.(mp4|m4v|webm|mov)$/i;
@@ -174,6 +175,31 @@ if (typeof document !== 'undefined')
     true,
   );
 
+/** A picture in a task's body that isn't there yet (D-222); a note's is `mediaElement`'s own. */
+if (typeof document !== 'undefined')
+  document.addEventListener(
+    'error',
+    (event) => {
+      const image = event.target;
+      if (!(image instanceof HTMLImageElement) || image.closest('.fl-media')) return;
+      const { link } = image.dataset;
+      if (link === undefined) return;
+      void window.flintMain.attachmentExists(link).then((exists) => {
+        // There, but not a picture that can be drawn: looking again wouldn't change it.
+        if (exists) return;
+        lookAgain({
+          exists: () => window.flintMain.attachmentExists(link),
+          shown: () => image.isConnected,
+          found: () => {
+            image.classList.add('fl-found');
+            image.src = image.getAttribute('src') ?? '';
+          },
+        });
+      });
+    },
+    true,
+  );
+
 const icon = (path: string): string =>
   `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
 const FILE_ICON = icon(
@@ -209,6 +235,17 @@ function notFound(holder: HTMLElement, link: string): void {
   // A linked file keeps its badge (and, synced, its cloud).
   const kept = [...holder.querySelectorAll('.fl-media-badge')];
   holder.replaceChildren(...kept, box);
+  // (The side panel's rows only say so.)
+  if (!holder.classList.contains('fl-media')) return;
+  lookAgain({
+    exists: () => window.flintMain.attachmentExists(link),
+    shown: () => holder.isConnected && box.parentElement === holder,
+    found: () => {
+      holder.replaceChildren();
+      holder.className = 'fl-media fl-found';
+      fill(holder, link, holder.dataset['alt'] ?? '');
+    },
+  });
 }
 
 /** A video that can't play here: its default player instead (D-84). */
@@ -297,6 +334,13 @@ export function mediaElement(link: string, alt: string): HTMLElement {
   const holder = document.createElement('span');
   holder.className = 'fl-media';
   holder.dataset['link'] = link;
+  holder.dataset['alt'] = alt;
+  fill(holder, link, alt);
+  return holder;
+}
+
+/** What `mediaElement` holds: the picture, the player or the file's chip, with its badge. */
+function fill(holder: HTMLElement, link: string, alt: string): void {
   const src = mediaUrl(link);
   if (isLinkedFile(link)) {
     holder.classList.add('linked');
@@ -316,7 +360,7 @@ export function mediaElement(link: string, alt: string): HTMLElement {
     video.preload = 'metadata';
     video.addEventListener('error', () => failed(holder, link, true), { once: true });
     holder.prepend(video);
-    return holder;
+    return;
   }
   if (src && isImageLink(link)) {
     holder.classList.add('image');
@@ -326,7 +370,7 @@ export function mediaElement(link: string, alt: string): HTMLElement {
     image.dataset['src'] = src;
     image.addEventListener('error', () => failed(holder, link, false), { once: true });
     holder.prepend(image);
-    return holder;
+    return;
   }
   // Anything else Flint may open: a file chip (D-84), opened in its default app on a click.
   holder.classList.add('file');
@@ -344,7 +388,6 @@ export function mediaElement(link: string, alt: string): HTMLElement {
     void openAttachment(holder, link);
   });
   holder.prepend(chip);
-  return holder;
 }
 
 /** `](old)` → `](new)` everywhere in a text: Copy into Flint (D-84) relinks the attachment. */
