@@ -207,8 +207,14 @@ const FILE_ICON = icon(
 );
 const PLAY_ICON = icon('<path d="m8 5 11 7-11 7Z"></path>');
 
-/** "File not found" (D-84), with the original path; replaces the media where it was. */
-function notFound(holder: HTMLElement, link: string): void {
+/** How long a note's own file may be on its way (sync brings the text first) before Flint says so. */
+const ON_ITS_WAY_MS = 8000;
+
+/**
+ * "File not found" (D-84), with the original path; replaces the media where it was. `patient`: the
+ * card is empty at first, as the file may only be on its way (D-222).
+ */
+function notFound(holder: HTMLElement, link: string, patient = false): void {
   const info = linkedSync.get(link);
   if (info && elsewhere(info)) {
     holder.classList.add('missing', 'elsewhere');
@@ -235,6 +241,10 @@ function notFound(holder: HTMLElement, link: string): void {
   // A linked file keeps its badge (and, synced, its cloud).
   const kept = [...holder.querySelectorAll('.fl-media-badge')];
   holder.replaceChildren(...kept, box);
+  if (patient) {
+    box.classList.add('waiting');
+    window.setTimeout(() => box.classList.remove('waiting'), ON_ITS_WAY_MS);
+  }
   // (The side panel's rows only say so.)
   if (!holder.classList.contains('fl-media')) return;
   lookAgain({
@@ -321,7 +331,7 @@ export async function openAttachment(holder: HTMLElement | null, link: string): 
 /** When the media fails: missing, or (a video) not playable here. */
 function failed(holder: HTMLElement, link: string, video: boolean): void {
   void window.flintMain.attachmentExists(link).then((exists) => {
-    if (!exists) notFound(holder, link);
+    if (!exists) notFound(holder, link, !isLinkedFile(link));
     else if (video) cannotPlay(holder, link);
   });
 }

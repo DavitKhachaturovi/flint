@@ -2632,7 +2632,13 @@ a.auto-link {
   vertical-align: top;
 }
 
-/* A file that came after the text that shows it (D-222). */
+/* Perhaps only on its way (D-222): the empty card, its words after a while. */
+.fl-media-missing.waiting > * {
+  visibility: hidden;
+}
+
+/* A file that came after the text that shows it, or the words that it isn't there. */
+.fl-media-missing:not(.waiting) > *,
 .fl-media.fl-found > *,
 img.fl-found {
   animation: locked-in var(--fl-dur-state) ease;

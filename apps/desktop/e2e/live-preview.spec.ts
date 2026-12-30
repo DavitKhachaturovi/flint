@@ -478,7 +478,9 @@ test('a picture that comes after its note’s text shows by itself (MEDIA-01, D-
   await main.locator('.nav:not(.flip-ghost)', { hasText: 'Synced' }).first().click();
   await expect(line('Text first.')).toBeVisible();
   const holder = editor().locator('.cm-fl-image .fl-media');
-  await expect(holder.locator('.fl-media-missing-title')).toHaveText('File not found');
+  // An empty card at first: it may only be on its way.
+  await expect(holder.locator('.fl-media-missing')).toBeVisible();
+  await expect(holder.locator('.fl-media-missing-title')).toBeHidden();
   // Sync writes it, a moment after the text.
   await writeFile(join(flint, 'attachments', 'late.png'), PIXEL);
   const picture = holder.locator('img');

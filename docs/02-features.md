@@ -562,7 +562,7 @@ Details are Proposed where D-216 doesn't settle them.
 - Images render inline; videos render with a player and thumbnail.
 - **D-84:** videos are MP4, WebM and MOV, added by paste or drag (also from Explorer), playing inline with a first-frame thumbnail. A video that can't play inline (e.g. HEVC from a phone) shows a placeholder with **Open in default player**. Files dragged or pasted from Explorer that aren't media (PDF, Office documents, text) are linked as attachments the same way and open in their default app; programs and scripts are never attached or launched (MEDIA-03).
 - **D-198 (Davit):** a picture is only ever made smaller to fit, never cropped: a very wide or very tall one keeps its whole width and height (it was cut to a 64 px strip).
-- **D-222:** an attachment that isn't there ("File not found") is looked for again while it is on screen, after 1, 2, 4, 8 and 15 s and then every 30 s (**Proposed**), and shows by itself: sync brings a note's text before its pictures.
+- **D-222:** an attachment that isn't there ("File not found") is looked for again while it is on screen, after 1, 2, 4, 8 and 15 s and then every 30 s (**Proposed**), and shows by itself: sync brings a note's text before its pictures. For the first 8 s its card is empty, without "File not found", as the file may only be on its way (Davit saw it flash up); a linked file (MEDIA-03) says so at once.
 
 ### MEDIA-02 — Attachments folder with relative paths (v1)
 - Media is stored in an `attachments/` folder inside the Flint folder and referenced by **relative paths**, so moving the Flint folder never breaks images.
