@@ -844,7 +844,13 @@ h1 .count {
   color: var(--fl-text-heading-soft);
 }
 
+/* The dialog's two paragraphs. */
+.locked-pad ~ .space-dialog-titles {
+  gap: 8px;
+}
+
 .space-dialog .locked-pad {
+  align-self: flex-start;
   width: 38px;
   height: 38px;
   border-radius: 11px;
@@ -873,10 +879,16 @@ h1 .count {
   position: relative;
 }
 
+.list-header:has(.lock-now) {
+  padding-right: 120px;
+}
+
 .lock-now {
   position: absolute;
   top: 0;
   right: 0;
+  display: inline-flex;
+  align-items: center;
   gap: 7px;
   animation: locked-in var(--fl-dur-state) ease;
 }
