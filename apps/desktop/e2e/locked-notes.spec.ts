@@ -177,6 +177,7 @@ test('a PDF asks first, and none is made when the answer is no; a copy is locked
 });
 
 test('mini mode has only its title', async () => {
+  await hello('verified');
   const view = await main.evaluate(() => window.flintMain.view('party'));
   expect(view).toMatchObject({ locked: 'closed', noteText: null });
   await nav('Birthday surprise').click();
