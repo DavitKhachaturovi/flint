@@ -4012,6 +4012,12 @@ body[data-tour-step='5'] .main .row .pin-hover {
     color var(--fl-dur-fast) ease;
 }
 
+/* As wide as "Tomorrow 09:30", so the buttons beside it stand in line. */
+.overdue-to {
+  min-width: 116px;
+  justify-content: center;
+}
+
 .overdue-all {
   display: flex;
   justify-content: flex-end;

@@ -308,7 +308,7 @@ export function OverdueCard(props: {
                 </button>
                 <button
                   type="button"
-                  className="overdue-action"
+                  className="overdue-action overdue-to"
                   aria-label={`Move ${item.title} to ${nextTime(item.at, now)}`}
                   onClick={() => onMove([item])}
                 >
