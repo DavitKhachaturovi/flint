@@ -7,7 +7,7 @@ import { PageTop } from '../ui/PageTop';
 import { IconButton } from '../ui/parts';
 import { idsOf, onlyKind } from '../workspace/notes-view';
 import type { ListsSort, ListSummary } from '../workspace/views';
-import { SpaceLine, useSpaces } from './Spaces';
+import { SpaceLine, useSpaceName } from './Spaces';
 import { SyncButton } from './Sync';
 
 /** MOB-01, MOB-18: the task lists of the PC's sidebar as a screen. */
@@ -27,14 +27,14 @@ export function Lists(props: {
   readonly onSelect: (ids: ReadonlySet<string> | null) => void;
 }): ReactElement {
   const { workspace, space } = useFlint();
-  const { any, name } = useSpaces();
+  const name = useSpaceName();
   const { sort, selected, onSelect } = props;
   const all = idsOf(onlyKind(workspace.listsView(sort, space), 'tasks'));
   return (
     <View style={styles.screen}>
       <PageTop
         title="Lists"
-        space={any ? { name, onPress: props.onSpaces } : undefined}
+        space={{ name, onPress: props.onSpaces }}
         under={<SpaceLine onPress={props.onSpace} />}
         onSearch={props.onSearch}
         editing={

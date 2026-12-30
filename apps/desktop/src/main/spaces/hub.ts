@@ -13,7 +13,10 @@ import {
   gmailComposeUrl,
   inviteEmail,
   joinPageLink,
+  listIdOf,
+  PERSONAL_SPACE,
   readSpaceArchive,
+  sharedHash,
   readSpaceFile,
   readSpaceGroups,
   currentPeople,
@@ -158,6 +161,8 @@ export interface SpaceHubOptions {
   readonly log: (message: string) => void;
   /** Something the windows show changed (a space made, a status, people). */
   readonly onChange: () => void;
+  /** D-224 Q5: whether your own drive has that list and brings it here next. */
+  readonly offered?: (listId: string) => boolean;
   readonly timers?: SpaceTimers;
   readonly now?: () => number;
 }
@@ -287,6 +292,7 @@ export class SpaceHub {
       busy: this.options.busy,
       meta: this.data(space),
       member: async () => (await this.data(space).readLink())?.account.toLowerCase() ?? null,
+      ...(this.options.offered && { offered: this.options.offered }),
     });
   }
 
@@ -396,6 +402,35 @@ export class SpaceHub {
   delivered(space: string, listId: string, since: number): Promise<boolean> {
     const status = this.service.statuses().find((each) => each.space === space);
     return delivered(this.data(space), this.options.codec, listId, status?.lastSync, since);
+  }
+
+  /**
+   * D-224 Q5: a list went from one space into another: for your other devices only, so that their
+   * copies go; or it came back.
+   */
+  async noteMove(id: string, from: string, to: string, as: string): Promise<void> {
+    if (to !== PERSONAL_SPACE && (await this.syncs(to))) {
+      await this.data(to).noteMoved(as, null);
+      this.service.sendOwn(to);
+    }
+    if (from === PERSONAL_SPACE || !(await this.syncs(from))) return;
+    const base = await this.data(from)
+      .read()
+      .catch(() => null);
+    let was: string | undefined;
+    try {
+      for (const [name, text] of base ? readSpaceArchive(base, this.options.codec).lists : [])
+        if (listIdOf(name, text) === id) was = sharedHash(text);
+    } catch {
+      // (Without it, the list itself has to show that nothing is missing.)
+    }
+    await this.data(from).noteMoved(id, {
+      to,
+      at: new Date(this.now()).toISOString(),
+      ...(as !== id && { as }),
+      ...(was !== undefined && { was }),
+    });
+    this.service.sendOwn(from);
   }
 
   /** Whether that space syncs: your other devices have it, or can. */

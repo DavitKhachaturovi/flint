@@ -4,7 +4,13 @@
  * folder of space files. A file is named by its drive and its own ID together (`DriveRef`), since a
  * member reads it in someone else's drive.
  */
-import type { HttpFetch, HttpRequest, HttpResponse } from '../google/http.js';
+import {
+  bytesOf,
+  type HttpFetch,
+  type HttpRequest,
+  type HttpResponse,
+  type OnBytes,
+} from '../google/http.js';
 import { RequestPace, retryAfter } from '../google/request-pace.js';
 import { DriveError } from '../sync/index.js';
 import { fromBase64url, toBase64url } from './base64url.js';
@@ -355,9 +361,9 @@ export class OneDrive {
     return this.facts(await this.json<GraphItem>(`${this.path(ref)}?$select=${FACTS}`), ref.drive);
   }
 
-  async read(ref: DriveRef): Promise<Uint8Array> {
+  async read(ref: DriveRef, onBytes?: OnBytes): Promise<Uint8Array> {
     const response = await this.request(`${this.path(ref)}/content`, {}, true);
-    return new Uint8Array(await response.arrayBuffer());
+    return bytesOf(response, onBytes);
   }
 
   /**

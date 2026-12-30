@@ -151,6 +151,12 @@ async function open(): Promise<OpenFlint> {
     typing: isTypedIn,
     codec: phoneCodec,
     hash: phoneHash,
+    offered: (id) => {
+      const yes = sync.offers(id);
+      // (Its copy in a space goes now: the next run brings it.)
+      if (yes) setTimeout(() => void sync.request(), 1_000);
+      return yes;
+    },
     mayRun,
     mayCarry,
     log: (message) => console.log(message),

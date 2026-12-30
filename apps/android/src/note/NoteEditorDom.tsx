@@ -135,6 +135,66 @@ function placeOf(editor: EditorView): NotePlace | null {
   };
 }
 
+const WIFI = 'M3 9.5a13 13 0 0 1 18 0M6 13a8.5 8.5 0 0 1 12 0M9 16.4a4.2 4.2 0 0 1 6 0M12 19.5v.01';
+
+/** The card in a note for a picture or file that waits for Wi-Fi: what, how large, and Get now. */
+function waitingCard(
+  name: string,
+  onGet: () => void,
+): { readonly element: HTMLElement; readonly show: (what: string, share: number | null) => void } {
+  const make = (tag: string, className: string, ...inside: Node[]): HTMLElement => {
+    const element = document.createElement(tag);
+    element.className = className;
+    element.append(...inside);
+    return element;
+  };
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  icon.setAttribute('aria-hidden', 'true');
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  line.setAttribute('d', WIFI);
+  icon.append(line);
+  const title = make('div', 'title');
+  const detail = make('div', 'what');
+  const button = make('button', '');
+  button.textContent = 'Get now';
+  button.setAttribute('type', 'button');
+  button.setAttribute('aria-label', `Get ${name} on mobile data`);
+  const done = document.createElement('i');
+  const bar = make('div', 'bar', done);
+  bar.setAttribute('role', 'progressbar');
+  const element = make(
+    'div',
+    'fl-phone-wait',
+    icon,
+    make('div', 'words', title, detail),
+    button,
+    bar,
+  );
+  element.contentEditable = 'false';
+  // A tap on it is no tap in the text: no cursor, and no keyboard.
+  for (const event of ['pointerdown', 'mousedown', 'mouseup', 'touchstart', 'touchend'])
+    element.addEventListener(event, (tap) => tap.stopPropagation());
+  element.addEventListener('mousedown', (tap) => tap.preventDefault());
+  element.addEventListener('click', (tap) => {
+    tap.stopPropagation();
+    tap.preventDefault();
+  });
+  button.addEventListener('click', onGet);
+  return {
+    element,
+    show: (what, share) => {
+      const percent = Math.round((share ?? 0) * 100);
+      element.classList.toggle('loading', share !== null);
+      title.textContent =
+        share === null ? 'Waiting for Wi-Fi' : percent === 0 ? 'Loading…' : `Loading… ${percent}%`;
+      detail.textContent = `${name} · ${what}`;
+      done.style.width = `${Math.max(3, percent)}%`;
+      bar.setAttribute('aria-valuenow', String(percent));
+    },
+  };
+}
+
 function NoteEditorDom(props: {
   readonly ref: Ref<NoteEditorHandle>;
   /** The address of the folder its pictures are in, with its `/` at the end. */
@@ -179,6 +239,8 @@ function NoteEditorDom(props: {
   readonly isHere: (link: string) => Promise<boolean>;
   /** What waits for Wi-Fi, with its size; null: nothing does. And loads it (D-224 Q3). */
   readonly filesWait: string | null;
+  /** How much of it has come, while it loads. */
+  readonly filesShare: number | null;
   readonly onGetFiles: () => Promise<void>;
   readonly dom?: DOMProps;
 }): ReactElement {
@@ -188,6 +250,8 @@ function NoteEditorDom(props: {
   latest.current = props;
   /** The note in the editor: what it was opened with, and how its lines end. */
   const open = useRef<{ turn: number; saved: string; eol: '\n' | '\r\n' } | null>(null);
+  /** The pictures drawn whose file isn't here, each with what draws its card anew. */
+  const missing = useRef(new Map<HTMLElement, () => void>());
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const formats = useRef('');
 
@@ -239,13 +303,19 @@ function NoteEditorDom(props: {
             holder.classList.add('away');
             const say = (): void => note.classList.remove('waiting');
             setTimeout(say, ON_ITS_WAY_MS);
-            // On mobile data it waits for Wi-Fi: said at once, and a tap has it now (D-224 Q3).
-            const { filesWait } = latest.current;
-            if (filesWait !== null) {
-              say();
-              note.textContent = `Waiting for Wi-Fi · ${filesWait} · Get now`;
-              holder.classList.add('wifi');
-            }
+            // On mobile data it waits for Wi-Fi: said at once, with a button for it (D-224 Q3).
+            const card = waitingCard(name, () => void latest.current.onGetFiles());
+            const dress = (): void => {
+              const { filesWait, filesShare } = latest.current;
+              const waits = filesWait !== null;
+              holder.classList.toggle('wifi', waits);
+              holder.classList.toggle('away', !waits);
+              const shown = waits ? card.element : note;
+              if (holder.firstChild !== shown) holder.replaceChildren(shown);
+              if (waits) card.show(filesWait, filesShare);
+            };
+            dress();
+            missing.current.set(holder, dress);
             void latest.current.isHere(link).then((here) => {
               if (here) {
                 say();
@@ -253,8 +323,9 @@ function NoteEditorDom(props: {
               }
               lookAgain({
                 exists: () => latest.current.isHere(link),
-                shown: () => note.isConnected,
+                shown: () => holder.isConnected,
                 found: () => {
+                  missing.current.delete(holder);
                   holder.classList.remove('away', 'wifi');
                   holder.classList.add('found');
                   holder.replaceChildren(picture(source));
@@ -278,21 +349,7 @@ function NoteEditorDom(props: {
         }
         holder.addEventListener('click', (event) => {
           event.preventDefault();
-          if (holder.classList.contains('wifi')) {
-            if (holder.textContent !== 'Loading…') {
-              const before = holder.textContent;
-              holder.firstElementChild?.replaceChildren('Loading…');
-              // (Once it is there the picture takes its place; else it can be asked for again.)
-              void latest.current
-                .onGetFiles()
-                .finally(
-                  () =>
-                    holder.classList.contains('wifi') &&
-                    holder.firstElementChild?.replaceChildren(before ?? ''),
-                );
-            }
-            return;
-          }
+          if (holder.classList.contains('wifi')) return;
           void latest.current.onOpenFile(link);
         });
         return holder;
@@ -300,6 +357,14 @@ function NoteEditorDom(props: {
     });
     void latest.current.onStart();
   }, []);
+
+  // What waits, or how much of it has come, changed: each card in the note says so.
+  const { filesWait, filesShare } = props;
+  useEffect(() => {
+    for (const [holder, dress] of missing.current)
+      if (holder.isConnected) dress();
+      else missing.current.delete(holder);
+  }, [filesWait, filesShare]);
 
   // A change from outside (another device's): the parts that differ, the cursor stays where it is.
   const { outside, device } = props;
@@ -642,6 +707,27 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 }
 .fl-phone-media.away { background: none; color: var(--fl-text-muted); box-shadow: none; border: 1px dashed var(--fl-edge-chip); }
 .fl-phone-media.away > .waiting { visibility: hidden; }
+/* D-224 Q3: a picture that waits for Wi-Fi, with a button of its own (mockup 24, screen 5). */
+.fl-phone-media.wifi { display: block; margin: 6px 0; }
+.fl-phone-wait {
+  position: relative; display: flex; align-items: center; gap: 12px; padding: 14px; overflow: hidden;
+  border-radius: 14px; background: var(--fl-ground-card); box-shadow: inset 0 0 0 1px var(--fl-edge-card);
+  user-select: none; -webkit-user-select: none; caret-color: transparent;
+}
+.fl-phone-wait svg { flex: 0 0 auto; width: 18px; height: 18px; fill: none; stroke: var(--fl-text-secondary); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.fl-phone-wait .words { flex: 1; min-width: 0; }
+.fl-phone-wait .title { font-size: 14.5px; line-height: 20px; font-weight: 500; color: var(--fl-text-body); }
+.fl-phone-wait .what { margin-top: 2px; font-size: 12.5px; line-height: 17px; color: var(--fl-text-muted); overflow-wrap: anywhere; }
+.fl-phone-wait button {
+  flex: 0 0 auto; min-height: 40px; padding: 0 14px; border: 0; border-radius: 10px; font: inherit;
+  font-size: 14px; font-weight: 600; background: var(--fl-strong-bg); color: var(--fl-strong-fg);
+}
+.fl-phone-wait button:active { opacity: 0.7; }
+.fl-phone-wait .bar { position: absolute; left: 14px; right: 14px; bottom: 6px; height: 3px; border-radius: 2px; overflow: hidden; background: var(--fl-edge-chip); opacity: 0; }
+.fl-phone-wait .bar > i { display: block; width: 3%; height: 100%; border-radius: 2px; background: var(--fl-text-primary); }
+.fl-phone-wait.loading .bar { opacity: 1; }
+.fl-phone-wait.loading button { display: none; }
+@media (prefers-reduced-motion: no-preference) { .fl-phone-wait .bar { transition: opacity 160ms ease; } .fl-phone-wait .bar > i { transition: width 200ms ease; } }
 @media (prefers-reduced-motion: no-preference) { .fl-phone-media.away > :not(.waiting), .fl-phone-media.found img { animation: fl-phone-in 160ms ease; } }
 .fl-phone-media.video { position: relative; padding: 0; background: none; box-shadow: none; }
 .fl-phone-media.video::after {

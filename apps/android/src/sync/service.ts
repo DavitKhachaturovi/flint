@@ -182,6 +182,16 @@ export class SyncService {
   private account: SyncAccount | null = null;
   private engine: SyncEngine | null = null;
   private filesOnce = false;
+  /** How much of the pictures and files that come has come, 0 to 1; null: none are being loaded. */
+  filesShare: number | null = null;
+
+  private shared(share: number | null): void {
+    const before = this.filesShare;
+    if (share === before) return;
+    if (share !== null && before !== null && share - before < 0.02 && share < 1) return;
+    this.filesShare = share;
+    for (const listener of this.listeners) listener();
+  }
   private drive: (Drive & Partial<Changes>) | null = null;
   private phase: SyncPhase = 'disconnected';
   private problem: SyncProblem | null = null;
@@ -331,6 +341,7 @@ export class SyncService {
       folderName: this.options.folderName,
       app: this.options.app,
       attachments: () => this.filesOnce || (this.options.mayCarry?.() ?? true),
+      onShare: (share) => inCharge() && this.shared(share),
       save: () => (inCharge() ? this.options.store.writeState(state) : Promise.resolve()),
     });
   }
@@ -457,6 +468,7 @@ export class SyncService {
       await this.request();
     } finally {
       this.filesOnce = false;
+      this.shared(null);
     }
   }
 
@@ -1212,6 +1224,12 @@ export class SyncService {
     this.emit();
     return was;
   }
+
+  /** D-224 Q5: your own drive has that list, and it comes here once no space here has it. */
+  offers = (listId: string): boolean =>
+    this.state.mode === 'everything' &&
+    !this.state.stopped.includes(listId) &&
+    this.report?.remoteOnly.some((item) => item.listId === listId) === true;
 
   /** D-224 Q5: a space changed here: a list that moved there on another device may have come. */
   spacesChanged(): void {

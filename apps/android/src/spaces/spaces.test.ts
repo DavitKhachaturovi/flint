@@ -74,6 +74,8 @@ class Device {
   ownRun: () => Promise<void> = () => Promise.resolve();
   private readonly who: string;
   accounts: readonly string[];
+  /** What its own drive has and would bring. */
+  readonly offers = new Set<string>();
   /** The files it read at the provider. */
   readonly reads: string[] = [];
 
@@ -111,6 +113,7 @@ class Device {
       hash: sha256,
       mayRun: () => this.may.run,
       mayCarry: () => this.may.carry,
+      offered: (id) => this.offers.has(id),
       timers: still,
       now: () => NOW.getTime() + clock.ahead,
     });
@@ -1198,4 +1201,156 @@ describe('moving a list between spaces (SPACE-07, D-224 Q4)', () => {
       { numRuns: Math.max(60, Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 2000) / 20)) },
     );
   }, 120_000);
+});
+
+describe('a list moved between spaces, on your other devices (D-224 Q5)', () => {
+  /** Alex's phone and PC with "Home" (Sam is in it) and "Work" (only Alex); "Plans" is in Home. */
+  const both = async () => {
+    const { cloud, pc, linked, space } = await home([SAM]);
+    const sam = await linked('SAM-PC', SAM);
+    const mine = cloud.as(ALEX);
+    const files = await mine.create(
+      'Work.flintfiles',
+      FILES_MIME_TYPE,
+      writeFilesArchive({ index: new Map(), data: new Map() }, codec),
+    );
+    const meta = JSON.stringify({ flint: 1, id: 's-work1', name: 'Work', files: files.id });
+    const work = await mine.create(
+      'Work.flintspace',
+      SPACE_MIME_TYPE,
+      writeSpaceArchive({ lists: new Map(), meta: new Map([['space.json', meta]]) }, codec),
+    );
+    const again = async (device: Device, name: string): Promise<Device> => {
+      device.kept.flint.set('Spaces/Work/.flint/space.json', meta);
+      await new PhoneSpaceData(device.kept.sync, 's-work1').writeLink({
+        space: 's-work1',
+        provider: 'google',
+        account: ALEX,
+        fileId: work.id,
+        filesId: files.id,
+      });
+      return Device.open(name, cloud, ALEX, device.kept);
+    };
+    const phoneFirst = await Device.open('PHONE', cloud);
+    const [offer] = phoneFirst.spaces.offers;
+    if (offer) await phoneFirst.spaces.add(offer);
+    const phone = await again(phoneFirst, 'PHONE');
+    const desk = await again(pc, 'PC');
+    await settle(phone, desk, sam);
+    return { cloud, sam, phone, pc: desk, space };
+  };
+  const at = (device: Device, space: string, name = 'Groceries'): string | undefined =>
+    device.kept.flint.texts.get(`Spaces/${space}/${name}.md`);
+  const trash = (device: Device): string[] =>
+    [...device.kept.flint.texts.keys()].filter((path) => path.includes('/trash/'));
+  const later = async (...devices: readonly Device[]): Promise<void> => {
+    clock.ahead += MOVE_UNDO_MS;
+    await settle(...devices);
+  };
+
+  it('leaves the space it was in there too, and stays with the others in it', async () => {
+    const { phone, pc, sam } = await both();
+    await phone.moves.move('gro1', 's-work1', NOW);
+    await later(phone, pc, sam);
+    expect([at(pc, 'Work') !== undefined, at(pc, 'Home')]).toEqual([true, undefined]);
+    expect(trash(pc)).toHaveLength(1);
+    expect(at(sam, 'Home')).toContain('Milk');
+    expect(trash(sam)).toEqual([]);
+    // Back again, with new IDs, and on: never a second one of it.
+    const back = await phone.moves.move('gro1', 's-home1', NOW);
+    expect(back?.listId).not.toBe('gro1');
+    await later(phone, pc, sam);
+    expect([at(pc, 'Work'), at(pc, 'Home') !== undefined]).toEqual([undefined, true]);
+    expect(trash(pc)).toHaveLength(2);
+  });
+
+  it('stays until the list is there, and goes then', async () => {
+    const { phone, pc } = await both();
+    await phone.moves.move('gro1', 's-work1', NOW);
+    clock.ahead += MOVE_UNDO_MS;
+    await phone.spaces.sync.request('s-home1');
+    // The PC hears of Home first.
+    pc.spaces.sync.accountGap('nobody');
+    await pc.spaces.sync.request('s-home1');
+    await pc.spaces.sync.request('s-home1');
+    expect(at(pc, 'Home')).toContain('Milk');
+    await settle(phone, pc);
+    expect([at(pc, 'Home'), at(pc, 'Work') !== undefined]).toEqual([undefined, true]);
+  });
+
+  it('stays when it says something the moved list doesn’t', async () => {
+    const { phone, pc } = await both();
+    // Up from the PC, and not seen by the phone yet.
+    await pc.flint.capture('Tea', 'gro1', NOW);
+    await pc.run();
+    await phone.moves.move('gro1', 's-work1', NOW);
+    await later(phone, pc);
+    await later(phone, pc);
+    expect(at(phone, 'Work')).not.toContain('Tea');
+    expect(at(pc, 'Home')).toContain('Tea');
+    expect(trash(pc)).toEqual([]);
+  });
+
+  it('goes when it was changed where it went, or was tidied by hand there', async () => {
+    const { phone, pc } = await both();
+    await phone.moves.move('gro1', 's-work1', NOW);
+    await phone.flint.setDone('mi01', true, NOW);
+    await phone.flint.deleteTask('eg01', NOW);
+    await later(phone, pc);
+    expect([at(pc, 'Home'), at(pc, 'Work')?.includes('[x] Milk')]).toEqual([undefined, true]);
+  });
+
+  it('cleans up one from before this, when nothing in it would be missing', async () => {
+    const { phone, pc, sam } = await both();
+    await phone.moves.move('gro1', 's-work1', NOW);
+    // (A phone that doesn't write where it went.)
+    phone.kept.sync.texts.delete('spaces/s-home1/moved.json');
+    await later(phone, pc, sam);
+    expect([at(pc, 'Home'), at(pc, 'Work') !== undefined]).toEqual([undefined, true]);
+    expect(at(sam, 'Home')).toContain('Milk');
+  });
+
+  it('is nobody’s business but yours: what another takes out stays with you', async () => {
+    const { phone, pc, sam } = await both();
+    await sam.moves.move('gro1', 'personal', NOW);
+    await later(sam, phone, pc);
+    for (const device of [phone, pc]) {
+      expect(at(device, 'Home')).toContain('Milk');
+      expect(trash(device)).toEqual([]);
+    }
+    // And where you moved a list is in no file the others can read.
+    const mine = await both();
+    await mine.phone.moves.move('gro1', 's-work1', NOW);
+    await later(mine.phone);
+    const { content } = await mine.cloud.as(SAM).read(mine.space);
+    const { meta } = readSpaceArchive(content, codec);
+    expect(meta.get('removed.json')).toContain('gro1');
+    expect([...meta.values()].join('\n')).not.toContain('s-work1');
+  });
+
+  it('goes to your own lists: once your own drive brings it, and not before', async () => {
+    const { phone, pc } = await both();
+    await phone.moves.move('gro1', 'personal', NOW);
+    await later(phone, pc);
+    expect(at(pc, 'Home')).toContain('Milk');
+    pc.offers.add('gro1');
+    await settle(pc);
+    expect(at(pc, 'Home')).toBeUndefined();
+    expect(trash(pc)).toHaveLength(1);
+  });
+
+  it('is undone without a trace, and later by hand too', async () => {
+    const { phone, pc, sam } = await both();
+    await phone.moves.move('gro1', 's-work1', NOW);
+    await phone.flint.undo(NOW);
+    await later(phone, pc, sam);
+    for (const device of [phone, pc, sam]) {
+      expect(at(device, 'Home')).toContain('Milk');
+      expect(at(device, 'Work')).toBeUndefined();
+      expect(trash(device)).toEqual([]);
+    }
+    await sam.flint.capture('Tea', 'gro1', NOW);
+    await settle(sam, phone, pc);
+    expect(at(pc, 'Home')).toContain('Tea');
+  });
 });

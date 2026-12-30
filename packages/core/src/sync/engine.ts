@@ -245,6 +245,8 @@ export interface EngineOptions {
    * held back is looked at again on every later run. Always, unless said.
    */
   readonly attachments?: () => boolean;
+  /** How much of the attachments that come here has come, 0 to 1; null: none are being loaded. */
+  readonly onShare?: (share: number | null) => void;
   /** Saves the state now (before a write, so a PC that stops finishes its check next time). */
   readonly save?: () => Promise<void>;
   readonly random?: () => number;
@@ -374,6 +376,7 @@ export class SyncEngine {
   private readonly metaCache = new Map<string, { id: string; revision: string; text: string }>();
 
   private readonly attachmentsNow: () => boolean;
+  private readonly onShare: ((share: number | null) => void) | undefined;
 
   constructor(options: EngineOptions) {
     this.drive = timed(options.drive, options.state, () => options.local.now());
@@ -385,6 +388,7 @@ export class SyncEngine {
     this.random = options.random;
     this.save = options.save ?? (() => Promise.resolve());
     this.attachmentsNow = options.attachments ?? (() => true);
+    this.onShare = options.onShare;
   }
 
   /**
@@ -2821,13 +2825,27 @@ export class SyncEngine {
       out.heldBack.splice(0, Infinity, ...waiting);
       missing.length = uploads.length = 0;
     }
+    const total = missing.reduce((sum, { size }) => sum + size, 0);
+    const arrived = new Map<string, number>();
+    const came = (name: string, bytes: number): void => {
+      arrived.set(name, bytes);
+      const sum = [...arrived.values()].reduce((all, each) => all + each, 0);
+      this.onShare?.(total > 0 ? sum / total : 1);
+    };
+    if (missing.length > 0) this.onShare?.(0);
     await each(missing, READS_AT_ONCE, async (there) => {
       const name = there.flintId;
       // (Wi-Fi may be gone since the run began.)
       if (!this.attachmentsNow()) return void left.add(name);
-      await local.writeAttachment(name, await drive.read(there));
+      const content = await drive.read(
+        there,
+        this.onShare && ((bytes) => came(name, Math.min(bytes, there.size))),
+      );
+      came(name, there.size);
+      await local.writeAttachment(name, content);
       state.attachments[name] = { fileId: there.id, revision: there.revision };
     });
+    if (total > 0) this.onShare?.(null);
     uploads.sort((a, b) => a.size - b.size);
     /** They go up only once every text has room. */
     let room = !full;

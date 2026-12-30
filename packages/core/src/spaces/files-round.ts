@@ -65,6 +65,8 @@ export interface UnreadableFiles {
 export interface FilesRoundOptions {
   /** Kept by the caller between rounds. */
   readonly unreadable?: UnreadableFiles;
+  /** How much of the `.flintfiles` has come, 0 to 1; only while it is loaded. */
+  readonly onShare?: (share: number) => void;
   readonly store: SpaceStore;
   /** The space's `.flintfiles` at the provider. */
   readonly fileId: string;
@@ -163,7 +165,12 @@ export async function filesRound(options: FilesRoundOptions): Promise<FilesRound
   if (info.revision !== synced.revision) {
     const { unreadable } = options;
     if (unreadable && unreadable.revision === info.revision) throw unreadable.error;
-    const read = await store.read(fileId);
+    const { onShare } = options;
+    onShare?.(0);
+    const read = await store.read(
+      fileId,
+      onShare && ((bytes) => onShare(info.size > 0 ? Math.min(1, bytes / info.size) : 1)),
+    );
     try {
       current = readFilesArchive(read.content, codec, hash);
     } catch (error) {

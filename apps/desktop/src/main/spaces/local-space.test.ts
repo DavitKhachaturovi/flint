@@ -342,3 +342,55 @@ describe('a list moved out, during its Undo (D-190 Q15, the S3 review)', () => {
     expect(await alex.data.readMeta('removed.json')).toBeNull();
   });
 });
+
+describe('a list you took out on another device (D-224 Q5)', () => {
+  const PLANS = list('gro1', '- [ ] Eggs [id:: eg01]\n');
+  /** Alex's laptop took Groceries out of Home; their PC and Sam's hear of it. */
+  const takenOut = async () => {
+    const { cloud, id, alex, sam } = await members();
+    const laptop = await pc('ALEX-LAPTOP', 'alex@example.com', cloud, id);
+    await alex.edit('Groceries', PLANS);
+    for (const each of [alex, laptop, sam]) await each.round();
+    await laptop.data.writeUnsharing(new Map([['gro1', Date.now() - 1]]));
+    await laptop.workspace.moveToSpace('gro1', 'personal', new Date());
+    for (const each of [laptop, alex, sam]) await each.round();
+    const made = await alex.workspace.createSpace('Work', 's-work1');
+    if (!made.ok) throw new Error(made.problem);
+    /** What the space it went to brings to Alex's PC. */
+    const arrives = async (text: string) => {
+      const path = join(root, 'ALEX-PC', 'Flint', 'Spaces', 'Work', 'Groceries.md');
+      await writeFile(path, text);
+      await alex.workspace.syncWritten(path);
+    };
+    return { alex, sam, arrives };
+  };
+
+  it('its copy goes to the Trash once the list is where it went; the others keep theirs', async () => {
+    const { alex, sam, arrives } = await takenOut();
+    await alex.round();
+    expect(await alex.file('Groceries')).toBe(PLANS);
+    await arrives(PLANS);
+    await alex.round();
+    await expect(alex.file('Groceries')).rejects.toThrow();
+    const trash = await readdir(join(alex.space, '.flint', 'trash'));
+    expect(trash.filter((name) => name.includes('Groceries'))).toHaveLength(1);
+    expect((await alex.data.readDetached()).size).toBe(0);
+    await sam.round();
+    expect(await sam.file('Groceries')).toBe(PLANS);
+  });
+
+  it('a copy that says more than the moved list stays, and one being typed in waits', async () => {
+    const { alex, arrives } = await takenOut();
+    await alex.edit('Groceries', list('gro1', '- [ ] Eggs [id:: eg01]\n- [ ] Tea [id:: te01]\n'));
+    await arrives(PLANS);
+    await alex.round();
+    expect(await alex.file('Groceries')).toContain('Tea');
+    await alex.edit('Groceries', PLANS);
+    alex.busy.add(alex.workspace.listAt(join(alex.space, 'Groceries.md')) ?? '');
+    await alex.round();
+    expect(await alex.file('Groceries')).toBe(PLANS);
+    alex.busy.clear();
+    await alex.round();
+    await expect(alex.file('Groceries')).rejects.toThrow();
+  });
+});

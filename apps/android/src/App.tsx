@@ -1892,7 +1892,9 @@ function Sheets(props: {
     case 'mobileData':
       return <MobileSheet onClose={onClose} />;
     case 'spaces':
-      return <SpacesSheet onClose={onClose} />;
+      return (
+        <SpacesSheet onClose={onClose} onAccount={(key) => onSheet({ kind: 'account', key })} />
+      );
     case 'account':
       return <AccountSheet account={sheet.key} onClose={onClose} />;
     case 'space':

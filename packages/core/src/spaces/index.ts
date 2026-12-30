@@ -53,6 +53,7 @@ export {
   type MineFile,
   type MineRead,
 } from './mine-file.js';
+export { copyMayGo, mergeMoved, readMoved, sharedHash, type MovedTo } from './moved-copies.js';
 export {
   FILES_MIME_TYPE,
   MINE_MIME_TYPE,

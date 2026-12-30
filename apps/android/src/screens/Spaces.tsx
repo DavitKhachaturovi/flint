@@ -14,17 +14,10 @@ import { Sheet } from '../ui/Sheet';
 import { SpaceLetter } from '../ui/SpaceLetter';
 import { megabytes } from '../ui/waiting';
 
-/** Whether there is anything to switch between: without it the tabs keep their names. */
-export function useSpaces(): {
-  readonly any: boolean;
-  /** The name of the space shown; null: your own. */
-  readonly name: string | null;
-} {
+/** The name of the space Lists and Notes show; null: your own. */
+export function useSpaceName(): string | null {
   const { spaces, space } = useFlint();
-  return {
-    any: spaces.view.length > 0 || spaces.offers.length > 0,
-    name: spaces.view.find(({ id }) => id === space)?.name ?? null,
-  };
+  return spaces.view.find(({ id }) => id === space)?.name ?? null;
 }
 
 /** What deleting lists says: who else loses them (SPACE-04). They can be in one space only. */
@@ -230,8 +223,15 @@ function SpaceRow(props: {
 }
 
 /** SPACE-11, mockup 24: your own lists and the spaces; those not here yet wait to be added. */
-export function SpacesSheet(props: { readonly onClose: () => void }): ReactElement {
-  const { spaces, space, showSpace, say, syncView } = useFlint();
+export function SpacesSheet(props: {
+  readonly onClose: () => void;
+  /** An account in Settings, or null for another one. */
+  readonly onAccount: (key: string | null) => void;
+}): ReactElement {
+  const { spaces, space, showSpace, say, syncView, accounts } = useFlint();
+  // Microsoft's spaces are off until they are turned on, as it then opens all its files (Q2).
+  const off = accounts.list().find((account) => !account.spaces);
+  const none = spaces.view.length === 0 && spaces.offers.length === 0;
   const [adding, setAdding] = useState<string | null>(null);
   const choose = (id: string) => (): void => {
     tick();
@@ -297,6 +297,27 @@ export function SpacesSheet(props: { readonly onClose: () => void }): ReactEleme
             </SpaceRow>
           )}
         </Rows>
+        {none && (
+          <Text style={styles.none}>
+            {off
+              ? `The spaces of ${off.address} are off on this phone.`
+              : 'Spaces keep lists apart, or share them with others. Make one in Flint on your PC, and it shows up here.'}
+          </Text>
+        )}
+        {off && (
+          <View style={styles.turnOn}>
+            <Button
+              label={`Turn on spaces in ${driveOf(off.key)}`}
+              {...(none && { primary: true })}
+              onPress={() => props.onAccount(off.key)}
+            />
+          </View>
+        )}
+        {none && (
+          <View style={styles.turnOn}>
+            <Button label="Add an account…" onPress={() => props.onAccount(null)} />
+          </View>
+        )}
       </ScrollView>
     </Sheet>
   );
@@ -333,6 +354,15 @@ const styles = StyleSheet.create({
   grow: { flex: 1, minWidth: 0 },
   name: { fontFamily: font.medium, fontSize: size.body, color: color.textPrimary },
   detail: { marginTop: 3, fontFamily: font.regular, fontSize: 12.5, color: color.textMuted },
+  none: {
+    marginTop: 6,
+    marginHorizontal: 12,
+    fontFamily: font.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    color: color.textSecondary,
+  },
+  turnOn: { marginTop: 12, marginHorizontal: 6 },
   cap: {
     marginTop: 16,
     marginBottom: 4,

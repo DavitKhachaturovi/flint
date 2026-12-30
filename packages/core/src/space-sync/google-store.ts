@@ -64,10 +64,10 @@ export function googleSpaceStore(options: GoogleStoreOptions): SpaceStore {
   return {
     conditionalWrites: false,
     info: (fileId) => call(async () => ref(await drive.spaceFacts(fileId))),
-    read: (fileId) =>
+    read: (fileId, onBytes) =>
       call(async () => {
         const facts = ref(await drive.spaceFacts(fileId));
-        const content = await drive.readSpaceFile(fileId);
+        const content = await drive.readSpaceFile(fileId, onBytes);
         return { ref: facts, content };
       }),
     write: (fileId, content, expect) =>

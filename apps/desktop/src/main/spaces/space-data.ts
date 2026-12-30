@@ -17,7 +17,13 @@ import type {
   SpaceMetaName,
   WriteJournal,
 } from '@flint/core/spaces';
-import { SPACE_META, readPendingWrite } from '@flint/core/spaces';
+import {
+  SPACE_META,
+  readMineFile,
+  readMoved,
+  readPendingWrite,
+  type MovedTo,
+} from '@flint/core/spaces';
 import { readSpaceLink, sharedName, type SpaceLink } from '@flint/core/space-sync';
 import { writeFileAtomic } from '../storage/atomic.js';
 import { accountKey } from './accounts.js';
@@ -229,6 +235,41 @@ export class SpaceData implements SpaceBase, SpaceMetaStore, MineState, FilesSta
   /** Its name for everyone, when it has another on this PC (kept with the link, D-195). */
   async readSharedName(): Promise<string | null> {
     return sharedName(await this.readLink());
+  }
+
+  /** D-224 Q5: lists taken out of the space on this PC, and where they went. */
+  async readMovedHere(): Promise<ReadonlyMap<string, MovedTo>> {
+    try {
+      const text = (await readOrNull(join(this.folder, 'moved.json')))?.toString('utf8') ?? '{}';
+      const { moved } = JSON.parse(text) as { moved?: unknown };
+      return readMoved(moved, (at) => (typeof at === 'string' ? at : null));
+    } catch {
+      return new Map();
+    }
+  }
+
+  /** What all your devices took out of it, as last synced. */
+  async readMovedAll(): Promise<ReadonlyMap<string, MovedTo>> {
+    const text = await this.readMine();
+    const read = text === null ? null : readMineFile(text, basename(this.folder), new Date());
+    return (read?.kind === 'ok' ? read.file.moved : undefined) ?? new Map<string, MovedTo>();
+  }
+
+  /** One change at a time (`unsharingTurn`). `null`: it is back. */
+  noteMoved(id: string, move: MovedTo | null): Promise<void> {
+    const space = basename(this.folder);
+    return unsharingTurn(space, async () => {
+      const moved = new Map(await this.readMovedHere());
+      if (move) moved.set(id, move);
+      else if (moved.has(id) || (await this.readMovedAll()).has(id))
+        // (Said, not left out: your other devices may have heard of it already.)
+        moved.set(id, { to: space, at: new Date().toISOString() });
+      else return;
+      await this.save(
+        join(this.folder, 'moved.json'),
+        `${JSON.stringify({ flint: 1, moved: Object.fromEntries(moved) }, null, 2)}\n`,
+      );
+    });
   }
 
   async readDetached(): Promise<Map<string, { by: string; at: number }>> {

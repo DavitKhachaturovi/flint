@@ -69,7 +69,11 @@ export interface SpaceStore {
    */
   readonly conditionalWrites: boolean;
   info(fileId: string): Promise<SpaceFileRef>;
-  read(fileId: string): Promise<{ readonly ref: SpaceFileRef; readonly content: Uint8Array }>;
+  /** `onBytes`: told how much has come, where the provider's client can say. */
+  read(
+    fileId: string,
+    onBytes?: (bytes: number) => void,
+  ): Promise<{ readonly ref: SpaceFileRef; readonly content: Uint8Array }>;
   /** Writes the file whole. Throws `changed` when its revision is no longer `expect`. */
   write(fileId: string, content: Uint8Array, expect: string): Promise<SpaceFileRef>;
   /** The file's stored revisions, oldest first (kept 30 days by Drive). */

@@ -17,7 +17,13 @@ import {
   type RemoteVersion,
 } from '../sync/index.js';
 import { decodeUtf8, encodeUtf8 } from '../sync/utf8.js';
-import type { HttpFetch, HttpRequest, HttpResponse } from './http.js';
+import {
+  bytesOf,
+  type HttpFetch,
+  type HttpRequest,
+  type HttpResponse,
+  type OnBytes,
+} from './http.js';
 import { RequestPace, retryAfter } from './request-pace.js';
 
 /** What every platform Flint runs on has beside the language (core has no DOM and no Node types). */
@@ -500,11 +506,11 @@ export class GoogleDrive implements Drive {
     return out;
   }
 
-  async read(file: Pick<RemoteFile, 'id'>): Promise<Uint8Array> {
+  async read(file: Pick<RemoteFile, 'id'>, onBytes?: OnBytes): Promise<Uint8Array> {
     const response = await this.request(
       `${DRIVE_API}/files/${encodeURIComponent(file.id)}?alt=media`,
     );
-    return new Uint8Array(await response.arrayBuffer());
+    return bytesOf(response, onBytes);
   }
 
   /** A list's revision is its content's MD5 (`remote`). */
@@ -732,11 +738,11 @@ export class GoogleDrive implements Drive {
   }
 
   /** A space file's bytes. */
-  async readSpaceFile(fileId: string): Promise<Uint8Array> {
+  async readSpaceFile(fileId: string, onBytes?: OnBytes): Promise<Uint8Array> {
     const response = await this.request(
       `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`,
     );
-    return new Uint8Array(await response.arrayBuffer());
+    return bytesOf(response, onBytes);
   }
 
   /** Writes a space file whole; returns its new revision. (The write-gap repair, D-190 Q9, is S2.) */

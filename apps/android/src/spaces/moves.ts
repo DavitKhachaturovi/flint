@@ -190,7 +190,11 @@ export class SpaceMoves {
         spaces.sync.hold(to, MOVE_UNDO_MS);
         if (there !== movedId) workspace.arriving.set(to, movedId, due);
         // (Once it is there again: before that it would read as deleted.)
-        else if (!first) await data.changeUnsharing((unsharing) => void unsharing.delete(movedId));
+        else if (!first) {
+          await data.changeUnsharing((unsharing) => void unsharing.delete(movedId));
+          await data.noteMoved(movedId, null);
+          spaces.sync.sendOwn(to);
+        }
       }
       if (from === PERSONAL_SPACE) return;
       spaces.sync.hold(from, MOVE_UNDO_MS);
@@ -201,8 +205,18 @@ export class SpaceMoves {
       }
       const data = this.data(from);
       const link = await data.readLink();
-      if (link && link.extra?.['ended'] === undefined)
-        await data.changeUnsharing((unsharing) => void unsharing.set(id, due));
+      if (!link || link.extra?.['ended'] !== undefined) return;
+      await data.changeUnsharing((unsharing) => void unsharing.set(id, due));
+      if (first) return;
+      // For your other devices only: where it went, so that their copies go (D-224 Q5).
+      const was = await spaces.lastHash(from, id);
+      await data.noteMoved(id, {
+        to,
+        at: new Date(this.now()).toISOString(),
+        ...(movedId !== id && { as: movedId }),
+        ...(was !== undefined && { was }),
+      });
+      spaces.sync.sendOwn(from);
     };
   }
 

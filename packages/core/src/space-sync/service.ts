@@ -25,6 +25,7 @@ import {
   type LocalFiles,
   type LocalSpace,
   type MineState,
+  type MovedTo,
   type SpaceBase,
   type SpaceDevice,
   type SpaceMetaName,
@@ -65,6 +66,8 @@ export interface SpaceSyncData extends SpaceBase, MineState, FilesState {
   readMeta(name: SpaceMetaName): Promise<string | null>;
   writeMeta(name: SpaceMetaName, text: string): Promise<void>;
   writeLink(link: SpaceLink): Promise<void>;
+  /** D-224 Q5: lists taken out of the space on this device, and where they went. */
+  readMovedHere?(): Promise<ReadonlyMap<string, MovedTo>>;
   readonly mineJournal: WriteJournal;
 }
 
@@ -109,6 +112,8 @@ export interface SpaceSyncOptions {
    * Wi-Fi). What is held back goes with the first round that may. Always, unless said.
    */
   readonly attachmentsNow?: () => boolean;
+  /** How much of a space's pictures file has come, 0 to 1; null: it isn't being loaded. */
+  readonly onFiles?: (space: string, share: number | null) => void;
   /** Whether anything may sync now; a round asked for meanwhile is not run. Always, unless said. */
   readonly mayRun?: () => boolean;
   /** What this device is called in a sentence: `this PC` unless said. */
@@ -363,6 +368,12 @@ export class SpaceSyncService {
       }
   }
 
+  /** Your own part of a space changed here (a list went elsewhere): the next round sends it. */
+  sendOwn(space: string): void {
+    const runner = this.runners.get(space);
+    if (runner) runner.fullNext = true;
+  }
+
   /** Get now (D-224 Q3): a space's pictures and files with a round of their own, on any network. */
   /** Whether they were had. */
   async getFiles(space: string): Promise<boolean> {
@@ -529,7 +540,7 @@ export class SpaceSyncService {
           runner.link = { ...runner.link, mineId: mineFile.id };
           await data.writeLink(runner.link);
         }
-        return mineRound({
+        return await mineRound({
           store,
           fileId: mineFile.id,
           space,
@@ -537,6 +548,7 @@ export class SpaceSyncService {
           state: data,
           now: () => new Date(this.now()),
           journal: data.mineJournal,
+          ...(data.readMovedHere && { moved: await data.readMovedHere() }),
           // D-190 Q23: your other devices find the space through this file.
           about: {
             name: sharedName(runner.link) ?? name,
@@ -562,7 +574,10 @@ export class SpaceSyncService {
               hash: this.options.hash,
               member: runner.link.account,
               unreadable: runner.unreadable,
-            })
+              ...(this.options.onFiles && {
+                onShare: (share) => this.options.onFiles?.(space, share),
+              }),
+            }).finally(() => this.options.onFiles?.(space, null))
           : null;
       if (yours !== null) return await this.failed(runner, store, yours, name, 'yours');
       runner.fullAt = this.now();
@@ -599,7 +614,11 @@ export class SpaceSyncService {
         `space ${space}: ${changed} lists changed here, ${fields} with your fields, ${moved} attachments moved${text.uploaded ? ', uploaded' : ''}`,
       );
     // Lists changed here during the round: their turn comes in a moment.
-    if (text.skipped.length > 0 || (mine?.skipped.length ?? 0) > 0) this.soon(runner);
+    if (text.skipped.length > 0 || (mine?.skipped.length ?? 0) > 0 || mine?.moved)
+      this.soon(runner);
+    // A list that came here may be one that left another space: the copy there goes next.
+    if (text.created.length > 0)
+      for (const other of this.runners.values()) if (other !== runner) this.soon(other);
   }
 
   /** A round stopped: its status, and whether and when to try again. */

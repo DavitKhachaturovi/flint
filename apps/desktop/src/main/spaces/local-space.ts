@@ -23,6 +23,9 @@ import {
   writeSpaceGroups,
   writeSpaceItems,
   withUnshared,
+  copyMayGo,
+  PERSONAL_SPACE,
+  type MovedTo,
   type SpaceRemoval,
   type ItemTimes,
   type SpaceItem,
@@ -52,6 +55,8 @@ export interface SpaceMetaStore {
   /** D-190 Q15: lists another member took out, kept here out of the space's sync. */
   readDetached?(): Promise<Map<string, { by: string; at: number }>>;
   writeDetached?(detached: ReadonlyMap<string, { by: string; at: number }>): Promise<void>;
+  /** D-224 Q5: what your devices took out of the space, and where it went. */
+  readMovedAll?(): Promise<ReadonlyMap<string, MovedTo>>;
 }
 
 export interface FolderSpaceOptions {
@@ -63,6 +68,8 @@ export interface FolderSpaceOptions {
   readonly meta: SpaceMetaStore;
   /** This member's address (the space's account here): who took a list out (Q15). */
   readonly member?: () => Promise<string | null>;
+  /** D-224 Q5: whether your own drive has that list and brings it here next. */
+  readonly offered?: (listId: string) => boolean;
   readonly now?: () => number;
 }
 
@@ -166,7 +173,11 @@ export class FolderSpace implements LocalSpace {
         throw new SpaceFolderError('unreadable', `${name} couldn't be read just now`);
       const id = listIdOf(name, read.text);
       present.add(id);
-      if (detached.has(id)) continue;
+      const gone = detached.get(id);
+      if (gone !== undefined) {
+        if (await this.tidied(name, id, read.text, gone.by)) present.delete(id);
+        continue;
+      }
       out.set(name, read.text);
       this.seen.set(keyOf(name), read.text);
     }
@@ -183,6 +194,33 @@ export class FolderSpace implements LocalSpace {
         new Map([...detached].filter(([id]) => present.has(id))),
       );
     return out;
+  }
+
+  /**
+   * D-224 Q5: a copy of a list you took out of the space yourself, on another device: it goes to the
+   * Trash once the list is where it went, with all that the copy says. Someone else's stays.
+   */
+  private async tidied(name: string, id: string, text: string, by: string): Promise<boolean> {
+    const { meta, member, offered, space, busy } = this.options;
+    const account = await member?.();
+    if (!account || by.toLowerCase() !== account) return false;
+    const loaded = this.workspace.listAt(this.path(name));
+    if (loaded === null || busy(loaded)) return false;
+    const move = (await meta.readMovedAll?.())?.get(id);
+    if (move?.to === space) return false;
+    const as = move?.as ?? id;
+    const there = this.workspace.textElsewhere(as, move?.to ?? null, space);
+    const next = move?.to === PERSONAL_SPACE && offered?.(as) === true;
+    if (!copyMayGo(text, move, there, next)) return false;
+    this.seen.set(keyOf(name), text);
+    try {
+      await this.trash(name);
+      return true;
+    } catch {
+      // Changed this very moment, or held by another program: the next round looks again.
+      this.seen.delete(keyOf(name));
+      return false;
+    }
   }
 
   async meta(): Promise<ReadonlyMap<SpaceMetaName, string>> {

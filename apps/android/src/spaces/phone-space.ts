@@ -1,6 +1,8 @@
 import {
+  copyMayGo,
   isSafeAttachmentName,
   listIdOf,
+  PERSONAL_SPACE,
   readSpaceFile,
   readSpaceGroups,
   readSpaceItems,
@@ -34,6 +36,8 @@ export class PhoneSpace implements LocalSpace {
     /** Its text is in an open editor and may not be saved yet. */
     readonly typing: (listId: string) => boolean;
     readonly now?: () => number;
+    /** D-224 Q5: whether your own drive has that list and brings it here next. */
+    readonly offered?: (listId: string) => boolean;
   };
   /** What each list held when the round last read or wrote it. */
   private readonly seen = new Map<string, string>();
@@ -77,7 +81,11 @@ export class PhoneSpace implements LocalSpace {
       const id = listIdOf(name, text);
       present.add(id);
       // (Taken out by another member: it stays here, out of the space's sync.)
-      if (detached.has(id)) continue;
+      const gone = detached.get(id);
+      if (gone !== undefined) {
+        if (await this.tidied(name, id, text, gone.by)) present.delete(id);
+        continue;
+      }
       out.set(name, text);
       this.seen.set(keyOf(name), text);
     }
@@ -92,6 +100,25 @@ export class PhoneSpace implements LocalSpace {
     const kept = new Map([...detached].filter(([id]) => present.has(id)));
     if (kept.size !== detached.size) await this.options.data.writeDetached(kept);
     return out;
+  }
+
+  /**
+   * D-224 Q5: a copy of a list you took out of the space yourself, on another device: it goes to the
+   * Trash once the list is where it went, with all that the copy says. Someone else's stays.
+   */
+  private async tidied(name: string, id: string, text: string, by: string): Promise<boolean> {
+    const { workspace, space } = this.here;
+    const { data, offered } = this.options;
+    const account = (await data.readLink())?.account.toLowerCase();
+    if (account === undefined || by.toLowerCase() !== account || this.typedIn(name)) return false;
+    const move = (await data.readMovedAll()).get(id);
+    if (move?.to === space) return false;
+    const as = move?.as ?? id;
+    const there = workspace.textElsewhere(as, move?.to ?? null, space);
+    const next = move?.to === PERSONAL_SPACE && offered?.(as) === true;
+    return (
+      copyMayGo(text, move, there, next) && workspace.spaceTrash(space, name, text, this.now())
+    );
   }
 
   async meta(): Promise<ReadonlyMap<SpaceMetaName, string>> {

@@ -24,7 +24,7 @@ import {
   type NotesFilter,
 } from '../workspace/notes-view';
 import type { ListsSort, ListsView, ListSummary } from '../workspace/views';
-import { SpaceLine, useSpaces } from './Spaces';
+import { SpaceLine, useSpaceName } from './Spaces';
 import { SyncButton } from './Sync';
 
 /** Room for the + button under the last row. */
@@ -47,7 +47,7 @@ export function Notes(props: {
   readonly onSelect: (ids: ReadonlySet<string> | null) => void;
 }): ReactElement {
   const { workspace, now, space } = useFlint();
-  const { any, name } = useSpaces();
+  const name = useSpaceName();
   const { sort, selected, onSelect } = props;
   const [filter, setFilter] = useState<NotesFilter>('all');
   const [cards, setCards] = useState(() => appState().notesView !== 'compact');
@@ -64,7 +64,7 @@ export function Notes(props: {
     <View style={styles.screen}>
       <PageTop
         title="Notes"
-        space={any ? { name, onPress: props.onSpaces } : undefined}
+        space={{ name, onPress: props.onSpaces }}
         under={<SpaceLine onPress={props.onSpace} />}
         onSearch={props.onSearch}
         editing={

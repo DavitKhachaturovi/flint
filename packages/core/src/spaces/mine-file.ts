@@ -33,6 +33,7 @@ import {
   type ParsedLocalDateTime,
 } from '../time/local-datetime.js';
 import type { PersonalFields } from './personal.js';
+import { mergeMoved, MOVED_KEEP_DAYS, readMoved, type MovedTo } from './moved-copies.js';
 
 export interface MineField<T> {
   readonly value: T;
@@ -70,6 +71,8 @@ export interface MineFile {
   readonly space: string;
   readonly tasks: ReadonlyMap<string, MineEntry>;
   readonly about?: MineAbout;
+  /** D-224 Q5: lists you took out of the space, and where they went (an older Flint drops it). */
+  readonly moved?: ReadonlyMap<string, MovedTo>;
 }
 
 const PROVIDER_ID = /^[A-Za-z0-9_-]{1,200}$/;
@@ -178,7 +181,11 @@ export function readMineFile(text: string, space: string, notAfter: Date): MineR
     if (entry) tasks.set(id, entry);
   }
   const about = readAbout(file['about']);
-  return { kind: 'ok', file: { space, tasks, ...(about && { about }) } };
+  const moved = readMoved(file['moved'], (at) => readTime(at, notAfter));
+  return {
+    kind: 'ok',
+    file: { space, tasks, ...(about && { about }), ...(moved.size > 0 && { moved }) },
+  };
 }
 
 /** The canonical text: tasks by ID, each entry's keys in one order. */
@@ -202,7 +209,11 @@ export function writeMineFile(file: MineFile): string {
     fileId: file.about.fileId,
     ...(file.about.filesId !== undefined && { filesId: file.about.filesId }),
   };
-  return `${JSON.stringify({ flint: 1, space: file.space, ...(about && { about }), tasks }, null, 2)}\n`;
+  const moved =
+    file.moved &&
+    file.moved.size > 0 &&
+    Object.fromEntries([...file.moved].sort(([a], [b]) => (a < b ? -1 : 1)));
+  return `${JSON.stringify({ flint: 1, space: file.space, ...(about && { about }), ...(moved && { moved }), tasks }, null, 2)}\n`;
 }
 
 /** The later of two values of a field; at the same time, the one whose value sorts later. */
@@ -251,7 +262,13 @@ export function mergeMine(a: MineFile, b: MineFile): MineFile {
     tasks.set(id, own ? mergeEntry(own, entry) : entry);
   }
   const about = a.about ?? b.about;
-  return { space: a.space, tasks, ...(about && { about }) };
+  const moved = mergeMoved(a.moved ?? new Map(), b.moved ?? new Map());
+  return {
+    space: a.space,
+    tasks,
+    ...(about && { about }),
+    ...(moved.size > 0 && { moved }),
+  };
 }
 
 function valuesOf(fields: PersonalFields | undefined): {
@@ -316,7 +333,12 @@ export function recordMine(
     if (own?.gone !== undefined && gone === undefined) entry['gone'] = own.gone;
     if (FIELDS.some((key) => entry[key] !== undefined)) tasks.set(id, entry);
   }
-  return { space: previous.space, tasks, ...(previous.about && { about: previous.about }) };
+  return {
+    space: previous.space,
+    tasks,
+    ...(previous.about && { about: previous.about }),
+    ...(previous.moved && { moved: previous.moved }),
+  };
 }
 
 /**
@@ -331,7 +353,17 @@ export function pruneMine(file: MineFile, now: Date): MineFile {
     if (since === undefined || now.getTime() - since <= MINE_KEEP_DAYS * DAY_MS)
       tasks.set(id, entry);
   }
-  return { space: file.space, tasks, ...(file.about && { about: file.about }) };
+  const moved = new Map(
+    [...(file.moved ?? [])].filter(
+      ([, { at }]) => now.getTime() - Date.parse(at) <= MOVED_KEEP_DAYS * DAY_MS,
+    ),
+  );
+  return {
+    space: file.space,
+    tasks,
+    ...(file.about && { about: file.about }),
+    ...(moved.size > 0 && { moved }),
+  };
 }
 
 /** Your fields from the file, for `applyPersonal` (fields set to none give none). */

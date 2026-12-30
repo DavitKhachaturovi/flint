@@ -90,7 +90,7 @@ export interface Drive {
   /** Every file Flint created in the folder (lists, attachments, bookkeeping), not trashed. */
   list(folderId: string): Promise<RemoteFile[]>;
   /** A file's content; one in Drive's trash can be read too, until it is deleted for good. */
-  read(file: Pick<RemoteFile, 'id'>): Promise<Uint8Array>;
+  read(file: Pick<RemoteFile, 'id'>, onBytes?: (bytes: number) => void): Promise<Uint8Array>;
   /**
    * Only where a revision is told by the content (Google's MD5): whether `content` is what the file
    * held at that revision. One read a moment later may be another's, and the file be back to the

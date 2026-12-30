@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useFlint } from '../flint';
 import { linkFolder } from './space-folder';
 
@@ -13,6 +13,8 @@ export interface Waiting {
   readonly what: string;
   /** Loads it on this network, once. */
   readonly get: () => Promise<void>;
+  /** While it loads: how much has come, 0 to 1. */
+  readonly share: number | null;
 }
 
 /** Null: nothing waits on this network. `folder`: where the note's files are (`SpaceFolder`). */
@@ -35,22 +37,32 @@ export function useWaiting(folder: string, needed = true): Waiting | null {
       shown = false;
     };
   }, [id, mobileView.waits, spaces, waits]);
-  if (!waits) return null;
+  const [getting, setGetting] = useState(false);
+  const came = useSyncExternalStore(id === null ? sync.subscribe : spaces.subscribe, () =>
+    id === null ? sync.filesShare : (spaces.shares.get(id) ?? null),
+  );
+  // (What is being loaded still shows its bar when Wi-Fi comes back in the middle.)
+  if (!waits && !(needed && getting)) return null;
   return {
+    share: getting ? (came ?? 0) : null,
     what:
       id === null
         ? 'Pictures and files of your lists'
         : `${space?.name ?? ''}’s pictures${size === null ? '' : `, ${megabytes(size)}`}`,
     get: async () => {
+      if (getting) return;
+      setGetting(true);
       let had = false;
       // (Asked for, so it goes also while nothing syncs on mobile data.)
-      await mobile.once(async () => {
-        if (id !== null) had = await spaces.sync.getFiles(id);
-        else {
-          await sync.getFiles();
-          had = sync.view.phase === 'synced';
-        }
-      });
+      await mobile
+        .once(async () => {
+          if (id !== null) had = await spaces.sync.getFiles(id);
+          else {
+            await sync.getFiles();
+            had = sync.view.phase === 'synced';
+          }
+        })
+        .finally(() => setGetting(false));
       if (!had) say('That couldn’t be loaded now');
     },
   };

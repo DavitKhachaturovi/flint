@@ -208,7 +208,6 @@ export function FileView(props: {
   const [ratio, setRatio] = useState(4 / 3);
   const { missing, waiting, found, lost } = useLateFile(link);
   const wifi = useWaiting(useContext(SpaceFolder), missing);
-  const [getting, setGetting] = useState(false);
   useEffect(() => {
     if (type !== 'video') return;
     flintSystem.firstFrame(decodeURIComponent(link)).then(setSource, lost);
@@ -219,21 +218,33 @@ export function FileView(props: {
       <Animated.View entering={FadeIn.duration(duration.state)} style={styles.wifi}>
         <Icon name="wifi" size={18} color={color.textSecondary} />
         <View style={styles.wifiWords}>
-          <Text style={styles.wifiTitle}>{getting ? 'Loading…' : 'Waiting for Wi-Fi'}</Text>
+          <Text style={styles.wifiTitle}>
+            {wifi.share === null
+              ? 'Waiting for Wi-Fi'
+              : wifi.share === 0
+                ? 'Loading…'
+                : `Loading… ${Math.round(wifi.share * 100)}%`}
+          </Text>
           <Text style={styles.wifiWhat}>
             {name} · {wifi.what}
           </Text>
         </View>
-        <Button
-          size="small"
-          label="Get now"
-          hint={`Get ${name} on mobile data`}
-          disabled={getting}
-          onPress={() => {
-            setGetting(true);
-            void wifi.get().finally(() => setGetting(false));
-          }}
-        />
+        {wifi.share === null ? (
+          <Button
+            size="small"
+            label="Get now"
+            hint={`Get ${name} on mobile data`}
+            onPress={() => void wifi.get()}
+          />
+        ) : (
+          <View
+            accessibilityRole="progressbar"
+            accessibilityValue={{ min: 0, max: 100, now: Math.round(wifi.share * 100) }}
+            style={styles.bar}
+          >
+            <View style={[styles.barDone, { width: `${Math.max(3, wifi.share * 100)}%` }]} />
+          </View>
+        )}
       </Animated.View>
     );
   // Perhaps only on its way (D-222): the empty card, its words after a while.
@@ -419,6 +430,18 @@ const styles = StyleSheet.create({
     borderColor: color.edgeCard,
     backgroundColor: color.groundCard,
   },
+  // Along the card's lower edge.
+  bar: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    bottom: 6,
+    height: 3,
+    borderRadius: 2,
+    overflow: 'hidden',
+    backgroundColor: color.groundAction,
+  },
+  barDone: { height: 3, borderRadius: 2, backgroundColor: color.textPrimary },
   wifiWords: { flex: 1, minWidth: 0 },
   wifiTitle: { fontFamily: font.medium, fontSize: 14.5, color: color.textBody },
   wifiWhat: { marginTop: 2, fontFamily: font.regular, fontSize: 12.5, color: color.textMuted },

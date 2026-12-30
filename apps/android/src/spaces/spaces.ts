@@ -1,6 +1,9 @@
 import {
   currentPeople,
+  listIdOf,
+  readSpaceArchive,
   readSpacePeople,
+  sharedHash,
   SpaceStoreError,
   type SpaceDevice,
   type SpaceStore,
@@ -49,6 +52,8 @@ export interface PhoneSpacesOptions {
   /** What may sync now (D-224 Q3): anything, and pictures and files too. Always, unless said. */
   readonly mayRun?: () => boolean;
   readonly mayCarry?: () => boolean;
+  /** D-224 Q5: whether your own drive has that list and brings it here next. */
+  readonly offered?: (listId: string) => boolean;
   readonly now?: () => number;
   readonly timers?: SpaceTimers;
   readonly log?: (message: string) => void;
@@ -70,6 +75,8 @@ export class PhoneSpaces {
   /** Every space with a link, also one whose folder isn't there or couldn't be read. */
   private known: ReadonlySet<string> = new Set();
   private people = new Map<string, readonly string[]>();
+  /** How much of each space's pictures file has come, while it is loaded (Get now). */
+  shares: ReadonlyMap<string, number> = new Map();
   offers: readonly SpaceOffer[] = [];
   view: readonly SpaceView[] = [];
 
@@ -85,6 +92,7 @@ export class PhoneSpaces {
           space,
           data: new PhoneSpaceData(files, space),
           typing,
+          ...(options.offered && { offered: options.offered }),
           ...(options.now && { now: options.now }),
         }),
       attachments: (space) => phoneAttachments(workspace, space),
@@ -101,6 +109,21 @@ export class PhoneSpaces {
       }),
       device,
       here: 'this phone',
+      onFiles: (space, share) => {
+        const before = this.shares.get(space);
+        // (Told by the piece: only what can be seen counts.)
+        if (
+          share === null
+            ? before === undefined
+            : before !== undefined && share - before < 0.02 && share < 1
+        )
+          return;
+        const shares = new Map(this.shares);
+        if (share === null) shares.delete(space);
+        else shares.set(space, share);
+        this.shares = shares;
+        for (const listener of this.listeners) listener();
+      },
       ...(options.mayRun && { mayRun: options.mayRun }),
       ...(options.mayCarry && { attachmentsNow: options.mayCarry }),
       ...(options.now && { now: options.now }),
@@ -140,6 +163,19 @@ export class PhoneSpaces {
   /** Resolves once `view` has everything that happened until now. */
   shown(): Promise<void> {
     return this.look();
+  }
+
+  /** SHA-256 of a list's text as the space last had it; undefined: it hasn't, or can't be read. */
+  async lastHash(space: string, listId: string): Promise<string | undefined> {
+    try {
+      const base = await new PhoneSpaceData(this.options.files, space).read();
+      const lists = base ? readSpaceArchive(base, this.options.codec).lists : [];
+      for (const [name, text] of lists)
+        if (listIdOf(name, text) === listId) return sharedHash(text);
+    } catch {
+      // As one it hasn't.
+    }
+    return undefined;
   }
 
   /** What the screens show, after anything changed: one after another, the newest last. */

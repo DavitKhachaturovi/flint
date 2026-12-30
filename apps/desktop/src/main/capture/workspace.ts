@@ -2032,6 +2032,14 @@ export class Workspace {
     ((listId: string, from: string, to: string) => Promise<{ readonly fresh: boolean }>) | null =
     null;
 
+  /** D-224 Q5: told after every such move, with the ID the list has where it went. */
+  onSpaceMoved(hook: (id: string, from: string, to: string, as: string) => Promise<void>): void {
+    this.spaceMovedHook = hook;
+  }
+
+  private spaceMovedHook:
+    ((id: string, from: string, to: string, as: string) => Promise<void>) | null = null;
+
   onSpaceMove(
     hook: (listId: string, from: string, to: string) => Promise<{ readonly fresh: boolean }>,
   ): void {
@@ -2093,6 +2101,7 @@ export class Workspace {
       const first = await spaces(id, from, to);
       await move(list, to);
       const movedId = options.fresh || first.fresh ? await freshen(list) : id;
+      await this.spaceMovedHook?.(id, from ?? PERSONAL, to ?? PERSONAL, movedId);
       const label = `Moved to ${spaceName}`;
       const step = (
         key: string,
@@ -2111,6 +2120,7 @@ export class Workspace {
           const hooked = await spaces(key, forth, back);
           await move(current, back);
           const next = hooked.fresh ? await freshen(current) : key;
+          await this.spaceMovedHook?.(key, forth ?? PERSONAL, back ?? PERSONAL, next);
           return step(next, forth, back);
         },
       });
@@ -4341,6 +4351,15 @@ export class Workspace {
   }
 
   /** SPACE-07: a list living in a space other than Personal (personal sync never touches it). */
+  /** D-224 Q5: a list's text in another space (`to`, or any but `not`), by its own ID; null: none. */
+  textElsewhere(id: string, to: string | null, not: string): string | null {
+    const list = this.lists.find(({ entry }) => {
+      const space = entry.space ?? PERSONAL;
+      return space !== not && (to === null || space === to) && entry.id === id;
+    });
+    return list ? serializeDocument(list.file.document) : null;
+  }
+
   /** D-224 Q5: whether that space has a list with that ID of its own (Personal may have one, too). */
   spaceHas(space: string, id: string): boolean {
     return this.lists.some(({ entry }) => entry.space === space && entry.id === id);

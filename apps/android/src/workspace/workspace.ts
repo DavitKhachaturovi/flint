@@ -469,6 +469,17 @@ export class Workspace {
     return new Map(this.inSpace(space).map((list) => [this.idOf(list), this.sharedId(list)]));
   }
 
+  /** A list's text in another space (`to`, or any but `not`), by the ID it has there; null: none. */
+  textElsewhere(sharedId: string, to: string | null, not: string): string | null {
+    const list = this.lists.find(
+      (each) =>
+        each.space.id !== not &&
+        (to === null || each.space.id === to) &&
+        this.sharedId(each) === sharedId,
+    );
+    return list ? serializeDocument(list.file.document) : null;
+  }
+
   /** Whether a space has a list with that ID, as the others know it. */
   holds(spaceId: string, sharedId: string): boolean {
     return this.inSpace(this.space(spaceId)).some((list) => this.sharedId(list) === sharedId);

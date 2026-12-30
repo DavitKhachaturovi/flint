@@ -450,6 +450,7 @@ export function NoteScreen(props: {
               ref={editor}
               root={`${flintSystem.root}/${session?.folder ?? ''}`}
               filesWait={wifi?.what ?? null}
+              filesShare={wifi?.share ?? null}
               note={note}
               title={session?.title ?? ''}
               ofTask={session?.ofTask ?? false}

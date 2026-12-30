@@ -3620,6 +3620,7 @@ async function start(): Promise<void> {
       device: { device: deviceName(), app: 'Flint', version: app.getVersion() },
       development: BUILD !== 'installed',
       busy: (listId) => noteEditors.busy(listId),
+      offered: (listId) => sync?.offers(listId) === true,
       log,
       onChange: () => {
         void refreshSharedSpaces().finally(() => mainWindowSend(Channels.mainSpacesChanged));
@@ -3637,6 +3638,11 @@ async function start(): Promise<void> {
       if (from !== 'personal') await hub.markUnshared(from, listId, MOVE_UNDO_MS);
       return { fresh: to !== 'personal' && (await hub.wasUnshared(to, listId)) };
     });
+    workspace.onSpaceMoved((id, from, to, as) =>
+      hub.noteMove(id, from, to, as).catch((error: unknown) => {
+        log(`move not noted for your other devices: ${String(error)}`);
+      }),
+    );
     powerMonitor.on('resume', () => hub.service.wake());
     app.on('before-quit', () => void hub.stop());
     // The spaces preview (11 Dec 2026): Drive's change feed, one call per account, at a pace that

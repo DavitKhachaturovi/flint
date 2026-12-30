@@ -29,6 +29,7 @@ import {
   type MineAbout,
   type MineFile,
 } from './mine-file.js';
+import { mergeMoved, type MovedTo } from './moved-copies.js';
 import { applyPersonal, splitPersonal, type PersonalFields } from './personal.js';
 import type { LocalSpace } from './space-sync.js';
 import type { SpaceStore } from './store.js';
@@ -54,9 +55,13 @@ export interface MineRoundOptions {
   readonly journal?: WriteJournal;
   /** D-190 Q23: the space this file is for (its name and files), so your other devices find it. */
   readonly about?: MineAbout;
+  /** D-224 Q5: lists taken out of the space on this device, and where they went. */
+  readonly moved?: ReadonlyMap<string, MovedTo>;
 }
 
 export interface MineRoundReport {
+  /** Another of your devices took a list out: its copy here may go now. */
+  readonly moved: boolean;
   readonly uploaded: boolean;
   /** Lists whose fields changed from your other devices. */
   readonly written: readonly string[];
@@ -109,9 +114,12 @@ export async function mineRound(options: MineRoundOptions): Promise<MineRoundRep
   const read = before === null ? null : readMineFile(before, space, now);
   const previous: MineFile = read?.kind === 'ok' ? read.file : { space, tasks: new Map() };
   const recordedTasks = recordMine(previous, mine, present, now);
-  const recorded: MineFile = options.about
-    ? { ...recordedTasks, about: options.about }
-    : recordedTasks;
+  const movedHere = mergeMoved(previous.moved ?? new Map(), options.moved ?? new Map());
+  const recorded: MineFile = {
+    ...recordedTasks,
+    ...(options.about && { about: options.about }),
+    ...(movedHere.size > 0 && { moved: movedHere }),
+  };
 
   // 2. Up, merged with the provider's copy (its times bounded by its upload).
   const written = await writeSafely(
@@ -172,6 +180,10 @@ export async function mineRound(options: MineRoundOptions): Promise<MineRoundRep
     if (entry) applied.set(id, entry);
     else applied.delete(id);
   }
-  await state.writeMine(writeMineFile({ space, tasks: applied }));
-  return { uploaded: written.wrote, ...report };
+  const moved = result.moved ?? new Map<string, MovedTo>();
+  await state.writeMine(writeMineFile({ space, tasks: applied, ...(moved.size > 0 && { moved }) }));
+  const news = [...moved].some(
+    ([id, { at }]) => movedHere.get(id)?.at !== at || !previous.moved?.has(id),
+  );
+  return { uploaded: written.wrote, moved: news, ...report };
 }

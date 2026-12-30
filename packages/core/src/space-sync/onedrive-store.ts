@@ -127,10 +127,10 @@ export function oneDriveSpaceStore({ drive, folderName }: OneDriveStoreOptions):
   return {
     conditionalWrites: false,
     info: (fileId) => call(async () => refOf(await drive.info(at(fileId)))),
-    read: (fileId) =>
+    read: (fileId, onBytes) =>
       call(async () => {
         const ref = refOf(await drive.info(at(fileId)));
-        return { ref, content: await drive.read(at(fileId)) };
+        return { ref, content: await drive.read(at(fileId), onBytes) };
       }),
     write: (fileId, content, expect) =>
       call(async () => refOf(await drive.write(at(fileId), content, expect))),

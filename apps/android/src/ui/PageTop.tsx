@@ -10,7 +10,7 @@ import { SpaceLetter } from './SpaceLetter';
 export function PageTop(props: {
   readonly title: string;
   /** SPACE-11: the title is the space shown (null: your own), and a tap on it opens the others. */
-  readonly space?: { readonly name: string | null; readonly onPress: () => void } | undefined;
+  readonly space?: { readonly name: string | null; readonly onPress: () => void };
   /** Between the title and the search field. */
   readonly under?: ReactNode;
   readonly onSearch: () => void;

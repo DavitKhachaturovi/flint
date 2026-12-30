@@ -177,8 +177,8 @@ export function oneDriveFiles(drive: OneDrive): Drive {
       return [...lists, ...attachments, ...meta];
     },
 
-    async read(file): Promise<Uint8Array> {
-      return drive.read(await own(file));
+    async read(file, onBytes): Promise<Uint8Array> {
+      return drive.read(await own(file), onBytes);
     },
 
     async create(folderId, kind, name, flintId, content): Promise<RemoteFile> {

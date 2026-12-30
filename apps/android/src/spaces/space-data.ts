@@ -1,8 +1,11 @@
 import { ID_PATTERN } from '@flint/core/format';
 import {
+  readMineFile,
+  readMoved,
   readPendingWrite,
   SPACE_ID,
   SPACE_META,
+  type MovedTo,
   type SpaceMetaName,
   type WriteJournal,
 } from '@flint/core/spaces';
@@ -132,6 +135,39 @@ export class PhoneSpaceData implements SpaceSyncData {
       'detached.json',
       JSON.stringify({ flint: 1, detached: Object.fromEntries(detached) }, null, 2),
     );
+  }
+
+  /** D-224 Q5: lists taken out of the space on this phone, and where they went. */
+  async readMovedHere(): Promise<ReadonlyMap<string, MovedTo>> {
+    try {
+      const { moved } = JSON.parse((await this.text('moved.json')) ?? '{}') as { moved?: unknown };
+      return readMoved(moved, (at) => (typeof at === 'string' ? at : null));
+    } catch {
+      return new Map();
+    }
+  }
+
+  /** One change at a time. `null`: it is back. */
+  async noteMoved(id: string, move: MovedTo | null): Promise<void> {
+    await this.changeUnsharing(async () => {
+      const moved = new Map(await this.readMovedHere());
+      if (move) moved.set(id, move);
+      else if (moved.has(id) || (await this.readMovedAll()).has(id))
+        // (Said, not left out: your other devices may have heard of it already.)
+        moved.set(id, { to: this.space, at: new Date().toISOString() });
+      else return;
+      await this.save(
+        'moved.json',
+        JSON.stringify({ flint: 1, moved: Object.fromEntries(moved) }, null, 2),
+      );
+    });
+  }
+
+  /** What all your devices took out of it, as last synced. */
+  async readMovedAll(): Promise<ReadonlyMap<string, MovedTo>> {
+    const text = await this.readMine();
+    const read = text === null ? null : readMineFile(text, this.space, new Date());
+    return (read?.kind === 'ok' ? read.file.moved : undefined) ?? new Map<string, MovedTo>();
   }
 
   /** SPACE-07 (D-190 Q15): lists moved out here, with when their Undo is gone. */
