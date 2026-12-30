@@ -385,7 +385,8 @@ describe('your own spaces coming by themselves never cost a list (D-195, its rev
     const laptop = await pc('MANY-LAPTOP', 'alex@example.com', cloud);
     expect((await laptop.hub.offers()).map((offer) => offer.name).sort()).toEqual(names);
     spy.mockRestore();
-  }, 3_000);
+    // (Only ends a wait that would never: five spaces on a slow disk take seconds by themselves.)
+  }, 20_000);
 
   it('looked for at any moment while it is being removed: it doesn’t come back', async () => {
     const { laptop, space } = await two(new FakeSpaceStore(), 'RACE');
