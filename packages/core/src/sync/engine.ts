@@ -157,6 +157,8 @@ interface RemovedFile {
        */
       to?: string;
       was?: string;
+      /** Its ID there, when that is another. */
+      as?: string;
     }
   >;
 }
@@ -1240,6 +1242,8 @@ export class SyncEngine {
       for (const list of groupLists(id)) all.add(list);
     }
     for (const id of all) {
+      // (Stopped by the user while it waits for its space: that copy stays.)
+      delete this.state.movedAway[id];
       if (!this.state.stopped.includes(id)) this.state.stopped.push(id);
       this.state.chosen = this.state.chosen.filter((entry) => entry !== id);
       this.state.notices = this.state.notices.filter((entry) => entry !== id);
@@ -1254,14 +1258,35 @@ export class SyncEngine {
   }
 
   /**
-   * D-224 Q5: a list that syncs is about to move into a space (before `stop`): once `due` has passed
-   * and it isn't back, it leaves Drive too, and the other devices' copies go to their Trash when the
-   * space has brought it there. Not one another device changed since: that one stays everywhere.
+   * D-224 Q5: a list that syncs is about to move into a space (before `stop`). Once it did (`left`),
+   * the space has it at its provider and `due` has passed, it leaves Drive too, and the other
+   * devices' copies go to their Trash when the space has brought it there. Not one another device
+   * changed since: that one stays everywhere. Back here before or after, it syncs again (`start`).
    */
-  async leaves(id: string, to: string, due: number): Promise<void> {
+  async leaves(id: string, to: string): Promise<void> {
     if (!this.state.items[id]) return;
     const base = await this.bases.get(id);
-    if (base !== null) this.state.movedOut[id] = { to, due, was: sha256(encodeUtf8(base)) };
+    if (base !== null) this.state.movedOut[id] = { to, was: sha256(encodeUtf8(base)) };
+  }
+
+  /** Its file has moved; `as`: the ID it has there. */
+  left(id: string, as: string, due: number): void {
+    const move = this.state.movedOut[id];
+    if (move) this.state.movedOut[id] = { ...move, due, ...(as !== id && { as }) };
+  }
+
+  /**
+   * Whether a run would do something about lists that moved between devices and spaces: one that
+   * waited has come, or one that left has reached its space.
+   */
+  async moversWait(): Promise<boolean> {
+    const { movedAway, movedOut } = this.state;
+    for (const [id, { to, as = id }] of Object.entries(movedAway))
+      if (this.local.arrived?.(to, as) === true) return true;
+    for (const [id, { to, as = id, due }] of Object.entries(movedOut))
+      if (due !== undefined && due <= this.local.now() && (await this.local.delivered?.(to, as)))
+        return true;
+    return false;
   }
 
   /** Starts syncing lists or groups on this PC (right-click, Choose…, a move into a synced group). */
@@ -1665,12 +1690,14 @@ export class SyncEngine {
     // D-224 Q5: moved into a space on another device, and the space has it here now: the copy goes to
     // the Trash, unless it was changed here since. Its record is in your own Drive: nobody else in the
     // space can send a list of yours to the Trash.
-    for (const [id, { to, was }] of Object.entries(state.movedAway)) {
+    for (const [id, { to, was, as = id }] of Object.entries(state.movedAway)) {
+      // (It is back in Drive: undone, or moved back. Only this had stopped it here.)
+      if (remote.has(id)) this.start([id]);
       if (!localById.has(id) || remote.has(id)) {
         delete state.movedAway[id];
         continue;
       }
-      if (local.busy?.(id) || local.arrived?.(to, id) !== true) continue;
+      if (local.busy?.(id) || local.arrived?.(to, as) !== true) continue;
       const mine = await local.read(id);
       if (mine === null) continue;
       if (sha256(encodeUtf8(mine)) === was) {
@@ -1681,6 +1708,25 @@ export class SyncEngine {
         state.chosen = state.chosen.filter(others);
       }
       delete state.movedAway[id];
+    }
+
+    // One that left for a space from here and is here again (Undo, also long after; or it never went,
+    // as Flint was closed): it syncs as before. Asked anew: it may have left since this run began.
+    const mayBeBack = [
+      ...Object.entries(state.movedOut).flatMap(([id, { due }]) => (due === undefined ? [] : [id])),
+      ...Object.entries(removedFile.removed).flatMap(([id, record]) =>
+        record.to !== undefined && record.device === device && state.stopped.includes(id)
+          ? [id]
+          : [],
+      ),
+    ].filter((id) => localById.has(id));
+    if (mayBeBack.length > 0) {
+      const here = new Set((await local.items()).map((item) => item.listId));
+      for (const id of mayBeBack)
+        if (here.has(id)) {
+          this.start([id]);
+          if (!remote.has(id)) delete removedFile.removed[id];
+        }
     }
 
     // D-190 Q9: a list this PC no longer syncs, whose write had replaced another PC's: Drive still
@@ -1881,8 +1927,13 @@ export class SyncEngine {
           if (!state.stopped.includes(id)) state.stopped.push(id);
           if (!state.notices.includes(id)) state.notices.push(id);
           // (Into a space: this copy goes once the space has it here, unless it was changed here.)
-          if (record?.to !== undefined && record.was !== undefined && mine === base)
-            state.movedAway[id] = { to: record.to, was: record.was };
+          if (record?.to !== undefined && mine !== null && mine === base)
+            state.movedAway[id] = {
+              to: record.to,
+              // (This copy as it is, perhaps older than what moved: that had all that was in Drive.)
+              was: sha256(encodeUtf8(mine)),
+              ...(record.as !== undefined && { as: record.as }),
+            };
           delete state.items[id];
           await bases.delete(id);
           continue;
@@ -2487,19 +2538,28 @@ export class SyncEngine {
     // D-224 Q5: lists moved into a space here. As those deleted here, recorded first; only with the
     // text this device last synced: what another one changed isn't in the space.
     const movedOut = new Map<string, RemoteFile>();
-    for (const [id, { to, due, was }] of Object.entries(state.movedOut)) {
+    for (const [id, { to, due, was, as }] of Object.entries(state.movedOut)) {
+      if (due === undefined || due > now || localById.has(id)) continue;
+      if (held.has(id) || state.writes[id] || state.replaced[id]) continue;
       const file = remote.get(id);
-      if (localById.has(id) || !file) {
-        // Undone, or gone from there already.
+      if (!file) {
         delete state.movedOut[id];
         continue;
       }
-      if (due > now || held.has(id) || state.writes[id] || state.replaced[id]) continue;
+      // Never before the space's provider has it: until then this is the only copy off this device.
+      if ((await local.delivered?.(to, as ?? id)) !== true) continue;
       if (sha256(await this.readListed(file)) !== was) {
         delete state.movedOut[id];
         continue;
       }
-      removedFile.removed[id] = { how: 'unsynced', at: now, device, to, was };
+      removedFile.removed[id] = {
+        how: 'unsynced',
+        at: now,
+        device,
+        to,
+        was,
+        ...(as !== undefined && { as }),
+      };
       movedOut.set(id, file);
     }
     // D-199: lists deleted here. First what they had is in Drive elsewhere: one that has a task on its

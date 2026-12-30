@@ -47,6 +47,8 @@ export interface WorkspaceSideOptions {
   readonly now?: () => number;
   /** AGENT-06 (D-185): the current Flint folder's Hidden from agents, which syncs too. */
   readonly hidden?: () => HiddenFile;
+  /** D-224 Q5: whether a space's provider has a list by now. */
+  readonly delivered?: (space: string, listId: string) => Promise<boolean>;
 }
 
 export class WorkspaceSide implements LocalSide {
@@ -72,6 +74,10 @@ export class WorkspaceSide implements LocalSide {
   /** SPACE-07 (D-190): a list in another space never syncs (personal sync is Personal's). */
   elsewhere(listId: string): boolean {
     return this.workspace.inOtherSpace(listId);
+  }
+
+  delivered(space: string, listId: string): Promise<boolean> {
+    return this.options.delivered?.(space, listId) ?? Promise.resolve(false);
   }
 
   arrived(space: string, listId: string): boolean {

@@ -757,12 +757,16 @@ export class Workspace {
 
   /** Every task with a reminder, whatever became of it. */
   withReminders(now: Date): (RingingTask & { readonly listId: string; readonly off: boolean })[] {
+    // One task that is in two lists (its old copy, SPACE-07) rings once, and is missed once.
+    const known = new Set<string>();
     return this.taskLists().flatMap((list) =>
       [...allTasks(list.file.document)].flatMap(({ task }) => {
         const { reminder, muted } = task.line.fields;
         // A provisional key isn't in the file yet: a notification couldn't name the task by it.
         if (!reminder || task.key.startsWith('~')) return [];
         const at = toDate(atDefaultTime(reminder.value)).getTime();
+        if (known.has(`${task.key} ${at}`)) return [];
+        known.add(`${task.key} ${at}`);
         const { title, listName, priority } = taskRow(task, this.home(list), now);
         const off = Boolean(muted) || task.line.status !== ' ';
         return [
@@ -782,14 +786,8 @@ export class Workspace {
 
   /** Every reminder still to ring, for Android's alarms (MOB-08). */
   reminders(now: Date): RingingTask[] {
-    const known = new Set<string>();
     return this.withReminders(now)
       .filter(({ at, off }) => !off && at > now.getTime())
-      .filter(({ key, at }) => {
-        // One task that is in two lists (its old copy, SPACE-07) rings once.
-        const one = `${key.slice(key.lastIndexOf(IN_LIST) + 1)} ${at}`;
-        return !known.has(one) && known.add(one);
-      })
       .map(({ key, at, title, listName, priority }) => ({ key, at, title, listName, priority }));
   }
 

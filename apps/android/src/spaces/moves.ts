@@ -17,7 +17,7 @@ export interface OwnSync {
   request(): Promise<void>;
   /** `to`: the space it goes to, when your other devices get it from there (D-224 Q5). */
   stopBeforeMove(id: string, to?: string | null): Promise<boolean>;
-  afterMove(id: string, wasSynced: boolean, stillHere: boolean): void;
+  afterMove(id: string, wasSynced: boolean, stillHere: boolean, as?: string): void;
 }
 
 /** What the question before a move says (mockup 24, screen 7). */
@@ -93,11 +93,7 @@ export class SpaceMoves {
     try {
       // Before anything stops for it: from here on it is quick.
       await workspace.carryTo(id, to, copied);
-      if (from === PERSONAL_SPACE) {
-        const link = await this.data(to).readLink();
-        const synced = link !== null && link.extra?.['ended'] === undefined;
-        wasSynced = await sync.stopBeforeMove(id, synced ? to : null);
-      }
+      wasSynced = from === PERSONAL_SPACE && (await sync.stopBeforeMove(id, await this.synced(to)));
       done = await workspace.moveToSpace(id, to, now, {
         copied,
         fresh: () => this.wasTakenOut(to, id),
@@ -106,7 +102,7 @@ export class SpaceMoves {
       });
     } finally {
       if (!done) await workspace.dropCopies(to, copied);
-      this.goOn(id, from, to, wasSynced);
+      this.goOn(id, from, to, wasSynced, done?.listId);
     }
     return done && people.length > 0
       ? { ...done, label: `Shared with ${join(people)} · in ${name}` }
@@ -143,7 +139,8 @@ export class SpaceMoves {
       await unshared((unsharing) => {
         if ((unsharing.get(id) ?? 0) > this.now()) unsharing.set(id, long);
       });
-      stopped = left === PERSONAL_SPACE && (await sync.stopBeforeMove(movedId));
+      stopped =
+        left === PERSONAL_SPACE && (await sync.stopBeforeMove(movedId, await this.synced(home)));
       await back({
         // (Its time was over before that: the others have it as taken out by now.)
         fresh: () => this.wasTakenOut(home, id),
@@ -161,7 +158,7 @@ export class SpaceMoves {
           if (unsharing.has(id)) unsharing.set(id, this.now());
         }).catch(() => undefined);
       }
-      this.goOn(movedId, left, home, stopped);
+      this.goOn(movedId, left, home, stopped, id);
       // It synced with your own lists before: it does again.
       if (undone && home === PERSONAL_SPACE) sync.afterMove(id, wasSynced, true);
     }
@@ -209,11 +206,18 @@ export class SpaceMoves {
     };
   }
 
-  /** After its file moved, or didn't. */
-  private goOn(id: string, from: string, to: string, wasSynced: boolean): void {
+  /** That space, when your other devices get a list from there. */
+  private async synced(space: string): Promise<string | null> {
+    if (space === PERSONAL_SPACE) return null;
+    const link = await this.data(space).readLink();
+    return link && link.extra?.['ended'] === undefined ? space : null;
+  }
+
+  /** After its file moved, or didn't. `as`: the ID it has now. */
+  private goOn(id: string, from: string, to: string, wasSynced: boolean, as = id): void {
     const { workspace, sync, spaces } = this.options;
     if (from === PERSONAL_SPACE)
-      sync.afterMove(id, wasSynced, workspace.has(id) && workspace.spaceOf(id) === from);
+      sync.afterMove(id, wasSynced, workspace.has(id) && workspace.spaceOf(id) === from, as);
     for (const space of [from, to]) if (space !== PERSONAL_SPACE) void spaces.sync.request(space);
   }
 

@@ -2016,6 +2016,9 @@ export class Workspace {
     if (target !== PERSONAL && to === undefined) return 'That space is gone';
     if (to === list.entry.space) return null;
     const spaceName = to === undefined ? 'Personal' : (this.others.get(to)?.name ?? 'the space');
+    // (An old copy of a list that is there: two files would be one list, and the space stops syncing.)
+    if (this.lists.some(({ entry }) => entry.space === to && entry.id === list.entry.id))
+      return `${spaceName} has this list already`;
     if (this.sameName(list.entry.name, list, to ?? PERSONAL))
       return `${spaceName} has a list named ${list.entry.name}`;
     return null;

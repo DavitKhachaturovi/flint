@@ -701,7 +701,7 @@ export class SyncService {
   async stopHereBeforeMove(id: string, to: string | null = null): Promise<boolean> {
     if (!this.engine) return false;
     const { engine } = this;
-    if (to !== null) await engine.leaves(id, to, Date.now() + MOVED_AFTER_MS);
+    if (to !== null) await engine.leaves(id, to);
     // Whether it synced here before: a move that then doesn't happen starts it again.
     const groups = await this.options.groups();
     const was = this.engine.wanted(id, (list) =>
@@ -713,7 +713,7 @@ export class SyncService {
       await running.catch(() => undefined);
       // (That round may have synced it once more.)
       if (to !== null && this.engine === engine && this.state.items[id]) {
-        await engine.leaves(id, to, Date.now() + MOVED_AFTER_MS);
+        await engine.leaves(id, to);
         delete this.state.items[id];
       }
       await this.save();
@@ -726,14 +726,22 @@ export class SyncService {
    * a list still in Personal (the move refused, or something else undone) syncs again if it did
    * before; a list that left only gets the round that tells Drive. Neither is waited for.
    */
-  afterMove(id: string, wasSynced: boolean, stillHere: boolean): void {
-    if (stillHere && wasSynced) void this.act({ kind: 'start', id });
-    else void this.request();
+  afterMove(id: string, wasSynced: boolean, stillHere: boolean, as = id): void {
+    if (stillHere && wasSynced) {
+      void this.act({ kind: 'start', id });
+      return;
+    }
+    this.engine?.left(id, as, Date.now() + MOVED_AFTER_MS);
+    void this.save().then(() => this.request());
   }
 
   /** D-224 Q5: a space changed here: a list that moved there on another device may have come. */
   spacesChanged(): void {
-    if (Object.keys(this.state.movedAway).length > 0) void this.request();
+    const { engine } = this;
+    void engine?.moversWait().then(
+      (some) => some && this.engine === engine && void this.request(),
+      () => undefined,
+    );
   }
 
   async act(action: SyncAction): Promise<void> {

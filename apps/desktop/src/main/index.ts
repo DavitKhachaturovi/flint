@@ -1272,7 +1272,7 @@ async function start(): Promise<void> {
    * SPACE-07 (D-190): a list leaving Personal for a space leaves personal Google Drive sync as
    * "Stop syncing on this PC" (SYNC-01): its file in Drive and the other devices' copies stay. A
    * synced list that simply disappeared from Personal would read as deleted, and go to Drive's
-   * trash and every other device's Trash. Back in Personal it stays unsynced until turned on again.
+   * trash and every other device's Trash. Back in Personal it syncs again if it did before (D-224 Q5).
    */
   /** SPACE-07: how long a moved list's toast offers Undo (the main window's 5 s), and a margin. */
   const MOVE_UNDO_MS = 6_000;
@@ -1298,11 +1298,14 @@ async function start(): Promise<void> {
       id,
       (await spaceHub?.syncs(target)) === true ? target : null,
     );
+    let as = id;
     try {
-      return await workspace.moveToSpace(id, target, now);
+      const moved = await workspace.moveToSpace(id, target, now);
+      if (moved.ok) as = moved.listId;
+      return moved;
     } finally {
       // Refused or failed after the stop: it syncs again as before (the review of preview 3).
-      sync.afterMove(id, wasSynced, workspace.syncPath(id) !== null);
+      sync.afterMove(id, wasSynced, workspace.syncPath(id) !== null, as);
     }
   };
   ipcMain.handle(Channels.mainListAction, async (event, action: unknown) => {
@@ -3334,6 +3337,7 @@ async function start(): Promise<void> {
             busy: (listId) => noteEditors.busy(listId),
             // AGENT-06 (D-185 Q15): Hidden from agents syncs with the items it's on.
             hidden: () => agents.hidden(),
+            delivered: async (space, id) => (await spaceHub?.delivered(space, id)) === true,
           }),
           folderName: BUILD === 'installed' ? 'Flint' : 'Flint (development)',
           // SYNC-02 (D-166): this app in Drive's device list; Update Flint checks for an update.

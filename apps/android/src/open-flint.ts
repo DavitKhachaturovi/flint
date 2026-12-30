@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 import {
   accountKey,
   ChangeFeed,
+  delivered,
   googleSpaceStore,
   oneDriveFeed,
   oneDriveSpaceStore,
@@ -15,6 +16,7 @@ import { flintSystem } from '../modules/flint-system';
 import { appState, saveAppState } from './app-state';
 import { Accounts } from './spaces/accounts';
 import { SpaceMoves } from './spaces/moves';
+import { PhoneSpaceData } from './spaces/space-data';
 import { PhoneSpaces } from './spaces/spaces';
 import { googleDrive, signInToGoogle } from './sync/google';
 import { microsoft } from './sync/microsoft';
@@ -80,7 +82,12 @@ async function open(): Promise<OpenFlint> {
   });
   const sync: SyncService = new SyncService({
     store: new SyncStore(syncFiles),
-    local: new PhoneSide({ workspace, device, typing: isTypedIn }),
+    local: new PhoneSide({
+      workspace,
+      device,
+      typing: isTypedIn,
+      delivered: (space, id) => delivered(new PhoneSpaceData(syncFiles, space), phoneCodec, id),
+    }),
     mayRun,
     mayCarry,
     places: {

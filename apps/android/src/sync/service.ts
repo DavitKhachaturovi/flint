@@ -1198,7 +1198,7 @@ export class SyncService {
       groups.filter(({ lists }) => lists.includes(list)).map((group) => group.id),
     );
     const stop = async (): Promise<void> => {
-      if (to !== null) await engine.leaves(id, to, Date.now() + MOVED_AFTER_MS);
+      if (to !== null) await engine.leaves(id, to);
       engine.stop([id], false, () => []);
       delete this.state.items[id];
       await this.options.store.writeState(this.state);
@@ -1215,13 +1215,17 @@ export class SyncService {
 
   /** D-224 Q5: a space changed here: a list that moved there on another device may have come. */
   spacesChanged(): void {
-    if (Object.keys(this.state.movedAway).length > 0) void this.request();
+    const { engine } = this;
+    void engine?.moversWait().then(
+      (some) => some && this.engine === engine && void this.request(),
+      () => undefined,
+    );
   }
 
-  /** After such a move, or one that wasn't made: a list still here syncs again if it did before. */
-  afterMove(id: string, wasSynced: boolean, stillHere: boolean): void {
+  /** `as`: the ID it has where it went. After such a move, or one that wasn't made: a list still here syncs again if it did before. */
+  afterMove(id: string, wasSynced: boolean, stillHere: boolean, as = id): void {
     if (stillHere && wasSynced) void this.startItem(id);
-    else void this.request();
+    else void this.asked((engine) => engine.left(id, as, Date.now() + MOVED_AFTER_MS));
   }
 
   dismissNotice(id: string): Promise<void> {

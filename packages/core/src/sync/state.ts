@@ -127,12 +127,12 @@ export interface SyncState {
   /** Lists and groups to stop syncing everywhere at the next run ("Also remove from Drive"). */
   removals: string[];
   /**
-   * D-224 Q5: lists moved into a space here, that synced: once Undo is gone (`due`), they leave Drive
-   * with a word where they went. `was`: SHA-256 of the text this device last synced.
+   * D-224 Q5: lists moved into a space here, that synced: once the space has them at its provider,
+   * they leave Drive with a word where they went.
    */
   movedOut: Record<string, MovedOut>;
   /** Moved into a space on another device: kept here until the space has them here too. */
-  movedAway: Record<string, Omit<MovedOut, 'due'>>;
+  movedAway: Record<string, Pick<MovedOut, 'to' | 'was' | 'as'>>;
   /** Lists whose attachments didn't all reach Drive yet (it was full, or a run stopped): tried again. */
   pending: string[];
   /** D-199: Drive had no room for a text in the last run. */
@@ -164,8 +164,12 @@ export const MOVED_AFTER_MS = 15_000;
 export interface MovedOut {
   /** The space's ID. */
   readonly to: string;
-  readonly due: number;
+  /** SHA-256 of the text this device last synced: another one has been changed since. */
   readonly was: string;
+  /** When its Undo is long gone; not said: its file hasn't moved yet. */
+  readonly due?: number;
+  /** The ID it has there, when it got a new one on the way. */
+  readonly as?: string;
 }
 
 export function emptyState(): SyncState {
@@ -265,16 +269,22 @@ export function readState(text: string | null): SyncState {
     state.removals = list(value.removals);
     const moves = record<Partial<MovedOut> | null>(value.movedOut);
     for (const [id, move] of Object.entries(moves))
-      if (
-        typeof move?.to === 'string' &&
-        typeof move.due === 'number' &&
-        typeof move.was === 'string'
-      )
-        state.movedOut[id] = { to: move.to, due: move.due, was: move.was };
+      if (typeof move?.to === 'string' && typeof move.was === 'string')
+        state.movedOut[id] = {
+          to: move.to,
+          was: move.was,
+          // (Flint was closed in the middle: whether it moved shows by where it is.)
+          due: typeof move.due === 'number' ? move.due : 0,
+          ...(typeof move.as === 'string' && { as: move.as }),
+        };
     const away = record<Partial<MovedOut> | null>(value.movedAway);
     for (const [id, move] of Object.entries(away))
       if (typeof move?.to === 'string' && typeof move.was === 'string')
-        state.movedAway[id] = { to: move.to, was: move.was };
+        state.movedAway[id] = {
+          to: move.to,
+          was: move.was,
+          ...(typeof move.as === 'string' && { as: move.as }),
+        };
     state.pending = list(value.pending);
     state.full = value.full === true;
     // Anything not in this form (another build's) is left out, never a reason to stop syncing.

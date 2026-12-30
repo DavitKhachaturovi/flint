@@ -44,7 +44,7 @@ import {
   unsharingTurn,
   type SpaceLink,
 } from './space-data.js';
-import { spaceOffer, type SpaceOffer } from '@flint/core/space-sync';
+import { delivered, spaceOffer, type SpaceOffer } from '@flint/core/space-sync';
 
 export type { SpaceOffer };
 import { SpaceSyncService, type SpaceStatus, type SpaceTimers } from './service.js';
@@ -390,6 +390,11 @@ export class SpaceHub {
       await data.writeUnsharing(unsharing);
     });
     this.service.hold(space, holdMs);
+  }
+
+  /** D-224 Q5: whether that space's provider has the list by now. */
+  delivered(space: string, listId: string): Promise<boolean> {
+    return delivered(this.data(space), this.options.codec, listId);
   }
 
   /** Whether that space syncs: your other devices have it, or can. */

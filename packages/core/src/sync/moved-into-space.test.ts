@@ -21,6 +21,8 @@ class Device implements LocalSide {
   readonly home = new Map<string, string>();
   /** The space is on this device. */
   joined = true;
+  /** The space's provider has what was moved there. */
+  up = true;
   readonly trash = new Map<string, string>();
   readonly bases = new Map<string, string>();
   readonly time: { now: number };
@@ -75,14 +77,27 @@ class Device implements LocalSide {
   }
 
   /** As both apps do it: told, stopped, saved, and then the file goes. */
-  async move(id: string): Promise<void> {
-    await this.engine.leaves(id, HOME, this.time.now + MOVED_AFTER_MS);
+  async move(id: string, as = id): Promise<void> {
+    await this.stopped(id);
+    const list = this.lists.get(id);
+    if (list) this.home.set(as, list.text);
+    this.lists.delete(id);
+    this.engine.left(id, as, this.time.now + MOVED_AFTER_MS);
+    this.saved = JSON.stringify(this.engine.state);
+  }
+
+  async stopped(id: string): Promise<void> {
+    await this.engine.leaves(id, HOME);
     this.engine.stop([id], false, () => []);
     delete this.engine.state.items[id];
     this.saved = JSON.stringify(this.engine.state);
-    const list = this.lists.get(id);
-    if (list) this.home.set(id, list.text);
-    this.lists.delete(id);
+  }
+
+  /** Undone, or moved back by hand: nothing else is said to sync. */
+  back(id: string): void {
+    const text = this.home.get(id);
+    if (text !== undefined) this.lists.set(id, { name: 'Plans', text });
+    this.home.delete(id);
   }
 
   now = (): number => this.time.now;
@@ -93,6 +108,8 @@ class Device implements LocalSide {
   elsewhere = (id: string): boolean => !this.lists.has(id) && this.home.has(id);
   arrived = (space: string, id: string): boolean =>
     this.joined && space === HOME && this.home.has(id);
+  delivered = (space: string, id: string): Promise<boolean> =>
+    Promise.resolve(this.up && space === HOME && this.home.has(id));
   read = (id: string): Promise<string | null> => Promise.resolve(this.lists.get(id)?.text ?? null);
   write = (id: string, text: string, name: string): Promise<string> => {
     this.lists.set(id, { name, text });
@@ -179,15 +196,116 @@ describe('a list moved into a space, on your other devices (D-224 Q5)', () => {
     const { drive, time, phone, pc } = await two();
     await phone.move('plan');
     await phone.sync();
-    phone.lists.set('plan', { name: 'Plans', text: PLANS });
-    phone.home.clear();
-    phone.engine.start(['plan']);
+    phone.back('plan');
     time.now += MOVED_AFTER_MS;
     await phone.sync();
     await pc.sync();
     expect(drive.contents().get('Plans')).toBe(PLANS);
     expect([phone.lists.has('plan'), pc.lists.has('plan')]).toEqual([true, true]);
     expect(phone.engine.state.movedOut).toEqual({});
+    // And it syncs both ways, as before.
+    pc.edit('plan', '- [ ] Sails [id:: sa01]');
+    await pc.sync();
+    await phone.sync();
+    expect(phone.lists.get('plan')?.text).toContain('Sails');
+  });
+
+  it('stays in the drive until the space’s own provider has it', async () => {
+    const { drive, time, phone, pc } = await two();
+    phone.up = false;
+    await phone.move('plan');
+    for (let run = 0; run < 4; run++) {
+      time.now += 60 * 60_000;
+      await phone.sync();
+      await pc.sync();
+      if (run === 1) phone.again();
+    }
+    // No room there, or signed out: this is still the copy that keeps it safe, and others sync it.
+    expect(drive.contents().get('Plans')).toBe(PLANS);
+    expect(pc.engine.state.items['plan']).toBeDefined();
+    expect(await phone.engine.moversWait()).toBe(false);
+    phone.up = true;
+    expect(await phone.engine.moversWait()).toBe(true);
+    await phone.sync();
+    expect(drive.contents().has('Plans')).toBe(false);
+    expect(await phone.engine.moversWait()).toBe(false);
+  });
+
+  it('syncs again everywhere when it comes back long after', async () => {
+    const { drive, time, phone, pc } = await two();
+    await phone.move('plan');
+    time.now += MOVED_AFTER_MS;
+    await phone.sync();
+    await pc.sync();
+    expect(pc.engine.state.notices).toEqual(['plan']);
+    phone.back('plan');
+    await phone.sync();
+    expect(drive.contents().get('Plans')).toBe(PLANS);
+    await pc.sync();
+    expect(pc.engine.state).toMatchObject({ stopped: [], notices: [], movedAway: {} });
+    phone.edit('plan', '- [ ] Sails [id:: sa01]');
+    await phone.sync();
+    await pc.sync();
+    expect(pc.lists.get('plan')?.text).toContain('Sails');
+    // Stopped by the user after that, it stays stopped.
+    phone.engine.stop(['plan'], false, () => []);
+    await phone.sync();
+    await phone.sync();
+    expect(phone.engine.state.stopped).toEqual(['plan']);
+  });
+
+  it('is told apart from a run that was under way as it moved', async () => {
+    for (let steps = 0; steps < 60; steps += 3) {
+      const { drive, time, phone, pc } = await two();
+      phone.edit('plan', '- [ ] Sails [id:: sa01]');
+      const running = phone.sync();
+      for (let step = 0; step < steps; step++) await Promise.resolve();
+      await phone.engine.leaves('plan', HOME);
+      phone.engine.stop(['plan'], false, () => []);
+      delete phone.engine.state.items['plan'];
+      await running;
+      await phone.stopped('plan');
+      await phone.move('plan');
+      time.now += MOVED_AFTER_MS;
+      await phone.sync();
+      await phone.sync();
+      await pc.sync();
+      const text = phone.home.get('plan') ?? '';
+      expect(text).toContain('Sails');
+      pc.home.set('plan', text);
+      await pc.sync();
+      // Its last edit was in the drive, or wasn't: gone everywhere, or kept where it is newer.
+      const kept = drive.contents().get('Plans');
+      if (kept === undefined) expect(pc.lists.has('plan'), `after ${steps} steps`).toBe(false);
+      else expect(pc.lists.get('plan')?.text).toBe(kept);
+      expect(phone.lists.has('plan')).toBe(false);
+    }
+  });
+
+  it('is found under the new ID it got on the way', async () => {
+    const { time, phone, pc } = await two();
+    await phone.move('plan', 'pla2');
+    time.now += MOVED_AFTER_MS;
+    await phone.sync();
+    await pc.sync();
+    expect(await pc.engine.moversWait()).toBe(false);
+    pc.home.set('pla2', PLANS.replace('id: plan', 'id: pla2'));
+    expect(await pc.engine.moversWait()).toBe(true);
+    await pc.sync();
+    expect(pc.trash.get('plan')).toBe(PLANS);
+  });
+
+  it('syncs on when Flint was closed before its file moved', async () => {
+    const { drive, time, phone, pc } = await two();
+    await phone.stopped('plan');
+    phone.again();
+    time.now += MOVED_AFTER_MS;
+    await phone.sync();
+    phone.edit('plan', '- [ ] Sails [id:: sa01]');
+    await phone.sync();
+    await pc.sync();
+    expect(drive.contents().get('Plans')).toContain('Sails');
+    expect(pc.lists.get('plan')?.text).toContain('Sails');
   });
 
   it('stays everywhere when another device changed it, before or after', async () => {
@@ -276,7 +394,17 @@ describe('a list moved into a space, on your other devices (D-224 Q5)', () => {
   it('never sends to the Trash what the space doesn’t have (random)', async () => {
     const step = fc.record({
       who: fc.nat(2),
-      kind: fc.constantFrom('edit', 'move', 'back', 'wait', 'sync', 'cut', 'again', 'space'),
+      kind: fc.constantFrom(
+        'edit',
+        'move',
+        'back',
+        'wait',
+        'sync',
+        'cut',
+        'again',
+        'space',
+        'full',
+      ),
       n: fc.nat(12),
     });
     await fc.assert(
@@ -296,6 +424,7 @@ describe('a list moved into a space, on your other devices (D-224 Q5)', () => {
           else if (kind === 'wait') time.now += MOVED_AFTER_MS;
           else if (kind === 'sync') await device.sync();
           else if (kind === 'again') device.again();
+          else if (kind === 'full') device.up = !device.up;
           else if (kind === 'cut') {
             device.left = n;
             await device.sync().catch(() => undefined);
@@ -306,13 +435,8 @@ describe('a list moved into a space, on your other devices (D-224 Q5)', () => {
             for (const line of lines(text)) shared.add(line);
             await device.move('plan');
           } else if (kind === 'back') {
-            // Undo, on the device that moved it.
-            const text = device.home.get('plan');
-            if (text === undefined || device.lists.has('plan')) continue;
-            if (device.engine.state.movedOut['plan'] === undefined) continue;
-            device.home.delete('plan');
-            device.lists.set('plan', { name: 'Plans', text });
-            device.engine.start(['plan']);
+            // Undone, or moved back by hand, in time or long after.
+            if (device.home.has('plan') && !device.lists.has('plan')) device.back('plan');
           } else if ([...devices].some(({ home }) => home.has('plan')))
             device.home.set('plan', PLANS);
         }
