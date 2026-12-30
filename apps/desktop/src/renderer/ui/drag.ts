@@ -38,10 +38,31 @@ export interface DragSetup {
    * While dragging, after each move: `index` and `offset` as for the drop, and where the item
    * would land (D-80: the drop line), in viewport coordinates.
    */
-  readonly onOver?: (index: number, offset: number, slot: Box) => void;
+  readonly onOver?: (index: number, offset: number, slot: Box, held: Held) => void;
+  /** Room below the last item, for a place under what it is in (a group at the sidebar's end). */
+  readonly below?: number;
+  /**
+   * Where the item will lie, when the order alone doesn't tell (D-221: in a group or just below it):
+   * from the slot it has by its order; `moves`: a change also in the place it came from.
+   */
+  readonly landing?: () => { readonly shift: number; readonly moves: boolean } | null;
+  /** The element that shows an item now: after the drop the items glide on from where they were. */
+  readonly find?: (key: string) => HTMLElement | null;
+}
+
+/** How the dragged item lies while it is held; positions as measured when it was picked up. */
+export interface Held {
+  /** Over the place it came from. */
+  readonly home: boolean;
+  readonly by: number;
+  readonly edge: number;
+  /** The item above that place. */
+  readonly above?: Box | undefined;
 }
 
 const THRESHOLD = 4;
+/** The last few pixels after a drop. */
+const SETTLE_MS = 160;
 const EDGE = 40;
 
 export interface Box {
@@ -127,7 +148,7 @@ export function watchDrag(start: MouseEvent, setup: DragSetup): void {
     const height = own.bottom - own.top;
     const dy = Math.max(
       first.top - own.top,
-      Math.min(last.bottom - height - own.top, lastY - startY + scrolled),
+      Math.min(last.bottom + (setup.below ?? 0) - height - own.top, lastY - startY + scrolled),
     );
     setShift(setup.unit, dy);
     // Where it would land among the others: its leading edge past their middles (its bottom
@@ -157,7 +178,12 @@ export function watchDrag(start: MouseEvent, setup: DragSetup): void {
           ? (others[index - 1]?.bottom ?? own.bottom) - height - own.top
           : (others[index]?.top ?? own.top) - own.top;
     const top = own.top + landing - scrolled;
-    setup.onOver?.(index, offset, { top, bottom: top + height });
+    setup.onOver?.(
+      index,
+      offset,
+      { top, bottom: top + height },
+      { home: index === self, by: dy, edge, above: others[index - 1] },
+    );
   };
 
   const autoScroll = (): void => {
@@ -219,7 +245,8 @@ export function watchDrag(start: MouseEvent, setup: DragSetup): void {
     window.setTimeout(() => window.removeEventListener('click', swallow, true), 0);
     const own = boxes[self];
     const others = boxes.filter((_, at) => at !== self);
-    if (!own || index === self) {
+    const landing = setup.landing?.() ?? null;
+    if (!own || (index === self && !landing?.moves)) {
       // Back to where it was.
       for (const element of setup.unit.elements) element.classList.add('drag-drop');
       setShift(setup.unit, 0);
@@ -227,20 +254,41 @@ export function watchDrag(start: MouseEvent, setup: DragSetup): void {
       return;
     }
     // Into its slot: where the item it passed ends, less the room it took from it.
-    const slot =
-      index > self
-        ? (others[index - 1]?.bottom ?? own.bottom) - (own.bottom - own.top) - own.top
-        : (others[index]?.top ?? own.top) - own.top;
+    const ordered =
+      index === self
+        ? 0
+        : index > self
+          ? (others[index - 1]?.bottom ?? own.bottom) - (own.bottom - own.top) - own.top
+          : (others[index]?.top ?? own.top) - own.top;
+    const slot = ordered + (landing?.shift ?? 0);
     for (const element of setup.unit.elements) element.classList.add('drag-drop');
     setShift(setup.unit, slot);
     // Once the list re-renders in the new order, the transforms go in the same frame.
     const container = setup.unit.elements[0]?.parentElement;
     let done = false;
+    // Where each item was seen last, so that none jumps when the list shows its new order.
+    const seen = new Map<string, number>();
+    const look = (): void => {
+      if (done) return;
+      for (const { key, elements } of setup.peers)
+        if (elements[0]?.isConnected) seen.set(key, elements[0].getBoundingClientRect().top);
+      requestAnimationFrame(look);
+    };
+    if (setup.find && !reduceMotion()) look();
     const finish = (): void => {
       if (done) return;
       done = true;
       observer.disconnect();
       cleanUp();
+      for (const [key, top] of seen) {
+        const element = setup.find?.(key);
+        const by = element ? top - element.getBoundingClientRect().top : 0;
+        if (element && Math.abs(by) > 0.5)
+          element.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], {
+            duration: SETTLE_MS,
+            easing: 'cubic-bezier(.2, .9, .3, 1)',
+          });
+      }
     };
     const observer = new MutationObserver(finish);
     if (container) observer.observe(container, { childList: true });

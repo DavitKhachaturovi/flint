@@ -299,3 +299,44 @@ test('Ctrl+K while the palette closes opens it again, empty, with the keys (NAV-
   await main.keyboard.press('Escape');
   await expect(main.locator('.palette-layer')).toHaveCount(0);
 });
+
+test('a list goes into and out of a group at its bottom edge (D-221)', async () => {
+  const group = main.locator('.nav-group:not(.flip-ghost)', { hasText: 'Errands' });
+  const below = group.locator('xpath=following-sibling::*[1]');
+  const savedBelow = async (): Promise<Entry | undefined> => {
+    const all = await saved();
+    return all[all.findIndex((each) => 'group' in each && each.group === 'errands') + 1];
+  };
+  /** Pulls a list by some pixels, as a hand does, and lets go. */
+  const pull = async (row: ReturnType<Page['locator']>, by: number): Promise<void> => {
+    await row.scrollIntoViewIfNeeded();
+    const box = await row.boundingBox();
+    if (!box) throw new Error('no row');
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await main.mouse.move(x, y);
+    await main.mouse.down();
+    await main.mouse.move(x, y + by, { steps: 6 });
+    await main.mouse.up();
+  };
+  const settled = (): Promise<unknown> =>
+    expect.poll(() => main.evaluate(() => document.body.className)).not.toContain('fl-dragging');
+  const last = (await group.locator('.nav .nav-name').last().textContent()) ?? '';
+  const count = await group.locator('.nav').count();
+  // Out, to right below the group.
+  await pull(group.locator('.nav', { hasText: last }), 14);
+  await expect(group.locator('.nav')).toHaveCount(count - 1);
+  await expect(below).toContainText(last);
+  await settled();
+  expect(await savedBelow()).toEqual({ list: idOf(last) });
+  // A press that shakes a little changes nothing.
+  await pull(below, -6);
+  await settled();
+  await expect(below).toContainText(last);
+  // And in again, as its last.
+  await pull(below, -14);
+  await expect(group.locator('.nav')).toHaveCount(count);
+  await expect(group.locator('.nav').last()).toContainText(last);
+  await settled();
+  const own = (await saved()).find((each) => 'group' in each && each.group === 'errands');
+  expect(own && 'lists' in own ? own.lists.at(-1) : null).toBe(idOf(last));
+});

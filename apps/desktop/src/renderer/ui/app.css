@@ -4093,20 +4093,32 @@ body[data-tour-step='5'] .main .row .pin-hover {
     color var(--fl-dur-fast) ease;
 }
 
-/* What it does, and where to, small at its lower right (D-220). One width for all, so the buttons
-   beside it stand in line. */
+/* What it does, and where to, small at its lower right (D-220). Its place has one width, so the
+   buttons beside it stand in line; the button itself is only as wide as its words. */
+.overdue-move {
+  flex: 0 0 auto;
+  min-width: 100px;
+  display: flex;
+  justify-content: flex-end;
+}
+
 .overdue-to {
-  height: 36px;
-  min-width: 104px;
+  height: 32px;
   flex-direction: column;
   align-items: flex-end;
   justify-content: center;
-  gap: 1px;
+  gap: 0;
   line-height: 1.15;
 }
 
+.overdue-what {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .overdue-when {
-  font-size: 10.5px;
+  font-size: 9.5px;
   color: var(--fl-text-faint);
 }
 

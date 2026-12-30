@@ -87,6 +87,8 @@ export interface NoteSession {
   readonly closed?: {
     /** The phone has no screen lock to ask for. */
     readonly none: boolean;
+    /** Android is asking: only the title, so that nothing flashes before the text. */
+    readonly waiting: boolean;
     readonly onOpen: () => void;
   };
   /** NOTE-11: a locked note, open now: closes it at once. */
@@ -455,23 +457,25 @@ export function NoteScreen(props: {
               style={[StyleSheet.absoluteFill, styles.preview]}
             >
               <Text style={styles.title}>{session.title}</Text>
-              <View style={styles.closed}>
-                <View style={styles.pad}>
-                  <Icon name="lock" size={24} color={color.textHeadingSoft} />
-                </View>
-                <Text style={styles.closedText}>
-                  {session.closed.none
-                    ? 'Set up a screen lock to open this note here'
-                    : 'This note is locked'}
-                </Text>
-                <View>
-                  <Button
-                    label={session.closed.none ? 'Open settings' : 'Unlock'}
-                    primary={!session.closed.none}
-                    onPress={session.closed.onOpen}
-                  />
-                </View>
-              </View>
+              {!session.closed.waiting && (
+                <Animated.View entering={FadeIn.duration(duration.base)} style={styles.closed}>
+                  <View style={styles.pad}>
+                    <Icon name="lock" size={24} color={color.textHeadingSoft} />
+                  </View>
+                  <Text style={styles.closedText}>
+                    {session.closed.none
+                      ? 'Set up a screen lock to open this note here'
+                      : 'This note is locked'}
+                  </Text>
+                  <View>
+                    <Button
+                      label={session.closed.none ? 'Open settings' : 'Unlock'}
+                      primary={!session.closed.none}
+                      onPress={session.closed.onOpen}
+                    />
+                  </View>
+                </Animated.View>
+              )}
             </Animated.View>
           )}
         </View>

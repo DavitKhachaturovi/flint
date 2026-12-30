@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { describeTime, fromDate, nextSameTime } from '@flint/core/time';
 import type { TodayEntry, TodayExtras, TodayReminder } from '../../shared/ipc.js';
-import { BellIcon, CheckIcon, ChevronIcon, CloseIcon, HashIcon } from './icons.js';
+import { BellIcon, CheckIcon, ChevronIcon, CloseIcon, HashIcon, RollIcon } from './icons.js';
 import { useScrollsWhenTaller } from '../ui/scrolls.js';
 import { parseAt, untilLabel, useNow, usePresence } from '../ui/presence.js';
 import { dayPart } from './greeting.js';
@@ -306,15 +306,20 @@ export function OverdueCard(props: {
                   <CheckIcon size={10} />
                   Done
                 </button>
-                <button
-                  type="button"
-                  className="overdue-action overdue-to"
-                  aria-label={`Roll over ${item.title} to ${nextTime(item.at, now)}`}
-                  onClick={() => onMove([item])}
-                >
-                  <span>Roll over</span>
-                  <span className="overdue-when">{nextTime(item.at, now)}</span>
-                </button>
+                <span className="overdue-move">
+                  <button
+                    type="button"
+                    className="overdue-action overdue-to"
+                    aria-label={`Roll over ${item.title} to ${nextTime(item.at, now)}`}
+                    onClick={() => onMove([item])}
+                  >
+                    <span className="overdue-what">
+                      <RollIcon />
+                      Roll over
+                    </span>
+                    <span className="overdue-when">{nextTime(item.at, now)}</span>
+                  </button>
+                </span>
                 <button
                   type="button"
                   className="overdue-action"
@@ -335,6 +340,7 @@ export function OverdueCard(props: {
             <div className="today-fold-inner">
               <div className="overdue-all">
                 <button type="button" className="overdue-action" onClick={() => onMove(items)}>
+                  <RollIcon />
                   Roll over all
                 </button>
               </div>

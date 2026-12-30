@@ -215,11 +215,14 @@ export const TaskRow = memo(function TaskRow(props: {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Roll over ${task.title} to ${props.move.to}`}
-                hitSlop={6}
+                hitSlop={8}
                 onPress={props.move.onPress}
                 style={({ pressed }) => [styles.roll, pressed && styles.pressed]}
               >
-                <Text style={styles.rollText}>Roll over</Text>
+                <View style={styles.rollWhat}>
+                  <Icon name="roll" size={12} color={color.textSecondary} weight={2.4} />
+                  <Text style={styles.rollText}>Roll over</Text>
+                </View>
                 <Text style={styles.rollTo}>{props.move.to}</Text>
               </Pressable>
             ) : (
@@ -330,15 +333,16 @@ const styles = StyleSheet.create({
   roll: {
     alignItems: 'flex-end',
     justifyContent: 'center',
-    minHeight: 44,
-    paddingHorizontal: 11,
+    minHeight: 38,
+    paddingHorizontal: 10,
     borderRadius: radius.button,
     borderWidth: 1,
     borderColor: color.edgeChip,
     backgroundColor: color.groundTile,
   },
-  rollText: { fontFamily: font.medium, fontSize: 14, color: color.textPrimary },
-  rollTo: { marginTop: 1, fontFamily: font.regular, fontSize: 11.5, color: color.textMuted },
+  rollWhat: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  rollText: { fontFamily: font.medium, fontSize: 13, color: color.textPrimary },
+  rollTo: { fontFamily: font.regular, fontSize: 10, color: color.textMuted },
   was: { marginTop: 3, fontFamily: font.regular, fontSize: size.meta, color: color.textMuted },
   title: { fontFamily: font.regular, fontSize: size.body, lineHeight: 20.4, color: color.textBody },
   titleDone: {

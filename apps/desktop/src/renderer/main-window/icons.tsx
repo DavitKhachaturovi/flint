@@ -56,6 +56,10 @@ export const NoteIcon = ({ size = 14 }: IconProps): ReactElement =>
     <path key="b" d="M14 3v6h6M8 13h8M8 17h5" />,
   ]);
 
+/** REM-11 (D-220): Roll over: on to its next time. */
+export const RollIcon = ({ size = 10 }: IconProps): ReactElement =>
+  svg(size, <path d="M4 12h15M13 6l6 6-6 6" />, 2.6);
+
 /** NOTE-11 (mockup 23): a locked note; `open`: unlocked now. */
 export const LockIcon = ({
   size = 14,

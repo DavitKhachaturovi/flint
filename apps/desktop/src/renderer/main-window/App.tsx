@@ -195,6 +195,7 @@ import { useAgents } from './AgentsSettings.js';
 import { flashAgentRows } from '../ui/agent-flash.js';
 import { Lightbox } from './Lightbox.js';
 import { foldAway, unfold, watchDrag, type DragUnit } from '../ui/drag.js';
+import { sidebarDrop, type Landing, type Spot } from './sidebar-drop.js';
 import { bodyImages } from '../../shared/body-markdown.js';
 import { setBuiltInLinksOff, setLinkPatterns } from '../../shared/link-patterns.js';
 import { relink, type ConfirmNotice, type LinkedNotice, type UndoNotice } from '../media/media.js';
@@ -4526,13 +4527,7 @@ export function App(): ReactElement {
     if (!nav || !id || id === inbox?.id || id === TODAY_ID || id === FOCUS_ID || id === TRASH_ID)
       return;
     // Every visible list and group header, in order, each moving on its own.
-    interface Spot {
-      readonly unit: DragUnit;
-      readonly kind: 'head' | 'list';
-      readonly group: string | null;
-      readonly open: boolean;
-    }
-    const spots: Spot[] = [];
+    const spots: (Omit<Spot, 'key'> & { readonly unit: DragUnit })[] = [];
     for (const element of rows.children) {
       if (element.matches('.nav[data-key]')) {
         const key = (element as HTMLElement).dataset['key'] ?? '';
@@ -4561,26 +4556,9 @@ export function App(): ReactElement {
     }
     const self = spots.find((spot) => spot.kind === 'list' && spot.unit.key === id);
     if (!self) return;
-    const others = spots.filter((spot) => spot !== self);
-    const destination = (
-      index: number,
-      offset: number,
-    ): { readonly group: string | null; readonly index: number } => {
-      const next = others[index];
-      const previous = others[index - 1];
-      const listsOf = (group: string): string[] => {
-        const found = items.find((item) => item.kind === 'group' && item.id === group);
-        return found?.kind === 'group' ? found.lists.filter((list) => list !== id) : [];
-      };
-      if (next?.kind === 'list' && next.group)
-        return { group: next.group, index: listsOf(next.group).indexOf(next.unit.key) };
-      if (previous?.kind === 'head' && previous.open) return { group: previous.group, index: 0 };
-      if (previous?.kind === 'list' && previous.group && offset < 0.5)
-        return { group: previous.group, index: listsOf(previous.group).length };
-      const tops = items.filter((item) => item.id !== id);
-      const at = next ? tops.findIndex((item) => item.id === next.unit.key) : -1;
-      return { group: null, index: at < 0 ? tops.length : at };
-    };
+    const others = spots
+      .filter((spot) => spot !== self)
+      .map((spot): Spot => ({ ...spot, key: spot.unit.key }));
     const inGroup = self.group !== null;
     const cardOf = (group: string): HTMLElement | null =>
       aside.querySelector<HTMLElement>(`.nav-group[data-group="${CSS.escape(group)}"]`);
@@ -4628,15 +4606,24 @@ export function App(): ReactElement {
       const found = items.find((item) => item.kind === 'group' && item.id === group);
       return found?.kind === 'group' ? found.lists.length : 0;
     };
-    let landing: { readonly group: string | null; readonly index: number } | null = null;
+    let landing: Landing | null = null;
+    const lastSpot = spots.at(-1);
     watchDrag(event.nativeEvent, {
       unit: self.unit,
       peers: spots.map((spot) => spot.unit),
       scroller,
       canStart,
+      // (Out of a group that ends the sidebar: there is a place below it.)
+      below: lastSpot?.group && lastSpot.open ? 16 : 0,
+      landing: () =>
+        landing && { shift: onto ? 0 : landing.shift, moves: landing.group !== self.group },
+      find: (key) =>
+        aside.querySelector<HTMLElement>(
+          `.space-body [data-key="${CSS.escape(key)}"]:not(.flip-ghost)`,
+        ),
       // Cues for where it will land (D-81): the group's card gets its white ring, and the row
       // shows indented in a group or flush at the top level.
-      onOver: (index, offset, slot) => {
+      onOver: (index, _offset, slot, hold) => {
         // Onto a folded group's header: measured where the header rests, and the header is held
         // there while the list is over it (it would otherwise slide away from under the pointer).
         const box = nav.getBoundingClientRect();
@@ -4660,8 +4647,13 @@ export function App(): ReactElement {
             held.delete(head);
           }
         }
-        landing = onto ? { group: onto, index: listsCount(onto) } : destination(index, offset);
-        stretchCards(landing, slot);
+        landing = onto
+          ? { group: onto, index: listsCount(onto), shift: 0 }
+          : sidebarDrop(items, { id, group: self.group }, others, { ...hold, index });
+        stretchCards(landing, {
+          top: slot.top + landing.shift,
+          bottom: slot.bottom + landing.shift,
+        });
         const into = landing.group !== null;
         nav.classList.toggle('drag-indent', into && !inGroup);
         nav.classList.toggle('drag-outdent', !into && inGroup);
@@ -4678,8 +4670,9 @@ export function App(): ReactElement {
         for (const card of aside.querySelectorAll('.nav-group.drop-target'))
           card.classList.remove('drop-target');
       },
-      onDrop: async (index, offset) => {
-        const to = landing ?? destination(index, offset);
+      onDrop: async () => {
+        if (!landing) return false;
+        const to = { group: landing.group, index: landing.index };
         const folded = onto;
         if (folded) nav.classList.add('drop-into');
         const done = (await sidebarChange({ kind: 'move', id, to }))?.ok === true;

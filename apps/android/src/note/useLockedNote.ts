@@ -28,6 +28,8 @@ export function useLockedNote(options: {
 }): {
   /** No screen lock on this phone. */
   readonly none: boolean;
+  /** Android is asking, or will at once: the page only has the note's title. */
+  readonly waiting: boolean;
   readonly unlock: () => void;
   readonly lockNow: () => void;
   readonly touched: () => void;
@@ -38,6 +40,8 @@ export function useLockedNote(options: {
   const latest = useRef(options);
   latest.current = options;
   const [none, setNone] = useState(false);
+  /** The opening Android has answered for: until then the locked page would only flash. */
+  const [answered, setAnswered] = useState<object | null>(null);
   const asking = useRef(false);
   const away = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -53,12 +57,18 @@ export function useLockedNote(options: {
 
   const unlock = useCallback((): void => {
     const { id, name, route: from } = latest.current;
-    if (asking.current || id === null) return;
+    if (id === null) return;
+    if (asking.current) {
+      setAnswered(from);
+      return;
+    }
     if (!flintSystem.hasScreenLock()) {
       if (latest.current.locked === 'closed') setNone(true);
+      setAnswered(from);
       return;
     }
     asking.current = true;
+    setAnswered(null);
     void (async () => {
       try {
         const answer = await askToUnlock(name);
@@ -66,7 +76,10 @@ export function useLockedNote(options: {
         if (latest.current.route !== from) return;
         setNone(answer === 'none');
         if (answer === 'failed') latest.current.say('The phone couldn’t ask. Try again');
-        if (answer !== 'verified') return;
+        if (answer !== 'verified') {
+          setAnswered(from);
+          return;
+        }
         // Before its text is on screen.
         await flintSystem.keepPrivate(true).catch(() => undefined);
         if (latest.current.route !== from) return;
@@ -82,12 +95,16 @@ export function useLockedNote(options: {
   useEffect(() => {
     setNone(false);
     if (route && latest.current.locked === 'closed') unlock();
+    // Nothing is asked: locked while it is on screen (by another device), it says so.
+    else setAnswered(route);
     return lockNow;
   }, [lockNow, route, unlock]);
 
   const isOpen = locked === 'open';
   useEffect(() => {
     if (!isOpen) return undefined;
+    // Closed again, it says so.
+    setAnswered(latest.current.route);
     void flintSystem.keepPrivate(true).catch(() => undefined);
     touched();
     const state = AppState.addEventListener('change', (next) => {
@@ -121,5 +138,5 @@ export function useLockedNote(options: {
     return () => state.remove();
   }, [none]);
 
-  return { none, unlock, lockNow, touched, away };
+  return { none, waiting: answered !== route, unlock, lockNow, touched, away };
 }

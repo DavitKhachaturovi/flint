@@ -2070,6 +2070,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Minimizing the window locks too (Proposed).**
 - **One new permission on the phone:** USE_BIOMETRIC, to ask for the fingerprint, face or PIN; Android grants it without a question. It is in the list `build-release.sh` checks.
 - **How the lock is asked for:** Windows' `UserConsentVerifier` for Flint's own window, called through koffi, which Flint has already; on Android the system's `BiometricPrompt` with the device's PIN allowed, in Flint's own native module (Android 12 and newer have both). No new dependency: the npm package for Windows Hello is a small, new native binary from one author. The Windows call is the risky piece and is built first.
+- **After trying it (Davit, 30 Dec 2026):** while Android asks, the page has only the note's title, so the locked page doesn't flash before the text.
 
 ### D-217 — One way on every tab of the phone, and a timeline on Today (MOB-19, MOB-20)
 - **Date:** 30 Dec 2026 · **Status:** Decided (Davit, from trying 1.0.0 on the phone; mockup 22, one question at a time), for Flint for Android 1.1.0; details Proposed in 02.
@@ -2103,3 +2104,9 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **The rollover card's words** are the desktop's now: "Unfinished from yesterday", Roll over, Clear (it said Keep in Today and Unpin).
 - **A closed capture is set aside** (Davit: it was perhaps closed for a good reason): the next one starts empty, with "Previous draft · Restore" and × until something is written. One is kept, for a day. Android stopping Flint in the middle isn't closing: that draft is there by itself. *Kept different:* on the desktop Esc keeps the draft in place, as a popup often closes by a click elsewhere.
 - **The timeline's lower half lay under Pinned,** so its last reminders couldn't be reached and a dragged one went out of sight: a block that had slid open kept the height it had then, and what opened in it later (the timeline, in a card that had come with the first reminder) got no room.
+
+### D-221 — Dragging over a group's bottom edge in the PC's sidebar (LIST-05)
+- **Date:** 30 Dec 2026 · **Status:** Fixed (a user's report through Davit).
+- **What was wrong:** the drag knew only a list's place in the order. Right under a group's last list one place in the order is two on screen, in the group or just below it, so a list right below a group couldn't be put in, nor the group's last list right below it; the row showed where it would go, and the drop did nothing. A group at the sidebar's end had no place below it at all.
+- **Now:** the dragged row's edge against the card's tells which one (`sidebar-drop.ts`, tested as a rule of its own), after a pull of 8 px, so a press that shakes changes nothing. After a drop the rows glide from where they were seen last instead of jumping the last few pixels.
+- **With it (REM-11):** Roll over has an arrow, a smaller time (9.5 px on the PC, 10 on the phone) and a highlight only as wide as its words.

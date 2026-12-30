@@ -474,6 +474,7 @@ function Main(): ReactElement {
           onSave: () => Promise.resolve(null),
           closed: {
             none: lock.none,
+            waiting: lock.waiting,
             onOpen: lock.none ? () => flintSystem.openLockSettings() : lock.unlock,
           },
         };

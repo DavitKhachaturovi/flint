@@ -82,6 +82,7 @@ const LINES = {
   copy: ['M9 9h11v11H9Z', 'M5 15H4V4h11v1'],
   settings: ['M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6'],
   image: ['m3.5 17 5-5 4 4 2.5-2.5 5.5 5.5'],
+  roll: ['M4 12h15M13 6l6 6-6 6'],
   lock: ['M8 11V8a4 4 0 0 1 8 0v3'],
   lockOpen: ['M8 11V7.5a4 4 0 0 1 7.6-1.8'],
   task: [],
