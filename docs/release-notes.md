@@ -2,6 +2,18 @@
 
 Detailed notes for every build handed out (D-64). Newest first. The app's What's new card shows the shorter, plain-language [`whats-new.md`](whats-new.md) instead (D-117).
 
+## 1.13.0 (30 Dec 2026)
+
+Locked notes, on the PC and the phone (Flint for Android 1.2.0), and what Davit and a user found while trying them.
+
+- **Locked notes (NOTE-11; D-216):** notes and quick notes of your own. The text stays in the main process until Windows Hello says yes; it closes when the note is left, the window is closed, hidden or minimized, the PC locks or sleeps, or after five minutes untouched. Mini mode, search, Trash, old snapshots, safety copies and AI agents never have it. Which notes are locked is in `.flint/locks.json` and syncs per note (`locks` in `items.json`), a new one's lock before its text. Not encrypted, and said so.
+- **Windows Hello** is asked through koffi (`UserConsentVerifier`); no new dependency.
+- **Overdue tasks (REM-11; D-220):** Roll over with where it goes, and Roll over all with one Undo; in Ctrl+K too.
+- **The sidebar's drag (LIST-05; D-221; older):** at a group's bottom edge a list goes in or out by a pull of 8 px; a group that ends the sidebar has a place below it; the rows glide on after a drop.
+- **The sync cloud (SYNC-01, SPACE-08; D-215)** keeps still while you type.
+- **Rollover card (TODAY-02; D-220):** "Unfinished from yesterday", Roll over or Clear.
+- **Review and tests:** a security review of the locks (fourteen findings; all fixed but one written down in D-216), the locks between two devices at every step of a sync, and seven end-to-end tests with a stand-in for Windows Hello. The real one was tried by Davit.
+
 ## 1.12.4 (29 Dec 2026)
 
 Three small fixes for the desktop app, and the Google Drive client shared with the phone app.

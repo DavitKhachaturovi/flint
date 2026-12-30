@@ -4655,11 +4655,13 @@ export function App(): ReactElement {
           bottom: slot.bottom + landing.shift,
         });
         const into = landing.group !== null;
+        // Still where it was picked up: no ring, or it would flash as the list leaves its group.
+        const still = hold.home && landing.group === self.group;
         nav.classList.toggle('drag-indent', into && !inGroup);
         nav.classList.toggle('drag-outdent', !into && inGroup);
         for (const card of aside.querySelectorAll('.nav-group.drop-target'))
-          if (card !== cardOf(landing.group ?? '')) card.classList.remove('drop-target');
-        if (landing.group) cardOf(landing.group)?.classList.add('drop-target');
+          if (still || card !== cardOf(landing.group ?? '')) card.classList.remove('drop-target');
+        if (landing.group && !still) cardOf(landing.group)?.classList.add('drop-target');
       },
       onSettle: () => {
         for (const card of aside.querySelectorAll<HTMLElement>('.nav-group'))

@@ -2,6 +2,10 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
+## 0a. 1.13.0 and Flint for Android 1.2.0: prepared (30 Dec 2026)
+
+Both from one commit: locked notes (D-216), Roll over (D-220), the sidebar's drag (D-221) and the still sync cloud (D-215). Tried by Davit on the PC and the phone. Tags `v1.13.0` and `android-v1.2.0` are Davit's.
+
 ## 0. 1.12.4: released (29 Dec 2026)
 
 `main` and `v1.12.4` are at `6594382`: undo in triage (D-214), old and unseen copies of a task in a space (D-211), fields that end with a backslash (D-210), Google Drive's client in core.

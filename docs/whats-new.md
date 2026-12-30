@@ -2,6 +2,15 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
+## 1.13.0 (30 Dec 2026)
+
+- **Lock a note:** right-click a note and choose **Lock**. Only its title shows until you unlock it with Windows Hello, and it locks again as soon as you leave it. It is hidden, not encrypted: the file itself can still be read outside Flint, so don't keep passwords in it.
+- **Roll over an overdue task:** each one has a **Roll over** button that moves it to the next time its hour comes, today or tomorrow. **Roll over all** does it for every one.
+- **Dragging in the sidebar:** a list right below a group now goes into it with a small pull up, and a group's last list comes out with a small pull down.
+- **A calmer cloud:** the sync icon keeps still while you type.
+
+Update all your devices before you lock a note: an older Flint, on a PC or a phone, doesn't know about locks and still shows it.
+
 ## 1.12.4 (29 Dec 2026)
 
 - **Undo in Triage:** Ctrl+Z after Keep now only goes back to the card you kept. Before, it also took back the change before it without showing you.

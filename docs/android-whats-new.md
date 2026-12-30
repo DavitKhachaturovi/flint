@@ -2,6 +2,13 @@
 
 The text of each phone release on GitHub (D-165), which Settings → About → What's new opens. The phone has its own version numbers and its own tags, `android-v<version>`. Newest first, 2–5 highlights in plain language, as in [`whats-new.md`](whats-new.md); written with every version bump of `apps/android/package.json`.
 
+## 1.2.0 (30 Dec 2026)
+
+- **Lock a note:** open its menu and choose **Lock**. Only its title shows until you unlock it with your fingerprint, face or PIN, and it locks again as soon as you leave it or Flint. It is hidden, not encrypted: the file itself can still be read in your Drive, so don't keep passwords in it.
+- **Roll over** on overdue tasks is smaller, with an arrow.
+
+Update Flint on your PC too before you lock a note: an older one doesn't know about locks and still shows it.
+
 ## 1.1.0 (30 Dec 2026)
 
 - **Edit, on every list:** tap **Edit** at the top to select several tasks, lists or notes, or drag them by their handles, also into a group. Holding one now only opens its menu.
