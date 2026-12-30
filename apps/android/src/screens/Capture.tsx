@@ -14,6 +14,7 @@ import { ChoiceRow } from '../ui/ChoiceRow';
 import { Reveal } from '../ui/presence';
 import { Sheet } from '../ui/Sheet';
 import { withToken } from '../workspace/capture-text';
+import { draftName, previousDraft, setAside } from '../workspace/drafts';
 import { shownName } from '../workspace/names';
 import { fileName } from '../workspace/note-blocks';
 import { INBOX } from '../workspace/workspace';
@@ -60,14 +61,45 @@ export function Capture(props: {
       ? 'Today'
       : goesTo;
 
-  // CAP-08: what was typed is there the next time, also after Android stopped Flint.
+  /** What was closed before, to have back while nothing is written yet (D-220). */
+  const [before, setBefore] = useState(() => previousDraft(appState().previousDraft, Date.now()));
+  /** Saved or set aside: nothing more is a draft, though the sheet is still leaving. */
+  const over = useRef(false);
+
+  // CAP-08: what was typed is there again after Android stopped Flint.
   useEffect(() => {
-    const timer = setTimeout(() => saveAppState({ draft: text }), 300);
+    const timer = setTimeout(() => {
+      if (!over.current) saveAppState({ draft: text });
+    }, 300);
     return () => clearTimeout(timer);
   }, [text]);
   const close = (): void => {
-    saveAppState({ draft: text });
+    over.current = true;
+    saveAppState({
+      previousDraft: setAside({ text, files, note: forNote, at: Date.now() }, before),
+      draft: '',
+      draftFiles: [],
+      draftNote: null,
+    });
     props.onClose();
+  };
+  const restore = (): void => {
+    if (!before) return;
+    setText(before.text);
+    setFiles(before.files);
+    setForNote(before.note);
+    setBefore(null);
+    saveAppState({
+      previousDraft: null,
+      draft: before.text,
+      draftFiles: before.files,
+      draftNote: before.note,
+    });
+    field.current?.focus();
+  };
+  const forget = (): void => {
+    setBefore(null);
+    saveAppState({ previousDraft: null });
   };
   // The keyboard comes up with the sheet.
   useEffect(() => {
@@ -91,6 +123,7 @@ export function Capture(props: {
     tick();
     if (!asNote && done.listId !== INBOX) rememberList(done.listId);
     // The next one starts as a task (CAP-12).
+    over.current = true;
     saveAppState({ draft: '', draftFiles: [], draftNote: null });
     props.onClose();
   };
@@ -140,6 +173,28 @@ export function Capture(props: {
 
   return (
     <Sheet label={asNote ? 'Quick note' : 'New task'} onClose={close}>
+      <Reveal on={before !== null && text === '' && files.length === 0} gap={GAP}>
+        <View style={styles.previous}>
+          <Text numberOfLines={1} style={styles.previousText}>
+            Previous draft · {before && draftName(before)}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={12}
+            onPress={restore}
+            style={({ pressed }) => pressed && styles.pressed}
+          >
+            <Text style={styles.restore}>Restore</Text>
+          </Pressable>
+          <IconButton
+            icon="close"
+            label="Forget the previous draft"
+            size={14}
+            tint={color.textMuted}
+            onPress={forget}
+          />
+        </View>
+      </Reveal>
       <Reveal
         on={
           !asNote &&
@@ -400,6 +455,9 @@ function Pop(props: { readonly children: ReactElement }): ReactElement {
 
 const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
+  previous: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  previousText: { flex: 1, fontFamily: font.regular, fontSize: 13, color: color.textMuted },
+  restore: { fontFamily: font.medium, fontSize: 13, color: color.textHighlight },
   grow: { flex: 1 },
   taskTools: { flexDirection: 'row', gap: 2 },
   when: { gap: 14 },

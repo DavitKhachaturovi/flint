@@ -137,8 +137,10 @@ export function Reveal(
     () => measured.current,
   );
   const full = useSharedValue(0);
+  // Open and at rest it is as high as what is in it, said each time: a view keeps the last height an
+  // animation gave it, and what opened in it later lay over what is below (D-220).
   const place = useAnimatedStyle(() => ({
-    height: full.value * here.value,
+    height: moving ? full.value * here.value : 'auto',
     marginTop: gap * (here.value - 1),
     opacity: here.value,
   }));
@@ -147,7 +149,7 @@ export function Reveal(
     return null;
   }
   return (
-    <Animated.View pointerEvents={pointer(props.on)} style={moving && [styles.cut, place]}>
+    <Animated.View pointerEvents={pointer(props.on)} style={[moving && styles.cut, place]}>
       <View
         collapsable={false}
         onLayout={({ nativeEvent }) => {
