@@ -92,6 +92,8 @@ import { FocusFile } from '../focus-file.js';
 import { dayStamp, TodayFile } from '../today-file.js';
 import { readListFile, renameRetrying, writeFileAtomic } from '../storage/atomic.js';
 import { LateWrite } from '../storage/late-write.js';
+import { LocksFile } from '../locks-file.js';
+import type { LockChange } from '@flint/core/locks';
 import {
   reasonOf,
   retryDelay,
@@ -486,6 +488,52 @@ export class Workspace {
     this.meta = new SpacedMeta(folder, (id) => this.placeOf(id));
     this.today = new TodayFile(folder);
     this.focus = new FocusFile(folder);
+    this.locks = new LocksFile(folder);
+  }
+
+  /** NOTE-11 (D-216): which notes are locked. */
+  readonly locks: LocksFile;
+
+  /** NOTE-11: a locked note: one of your own, never a task list or something in a shared space. */
+  isLocked(id: string): boolean {
+    const list = this.find(id);
+    return list !== undefined && this.lockedNote(list);
+  }
+
+  private lockedNote(list: Loaded): boolean {
+    return (
+      list.entry.mode === 'note' &&
+      list.entry.space === undefined &&
+      this.locks.isLocked(this.listId(list.entry))
+    );
+  }
+
+  /** The same for a file's text (in Trash, or in a snapshot). */
+  private lockedText(text: string): boolean {
+    const header = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
+    const id = /^id:\s*(\S+)\s*$/m.exec(header)?.[1];
+    return /^mode:\s*note\s*$/m.test(header) && id !== undefined && this.locks.isLocked(id);
+  }
+
+  /** The user locks a note, or takes its lock off (NOTE-11). False: it can't be done here. */
+  async lockNote(id: string, lock: boolean, now: Date): Promise<boolean> {
+    const list = this.find(id);
+    if (!list || list.entry.mode !== 'note' || list.entry.space !== undefined) return false;
+    const done = await this.locks.set(id, lock, now);
+    this.notify();
+    return done;
+  }
+
+  /** SYNC-01: locks another device changed. False: they aren't in the file here. */
+  async adoptLocks(changes: Readonly<Record<string, LockChange>>, now: Date): Promise<boolean> {
+    if (await this.locks.adopt(changes, now)) this.notify();
+    // (While the file can't be read, every note is locked.)
+    return this.locks.broken || this.locks.kept;
+  }
+
+  /** The windows read again what they show (a locked note opened or closed). */
+  shownAgain(): void {
+    this.notify();
   }
 
   /** SPACE-02: which space each list, note and task ID is in now (built when asked, after changes). */
@@ -534,6 +582,7 @@ export class Workspace {
     workspace.meta.relocateAll();
     await workspace.today.load();
     await workspace.focus.load();
+    await workspace.locks.load();
     workspace.meta.seen(workspace.taskIds(), new Date());
     return workspace;
   }
@@ -1020,6 +1069,7 @@ export class Workspace {
       this.meta.settled(),
       this.today.settled(),
       this.focus.settled(),
+      this.locks.settled(),
       this.lateUiState.settled(),
       ...[...this.lateSidebars.values()].map((late) => late.settled()),
     ]);
@@ -1083,6 +1133,7 @@ export class Workspace {
         inbox: info.id === INBOX_ID,
         ...(info.recentRank === undefined ? {} : { recentRank: info.recentRank }),
         ...(quick && { quick }),
+        ...(loaded && this.lockedNote(loaded) && { locked: true as const }),
         ...(info.mode === 'note' && loaded && { made: this.madeAt(loaded) }),
         ...(loaded?.entry.space !== undefined && {
           space: loaded.entry.space,
@@ -1166,7 +1217,8 @@ export class Workspace {
       : `Quick note · ${made.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][made.getMonth()] ?? ''} ${clock}`;
     // D-102: a titled one shows its title.
     if (!this.isUntitledQuick(list)) return { label: list.entry.name, at };
-    return { label: first ? first.slice(0, 60) : when, at };
+    // (NOTE-11: a locked one's first line is its text.)
+    return { label: first && !this.lockedNote(list) ? first.slice(0, 60) : when, at };
   }
 
   /**
@@ -2222,7 +2274,8 @@ export class Workspace {
   latestQuickNote(now: Date, lists = this.summaries(now)): string | null {
     const today = dayStamp(now);
     const quick = lists
-      .filter((list) => list.quick && dayStamp(new Date(list.quick.at)) === today)
+      // (NOTE-11: nothing is written into a note you can't see.)
+      .filter((list) => list.quick && !list.locked && dayStamp(new Date(list.quick.at)) === today)
       .sort((a, b) => (b.quick?.at ?? 0) - (a.quick?.at ?? 0));
     return quick[0]?.id ?? null;
   }
@@ -3104,6 +3157,8 @@ export class Workspace {
     const path = this.fromTrashKey(name)?.path;
     const text = path ? await readFile(path, 'utf8').catch(() => null) : null;
     if (!item || text === null) return null;
+    if (item.kind === 'note' && item.space === undefined && this.lockedText(text))
+      return { ...item, body: '', tasks: [], locked: true };
     const document = parseDocument(text);
     const label = (task: TaskNode): string => taskLabel(titlePlain(task.line.title.trim()), '');
     if (item.kind === 'task') {
@@ -3371,6 +3426,9 @@ export class Workspace {
     const label = (task: TaskNode): string =>
       taskLabel(titlePlain(task.line.title.trim()), getBody(task));
     const mode = documentMode(then) === 'note' ? 'note' : 'list';
+    // (A space's notes are never locked.)
+    if (list ? this.lockedNote(list) : !path.includes('/') && this.lockedText(text))
+      return { kind: 'note', name, lines: [], locked: true };
     if (!list) {
       return {
         kind: 'deleted',
@@ -4863,6 +4921,9 @@ export class Workspace {
       const copyId = generateId(this.isTaken);
       const text = duplicateDocument(list.file.document, copyId, () => generateId(this.isTaken));
       const mode = list.entry.mode === 'note' ? 'note' : 'tasks';
+      // NOTE-11: a locked note's copy is locked from the first moment.
+      if (this.lockedNote(list) && !(await this.locks.set(copyId, true, now)))
+        return { ok: false, problem: 'Flint can’t read which notes are locked' };
       await this.createList(name, mode, copyId, text);
       await this.placeAfter(copyId, this.listId(list.entry));
       const label = `Duplicated as ${name}`;

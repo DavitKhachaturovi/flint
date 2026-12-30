@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useState, type ReactElement } from 'react';
 import type { ArchivedList, TrashItem, TrashPreview, TrashView } from '../../shared/ipc.js';
 import { BodyBlock } from './Body.js';
-import { BackIcon, CheckIcon, CloseIcon, ListIcon, NoteIcon, TaskIcon } from './icons.js';
+import { BackIcon, CheckIcon, CloseIcon, ListIcon, LockIcon, NoteIcon, TaskIcon } from './icons.js';
 import { usePresence } from '../ui/presence.js';
 import { durationMs } from '../ui/motion.js';
 import { SpaceLetter } from '../ui/SpaceLetter.js';
@@ -281,6 +281,11 @@ export function TrashPreviewView(props: {
               </li>
             ))}
           </ul>
+        )}
+        {preview.locked && (
+          <p className="locked-line">
+            <LockIcon size={13} /> This note is locked. Restore it to open it.
+          </p>
         )}
         {preview.body.trim() !== '' && (
           <BodyBlock

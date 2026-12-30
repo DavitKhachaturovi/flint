@@ -818,6 +818,75 @@ h1 .count {
   padding-bottom: 0;
 }
 
+/* NOTE-11 (D-216, mockup 23): a locked note's page, in the window and in mini's Note tab. */
+.locked-note {
+  flex: 1;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  text-align: center;
+  animation: locked-in var(--fl-dur-page) ease;
+}
+
+.locked-pad {
+  flex: 0 0 auto;
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 15px;
+  background: var(--fl-ground-tile);
+  box-shadow: inset 0 0 0 1px var(--fl-edge-chip);
+  color: var(--fl-text-heading-soft);
+}
+
+.space-dialog .locked-pad {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+}
+
+.locked-text {
+  font-size: 14.5px;
+  color: var(--fl-text-secondary);
+  animation: locked-in var(--fl-dur-state) ease;
+}
+
+.locked-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--fl-text-muted);
+}
+
+.lock-mark {
+  display: flex;
+  animation: locked-in var(--fl-dur-state) ease;
+}
+
+.note-card > .list-header {
+  position: relative;
+}
+
+.lock-now {
+  position: absolute;
+  top: 0;
+  right: 0;
+  gap: 7px;
+  animation: locked-in var(--fl-dur-state) ease;
+}
+
+@keyframes locked-in {
+  from {
+    opacity: 0;
+  }
+}
+
 /* M5 (NOTE-01, D-79): the note in the live-preview editor (editor.css), lined up with the heading;
    the whole empty page below the text is its target. */
 .note-editor {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import type { ListSummary, ListView } from '../../shared/ipc.js';
 import { openMenu, type MenuEntry } from '../menu/menu.js';
 import { openNotePicker } from '../pickers/pickers.js';
+import { LockIcon } from '../main-window/icons.js';
 import { NoteEditor } from '../main-window/NoteEditor.js';
 import { QuickTitle } from '../ui/QuickTitle.js';
 
@@ -153,6 +154,15 @@ export function NoteTab(props: {
     openMenu(entries, at);
   };
   const ready = noteId === '' || keptFor.current === noteId || loaded;
+  // NOTE-11 (D-216): mini shows only a locked note's title; what is captured meanwhile starts a
+  // new quick note.
+  const locked = loaded && view.locked !== undefined;
+  const captured = props.capture !== null;
+  const switchRef = useRef(onSwitch);
+  switchRef.current = onSwitch;
+  useEffect(() => {
+    if (locked && captured) switchRef.current('');
+  }, [locked, captured]);
   return (
     <div className="mini-note">
       <div className="mini-note-head">
@@ -183,7 +193,22 @@ export function NoteTab(props: {
         </button>
       </div>
       {kept && <p className="mini-kept">Kept in Lists</p>}
-      {ready && (
+      {locked && (
+        <div className="locked-note">
+          <span className="locked-pad">
+            <LockIcon size={20} />
+          </span>
+          <span className="locked-text">This note is locked</span>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => window.flintMini.open({ listId: noteId })}
+          >
+            Open in Flint
+          </button>
+        </div>
+      )}
+      {ready && !locked && (
         <NoteEditor
           key={editorKey}
           id={noteId}

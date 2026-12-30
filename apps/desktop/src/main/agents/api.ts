@@ -190,7 +190,12 @@ class Visible {
         for (const list of item.lists) groupOf.set(list, { id: item.id, name: item.name });
     const isHidden = (id: string): boolean => {
       const group = groupOf.get(id);
-      return hidden.isHidden(id) || (group !== undefined && hidden.isHidden(group.id));
+      // NOTE-11 (D-216): a locked note doesn't exist for agents either, also while it is open.
+      return (
+        hidden.isHidden(id) ||
+        (group !== undefined && hidden.isHidden(group.id)) ||
+        workspace.isLocked(id)
+      );
     };
     const summaries = new Map(workspace.summaries(now).map((summary) => [summary.id, summary]));
     const make = (id: string): VList | null => {
@@ -963,7 +968,7 @@ export class AgentApi {
   /** AGENT-06: a list or note hidden from agents now, itself or through its group. */
   private hiddenNow(listId: string): boolean {
     const hidden = this.deps.hidden();
-    if (hidden.isHidden(listId)) return true;
+    if (hidden.isHidden(listId) || this.deps.workspace().isLocked(listId)) return true;
     return this.deps
       .workspace()
       .sidebarManual()

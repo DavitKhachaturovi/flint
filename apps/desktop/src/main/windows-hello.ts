@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import koffi from 'koffi';
+import type { LockSetup, UnlockResult } from '../shared/ipc.js';
 
 /**
  * NOTE-11 (D-216): asks Windows Hello (face, fingerprint or PIN) whether it is the user, for a
@@ -10,9 +11,9 @@ import koffi from 'koffi';
  */
 
 /** `none`: this PC has no Windows Hello set up, or its policy forbids it. */
-export type HelloAvailability = 'available' | 'none' | 'busy';
+export type HelloAvailability = LockSetup['hello'];
 /** `cancelled` is also a finger or a face that wasn't recognised too often. */
-export type HelloResult = 'verified' | 'cancelled' | 'none' | 'failed';
+export type HelloResult = UnlockResult;
 
 type Pointer = unknown;
 
@@ -72,7 +73,12 @@ function load() {
       'int32 __stdcall RoGetActivationFactory(void *name, const uint8_t *iid, _Out_ void **out)',
     ) as (name: Pointer, iid: Buffer, out: Pointer[]) => number,
     /** The function in `slot` of the object's table, called on it. */
-    call(object: Pointer, slot: number, proto: koffi.IKoffiCType, ...args: unknown[]): number {
+    call: (
+      object: Pointer,
+      slot: number,
+      proto: ReturnType<typeof koffi.proto>,
+      ...args: unknown[]
+    ): number => {
       const table = koffi.decode(object, 'void *') as Pointer;
       const address = koffi.decode(table, slot * 8, 'void *') as Pointer;
       return koffi.call(address, proto, object, ...args) as number;

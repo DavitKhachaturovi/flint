@@ -76,6 +76,8 @@ export interface Settings {
   readonly lastSeenVersion: string | null;
   /** APP-14, D-118: Don't show tips (off by default: tips show). */
   readonly tipsOff: boolean;
+  /** NOTE-11 (D-216): what a lock is, and isn't, was said on this PC. */
+  readonly locksExplained: boolean;
   /** AGENT-05 (D-185): AI agents may use Flint (off by default), only read, and how much. */
   readonly agentsOn: boolean;
   readonly agentsReadOnly: boolean;
@@ -139,6 +141,7 @@ export function defaultSettings(development = false): Settings {
     miniStartCollapsed: true,
     lastSeenVersion: null,
     tipsOff: false,
+    locksExplained: false,
     agentsOn: false,
     agentsReadOnly: false,
     agentsLimits: 'medium',
@@ -284,6 +287,7 @@ export function readSettings(stored: Stored, development = false): Settings {
     miniStartCollapsed: pick(stored, 'miniStartCollapsed', isBoolean, defaults.miniStartCollapsed),
     lastSeenVersion: isString(stored['lastSeenVersion']) ? stored['lastSeenVersion'] : null,
     tipsOff: pick(stored, 'tipsOff', isBoolean, defaults.tipsOff),
+    locksExplained: pick(stored, 'locksExplained', isBoolean, defaults.locksExplained),
     agentsOn: pick(stored, 'agentsOn', isBoolean, defaults.agentsOn),
     agentsReadOnly: pick(stored, 'agentsReadOnly', isBoolean, defaults.agentsReadOnly),
     agentsLimits: pick(stored, 'agentsLimits', isPreset, defaults.agentsLimits),

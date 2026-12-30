@@ -168,6 +168,13 @@ export const Channels = {
   mainSnapshotDiff: 'main:snapshot-diff',
   mainSnapshotRestoreTasks: 'main:snapshot-restore-tasks',
   mainShowSnapshots: 'main:show-snapshots',
+  /** NOTE-11 (D-216): locked notes: lock or take the lock off, open one, leave it, still in it. */
+  mainLockNote: 'main:lock-note',
+  mainUnlockNote: 'main:unlock-note',
+  mainLeaveLocked: 'main:leave-locked',
+  mainTouchLocked: 'main:touch-locked',
+  mainLockSetup: 'main:lock-setup',
+  mainHelloSettings: 'main:hello-settings',
   /** DATA-05, D-99: Export Flint folder… (a save dialog). */
   mainExport: 'main:export',
   /** APP-11, D-100: Settings: read, change, and what goes with them. */
@@ -464,6 +471,8 @@ export interface ListSummary {
   readonly quick?: { readonly label: string; readonly at: number };
   /** D-122: a note's (or quick note's) creation time, ms: mini's Open a note… lists newest first. */
   readonly made?: number;
+  /** NOTE-11 (D-216): a locked note. */
+  readonly locked?: true;
   /** SPACE-01 (D-190 Q20): the space it is in; none for the personal space. */
   readonly space?: string;
   /** SPACE-04: that space's name (the letter in the `##` menu and the pickers). */
@@ -708,6 +717,8 @@ export interface TrashView {
 export interface TrashPreview extends TrashItem {
   /** A task's notes, or a note's text (without its header). */
   readonly body: string;
+  /** NOTE-11: a locked note, whose text isn't here. */
+  readonly locked?: true;
   readonly tasks: readonly {
     readonly title: string;
     readonly done: boolean;
@@ -761,6 +772,8 @@ export type SnapshotDiff =
         readonly kind: 'same' | 'added' | 'removed';
         readonly text: string;
       }[];
+      /** NOTE-11: a locked note, whose lines aren't here. */
+      readonly locked?: true;
     }
   | {
       readonly kind: 'deleted';
@@ -985,6 +998,8 @@ export interface ListView {
   readonly readOnly: string | null;
   /** A note's text (LIST-01), shown read-only until the note editor (M5). */
   readonly noteText: string | null;
+  /** NOTE-11 (D-216): a locked note, and whether it is open now; closed, there is no text here. */
+  readonly locked?: 'closed' | 'open';
   /** NOTE-06, D-84: a note shown in monospace (this machine's choice). */
   readonly mono?: boolean;
   /** NOTE-09, D-141: a note shown as raw markdown (Source mode; this machine's choice). */
@@ -1149,6 +1164,15 @@ export type ListAction =
   | { readonly kind: 'convert'; readonly id: string; readonly mode: 'tasks' | 'note' }
   /** SPACE-07: a list or note moves into another space (`personal` for the Flint folder). */
   | { readonly kind: 'moveToSpace'; readonly id: string; readonly space: string };
+
+/** NOTE-11: what asking Windows Hello came to. `none`: it isn't set up on this PC. */
+export type UnlockResult = 'verified' | 'cancelled' | 'none' | 'failed';
+
+/** NOTE-11: whether this PC can lock notes, and whether its user was told what a lock is. */
+export interface LockSetup {
+  readonly hello: 'available' | 'none' | 'busy';
+  readonly explained: boolean;
+}
 
 /** LIST-06, D-73: the sidebar's order. */
 export type SidebarSort = 'manual' | 'edited' | 'created';

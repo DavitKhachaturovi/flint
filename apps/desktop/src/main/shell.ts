@@ -108,6 +108,9 @@ export interface E2EHooks {
   quit?: () => void;
   quitAnswers?: ('stay' | 'again' | 'copy' | 'quit' | 'open')[];
   quitQuestions?: string[];
+  /** NOTE-11: what Windows Hello answers here (it is never really asked), and for what. */
+  hello?: 'verified' | 'cancelled' | 'none';
+  helloAsked?: string[];
   /** DATA-05, D-198: Export as PDF… writes here instead of asking. */
   savePdfTo?: string;
   /** AGENT-04: Save for claude.ai… writes here instead of asking (tests never show a dialog). */

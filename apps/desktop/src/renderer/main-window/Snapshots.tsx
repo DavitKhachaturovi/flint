@@ -1,6 +1,14 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import type { SnapshotDiff, SnapshotFile, SnapshotSummary } from '../../shared/ipc.js';
-import { BackIcon, CheckIcon, ChevronIcon, CloseIcon, ListIcon, NoteIcon } from './icons.js';
+import {
+  BackIcon,
+  CheckIcon,
+  ChevronIcon,
+  CloseIcon,
+  ListIcon,
+  LockIcon,
+  NoteIcon,
+} from './icons.js';
 
 /**
  * The Snapshots view (DATA-04, D-97): the copies Flint keeps of the Flint folder, by day, newest
@@ -203,6 +211,11 @@ export function SnapshotDiffView(props: {
       )}
       {diff.kind === 'note' && (
         <>
+          {diff.locked && (
+            <p className="locked-line">
+              <LockIcon size={13} /> This note is locked: what changed in it isn’t shown.
+            </p>
+          )}
           <div className="diff-lines" role="list">
             {diff.lines.map((line, index) => (
               <div key={index} role="listitem" className={`diff-line ${line.kind}`}>

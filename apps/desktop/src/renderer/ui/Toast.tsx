@@ -67,6 +67,8 @@ export function useToast(ms: number): {
   }, [ended]);
   const showToast = useCallback(
     (text: string, undo: boolean, action?: Toast['action'], options?: ToastOptions): void => {
+      // (NOTE-11: an action the user cancelled in Windows Hello has nothing to say.)
+      if (text === '') return;
       window.clearTimeout(toastTimer.current);
       ended();
       toastEnd.current = options?.onEnd;

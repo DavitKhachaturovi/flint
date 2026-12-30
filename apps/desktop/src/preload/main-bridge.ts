@@ -26,6 +26,8 @@ import {
   type EditCommand,
   type ListAction,
   type ListActionOutcome,
+  type LockSetup,
+  type UnlockResult,
   type PictureView,
   type RestartState,
   type UnsavedAction,
@@ -134,6 +136,29 @@ export const main = {
   },
   copyId(id: string): Promise<boolean> {
     return invoke(Channels.mainCopyId, id) as Promise<boolean>;
+  },
+  /** NOTE-11 (D-216): locks a note, or takes its lock off (Windows Hello first). */
+  lockNote(id: string, lock: boolean, onScreen: boolean): Promise<ListActionOutcome | null> {
+    return invoke(Channels.mainLockNote, id, lock, onScreen) as Promise<ListActionOutcome | null>;
+  },
+  /** NOTE-11: opens a locked note: Windows Hello asks. */
+  unlockNote(id: string): Promise<UnlockResult> {
+    return invoke(Channels.mainUnlockNote, id) as Promise<UnlockResult>;
+  },
+  /** NOTE-11: the note is no longer on screen (or Lock now): it closes. */
+  leaveLocked(id: string): void {
+    send(Channels.mainLeaveLocked, id);
+  },
+  /** NOTE-11: the user is still in the open note. */
+  touchLocked(): void {
+    send(Channels.mainTouchLocked);
+  },
+  lockSetup(): Promise<LockSetup | null> {
+    return invoke(Channels.mainLockSetup) as Promise<LockSetup | null>;
+  },
+  /** NOTE-11: Windows' own page for Windows Hello. */
+  helloSettings(): void {
+    send(Channels.mainHelloSettings);
   },
   /** DATA-05, D-198: Export as PDF… (a save dialog in the main process); null: cancelled. */
   exportPdf(id: string): Promise<{ readonly ok: boolean; readonly message: string } | null> {

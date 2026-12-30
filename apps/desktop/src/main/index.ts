@@ -29,6 +29,8 @@ import {
   type ListAction,
   type SidebarAction,
   type ListActionOutcome as ListOutcome,
+  type LockSetup,
+  type UnlockResult,
   type ListChange,
   type ListView,
   type PopupNotice,
@@ -69,6 +71,7 @@ import {
 } from '../shared/focus.js';
 import { createMini } from './mini.js';
 import { NoteEditors, type EditorWindow } from './note-editors.js';
+import { NoteGate } from './note-gate.js';
 import { TipsFile } from './tips.js';
 import { UPDATE_VIEW_OFF, type UpdateView } from '../shared/updates.js';
 import { UpdateService, isUpdateRequest, testUpdater, type UpdaterLike } from './updates.js';
@@ -201,7 +204,8 @@ import {
   type ReminderActivation,
   type ToastOptions,
 } from './toast.js';
-import { announceEnvironmentChange, clipboardSequence, VirtualKey } from './win32.js';
+import { announceEnvironmentChange, clipboardSequence, handleValue, VirtualKey } from './win32.js';
+import { askHello, helloAvailability, type HelloAvailability } from './windows-hello.js';
 import { classifyPaste } from '@flint/core/shorthand';
 import { DriveError, FakeDrive } from '@flint/core/sync';
 import {
@@ -789,15 +793,105 @@ async function start(): Promise<void> {
     if (which === 'mini') mini.send(channel, ...args);
     else if (!mainWindow.isDestroyed()) mainWindow.webContents.send(channel, ...args);
   };
+  // NOTE-11 (D-216): a locked note's text leaves main only through this gate.
+  const helloState = async (): Promise<HelloAvailability> => {
+    const hooks = e2eHooks();
+    // Tests never ask the real Windows Hello.
+    return hooks
+      ? hooks.hello && hooks.hello !== 'none'
+        ? 'available'
+        : 'none'
+      : helloAvailability();
+  };
+  const gate = new NoteGate({
+    isLocked: (id) => workspace.isLocked(id),
+    ask: async (name) => {
+      const hooks = e2eHooks();
+      if (hooks) {
+        (hooks.helloAsked ??= []).push(name);
+        return hooks.hello ?? 'none';
+      }
+      if ((await helloAvailability()) === 'none') return 'none';
+      const window = handleValue(mainWindow.getNativeWindowHandle());
+      const result = await askHello(window, `Unlock “${name}”`);
+      if (result === 'failed') log('Windows Hello could not be asked');
+      return result;
+    },
+    changed: () => workspace.shownAgain(),
+  });
+  const noteName = (id: string): string => {
+    const now = new Date();
+    const list = workspace.summaries(now).find((each) => each.id === id);
+    return list?.quick?.label ?? list?.name ?? 'this note';
+  };
+  /** For what would show or copy a locked note's text: Windows Hello first, unless it is open. */
+  const lockAllows = async (id: string): Promise<boolean> =>
+    (await gate.allow(id, noteName(id))) === 'verified';
+  mainWindow.on('hide', () => gate.leave());
+  mainWindow.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) gate.leave();
+  });
+  powerMonitor.on('lock-screen', () => gate.leave());
+  powerMonitor.on('suspend', () => gate.leave());
+  ipcMain.handle(Channels.mainLockSetup, async (event): Promise<LockSetup | null> =>
+    owns(event.sender)
+      ? { hello: await helloState(), explained: settingsFile.current.locksExplained }
+      : null,
+  );
+  ipcMain.handle(
+    Channels.mainLockNote,
+    async (event, id: unknown, lock: unknown, onScreen: unknown): Promise<ListOutcome | null> => {
+      if (event.sender !== mainWindow.webContents || typeof id !== 'string') return null;
+      if (typeof lock !== 'boolean' || lock === workspace.isLocked(id))
+        return { ok: true, listId: id, label: '' };
+      if (lock) {
+        if ((await helloState()) === 'none')
+          return { ok: false, problem: 'Set up Windows Hello to lock notes on this PC' };
+        if (!settingsFile.current.locksExplained)
+          await settingsFile.update({ locksExplained: true });
+        // On screen now: it stays open until it is left.
+        if (onScreen === true) gate.keepOpen(id);
+      } else if (!(await lockAllows(id))) return { ok: false, problem: '' };
+      if (!(await workspace.lockNote(id, lock, new Date())))
+        return {
+          ok: false,
+          problem: 'Flint can’t read which notes are locked (.flint/locks.json)',
+        };
+      log(lock ? 'a note locked' : 'a note’s lock taken off');
+      return { ok: true, listId: id, label: lock ? 'Locked' : 'Lock removed' };
+    },
+  );
+  ipcMain.handle(Channels.mainUnlockNote, async (event, id: unknown): Promise<UnlockResult> => {
+    if (event.sender !== mainWindow.webContents || typeof id !== 'string') return 'failed';
+    return gate.unlock(id, noteName(id));
+  });
+  ipcMain.on(Channels.mainLeaveLocked, (event, id: unknown) => {
+    if (event.sender === mainWindow.webContents && typeof id === 'string') gate.leave(id);
+  });
+  ipcMain.on(Channels.mainTouchLocked, (event) => {
+    if (event.sender === mainWindow.webContents) gate.touch();
+  });
+  ipcMain.on(Channels.mainHelloSettings, (event) => {
+    if (event.sender !== mainWindow.webContents) return;
+    const hooks = e2eHooks();
+    if (hooks) hooks.opened.push('ms-settings:signinoptions');
+    else void shell.openExternal('ms-settings:signinoptions');
+  });
   // D-109: one window edits a note at a time.
   const noteEditors = new NoteEditors({
     release: (to, noteId) => toWindow(to, Channels.noteRelease, noteId),
-    live: (to, noteId, text) => toWindow(to, Channels.noteLive, noteId, text),
+    // (NOTE-11: what is typed in a locked note stays in the main window.)
+    live: (to, noteId, text) => {
+      if (to === 'main' || !workspace.isLocked(noteId))
+        toWindow(to, Channels.noteLive, noteId, text);
+    },
     editor: (noteId, editor) => toWindows(Channels.noteEditor, { noteId, editor }),
   });
   ipcMain.handle(Channels.noteClaim, (event, noteId: unknown) => {
     const which = windowOf(event.sender);
-    return which && typeof noteId === 'string' ? noteEditors.claim(noteId, which) : false;
+    if (!which || typeof noteId !== 'string') return false;
+    if (which === 'mini' && workspace.isLocked(noteId)) return false;
+    return noteEditors.claim(noteId, which);
   });
   ipcMain.on(Channels.noteReleased, (event, noteId: unknown, text: unknown) => {
     const which = windowOf(event.sender);
@@ -1111,7 +1205,9 @@ async function start(): Promise<void> {
     owns(event.sender) ? workspace.summaries(new Date()) : [],
   );
   ipcMain.handle(Channels.mainView, (event, id: unknown) =>
-    owns(event.sender) && typeof id === 'string' ? workspace.view(id, new Date()) : null,
+    typeof id === 'string'
+      ? gate.seal(workspace.view(id, new Date()), windowOf(event.sender) ?? 'mini')
+      : null,
   );
   ipcMain.handle(Channels.mainToggle, (event, id: unknown, key: unknown) =>
     owns(event.sender) && typeof id === 'string' && typeof key === 'string'
@@ -1198,10 +1294,18 @@ async function start(): Promise<void> {
       sync.afterMove(id, wasSynced, workspace.syncPath(id) !== null);
     }
   };
-  ipcMain.handle(Channels.mainListAction, (event, action: unknown) => {
+  ipcMain.handle(Channels.mainListAction, async (event, action: unknown) => {
     if (!owns(event.sender) || typeof action !== 'object' || action === null) return null;
     const request = action as ListAction;
     const now = new Date();
+    // NOTE-11: a copy, a task list or a shared space would show a locked note's text.
+    if (
+      (request.kind === 'duplicate' ||
+        request.kind === 'convert' ||
+        request.kind === 'moveToSpace') &&
+      !(await lockAllows(request.id))
+    )
+      return { ok: false, problem: '' };
     const run =
       request.kind === 'new'
         ? request.group
@@ -1399,7 +1503,8 @@ async function start(): Promise<void> {
     const now = new Date();
     const views = workspace
       .summaries(now)
-      .map((list) => workspace.view(list.id, now))
+      // (NOTE-11: a locked note is found by its title only, also while it is open.)
+      .map((list) => gate.seal(workspace.view(list.id, now), 'mini'))
       .filter((view): view is ListView => view !== null);
     return searchLists(views, query);
   });
@@ -2210,7 +2315,9 @@ async function start(): Promise<void> {
     const now = new Date();
     const name = `Flint ${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}.zip`;
     const chosen = await dialog.showSaveDialog({
-      title: 'Export Flint folder',
+      title: workspace.summaries(now).some((list) => list.locked)
+        ? 'Export Flint folder (locked notes are in it as plain files)'
+        : 'Export Flint folder',
       defaultPath: join(app.getPath('documents'), name),
       filters: [{ name: 'Zip archive', extensions: ['zip'] }],
     });
@@ -2229,7 +2336,7 @@ async function start(): Promise<void> {
     if (!owns(event.sender) || typeof id !== 'string') return null;
     await workspace.settled();
     const note = workspace.view(id, new Date());
-    if (!note || note.mode !== 'note') return null;
+    if (!note || note.mode !== 'note' || !(await lockAllows(id))) return null;
     const picked = testHooks
       ? { canceled: false, filePath: testHooks.savePdfTo }
       : await dialog.showSaveDialog(mainWindow, {
@@ -2339,7 +2446,8 @@ async function start(): Promise<void> {
     const all = workspace.summaries(now);
     return {
       notes: all
-        .filter((list) => list.mode === 'note')
+        // (NOTE-11: nothing is written into a note you can't see.)
+        .filter((list) => list.mode === 'note' && !list.locked)
         .sort((a, b) => (b.made ?? 0) - (a.made ?? 0))
         .map((list) => ({
           id: list.id,

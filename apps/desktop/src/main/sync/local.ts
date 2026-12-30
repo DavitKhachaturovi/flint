@@ -8,7 +8,14 @@ import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDocument, type TaskNode } from '@flint/core';
-import type { AgentFlag, LocalGroup, LocalItem, LocalSide, TaskTimes } from '@flint/core/sync';
+import type {
+  AgentFlag,
+  LocalGroup,
+  LocalItem,
+  LocalSide,
+  LockFlag,
+  TaskTimes,
+} from '@flint/core/sync';
 import type { HiddenFile } from '../agents/hidden.js';
 import type { Workspace } from '../capture/workspace.js';
 import { writeFileAtomic, readListFile } from '../storage/atomic.js';
@@ -207,6 +214,16 @@ export class WorkspaceSide implements LocalSide {
     const file = this.options.hidden?.();
     await file?.hideWithGroup(hidden, looked);
     return !file || file.broken || file.kept;
+  }
+
+  /** NOTE-11 (D-216): the locked notes, with when each was last locked or unlocked for good. */
+  async lockFlags(): Promise<Readonly<Record<string, LockFlag>> | null> {
+    const { locks } = this.workspace;
+    return (await locks.ready()) ? locks.changes() : null;
+  }
+
+  applyLockFlags(flags: Readonly<Record<string, LockFlag>>): Promise<boolean> {
+    return this.workspace.adoptLocks(flags, new Date(this.now()));
   }
 
   renamedTasks(renamed: ReadonlyMap<string, string>): Promise<void> {

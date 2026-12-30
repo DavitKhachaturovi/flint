@@ -57,6 +57,7 @@ import {
   ChevronIcon,
   InboxIcon,
   ListIcon,
+  LockIcon,
   NoteIcon,
   PanelIcon,
   PlusIcon,
@@ -70,6 +71,7 @@ import { OverdueCard, ReminderCards, RolloverCard, TodayColumn, TodayGreeting } 
 import { titleHtml, titlePlain } from '../../shared/inline-markdown.js';
 import { isTextField, openMenu, textFieldMenu, type MenuEntry } from '../menu/menu.js';
 
+import { LockDialog, LockedNote, type LockQuestion } from './LockedNote.js';
 import { NoteEditor } from './NoteEditor.js';
 import { UnsavedLine, UnsavedToast, useUnsaved } from '../ui/Unsaved.js';
 import { NoteTitle } from './NoteTitle.js';
@@ -1254,6 +1256,15 @@ export function App(): ReactElement {
    * syncing); a detached list or any other move goes at once.
    */
   const askMoveToSpace = (list: ListSummary, target: string): void => {
+    // NOTE-11: a locked note's lock comes off in a shared space, said first.
+    const to = spaces.find((each) => each.id === target);
+    if (list.locked && to)
+      return setLockQuestion({
+        kind: 'move',
+        name: list.quick?.label ?? list.name,
+        space: to.name,
+        move: () => void moveListToSpace(list, target),
+      });
     const from = spaces.find((each) => each.id === (list.space ?? PERSONAL_SPACE));
     if (from?.kind === 'people' && !detached.has(list.id) && target !== from.id)
       setMoveOut({ list, target });
@@ -2912,6 +2923,60 @@ export function App(): ReactElement {
           showToast('Empty quick notes are removed when you leave them', false);
       });
   }, [listId, lists, showToast]);
+  // NOTE-11 (D-216): a locked note closes as soon as another place is opened, or left alone.
+  const [lockQuestion, setLockQuestion] = useState<LockQuestion | null>(null);
+  /** The note just opened by the user: Windows Hello asks at once (not at the start, nor again). */
+  const lockAsk = useRef<string | null>(null);
+  const placeBefore = useRef<string | null>(null);
+  useEffect(() => {
+    if (placeBefore.current !== null && placeBefore.current !== listId) lockAsk.current = listId;
+    placeBefore.current = listId;
+    return () => window.flintMain.leaveLocked(listId);
+  }, [listId]);
+  const lockOpen = view?.locked === 'open';
+  useEffect(() => {
+    if (!lockOpen) return;
+    let last = 0;
+    const touch = (): void => {
+      if (performance.now() - last < 10_000) return;
+      last = performance.now();
+      window.flintMain.touchLocked();
+    };
+    const events = ['keydown', 'pointerdown', 'wheel'] as const;
+    for (const event of events)
+      window.addEventListener(event, touch, { capture: true, passive: true });
+    return () => {
+      for (const event of events) window.removeEventListener(event, touch, { capture: true });
+    };
+  }, [lockOpen]);
+  const setLock = useCallback(
+    (id: string, lock: boolean): void =>
+      void window.flintMain.lockNote(id, lock, id === listId).then((outcome) => {
+        if (outcome && !outcome.ok) {
+          if (outcome.problem) showToast(outcome.problem, false);
+        } else if (outcome?.label) showToast(outcome.label, false);
+      }),
+    [listId, showToast],
+  );
+  /** Lock, or Remove lock: what a lock is and isn't is said the first time on this PC. */
+  const askLock = useCallback(
+    (list: ListSummary): void => {
+      if (list.locked) return setLock(list.id, false);
+      void window.flintMain.lockSetup().then((setup) => {
+        if (setup?.hello !== 'none' && setup?.explained === false)
+          setLockQuestion({ kind: 'lock', id: list.id, name: list.quick?.label ?? list.name });
+        else setLock(list.id, true);
+      });
+    },
+    [setLock],
+  );
+  const lockEntry = useCallback(
+    (list: ListSummary): MenuEntry[] =>
+      list.mode === 'note' && list.space === undefined
+        ? [{ label: list.locked ? 'Remove lock' : 'Lock', action: () => askLock(list) }]
+        : [],
+    [askLock],
+  );
   /** NOTE-08, D-99: a quick note's right-click menu: a title, keep it, a group, delete. */
   const quickMenu = useCallback(
     (list: ListSummary, at: Point): void => {
@@ -2955,6 +3020,7 @@ export function App(): ReactElement {
                 },
               ]
             : []),
+          ...lockEntry(list),
           'divider',
           {
             label: 'Delete',
@@ -2968,7 +3034,7 @@ export function App(): ReactElement {
         at,
       );
     },
-    [sidebarView, showToast, space],
+    [sidebarView, showToast, space, lockEntry],
   );
 
   /** D-99: the opened comparison, in the panel or as a page. */
@@ -3806,6 +3872,7 @@ export function App(): ReactElement {
           ...sorting,
           ...grouping,
           ...(list.mode === 'tasks' ? ['divider' as const, claudeFolderEntry(list)] : []),
+          ...(list.mode === 'note' ? ['divider' as const, ...lockEntry(list)] : []),
           ...syncMenu.current(list.id, list.name, list.mode),
           'divider',
           {
@@ -3838,6 +3905,7 @@ export function App(): ReactElement {
       claudeFolderEntry,
       copyIdEntry,
       exportPdf,
+      lockEntry,
     ],
   );
 
@@ -4273,6 +4341,17 @@ export function App(): ReactElement {
     page && view?.mode === 'tasks' && view.id === listId ? findRow(view, page) : null;
   const taskLists = lists.filter((list) => !list.inbox);
   const inbox = lists.find((list) => list.inbox);
+  /** NOTE-11: a locked note has a padlock in place of the note's icon. */
+  const listIcon = (list: ListSummary): ReactElement =>
+    list.locked ? (
+      <span className="lock-mark">
+        <LockIcon />
+      </span>
+    ) : list.mode === 'note' ? (
+      <NoteIcon />
+    ) : (
+      <ListIcon />
+    );
   /** A list in the sidebar: its row, or its name field while it is renamed. */
   const navList = (list: ListSummary): ReactElement =>
     naming?.kind === 'rename' && naming.id === list.id ? (
@@ -4291,7 +4370,7 @@ export function App(): ReactElement {
         key={list.id}
         list={list}
         active={listId === list.id}
-        icon={list.mode === 'note' ? <NoteIcon /> : <ListIcon />}
+        icon={listIcon(list)}
         marked={markedLists.size > 1 && markedLists.has(list.id)}
         onSelect={(how) => sidebarSelect(list.id, how)}
         onMenu={(at) => listMenu(list, at)}
@@ -5694,7 +5773,7 @@ export function App(): ReactElement {
         : []),
       ...fromMenu(sortItems(), 'sort'),
       // NOTE-09, D-141: Source mode for the open note; NOTE-06's Monospace beside it (D-106).
-      ...(view?.mode === 'note' && view.readOnly === null
+      ...(view?.mode === 'note' && view.readOnly === null && view.locked !== 'closed'
         ? [
             {
               id: 'note:source',
@@ -5710,6 +5789,29 @@ export function App(): ReactElement {
             },
           ]
         : []),
+      // NOTE-11 (D-216): the open note's lock.
+      ...(() => {
+        const list = lists.find((each) => each.id === view?.id);
+        if (!list || list.mode !== 'note' || list.space !== undefined) return [];
+        return [
+          {
+            id: 'note:lock',
+            label: list.locked ? 'Remove lock from this note' : 'Lock this note',
+            keywords: 'hide private windows hello pin fingerprint',
+            run: () => askLock(list),
+          },
+          ...(view?.locked === 'open'
+            ? [
+                {
+                  id: 'note:lock-now',
+                  label: 'Lock now',
+                  keywords: 'close private',
+                  run: () => window.flintMain.leaveLocked(list.id),
+                },
+              ]
+            : []),
+        ];
+      })(),
       // DATA-05, AGENT-01 (D-198): the open note as a PDF; the open list's or note's ID.
       ...(view?.mode === 'note'
         ? [
@@ -6570,7 +6672,8 @@ export function App(): ReactElement {
         : kind === 'note' && shown.createdBy
           ? `Created ${shown.created ?? ''} by ${shown.createdBy}`.replace('  ', ' ')
           : null;
-    if (!hidden && !by) return synced;
+    const open = shown.locked === 'open';
+    if (!hidden && !by && !open) return synced;
     return (
       <div className="header-status">
         {synced}
@@ -6580,6 +6683,7 @@ export function App(): ReactElement {
           </span>
         )}
         {hidden && <span className="agents-header-line">Hidden from agents</span>}
+        {open && <span className="agents-header-line">Locks when you leave it</span>}
       </div>
     );
   }
@@ -6692,7 +6796,7 @@ export function App(): ReactElement {
                       key={list.id}
                       list={{ ...list, name: list.quick?.label ?? list.name }}
                       active={listId === list.id}
-                      icon={<NoteIcon />}
+                      icon={listIcon(list)}
                       onSelect={() => openList(list.id)}
                       onMenu={(at) => quickMenu(list, at)}
                       onRename={() => {
@@ -7409,22 +7513,45 @@ export function App(): ReactElement {
                           </span>
                         )}
                         {headerStatus(view, 'note')}
+                        {view.locked === 'open' && (
+                          <button
+                            type="button"
+                            className="secondary-button small lock-now"
+                            onClick={() => window.flintMain.leaveLocked(view.id)}
+                          >
+                            <LockIcon size={13} open />
+                            Lock now
+                          </button>
+                        )}
                       </header>
-                      <NoteEditor
-                        key={noteEditorKey(view.id)}
-                        id={view.id}
-                        text={view.noteText ?? ''}
-                        readOnly={view.readOnly !== null}
-                        onId={(id, from) => {
-                          noteIdHandover.current = { from, to: id };
-                          setListId(id);
-                        }}
-                        onImage={showImage}
-                        mono={view.mono === true}
-                        source={view.source === true}
-                        focus={focusNote === view.id}
-                        onFocused={() => setFocusNote(null)}
-                      />
+                      {view.locked === 'closed' ? (
+                        <LockedNote
+                          key={`locked:${view.id}`}
+                          id={view.id}
+                          ask={() => {
+                            const asks = lockAsk.current === view.id && document.hasFocus();
+                            lockAsk.current = null;
+                            return asks;
+                          }}
+                          onProblem={(problem) => showToast(problem, false)}
+                        />
+                      ) : (
+                        <NoteEditor
+                          key={noteEditorKey(view.id)}
+                          id={view.id}
+                          text={view.noteText ?? ''}
+                          readOnly={view.readOnly !== null}
+                          onId={(id, from) => {
+                            noteIdHandover.current = { from, to: id };
+                            setListId(id);
+                          }}
+                          onImage={showImage}
+                          mono={view.mono === true}
+                          source={view.source === true}
+                          focus={focusNote === view.id}
+                          onFocused={() => setFocusNote(null)}
+                        />
+                      )}
                     </div>
                   )}
 
@@ -8061,6 +8188,13 @@ export function App(): ReactElement {
                 />
               ) : null;
             })()}
+          {lockQuestion && (
+            <LockDialog
+              question={lockQuestion}
+              onLock={(id) => setLock(id, true)}
+              onClose={() => setLockQuestion(null)}
+            />
+          )}
           {(() => {
             const shown = spaces.find((each) => each.id === leaveSpace);
             return shown ? (
