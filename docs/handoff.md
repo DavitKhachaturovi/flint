@@ -2,9 +2,9 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0a. 1.13.0 and Flint for Android 1.2.0: prepared (30 Dec 2026)
+## 0a. 1.13.0 and Flint for Android 1.2.0: released (30 Dec 2026)
 
-Both from one commit: locked notes (D-216), Roll over (D-220), the sidebar's drag (D-221) and the still sync cloud (D-215). Tried by Davit on the PC and the phone. Tags `v1.13.0` and `android-v1.2.0` are Davit's.
+Both from one commit: locked notes (D-216), Roll over (D-220), the sidebar's drag (D-221) and the still sync cloud (D-215). Tried by Davit on the PC and the phone. Both tags are on `3e260f7`. Not tried by Davit yet: the white ring as the last list leaves its group.
 
 ## 0. 1.12.4: released (29 Dec 2026)
 

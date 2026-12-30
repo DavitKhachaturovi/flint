@@ -174,7 +174,7 @@ M9 numbers (D-137): `e2e/performance.spec.ts` on a developer laptop (Intel Core 
 
 ## 3. Later (agreed, deferred)
 
-- **Locked notes (D-216):** the title only until opened with the device's own lock, on the PC and the phone; hidden in Flint, not encrypted. Designed with Davit on 30 Dec 2026 (NOTE-11, MOB-21; mockup 23) and built; for the next versions of both, after Davit tried it.
+- **Locked notes (D-216):** the title only until opened with the device's own lock, on the PC and the phone; hidden in Flint, not encrypted. Designed with Davit on 30 Dec 2026 (NOTE-11, MOB-21; mockup 23) and released with 1.13.0 and the phone's 1.2.0 (30 Dec 2026).
 - ~~**CLI-01** `flint add …` and **CLI-02** `flint list --json` + stable exit codes~~ **Moved into 1.8.0 as AGENT-02 (D-185).**
 - **APP-17** every shortcut rebindable, not only the global hotkeys (D-186).
 - **AGENT-*** follow-ups noted while grilling (D-185): signed builds would also stop antivirus flagging `flint.exe`; reading attachments' content for agents (not offered).
