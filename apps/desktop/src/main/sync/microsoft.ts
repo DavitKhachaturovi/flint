@@ -40,8 +40,16 @@ const PERSONAL_TENANT = '9188040d-6c67-4c5b-b112-36a304b66dad';
 
 /** Hosts a spaces request may reach, while a Microsoft account is connected or signing in. */
 const HOSTS: readonly string[] = ['graph.microsoft.com', 'login.microsoftonline.com'];
-/** Where Graph sends a download (a short-lived address on Microsoft's storage, personal accounts). */
-const DOWNLOAD_HOSTS: readonly string[] = ['.files.1drv.com', '.microsoftpersonalcontent.com'];
+/**
+ * Where Graph sends a download (a short-lived address on Microsoft's storage): the first two for
+ * personal accounts, `contoso-my.sharepoint.com` for an organisation's (its people's own OneDrives;
+ * its other SharePoint sites aren't needed).
+ */
+const DOWNLOAD_HOSTS: readonly string[] = [
+  '.files.1drv.com',
+  '.microsoftpersonalcontent.com',
+  '-my.sharepoint.com',
+];
 
 export function isMicrosoftRequest(url: string): boolean {
   try {
@@ -84,8 +92,12 @@ export function adminLink(): string {
   return `${LOGIN}/organizations/adminconsent?${params.toString()}`;
 }
 
-/** Microsoft's codes for "an administrator has to approve this app". */
-const ADMIN_NEEDED = /AADSTS(?:90094|90095)\b/;
+/**
+ * Microsoft's codes for "an administrator has to approve this app": by the organisation's rules
+ * (90093, 90094), with its form to ask for it (90095), and because the app counts as risky, as one
+ * of an unverified publisher can (900941, 900981).
+ */
+const ADMIN_NEEDED = /AADSTS(?:90093|90094|90095|900941|900981)\b/;
 
 interface TokenAnswer {
   readonly access_token?: string;

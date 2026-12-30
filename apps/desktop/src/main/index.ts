@@ -508,7 +508,8 @@ function blockNetwork(updates: boolean): void {
         updaterSession ??= session.fromPartition(UPDATER_SESSION, { cache: false });
         if (target === updaterSession) return respond({});
       }
-      log(`blocked network request: ${details.url}`);
+      // Its host only: the rest of an address can hold a key, or someone's name.
+      log(`blocked network request: ${url.protocol}//${url.host}`);
       e2eHooks()?.blockedRequests.push(details.url);
       respond({ cancel: true });
     });

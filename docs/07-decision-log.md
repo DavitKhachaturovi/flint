@@ -2111,6 +2111,12 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Now:** the dragged row's edge against the card's tells which one (`sidebar-drop.ts`, tested as a rule of its own), after a pull of 8 px, so a press that shakes changes nothing. After a drop the rows glide from where they were seen last instead of jumping the last few pixels.
 - **With it (REM-11):** Roll over has an arrow, a smaller time (9.5 px on the PC, 10 on the phone) and a highlight only as wide as its words.
 
+### D-222 — Trying OneDrive with a work or school account (SYNC-01, SPACE-10)
+- **Date:** 30 Dec 2026 · **Status:** Being tried with Davit on a real work account; the results go into 06 §8. The audience is unchanged (D-190 Q17: personal accounts).
+- **Files couldn't be read back (fixed):** Graph sends an organisation's downloads to `<organisation>-my.sharepoint.com`, which Flint's own network guard refused, so sync stopped and said "Offline". That host is allowed now, for sync's own session and only while a Microsoft account is connected (05, Network); no other SharePoint site is.
+- **More of Microsoft's refusals count as "an administrator has to approve Flint":** AADSTS90093, 900941 and 900981 beside 90094 and 90095 (from Microsoft's documentation; not seen on a real account).
+- **The log names a blocked request's host only:** a work account's download address holds a short-lived key and the person's name.
+
 ### D-223 — OneDrive on the phone: your own lists first (SYNC-01, MOB-13, D-197)
 - **Date:** 30 Dec 2026 · **Status:** Decided (Davit) for what comes first; details Proposed; being built.
 - **Your own lists first (Davit):** the phone syncs them through Google Drive or OneDrive, one at a time, and can switch, by the PC's rules (D-197); when another device moved them, the phone offers to go along instead of only pausing. *Not selected:* shared spaces with it: the phone has none yet, also not through Google; they are the next big step, for both at once (SPACE-11).
