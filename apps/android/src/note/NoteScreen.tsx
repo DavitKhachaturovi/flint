@@ -140,10 +140,12 @@ export function NoteScreen(props: {
   const [found, setFound] = useState('');
   const [naming, setNaming] = useState(false);
   const [note, setNote] = useState<OpenNote | null>(null);
-  /** NOTE-11: the editor had a locked note's text last: covered until it has the next one's. */
+  /** The session the editor was given last. */
+  const [opened, setOpened] = useState<string | null>(null);
+  /** NOTE-11: the editor had another, locked note's text last: covered until it has this one's. */
   const [covered, setCovered] = useState(false);
-  const secret = useRef(false);
-  if (props.session?.onLockNow) secret.current = true;
+  /** The locked note whose text the editor has. */
+  const secret = useRef<string | null>(null);
   const [ready, setReady] = useState(0);
   const latest = useRef(props);
   latest.current = props;
@@ -174,18 +176,24 @@ export function NoteScreen(props: {
     });
     setFound('');
     setFormats('');
-    setCovered(secret.current);
-    secret.current = next.onLockNow !== undefined;
+    setOpened(next.id);
+    setCovered(secret.current !== null && secret.current !== next.id);
+    secret.current = next.onLockNow ? next.id : null;
   }, []);
 
   // The text is read when a note opens; what the editor saves never comes back into it.
   const id = props.session?.id;
+  // Locked while it is open.
+  const locked = props.session?.onLockNow !== undefined;
+  useEffect(() => {
+    if (locked && id !== undefined) secret.current = id;
+  }, [id, locked]);
   useEffect(() => {
     leaving.current = false;
     const next = latest.current.session;
     if (!next) {
       // A locked note was left: its text doesn't stay in the editor, out of sight or not.
-      if (secret.current) {
+      if (secret.current !== null) {
         turn.current += 1;
         setNote({
           turn: turn.current,
@@ -346,6 +354,16 @@ export function NoteScreen(props: {
     ],
   }));
   const on = new Set(formats.split(' '));
+  /** Over the editor while it hasn't got the note yet. */
+  const cover = ((): 'closed' | 'text' | 'title' | null => {
+    if (!session) return null;
+    if (session.closed) return 'closed';
+    if (note && opened === session.id && ready === note.turn) return null;
+    // It opens where it was left, not at its top: the text there would be another one.
+    const elsewhere = session.line !== null || session.place !== null;
+    if (!elsewhere || covered) return 'text';
+    return session.onLockNow ? 'title' : null;
+  })();
 
   return (
     <Animated.View
@@ -433,31 +451,24 @@ export function NoteScreen(props: {
               {...calls}
             />
           )}
-          {/* The text at once, until the web view has it. */}
-          {session &&
-            !session.closed &&
-            note &&
-            (covered || (note.line === null && note.place === null)) &&
-            ready !== note.turn && (
-              <Animated.View
-                exiting={FadeOut.duration(duration.fast)}
-                pointerEvents="none"
-                style={[StyleSheet.absoluteFill, styles.preview]}
-              >
-                <Text style={[styles.title, session.ofTask && styles.titleTask]}>
-                  {session.title}
-                </Text>
-                <NotesPreview text={note.text} page />
-              </Animated.View>
-            )}
-          {session?.closed && (
+          {/* Until the web view has it: the text at once, or the locked page (NOTE-11). It is one page
+              for both, so that only the text is added when a locked note opens. */}
+          {session && cover && (
             <Animated.View
-              // (Over the editor from the first moment, never fading in over its text.)
-              exiting={FadeOut.duration(duration.base)}
+              exiting={FadeOut.duration(duration.fast)}
+              pointerEvents={cover === 'closed' ? 'auto' : 'none'}
               style={[StyleSheet.absoluteFill, styles.preview]}
             >
-              <Text style={styles.title}>{session.title}</Text>
-              {!session.closed.waiting && (
+              <Text style={[styles.title, session.ofTask && styles.titleTask]}>
+                {session.title}
+              </Text>
+              {cover === 'text' && (
+                <NotesPreview
+                  text={note && opened === session.id ? note.text : session.text}
+                  page
+                />
+              )}
+              {session.closed && !session.closed.waiting && (
                 <Animated.View entering={FadeIn.duration(duration.base)} style={styles.closed}>
                   <View style={styles.pad}>
                     <Icon name="lock" size={24} color={color.textHeadingSoft} />
