@@ -1,6 +1,6 @@
 {
   "name": "@flint/android",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "Flint for Android: the companion app (D-165, docs/02 §13). React Native with Expo; packages/core shared with the desktop.",
   "main": "index.ts",

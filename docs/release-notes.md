@@ -2,6 +2,19 @@
 
 Detailed notes for every build handed out (D-64). Newest first. The app's What's new card shows the shorter, plain-language [`whats-new.md`](whats-new.md) instead (D-117).
 
+## 1.14.0 (30 Dec 2026)
+
+OneDrive with a work or school account, tried by Davit on a real one, and OneDrive on the phone (Flint for Android 1.3.0).
+
+- **A work account's own lists (SYNC-01; D-222):** its downloads come from `<organisation>-my.sharepoint.com`, which Flint's network guard refused ("Offline"); that host is allowed now, for sync's session only. Its descriptions come back written for a web page, so a list's mark wasn't recognised and was set again at every sync, a version more each time. It takes nothing out of the recycle bin: a list deleted on one PC and edited on another goes up at once as a new file (limits in D-222).
+- **Spaces with a work account (SPACE-05, SPACE-06; D-222):** for your own devices they work; inviting a personal account is refused by Microsoft, and Flint says why; Join says when a work and a personal account are mixed up. More of Microsoft's refusals count as "an administrator has to approve Flint". **Not tried:** two people in one organisation.
+- **Late pictures (MEDIA-01; D-222; Google Drive too):** looked for again while they are on screen; for the first 8 s the card is empty, without "File not found".
+- **Moving your lists (D-197, D-222):** "Moving to …" from the first moment after the sign-in; a PC that pauses because another device moved your lists says so once, with the way to go along.
+- **Privacy:** Flint's local log names only the host of a blocked request.
+- **One OneDrive client for both apps (D-223):** `packages/core/src/microsoft/`, moved out of the desktop.
+- **Flint for Android 1.3.0 (MOB-09, MOB-13, MOB-21; D-223):** your own lists through OneDrive, switching and going along; the picture's zoom; a locked note's text once. Its sign-in is kept on the phone, encrypted with a key in Android's Keystore.
+- **Tests:** a move on the phone cut off after every single request, on either side; the sync engine's tests, the random ones included, with an organisation's rules; late pictures end to end.
+
 ## 1.13.0 (30 Dec 2026)
 
 Locked notes, on the PC and the phone (Flint for Android 1.2.0), and what Davit and a user found while trying them.

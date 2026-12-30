@@ -2,6 +2,13 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
+## 1.14.0 (30 Dec 2026)
+
+- **OneDrive with a work or school account:** your own lists now sync through it, if your organisation allows Flint. Before, sync stopped and said "Offline". A space for your own devices works too; people outside your organisation can't be invited to it, and Flint now says so.
+- **Pictures that arrive late:** a synced note's text can come before its picture. The picture now shows by itself, without opening the note again.
+- **When your lists move:** if another device switches your lists to Google Drive or OneDrive, Flint tells you here, with **Switch this PC too…** right in the message.
+- **OneDrive on your phone:** Flint for Android 1.3.0 syncs your lists through OneDrive as well.
+
 ## 1.13.0 (30 Dec 2026)
 
 - **Lock a note:** right-click a note and choose **Lock**. Only its title shows until you unlock it with Windows Hello, and it locks again as soon as you leave it. It is hidden, not encrypted: the file itself can still be read outside Flint, so don't keep passwords in it.

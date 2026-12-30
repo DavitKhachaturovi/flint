@@ -2,6 +2,16 @@
 
 The text of each phone release on GitHub (D-165), which Settings → About → What's new opens. The phone has its own version numbers and its own tags, `android-v<version>`. Newest first, 2–5 highlights in plain language, as in [`whats-new.md`](whats-new.md); written with every version bump of `apps/android/package.json`.
 
+## 1.3.0 (30 Dec 2026)
+
+- **Sync through OneDrive:** your lists and notes can now sync through your own OneDrive instead of Google Drive. In Settings → **Sync**, choose **Set up sync** and pick OneDrive; you sign in on Microsoft's page, and Flint only gets a folder of its own there.
+- **Switch whenever you like:** already on Google Drive? Tap **Where** in Settings → Sync. Flint copies your lists and checks that they arrived. If your PC moved them, the phone tells you, and one tap brings it along.
+- **Zooming a picture** follows your fingers now, and stays where you leave it.
+- **Pictures that arrive late** show by themselves, without opening the note again.
+- **A locked note** opens smoothly: its text comes in once, where you left off.
+
+Not yet on the phone: shared spaces.
+
 ## 1.2.0 (30 Dec 2026)
 
 - **Lock a note:** open its menu and choose **Lock**. Only its title shows until you unlock it with your fingerprint, face or PIN, and it locks again as soon as you leave it or Flint. It is hidden, not encrypted: the file itself can still be read in your Drive, so don't keep passwords in it.
