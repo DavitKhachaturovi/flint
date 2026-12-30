@@ -32,7 +32,10 @@ export class Graph {
   behind = 0;
   /** Listings and items come without their descriptions. */
   noMarks = false;
-  /** An organisation's OneDrive: descriptions come back written for a web page (D-222). */
+  /**
+   * An organisation's OneDrive: descriptions come back written for a web page, and nothing is taken
+   * out of the recycle bin (D-222).
+   */
   organisation = false;
   readonly accounts = new Map<string, string>([
     ['alex@example.com', 'aaaaaaaaaaaaaaaa'],
@@ -214,6 +217,7 @@ export class Graph {
       if (!item || (item.drive !== own && !item.shared.has(address)))
         return error(404, 'itemNotFound');
       if (this.narrow && !this.within(item, this.app(own))) return error(404, 'itemNotFound');
+      if (rest === '/restore' && this.organisation) return error(400, 'notSupported');
       if (rest === '/restore') {
         if (!item.gone) return error(409, 'nameAlreadyExists');
         item.gone = false;

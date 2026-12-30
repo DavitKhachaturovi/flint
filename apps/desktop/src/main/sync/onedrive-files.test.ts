@@ -191,6 +191,15 @@ describe('the recycle bin', () => {
     expect((await drive.restore?.(written))?.id).toBe(made.id);
     expect(await drive.restore?.({ id: 'GONE', kind: 'list', flintId: 'l-9' })).toBeNull();
   });
+
+  it('of an organisation gives nothing back: gone for Flint, unless the file is there (D-222)', async () => {
+    graph.organisation = true;
+    const made = await make('Trip', 'l-1');
+    // There all along, or put back by hand on OneDrive's site.
+    expect((await drive.restore?.(made))?.id).toBe(made.id);
+    await drive.trash(made);
+    expect(await drive.restore?.(made)).toBeNull();
+  });
 });
 
 it('no list’s or attachment’s name is in an error: errors go into the log', async () => {

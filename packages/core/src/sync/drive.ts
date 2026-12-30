@@ -122,7 +122,8 @@ export interface Drive {
   trash(file: RemoteFile): Promise<void>;
   /**
    * Only where a file in the trash can't be read (OneDrive, D-197): takes it out again, as it was,
-   * its versions too. Null when it is gone for good; one that isn't in the trash is answered as it is.
+   * its versions too. Null when it is gone for good, or can't be taken out (an organisation's
+   * OneDrive, D-222); one that isn't in the trash is answered as it is.
    */
   restore?(file: Pick<RemoteFile, 'id' | 'kind' | 'flintId'>): Promise<RemoteFile | null>;
 }

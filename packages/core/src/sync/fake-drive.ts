@@ -39,8 +39,10 @@ export class FakeDrive {
    * not a checksum; a list's file has a version more from the start (its mark); a name is taken once
    * per folder; a file in the trash can't be read, only put back; nothing says which PC wrote.
    */
-  static like: 'google' | 'onedrive' = 'google';
-  private readonly one = FakeDrive.like === 'onedrive';
+  static like: 'google' | 'onedrive' | 'organisation' = 'google';
+  private readonly one = FakeDrive.like !== 'google';
+  /** An organisation's OneDrive: as a personal one, but nothing comes out of its trash (D-222). */
+  private readonly keepsTrash = FakeDrive.like === 'organisation';
 
   /** One with OneDrive's rules, whatever others follow. */
   static oneDrive(): FakeDrive {
@@ -175,7 +177,7 @@ export class FakeDrive {
   private restore(file: Pick<RemoteFile, 'id'>): RemoteFile | null {
     this.check('restore');
     const stored = this.files.get(file.id);
-    if (!stored) return null;
+    if (!stored || (this.keepsTrash && stored.trashed)) return null;
     stored.trashed = false;
     return this.answer(stored);
   }

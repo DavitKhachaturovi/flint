@@ -31,6 +31,9 @@ const NAMES = 50;
 const isMissing = (error: unknown): boolean => error instanceof GraphError && error.status === 404;
 const isTaken = (error: unknown): boolean =>
   error instanceof GraphError && error.status === 409 && error.code === 'nameAlreadyExists';
+/** An organisation's OneDrive takes nothing out of the recycle bin (measured, D-222). */
+const isUnsupported = (error: unknown): boolean =>
+  error instanceof GraphError && error.status === 400 && error.code === 'notSupported';
 
 export function oneDriveFiles(drive: OneDrive): Drive {
   /** Subfolders per sync folder and kind. */
@@ -243,8 +246,9 @@ export function oneDriveFiles(drive: OneDrive): Drive {
         await drive.restore(ref);
       } catch (error) {
         if (isMissing(error)) return null;
-        // One that isn't in the recycle bin (put back by another device) answers so.
-        if (!isTaken(error)) throw error;
+        // One that isn't in the recycle bin (put back by another device) answers so. An organisation's
+        // answers alike wherever the file is: whether it is there is asked below.
+        if (!isTaken(error) && !isUnsupported(error)) throw error;
       }
       try {
         return remote(await drive.info(ref), file.kind, file.flintId);

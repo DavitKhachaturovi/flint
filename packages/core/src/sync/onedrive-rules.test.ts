@@ -64,6 +64,57 @@ describe('a list deleted there and edited here (D-197)', () => {
   });
 });
 
+describe('a list deleted there and edited here, in an organisation’s OneDrive (D-222)', () => {
+  /** Three PCs with one list, where nothing comes out of the recycle bin. */
+  async function three() {
+    FakeDrive.like = 'organisation';
+    const drive = new FakeDrive();
+    FakeDrive.like = 'onedrive';
+    const pcs = [
+      new CutPc('DESKTOP', drive),
+      new CutPc('LAPTOP', drive),
+      new CutPc('WORK', drive),
+    ] as const;
+    pcs[0].lists.set('n1', { name: 'Trip', text: note('n1', 'one', 'two', 'three') });
+    for (const pc of pcs) await pc.sync();
+    return { drive, pcs };
+  }
+  const files = (drive: FakeDrive): string[] =>
+    drive.names().filter((name) => name.startsWith('Trip'));
+
+  it('comes back at once, with the edit, once on every PC', async () => {
+    const { drive, pcs } = await three();
+    const [a, b, c] = pcs;
+    a.leave('n1', 'deleted');
+    await a.sync();
+    b.edit('n1', (text) => text.replace('three', 'three from B'));
+    for (const pc of [b, a, c]) await pc.sync();
+    expect(files(drive)).toEqual(['Trip']);
+    for (const pc of pcs) expect(pc.text('n1')).toBe(note('n1', 'one', 'two', 'three from B'));
+  });
+
+  it('edited on two PCs: both edits, in one list', async () => {
+    const { drive, pcs } = await three();
+    const [a, b, c] = pcs;
+    a.leave('n1', 'deleted');
+    await a.sync();
+    b.edit('n1', (text) => text.replace('one', 'one from B'));
+    c.edit('n1', (text) => text.replace('three', 'three from C'));
+    for (let run = 0; run < 2; run++) for (const pc of [b, c, a]) await pc.sync();
+    expect(files(drive)).toEqual(['Trip']);
+    for (const pc of pcs)
+      expect(pc.text('n1')).toBe(note('n1', 'one from B', 'two', 'three from C'));
+  });
+
+  it('edited nowhere: it stays deleted', async () => {
+    const { drive, pcs } = await three();
+    pcs[0].leave('n1', 'deleted');
+    for (let run = 0; run < 2; run++) for (const pc of pcs) await pc.sync();
+    expect(files(drive)).toEqual([]);
+    for (const pc of pcs) expect(pc.lists.has('n1')).toBe(false);
+  });
+});
+
 describe('a name taken once per folder (D-197)', () => {
   it('two PCs with a list of the same name: both lists on both, nothing renamed again and again', async () => {
     FakeDrive.like = 'onedrive';
