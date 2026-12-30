@@ -59,6 +59,7 @@ import {
   type LocalGroup,
   type LocalItem,
   type TaskTimes,
+  attachmentNames,
 } from '@flint/core/sync';
 import {
   PERSONAL_SPACE,
@@ -592,7 +593,14 @@ export class Workspace {
             ? serializeDocument(document).replace(HEADER, '')
             : '';
         // A quick note as the Lists screen names it.
-        return { id: listId, name: shownName(listName, now), mode, document, noteText };
+        return {
+          id: listId,
+          name: shownName(listName, now),
+          mode,
+          document,
+          noteText,
+          ...(!list.space.own && { space: list.space.name }),
+        };
       }),
       query,
     );
@@ -815,13 +823,18 @@ export class Workspace {
    * The title as typed, with shorthand (CAP-03, `title-edit.ts`); emptied without notes, nothing
    * changes. A `##list` moves the task there, a new one is made for it (D-111): one undo with it.
    */
-  editTitle(key: string, text: string, now: Date): Promise<Done | null> {
+  editTitle(
+    key: string,
+    text: string,
+    now: Date,
+    picked: string | null = null,
+  ): Promise<Done | null> {
     return this.run(async () => {
       const list = this.taskLists().find(({ file }) => findTask(file.document, key));
       const task = list && findTask(list.file.document, key)?.task;
       if (!list || !task) return null;
       const { file } = list;
-      const parsed = this.parse(text, now);
+      const parsed = this.parse(text, now, picked);
       const title = parsed.title.trim();
       const usable = title !== '' || getBody(task).trim() !== '';
       const op = bulk([
@@ -1131,6 +1144,8 @@ export class Workspace {
         const [sourceFile, targetFile] = [source.file, target.file];
         const [insert, remove] = [part(target), part(source)];
         if (!insert || !remove) continue;
+        // (The whole of what goes in: a task's notes and its subtasks'.)
+        await this.carry(JSON.stringify(insert), source.space, target.space);
         const inserted = await this.apply(target, insert, now);
         const removed = await this.apply(source, remove, now);
         undos.push(async (later) => {
@@ -1302,14 +1317,23 @@ export class Workspace {
   listInfos(): ListInfo[] {
     const infos = this.lists.map((list): ListInfo => {
       const { listId, listName } = this.home(list);
-      return { id: listId, name: listName, mode: this.modeOf(list) };
+      return {
+        id: listId,
+        name: listName,
+        mode: this.modeOf(list),
+        ...(!list.space.own && { space: { id: list.space.id, name: list.space.name } }),
+      };
     });
     // (Your own before a space's: of two with one name, `##` means yours.)
     return infos.sort((a, b) => Number(b.id === INBOX) - Number(a.id === INBOX));
   }
 
-  parse(text: string, now: Date): CaptureParse {
-    return parseCapture(text, { now, lists: this.listInfos() });
+  /** `picked`: the list chosen in the `##` menu; it wins while `##` still names it (SPACE-04). */
+  parse(text: string, now: Date, picked: string | null = null): CaptureParse {
+    const lists = this.listInfos();
+    // (Of several lists with one name, the first is meant: the one picked, else your own.)
+    if (picked !== null) lists.sort((a, b) => Number(b.id === picked) - Number(a.id === picked));
+    return parseCapture(text, { now, lists });
   }
 
   /**
@@ -1324,9 +1348,10 @@ export class Workspace {
     links: readonly string[] = [],
     notes = '',
     pinned = false,
+    picked: string | null = null,
   ): Promise<Done | null> {
     return this.run(async () => {
-      const parsed = this.parse(text, now);
+      const parsed = this.parse(text, now, picked);
       const body = [parsed.body.trim(), notes.trim(), ...links.map((link) => `![](${link})`)]
         .filter((part) => part !== '')
         .join('\n');
@@ -1340,6 +1365,7 @@ export class Workspace {
       } else if (target.kind === 'existing' || target.kind === 'close-match')
         list = this.find(target.list.id);
       else list = this.find(listId);
+      await this.carry(body, this.personal, list.space);
       const id = this.newId();
       const op = addTask(list.file.document, list.file.path, {
         id,
@@ -1405,6 +1431,7 @@ export class Workspace {
         there.file.readOnly === null &&
         !this.lockedNote(there);
       const note = usable ? there : await this.createQuick(now);
+      await this.carry(text, this.personal, note.space);
       const before = serializeDocument(note.file.document);
       const head = HEADER.exec(before)?.[0] ?? '';
       const added = `${paragraphAfter(before.slice(head.length), text)}\n`;
@@ -1856,6 +1883,7 @@ export class Workspace {
     return this.run(async () => {
       const list = this.find(id);
       if (this.modeOf(list) !== 'note' || text.trim() === '' || this.lockedNote(list)) return null;
+      await this.carry(text, this.personal, list.space);
       const { day, month, year, hour, minute } = fromDate(now);
       const two = (value: number): string => String(value).padStart(2, '0');
       const line = `**${day} ${MONTHS[month - 1] ?? ''} ${year}, ${two(hour)}:${two(minute)}**`;
@@ -2319,6 +2347,28 @@ export class Workspace {
 
   spaceAttachments(spaceId: string): FlintFiles {
     return this.space(spaceId).files;
+  }
+
+  /**
+   * SPACE-07: the pictures and files a text links go along into another space, as copies: other
+   * lists may use the originals. One of that name already there is kept.
+   */
+  private async carry(text: string, from: Space, to: Space): Promise<void> {
+    if (from === to) return;
+    for (const name of attachmentNames(text)) {
+      const path = this.attachment(name);
+      if (path === null || (await to.files.size(path)) !== null) continue;
+      const content = await from.files.readBytes(path);
+      if (content) await to.files.writeBytes(path, content);
+    }
+  }
+
+  /** What was just added, `attachments/…`, where a list's own files are: the same links. */
+  async filesFor(listId: string, links: readonly string[]): Promise<readonly string[]> {
+    const list = this.lists.find((each) => this.idOf(each) === listId);
+    const text = links.map((link) => `![](${link})`).join('\n');
+    if (list) await this.carry(text, this.personal, list.space);
+    return links;
   }
 
   /** An attachment's file: a plain name in `attachments/`, never a way out of it. */

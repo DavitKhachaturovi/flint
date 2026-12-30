@@ -15,6 +15,7 @@ import { color, duration, font, radius } from '../theme';
 import { noteParts, type Block, type Part, type Span } from '../workspace/note-blocks';
 import { Icon } from './icons';
 import { useLateFile } from './look-again';
+import { useHere } from './space-folder';
 
 /** A text as it reads (TASK-05): headings, lists, code, links and files; the editor has the rest. */
 export function NotesPreview(props: {
@@ -197,7 +198,8 @@ export function FileView(props: {
   readonly type: 'image' | 'video' | 'file' | 'away';
   readonly onOpen: ((link: string) => void) | undefined;
 }): ReactElement {
-  const { link, name, type, onOpen } = props;
+  const { name, type, onOpen } = props;
+  const link = useHere(props.link);
   const [source, setSource] = useState<string | null>(
     type === 'image' ? `${flintSystem.root}/${link}` : null,
   );

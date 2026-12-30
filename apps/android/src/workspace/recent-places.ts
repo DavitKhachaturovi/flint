@@ -32,6 +32,8 @@ export interface RecentPlace {
   readonly name: string;
   /** A task's list. */
   readonly detail: string | null;
+  /** The space's name, when it isn't your own (SPACE-04). */
+  readonly space?: string;
 }
 
 interface Known {
@@ -40,6 +42,7 @@ interface Known {
   readonly mode: 'tasks' | 'note';
   /** Last changed, epoch ms. */
   readonly edited: number;
+  readonly space?: string;
 }
 
 /**
@@ -51,12 +54,20 @@ export function recentPlaces(
   lists: readonly Known[],
   task: (key: string) => TaskRow | null,
 ): RecentPlace[] {
-  const list = ({ id, name, mode }: Known): RecentPlace => ({ id, kind: mode, name, detail: null });
+  const list = ({ id, name, mode, space }: Known): RecentPlace => ({
+    id,
+    kind: mode,
+    name,
+    detail: null,
+    ...(space !== undefined && { space }),
+  });
   const opened = places.flatMap((place): RecentPlace[] => {
     const id = place.slice(place.indexOf(':') + 1);
     if (place.startsWith('task:')) {
       const row = task(id);
-      return row ? [{ id, kind: 'task', name: row.title, detail: row.listName }] : [];
+      if (!row) return [];
+      const at = row.space === undefined ? {} : { space: row.space };
+      return [{ id, kind: 'task', name: row.title, detail: row.listName, ...at }];
     }
     const known = lists.find((each) => each.id === id);
     return known ? [list(known)] : [];

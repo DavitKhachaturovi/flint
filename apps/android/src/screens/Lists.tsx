@@ -7,6 +7,7 @@ import { PageTop } from '../ui/PageTop';
 import { IconButton } from '../ui/parts';
 import { idsOf, onlyKind } from '../workspace/notes-view';
 import type { ListsSort, ListSummary } from '../workspace/views';
+import { SpaceLine, useSpaces } from './Spaces';
 import { SyncButton } from './Sync';
 
 /** MOB-01, MOB-18: the task lists of the PC's sidebar as a screen. */
@@ -15,6 +16,8 @@ export function Lists(props: {
   readonly onSort: () => void;
   readonly onSearch: () => void;
   readonly onSync: () => void;
+  /** The switcher (SPACE-11). */
+  readonly onSpaces: () => void;
   readonly onOpen: (list: ListSummary) => void;
   readonly onMenu: (list: ListSummary, group: string | null) => void;
   readonly onGroupMenu: (group: GroupSummary) => void;
@@ -22,13 +25,16 @@ export function Lists(props: {
   readonly selected: ReadonlySet<string> | null;
   readonly onSelect: (ids: ReadonlySet<string> | null) => void;
 }): ReactElement {
-  const { workspace } = useFlint();
+  const { workspace, space } = useFlint();
+  const { any, name } = useSpaces();
   const { sort, selected, onSelect } = props;
-  const all = idsOf(onlyKind(workspace.listsView(), 'tasks'));
+  const all = idsOf(onlyKind(workspace.listsView(sort, space), 'tasks'));
   return (
     <View style={styles.screen}>
       <PageTop
         title="Lists"
+        space={any ? { name, onPress: props.onSpaces } : undefined}
+        under={<SpaceLine />}
         onSearch={props.onSearch}
         editing={
           selected && {
@@ -38,11 +44,13 @@ export function Lists(props: {
           }
         }
       >
-        <SyncButton onPress={props.onSync} />
+        {/* (A space says how it is under its name.) */}
+        {name === null && <SyncButton onPress={props.onSync} />}
         <IconButton icon="sort" label="Sort lists" on={sort !== 'manual'} onPress={props.onSort} />
         {all.length > 0 && <EditButton onPress={() => onSelect(new Set())} />}
       </PageTop>
       <ListLines
+        key={space}
         kind="tasks"
         sort={sort}
         selected={selected}

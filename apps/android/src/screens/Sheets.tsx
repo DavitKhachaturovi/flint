@@ -9,6 +9,7 @@ import type { IconName } from '../ui/icons';
 import { ChoiceRow } from '../ui/ChoiceRow';
 import { NameField } from '../ui/NameField';
 import { Sheet, SheetRow } from '../ui/Sheet';
+import { SpaceLetter } from '../ui/SpaceLetter';
 import { TimeWheels } from '../ui/Wheels';
 import { moveTargets } from '../workspace/recent-lists';
 import { INBOX, type MoveTarget } from '../workspace/workspace';
@@ -58,8 +59,9 @@ export function MoveSheet(props: {
   );
   const open = new Map(
     workspace
-      .listsView()
-      .items.flatMap((item) => (item.kind === 'group' ? item.lists : [item.list]))
+      .spaces()
+      .flatMap(({ id }) => workspace.listsView('manual', id).items)
+      .flatMap((item) => (item.kind === 'group' ? item.lists : [item.list]))
       .map((list) => [list.id, list.open]),
   );
   const problem = name === '' ? null : workspace.nameProblem(name);
@@ -79,11 +81,13 @@ export function MoveSheet(props: {
         style={[styles.field, styles.find]}
       />
       <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
-        {lists.map(({ id, name: text }) => (
+        {lists.map(({ id, name: text, space }) => (
           <SheetRow
             key={id}
             text={text}
-            icon={id === INBOX ? 'inbox' : 'lists'}
+            {...(space
+              ? { mark: <SpaceLetter name={space.name} /> }
+              : { icon: id === INBOX ? ('inbox' as const) : ('lists' as const) })}
             {...((open.get(id) ?? 0) > 0 && { detail: String(open.get(id)) })}
             onPress={() => props.onPick(id)}
           />

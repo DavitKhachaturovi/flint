@@ -13,6 +13,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { tick } from '../flint';
 import { color, duration, font, radius, shadow, size } from '../theme';
 import type { TaskRow as Row } from '../workspace/views';
+import { SpaceLetter } from './SpaceLetter';
 import { Handle } from './EditBar';
 import { Icon } from './icons';
 import { Check, Chip, Mark, Stripe } from './parts';
@@ -226,7 +227,10 @@ export const TaskRow = memo(function TaskRow(props: {
                 <Text style={styles.rollTo}>{props.move.to}</Text>
               </Pressable>
             ) : (
-              <Chip text={task.listName} />
+              <Chip
+                text={task.listName}
+                {...(task.space !== undefined && { mark: <SpaceLetter name={task.space} /> })}
+              />
             ))}
           {(drag !== undefined || (props.lifted && selecting)) && (
             <Handle {...(drag && { drag })} />

@@ -8,6 +8,7 @@ import { moveTargets } from '../workspace/recent-lists';
 import { ChoiceRow } from './ChoiceRow';
 import { Icon } from './icons';
 import { Chip } from './parts';
+import { SpaceLetter } from './SpaceLetter';
 
 /** `##` and what is typed after it, at the end of a line. */
 export const LIST_TYPED = /(?:^|\s)##([\p{L}\p{N}_.-]*)$/u;
@@ -21,6 +22,8 @@ export function ListChoices(props: {
   readonly line: string;
   /** The line with the chosen list in it. */
   readonly onLine: (line: string) => void;
+  /** Which one it is: two spaces may each have one of that name (SPACE-04). */
+  readonly onPick: (listId: string | null) => void;
   /** In a page rather than a sheet: as wide as the screen, its first choice this far in. */
   readonly lead?: number;
 }): ReactElement | null {
@@ -43,13 +46,22 @@ export function ListChoices(props: {
     typed !== '' &&
     !lists.some(({ name }) => listToken(name).toLowerCase() === wanted) &&
     workspace.nameProblem(typed) === null;
-  const choose = (name: string): void =>
+  const choose = (name: string, id: string | null): void => {
+    props.onPick(id);
     onLine(line.replace(LIST_TYPED, () => ` ##${name} `).trimStart());
+  };
   if (lists.length === 0 && !fresh) return null;
   // The new list never waits behind a long row of others.
   const place = Math.min(2, best.length);
-  const chip = ({ id, name }: (typeof best)[number]): ReactElement => (
-    <Chip key={id} large text={name} onPress={() => choose(listToken(name))} />
+  const chip = ({ id, name, space }: (typeof best)[number]): ReactElement => (
+    <Chip
+      key={id}
+      large
+      text={name}
+      label={space ? `${name}, in ${space.name}` : name}
+      {...(space && { mark: <SpaceLetter name={space.name} /> })}
+      onPress={() => choose(listToken(name), id)}
+    />
   );
   return (
     <ChoiceRow
@@ -66,7 +78,7 @@ export function ListChoices(props: {
           large
           text={`New list ${typed}`}
           mark={<Icon name="plus" size={13} color={color.textPrimary} weight={2.2} />}
-          onPress={() => choose(typed)}
+          onPress={() => choose(typed, null)}
         />
       )}
       {best.slice(place).map(chip)}

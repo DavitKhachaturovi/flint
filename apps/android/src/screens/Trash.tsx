@@ -6,6 +6,7 @@ import { color, font, radius, shadow, size } from '../theme';
 import { Icon } from '../ui/icons';
 import { Button, IconButton, Label } from '../ui/parts';
 import { Come, Rows } from '../ui/presence';
+import { SpaceLetter } from '../ui/SpaceLetter';
 import { clock } from '../ui/TaskRow';
 import { shownName } from '../workspace/names';
 import type { TrashItem } from '../workspace/views';
@@ -125,6 +126,7 @@ export function Trash(props: { readonly onBack: () => void }): ReactElement {
                               {about(item)}
                             </Text>
                           </View>
+                          {item.space !== undefined && <SpaceLetter name={item.space} />}
                           <Button
                             size="small"
                             tight

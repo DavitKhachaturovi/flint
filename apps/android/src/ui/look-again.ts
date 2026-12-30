@@ -2,7 +2,7 @@ import { lookAgain, ON_ITS_WAY_MS } from '@flint/core/sync';
 import { useCallback, useEffect, useState } from 'react';
 import { phoneFiles } from '../../modules/flint-files';
 
-/** Whether an attachment's file is on this phone; `link` as a note has it, `attachments/…`. */
+/** Whether an attachment's file is on this phone; `link` from the Flint folder (`useHere`). */
 export async function isHere(link: string): Promise<boolean> {
   try {
     return (await phoneFiles.size(decodeURIComponent(link))) !== null;

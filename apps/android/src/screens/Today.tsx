@@ -13,6 +13,7 @@ import { useFlint } from '../flint';
 import { color, duration, font, radius, shadow, size } from '../theme';
 import { EditBar, EditButton } from '../ui/EditBar';
 import { Icon } from '../ui/icons';
+import { SpaceLetter } from '../ui/SpaceLetter';
 import { Button, Chip, IconButton, Label } from '../ui/parts';
 import { overdueWhen } from '../workspace/names';
 import { Reveal, Rows } from '../ui/presence';
@@ -262,7 +263,12 @@ export function Today(props: {
                       {next.title}
                     </Text>
                     <View style={styles.nextFoot}>
-                      <Chip text={next.listName === 'Inbox' ? 'Inbox' : `# ${next.listName}`} />
+                      <Chip
+                        text={next.listName === 'Inbox' ? 'Inbox' : `# ${next.listName}`}
+                        {...(next.space !== undefined && {
+                          mark: <SpaceLetter name={next.space} />,
+                        })}
+                      />
                       <Text style={styles.count}>{untilLabel(next.reminder.at, now)}</Text>
                     </View>
                   </Pressable>

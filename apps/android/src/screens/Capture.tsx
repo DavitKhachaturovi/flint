@@ -12,6 +12,7 @@ import { LIST_TYPED, ListChoices } from '../ui/ListChoices';
 import { Chip, IconButton, PriorityMark } from '../ui/parts';
 import { ChoiceRow } from '../ui/ChoiceRow';
 import { Reveal } from '../ui/presence';
+import { SpaceLetter } from '../ui/SpaceLetter';
 import { Sheet } from '../ui/Sheet';
 import { withToken } from '../workspace/capture-text';
 import { draftName, previousDraft, setAside } from '../workspace/drafts';
@@ -41,7 +42,9 @@ export function Capture(props: {
   /** CAP-12: for a note, not a task: which one (null: today's latest quick note, `+`: a new one). */
   const [forNote, setForNote] = useState(() => appState().draftNote ?? null);
   const asNote = forNote !== null;
-  const parsed = useMemo(() => workspace.parse(text, now), [workspace, text, now]);
+  /** The list picked in the `##` menu (SPACE-04). */
+  const [picked, setPicked] = useState(() => appState().draftList ?? null);
+  const parsed = useMemo(() => workspace.parse(text, now, picked), [workspace, text, now, picked]);
   const noteId = asNote ? (forNote.id ?? workspace.latestQuickNote(now)) : null;
   // (NOTE-11: nothing is written into a note you can't see.)
   const notes = asNote
@@ -83,6 +86,7 @@ export function Capture(props: {
       draft: '',
       draftFiles: [],
       draftNote: null,
+      draftList: null,
     });
     props.onClose();
   };
@@ -119,7 +123,7 @@ export function Capture(props: {
     const done = await act((flint, at) =>
       forNote
         ? flint.captureToNote(text, forNote.id, at, files)
-        : flint.capture(text, props.listId, at, files, '', props.pinned),
+        : flint.capture(text, props.listId, at, files, '', props.pinned, picked),
     );
     saving.current = false;
     if (!done) return;
@@ -127,7 +131,7 @@ export function Capture(props: {
     if (!asNote && done.listId !== INBOX) rememberList(done.listId);
     // The next one starts as a task (CAP-12).
     over.current = true;
-    saveAppState({ draft: '', draftFiles: [], draftNote: null });
+    saveAppState({ draft: '', draftFiles: [], draftNote: null, draftList: null });
     props.onClose();
   };
   const change = (next: readonly string[]): void => {
@@ -222,7 +226,12 @@ export function Capture(props: {
             target.kind !== 'note' &&
             target.kind !== 'invalid-name' && (
               <Pop key="list">
-                <Chip medium text={target.kind === 'new' ? `New list ${goesTo}` : `# ${goesTo}`} />
+                <Chip
+                  medium
+                  text={target.kind === 'new' ? `New list ${goesTo}` : `# ${goesTo}`}
+                  {...('list' in target &&
+                    target.list.space && { mark: <SpaceLetter name={target.list.space.name} /> })}
+                />
               </Pop>
             )}
           {!asNote && parsed.reminderLabel !== null && (
@@ -268,6 +277,10 @@ export function Capture(props: {
         <ListChoices
           line={firstLine}
           onLine={(line) => setText([line, ...text.split('\n').slice(1)].join('\n'))}
+          onPick={(id) => {
+            setPicked(id);
+            saveAppState({ draftList: id });
+          }}
         />
       </Reveal>
       <Reveal on={files.length > 0} gap={GAP}>

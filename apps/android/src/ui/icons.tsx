@@ -68,6 +68,15 @@ const LINES = {
     'M7 18.5a4.5 4.5 0 0 1-.5-8.97A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 10Z',
     'M12.6 9v3.5M12.6 15.5v.01',
   ],
+  /** Waiting for Wi-Fi: a pause sign, not the "!" of something wrong (D-224). */
+  cloudWait: [
+    'M7 18.5a4.5 4.5 0 0 1-.5-8.97A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 10Z',
+    'M10.9 11v4M13.9 11v4',
+  ],
+  wifi: [
+    'M3 9.5a13 13 0 0 1 18 0M6 13a8.5 8.5 0 0 1 12 0M9 16.400a4.2 4.2 0 0 1 6 0M12 19.500v.01',
+  ],
+  person: ['M12 5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z', 'M5.5 19.500a6.5 6.5 0 0 1 13 0'],
   close: ['M6 6l12 12M18 6 6 18'],
   clock: ['M12 7v5l3.5 2'],
   sort: ['M4 7h16M7 12h10M10 17h4'],
@@ -103,6 +112,7 @@ const WEIGHTS: Partial<Record<IconName, number>> = {
   cloudBusy: 1.8,
   cloudOff: 1.8,
   cloudAlert: 1.8,
+  cloudWait: 1.8,
 };
 
 export function Icon(props: {

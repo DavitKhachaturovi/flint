@@ -10,6 +10,8 @@ export interface Found {
   readonly id: string;
   readonly listId: string;
   readonly mode: 'tasks' | 'note';
+  /** The space's name, when it isn't your own (SPACE-04). */
+  readonly space?: string;
   /** What matched, split so the matching parts can be shown bright. */
   readonly title: readonly Part[];
   readonly detail: readonly Part[];
@@ -35,6 +37,7 @@ export interface Searchable {
   readonly id: string;
   readonly name: string;
   readonly mode: 'tasks' | 'note';
+  readonly space?: string;
   readonly document: FlintDocument;
   readonly noteText: string;
 }
@@ -98,8 +101,14 @@ export function search(lists: readonly Searchable[], query: string): SearchResul
     const low = fold(text);
     return words.every((word) => low.includes(word));
   };
-  for (const { id, name, mode, document, noteText } of lists) {
-    const base = { listId: id, mode, done: false, line: null };
+  for (const { id, name, mode, space, document, noteText } of lists) {
+    const base = {
+      listId: id,
+      mode,
+      done: false,
+      line: null,
+      ...(space !== undefined && { space }),
+    };
     if (all(name)) result.lists.push({ ...base, id, title: marked(name, words), detail: [] });
     if (mode === 'note') {
       if (all(noteText))

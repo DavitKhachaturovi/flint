@@ -8,12 +8,14 @@ import { noteBlocks, type Block, type Span } from '../workspace/note-blocks';
 import { Icon } from './icons';
 import { useLateFile } from './look-again';
 import { Mark } from './parts';
+import { useHere } from './space-folder';
 
 /** What fits on a card, and a little more. */
 const BLOCKS = 9;
 
 /** The picture a note starts with; its place stays free while its file is still to come. */
-function Top({ link }: { readonly link: string }): ReactElement {
+function Top(props: { readonly link: string }): ReactElement {
+  const link = useHere(props.link);
   const { missing, found, lost } = useLateFile(link);
   if (missing) return <View style={styles.picture} />;
   return (

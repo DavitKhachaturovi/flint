@@ -160,9 +160,14 @@ class FlintSystemModule : Module() {
   }
 
   private fun attachment(path: String): File {
-    val folder = File(root, "attachments").canonicalFile
     val file = File(root, path).canonicalFile
-    if (file.parentFile != folder || !file.isFile) throw IOException("not an attachment")
+    val folder = file.parentFile
+    // Your own `attachments/`, or that of a space, `Spaces/<name>/attachments/` (SPACE-11).
+    val own = folder == File(root, "attachments").canonicalFile
+    val space =
+      folder?.name == "attachments" &&
+        folder.parentFile?.parentFile == File(root, "Spaces").canonicalFile
+    if (!(own || space) || !file.isFile) throw IOException("not an attachment")
     return file
   }
 
@@ -351,7 +356,7 @@ class FlintSystemModule : Module() {
     /** A video's first frame as a picture in the cache; null when there is none to be had. */
     AsyncFunction("firstFrame") { path: String ->
       val file = attachment(path)
-      val target = File(File(context.cacheDir, "frames").apply { mkdirs() }, file.name + ".jpg")
+      val target = File(File(context.cacheDir, "frames").apply { mkdirs() }, Integer.toHexString(file.path.hashCode()) + "-" + file.name + ".jpg")
       if (!target.exists()) {
         val reader = MediaMetadataRetriever()
         val frame =

@@ -6,6 +6,7 @@ import { color, duration, font, radius } from '../theme';
 import { Icon } from '../ui/icons';
 import { IconButton, Label } from '../ui/parts';
 import { Come, Reveal, Rows } from '../ui/presence';
+import { SpaceLetter } from '../ui/SpaceLetter';
 import { shownName } from '../workspace/names';
 import { forgotten, recentPlaces, searched } from '../workspace/recent-places';
 import type { Found, Part } from '../workspace/search';
@@ -141,7 +142,7 @@ export function Search(props: {
                   <Label>Recent</Label>
                 </View>
                 <View style={styles.card}>
-                  {places.map(({ id, kind, name, detail }, index) => (
+                  {places.map(({ id, kind, name, detail, space }, index) => (
                     <Pressable
                       key={`${kind}:${id}`}
                       accessibilityRole="button"
@@ -175,6 +176,7 @@ export function Search(props: {
                         </Text>
                         {detail !== null && <Text style={styles.detail}>{detail}</Text>}
                       </View>
+                      {space !== undefined && <SpaceLetter name={space} />}
                     </Pressable>
                   ))}
                 </View>
@@ -221,6 +223,7 @@ export function Search(props: {
                           </Text>
                         )}
                       </View>
+                      {item.space !== undefined && <SpaceLetter name={item.space} />}
                     </Pressable>
                   ))}
                 </View>

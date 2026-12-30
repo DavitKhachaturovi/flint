@@ -33,6 +33,7 @@ import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon, type IconName } from '../ui/icons';
 import { isHere } from '../ui/look-again';
 import { NotesPreview } from '../ui/NotesPreview';
+import { placed, SpaceFolder } from '../ui/space-folder';
 import { Button, IconButton } from '../ui/parts';
 import NoteEditorDom, {
   type LinkSettings,
@@ -58,6 +59,8 @@ export interface NoteSession {
   /** It syncs: the cloud in the header (MOB-07). */
   readonly synced: boolean;
   readonly text: string;
+  /** Where its attachments are: a space's folder, or empty (`linkFolder`). */
+  readonly folder: string;
   readonly mono: boolean;
   readonly readOnly: boolean;
   /** The line it opens at, from 0 (MOB-14); null: its top. */
@@ -265,6 +268,10 @@ export function NoteScreen(props: {
     };
   }, [endFind, id, leave]);
 
+  const here = useCallback(
+    (link: string): string => placed(latest.current.session?.folder ?? '', link),
+    [],
+  );
   // Stable, so the editor is told only of what changed.
   const calls = useMemo(
     () => ({
@@ -317,12 +324,13 @@ export function NoteScreen(props: {
       onOpenLink: async (href: string): Promise<void> => {
         if (/^(https?|mailto|tel):/i.test(href)) await Linking.openURL(href).catch(() => undefined);
       },
-      onOpenFile: (link: string): Promise<void> => Promise.resolve(latest.current.onOpenFile(link)),
+      onOpenFile: (link: string): Promise<void> =>
+        Promise.resolve(latest.current.onOpenFile(here(link))),
       firstFrame: (link: string): Promise<string | null> =>
-        flintSystem.firstFrame(decodeURIComponent(link)).catch(() => null),
-      isHere,
+        flintSystem.firstFrame(decodeURIComponent(here(link))).catch(() => null),
+      isHere: (link: string): Promise<boolean> => isHere(here(link)),
     }),
-    [back, look, open],
+    [back, here, look, open],
   );
   const dom = useMemo(
     () =>
@@ -435,7 +443,7 @@ export function NoteScreen(props: {
           {warm && (
             <NoteEditorDom
               ref={editor}
-              root={flintSystem.root}
+              root={`${flintSystem.root}/${session?.folder ?? ''}`}
               note={note}
               title={session?.title ?? ''}
               ofTask={session?.ofTask ?? false}
@@ -465,10 +473,12 @@ export function NoteScreen(props: {
                 {session.title}
               </Text>
               {cover === 'text' && (
-                <NotesPreview
-                  text={note && opened === session.id ? note.text : session.text}
-                  page
-                />
+                <SpaceFolder.Provider value={session.folder}>
+                  <NotesPreview
+                    text={note && opened === session.id ? note.text : session.text}
+                    page
+                  />
+                </SpaceFolder.Provider>
               )}
               {session.closed && !session.closed.waiting && (
                 <Animated.View entering={FadeIn.duration(duration.base)} style={styles.closed}>

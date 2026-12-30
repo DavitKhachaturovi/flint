@@ -1,3 +1,4 @@
+import { PERSONAL_SPACE } from '@flint/core/spaces';
 import { useMemo, useRef, useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, type GestureType } from 'react-native-gesture-handler';
@@ -42,11 +43,11 @@ export function ListLines(props: {
   readonly selected: ReadonlySet<string> | null;
   readonly onSelect: (ids: ReadonlySet<string>) => void;
 }): ReactElement {
-  const { workspace, act, now, syncView } = useFlint();
+  const { workspace, act, now, syncView, space } = useFlint();
   const { kind, sort, selected } = props;
   const editing = selected !== null;
   const [folded, setFolded] = useState<readonly string[]>(() => appState().folded ?? []);
-  const view = onlyKind(workspace.listsView(sort), kind, editing);
+  const view = onlyKind(workspace.listsView(sort, space), kind, editing);
   const lines = linesOf(view, folded);
   const fold = (id: string): void => {
     const next = folded.includes(id) ? folded.filter((other) => other !== id) : [...folded, id];
@@ -57,7 +58,7 @@ export function ListLines(props: {
   const drag = useListDrag({
     // Only the edit mode drags, and it shows every group.
     drops: (key) => {
-      const drops = dropsOf(workspace.listsView(), kind, folded, key, sizes);
+      const drops = dropsOf(workspace.listsView('manual', space), kind, folded, key, sizes);
       const own = orderOf(lines);
       return {
         drops,
@@ -69,7 +70,7 @@ export function ListLines(props: {
     },
     onDrop: (key, slot) =>
       act((flint) => {
-        const to = placeAt(flint.listsView(), key, slot);
+        const to = placeAt(flint.listsView('manual', space), key, slot);
         return to ? flint.placeList(key, to) : Promise.resolve(null);
       }),
   });
@@ -126,7 +127,7 @@ export function ListLines(props: {
     const marked = selected?.has(list.id) ?? false;
     // MOB-01: what syncs carries no mark; what doesn't says so while the rest does.
     const words =
-      !connected || syncView.synced.includes(list.id)
+      !connected || space !== PERSONAL_SPACE || syncView.synced.includes(list.id)
         ? null
         : syncView.notices.includes(list.id)
           ? 'no longer synced'

@@ -1,3 +1,4 @@
+import { PERSONAL_SPACE } from '@flint/core/spaces';
 import * as Haptics from 'expo-haptics';
 import {
   createContext,
@@ -15,6 +16,8 @@ import { AppState } from 'react-native';
 import { appState, saveAppState } from './app-state';
 import { openFlint, type OpenFlint } from './open-flint';
 import { applyReminderActions, syncReminders } from './reminders';
+import type { Accounts } from './spaces/accounts';
+import type { PhoneSpaces } from './spaces/spaces';
 import { syncInBackground } from './sync/background';
 import { pausedText } from './sync/words';
 import type { SyncService, SyncView } from './sync/service';
@@ -33,6 +36,12 @@ interface Flint {
   readonly workspace: Workspace;
   readonly sync: SyncService;
   readonly syncView: SyncView;
+  /** The accounts and spaces of this phone (SPACE-11, D-224). */
+  readonly accounts: Accounts;
+  readonly spaces: PhoneSpaces;
+  /** The space Lists and Notes show, `personal` for your own: the same one, also after a restart. */
+  readonly space: string;
+  readonly showSpace: (id: string) => void;
   /** Now, to the minute: what is due and overdue follows it. */
   readonly now: Date;
   readonly notice: Notice | null;
@@ -90,12 +99,22 @@ function Running({
   workspace,
   sync,
   accounts,
+  spaces,
   setFront,
   children,
 }: OpenFlint & { readonly children: ReactNode }): ReactElement {
   const syncView = useSyncExternalStore(sync.subscribe, () => sync.view);
   const [now, setNow] = useState(() => new Date());
   const [version, setVersion] = useState(0);
+  const spacesView = useSyncExternalStore(spaces.subscribe, () => spaces.view);
+  const offers = useSyncExternalStore(spaces.subscribe, () => spaces.offers);
+  const [chosen, setChosen] = useState(() => appState().space ?? PERSONAL_SPACE);
+  // (One that is gone from this phone shows your own again.)
+  const space = workspace.spaces().some(({ id }) => id === chosen) ? chosen : PERSONAL_SPACE;
+  const showSpace = useCallback((id: string): void => {
+    setChosen(id);
+    saveAppState({ space: id });
+  }, []);
   const [notice, setNotice] = useState<Notice | null>(null);
   const notices = useRef(0);
 
@@ -184,11 +203,15 @@ function Running({
   }, [notice]);
 
   const value = useMemo<Flint>(() => {
-    void version;
+    void [version, spacesView, offers, forSpaces];
     return {
       workspace,
       sync,
       syncView,
+      accounts,
+      spaces,
+      space,
+      showSpace,
       now,
       notice,
       act: async (change, options) => {
@@ -210,7 +233,22 @@ function Running({
       },
       dismiss: () => setNotice(null),
     };
-  }, [workspace, sync, syncView, now, notice, version, say]);
+  }, [
+    workspace,
+    sync,
+    syncView,
+    accounts,
+    spaces,
+    spacesView,
+    offers,
+    forSpaces,
+    space,
+    showSpace,
+    now,
+    notice,
+    version,
+    say,
+  ]);
 
   return <FlintContext.Provider value={value}>{children}</FlintContext.Provider>;
 }

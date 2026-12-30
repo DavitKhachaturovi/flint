@@ -109,7 +109,9 @@ export function SyncLine(props: { readonly onPress: () => void }): ReactElement 
 
 /** Every list and note as Settings and the sheet count them. */
 function useLists(): readonly { readonly id: string; readonly mode: 'tasks' | 'note' }[] {
-  return useFlint().workspace.listInfos();
+  return useFlint()
+    .workspace.listInfos()
+    .filter(({ space }) => space === undefined);
 }
 
 /** What can be done about the state it is in. */

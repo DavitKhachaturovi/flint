@@ -1,3 +1,4 @@
+import { PERSONAL_SPACE } from '@flint/core/spaces';
 /**
  * Flint for Android (D-165, docs/02 §13, mockups 14 and 22): the bottom bar with Today, Inbox, Lists,
  * Notes and Settings (MOB-01, MOB-19), the screens that slide in over it, and the sheets that rise
@@ -70,6 +71,8 @@ import {
   WhatSyncsSheet,
 } from './screens/Sync';
 import { Today } from './screens/Today';
+import { AccountSheet, SpaceSheet } from './screens/Accounts';
+import { SpacesSheet, useDeleteText } from './screens/Spaces';
 import { Trash } from './screens/Trash';
 import { color, duration, font } from './theme';
 import { Icon, type IconName } from './ui/icons';
@@ -77,6 +80,7 @@ import { AddMenu, type Making } from './ui/AddMenu';
 import { AddButton, Button } from './ui/parts';
 import { Held } from './ui/Held';
 import { Come, usePresence } from './ui/presence';
+import { linkFolder } from './ui/space-folder';
 import { Sheet, SheetRow, SheetTurn, type SheetTurnValue } from './ui/Sheet';
 import type { RowActions } from './ui/TaskRow';
 import type { GroupSummary } from './ui/ListLines';
@@ -136,6 +140,11 @@ type SheetState =
   | { readonly kind: 'lock'; readonly name: string; readonly onLock: () => void }
   | { readonly kind: 'snooze' }
   | { readonly kind: 'sync' }
+  /** The switcher on Lists and Notes (SPACE-11). */
+  | { readonly kind: 'spaces' }
+  /** Null: another one (SPACE-10). */
+  | { readonly kind: 'account'; readonly key: string | null }
+  | { readonly kind: 'space'; readonly id: string }
   | { readonly kind: 'connect' }
   | { readonly kind: 'switchPlace' }
   | { readonly kind: 'whatSyncs' }
@@ -177,7 +186,7 @@ function Problem(props: { readonly message: string }): ReactElement {
 }
 
 function Main(): ReactElement {
-  const { workspace, sync, syncView, now, act, say } = useFlint();
+  const { workspace, sync, syncView, now, act, say, space } = useFlint();
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<Tab>(() => appState().tab ?? 'today');
   const [stack, setStack] = useState<readonly Route[]>([]);
@@ -398,7 +407,7 @@ function Main(): ReactElement {
         })
       : [];
   /** The marked lists and notes that are still there, with how the PC orders them. */
-  const listsNow = workspace.listsView();
+  const listsNow = workspace.listsView('manual', space);
   const markedLists =
     selected && marksLists
       ? [
@@ -471,6 +480,7 @@ function Main(): ReactElement {
           title: shownName(note.name, now),
           ofTask: false,
           synced: syncView.synced.includes(id),
+          folder: '',
           text: '',
           mono: false,
           readOnly: true,
@@ -495,6 +505,7 @@ function Main(): ReactElement {
         ...(note.locked === 'open' && { onLockNow: lock.lockNow }),
         ofTask: false,
         synced: syncView.synced.includes(id),
+        folder: linkFolder(workspace.folderOf(id)),
         text: note.noteText ?? '',
         mono: mono.includes(id),
         readOnly: note.readOnly !== null,
@@ -506,7 +517,7 @@ function Main(): ReactElement {
         },
         naming: {
           untitled: isUntitled(note.name),
-          check: (name) => workspace.nameProblem(name, noteIds.current.get(top.id) ?? top.id),
+          check: (name) => workspace.nameProblem(name, id, workspace.spaceOf(id)),
           rename: async (name) => {
             const done = await act(async (flint, at) => {
               const known = noteIds.current.get(top.id) ?? top.id;
@@ -551,6 +562,7 @@ function Main(): ReactElement {
         title: task.title,
         ofTask: true,
         synced: false,
+        folder: linkFolder(workspace.folderOf(task.listId)),
         text: task.body,
         mono: false,
         readOnly: false,
@@ -618,6 +630,7 @@ function Main(): ReactElement {
       setSheet({ kind: 'capture', listId: captureInto, pinned: tabOnTop === 'today' });
     else setSheet({ kind: 'new', making: kind });
   };
+  const deleteText = useDeleteText();
   /** Several lists go to the Trash: asked first, as for one. */
   const deleteLists = (): void => {
     const ids = markedLists.map(({ id }) => id);
@@ -627,24 +640,17 @@ function Main(): ReactElement {
       one && ids.length === 1
         ? shownName(one.name, now)
         : `${ids.length} ${notes ? 'notes' : 'lists'}`;
-    const it = ids.length === 1 ? 'It goes' : 'They go';
-    Alert.alert(
-      `Delete ${what}?`,
-      ids.some((id) => syncView.synced.includes(id))
-        ? `What is synced goes on all your devices. ${it} to Trash for 30 days.`
-        : `${it} to Trash for 30 days.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            setSelected(null);
-            void act((flint, at) => flint.deleteLists(ids, at));
-          },
+    Alert.alert(`Delete ${what}?`, deleteText(ids, ids.length === 1), [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          setSelected(null);
+          void act((flint, at) => flint.deleteLists(ids, at));
         },
-      ],
-    );
+      },
+    ]);
   };
   const listMenu = (id: string): void => {
     const list = workspace.list(id, now);
@@ -819,6 +825,7 @@ function Main(): ReactElement {
               <Lists
                 onOpen={openList}
                 sort={listsSort}
+                onSpaces={() => setSheet({ kind: 'spaces' })}
                 onSort={() => setSheet({ kind: 'sortLists', of: 'lists' })}
                 onSearch={() => push({ kind: 'search' })}
                 onSync={listsSync}
@@ -834,6 +841,7 @@ function Main(): ReactElement {
               <Notes
                 onOpen={openList}
                 sort={listsSort}
+                onSpaces={() => setSheet({ kind: 'spaces' })}
                 onSort={(cards) => setSheet({ kind: 'sortLists', of: 'notes', cards })}
                 onSearch={() => push({ kind: 'search' })}
                 onSync={listsSync}
@@ -853,6 +861,8 @@ function Main(): ReactElement {
                 snooze={snooze}
                 onLinks={() => push({ kind: 'links' })}
                 onSnooze={() => setSheet({ kind: 'snooze' })}
+                onAccount={(key) => setSheet({ kind: 'account', key })}
+                onSpace={(id) => setSheet({ kind: 'space', id })}
                 onConnect={() => setSheet({ kind: 'connect' })}
                 onSwitchPlace={() => setSheet({ kind: 'switchPlace' })}
                 onWhatSyncs={() => setSheet({ kind: 'whatSyncs' })}
@@ -922,7 +932,19 @@ function Main(): ReactElement {
         onBack={leaveNote}
         onSync={openSync}
         onOpenFile={openFile}
-        onAttach={() => new Promise((done) => setSheet({ kind: 'attach', done }))}
+        onAttach={async () => {
+          const links = await new Promise<readonly string[]>((done) =>
+            setSheet({ kind: 'attach', done }),
+          );
+          // Into the space of the note, or of the task's list, before the text says it (SPACE-07).
+          const home =
+            top?.kind === 'note'
+              ? (noteIds.current.get(top.id) ?? top.id)
+              : top?.kind === 'body'
+                ? workspace.locate(top.key)
+                : null;
+          return home === null ? links : workspace.filesFor(home, links);
+        }}
       />
       <UndoBar bottom={bottom} />
       {sheets.rows.map(({ item, on }) => (
@@ -934,6 +956,10 @@ function Main(): ReactElement {
               onClose={close}
               openList={openList}
               onSettings={openSettings}
+              onLists={() => {
+                setStack([]);
+                choose('lists');
+              }}
               onChooseSync={() => push({ kind: 'chooseSync' })}
               listsSort={listsSort}
               onListsSort={(sort) => {
@@ -1234,6 +1260,8 @@ function Sheets(props: {
   readonly onClose: () => void;
   readonly openList: (list: Pick<ListSummary, 'id' | 'mode'>) => void;
   readonly onSettings: () => void;
+  /** The Lists tab (SPACE-11). */
+  readonly onLists: () => void;
   readonly onChooseSync: () => void;
   readonly listsSort: ListsSort;
   readonly onListsSort: (sort: ListsSort) => void;
@@ -1262,8 +1290,9 @@ function Sheets(props: {
   /** A task was deleted or became a note: its own screens close. */
   readonly onTaskGone: (key: string) => void;
 }): ReactElement {
-  const { act, workspace, now, say, sync, syncView } = useFlint();
+  const { act, workspace, now, say, sync, syncView, space } = useFlint();
   /** One list, note or group on or off (SYNC-01); nothing while Drive isn't connected. */
+  const deleteText = useDeleteText();
   const syncChoice = (
     id: string,
     name: string,
@@ -1437,13 +1466,15 @@ function Sheets(props: {
           kind={making}
           onClose={onClose}
           problem={(name) =>
-            making === 'group' ? workspace.groupNameProblem(name) : workspace.nameProblem(name)
+            making === 'group'
+              ? workspace.groupNameProblem(name, undefined, space)
+              : workspace.nameProblem(name, undefined, space)
           }
           onMake={(name) => {
             onClose();
-            if (making === 'group') void act((flint) => flint.newGroup(name));
+            if (making === 'group') void act((flint) => flint.newGroup(name, undefined, space));
             else
-              void act((flint, at) => flint.newList(name, making, at)).then((done) => {
+              void act((flint, at) => flint.newList(name, making, at, space)).then((done) => {
                 if (done) props.openList({ id: done.listId, mode: making });
               });
           }}
@@ -1454,7 +1485,8 @@ function Sheets(props: {
       const { list } = sheet;
       const named = shownName(list.name, now);
       const inbox = list.id === INBOX;
-      const items = workspace.listsView().items;
+      const home = workspace.spaceOf(list.id);
+      const items = workspace.listsView('manual', home).items;
       const group =
         sheet.group ??
         items.flatMap((item) =>
@@ -1520,14 +1552,21 @@ function Sheets(props: {
                     on: props.mono.includes(list.id),
                     onPress: () => props.onMono(list.id, !props.mono.includes(list.id)),
                   },
-                  {
-                    label: workspace.isLocked(list.id) ? 'Remove lock' : 'Lock',
-                    icon: workspace.isLocked(list.id) ? ('lockOpen' as const) : ('lock' as const),
-                    onPress: () => props.onLock(list),
-                  },
+                  // (Not in a space: a lock would seem to keep the others out, D-216.)
+                  ...(home === PERSONAL_SPACE
+                    ? [
+                        {
+                          label: workspace.isLocked(list.id) ? 'Remove lock' : 'Lock',
+                          icon: workspace.isLocked(list.id)
+                            ? ('lockOpen' as const)
+                            : ('lock' as const),
+                          onPress: () => props.onLock(list),
+                        },
+                      ]
+                    : []),
                 ]
               : []),
-            ...syncChoice(list.id, named),
+            ...(home === PERSONAL_SPACE ? syncChoice(list.id, named) : []),
             {
               label: 'Duplicate',
               icon: 'copy',
@@ -1552,23 +1591,17 @@ function Sheets(props: {
                     label: 'Delete',
                     icon: 'trash' as const,
                     onPress: () =>
-                      Alert.alert(
-                        `Delete ${named}?`,
-                        syncView.synced.includes(list.id)
-                          ? 'On all your devices. It goes to Trash for 30 days.'
-                          : 'It goes to Trash for 30 days.',
-                        [
-                          { text: 'Cancel', style: 'cancel' },
-                          {
-                            text: 'Delete',
-                            style: 'destructive',
-                            onPress: () => {
-                              props.onGone(list.id);
-                              void act((flint, at) => flint.deleteList(list.id, at));
-                            },
+                      Alert.alert(`Delete ${named}?`, deleteText([list.id], true), [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Delete',
+                          style: 'destructive',
+                          onPress: () => {
+                            props.onGone(list.id);
+                            void act((flint, at) => flint.deleteList(list.id, at));
                           },
-                        ],
-                      ),
+                        },
+                      ]),
                   },
                 ]),
           ]}
@@ -1578,7 +1611,7 @@ function Sheets(props: {
     case 'toGroup': {
       const { list, group } = sheet;
       const groups = workspace
-        .listsView()
+        .listsView('manual', workspace.spaceOf(list.id))
         .items.flatMap((item) => (item.kind === 'group' ? [item] : []));
       const place = (to: string | null, index: number) => () =>
         void act((flint) => flint.placeList(list.id, { group: to, index }));
@@ -1614,7 +1647,8 @@ function Sheets(props: {
             icon: 'folder',
             placeholder: 'Group name',
             action: 'Make the group',
-            problem: (name) => workspace.groupNameProblem(name),
+            problem: (name) =>
+              workspace.groupNameProblem(name, undefined, workspace.spaceOf(sheet.listId)),
             onDone: (name) => {
               onClose();
               void act((flint) => flint.newGroup(name, sheet.listId));
@@ -1631,7 +1665,7 @@ function Sheets(props: {
             icon: 'folder',
             placeholder: 'Group name',
             action: 'Make the group',
-            problem: (name) => workspace.groupNameProblem(name),
+            problem: (name) => workspace.groupNameProblem(name, undefined, space),
             onDone: (name) => {
               onClose();
               void act((flint) => flint.moveLists(sheet.ids, { newGroup: name })).then(
@@ -1644,7 +1678,7 @@ function Sheets(props: {
     case 'groupMany': {
       const { ids } = sheet;
       const groups = workspace
-        .listsView()
+        .listsView('manual', space)
         .items.flatMap((item) => (item.kind === 'group' ? [item] : []));
       const to = (group: string | null) => () =>
         void act((flint) => flint.moveLists(ids, group)).then((done) => done && props.onMoved());
@@ -1688,11 +1722,13 @@ function Sheets(props: {
               onPress: () =>
                 void act((flint) => flint.placeList(group.id, { group: null, index: 0 })),
             },
-            ...syncChoice(
-              group.id,
-              group.name,
-              workspace.syncGroups().find(({ id }) => id === group.id)?.lists.length ?? 0,
-            ),
+            ...(space === PERSONAL_SPACE
+              ? syncChoice(
+                  group.id,
+                  group.name,
+                  workspace.syncGroups().find(({ id }) => id === group.id)?.lists.length ?? 0,
+                )
+              : []),
             {
               label: 'Delete the group, keep what is in it',
               icon: 'trash',
@@ -1712,7 +1748,7 @@ function Sheets(props: {
             name: sheet.group.name,
             placeholder: 'Group name',
             action: 'Rename',
-            problem: (name) => workspace.groupNameProblem(name, sheet.group.id),
+            problem: (name) => workspace.groupNameProblem(name, sheet.group.id, space),
             onDone: (name) => {
               onClose();
               void act((flint) => flint.renameGroup(sheet.group.id, name));
@@ -1769,7 +1805,8 @@ function Sheets(props: {
             name: sheet.list.name,
             placeholder: sheet.list.mode === 'note' ? 'Note name' : 'List name',
             action: 'Rename',
-            problem: (name) => workspace.nameProblem(name, sheet.list.id),
+            problem: (name) =>
+              workspace.nameProblem(name, sheet.list.id, workspace.spaceOf(sheet.list.id)),
             onDone: (name) => {
               onClose();
               void act((flint) => flint.renameList(sheet.list.id, name));
@@ -1791,6 +1828,12 @@ function Sheets(props: {
       );
     case 'sync':
       return <SyncSheet onClose={onClose} onSettings={props.onSettings} onOpen={props.openList} />;
+    case 'spaces':
+      return <SpacesSheet onClose={onClose} />;
+    case 'account':
+      return <AccountSheet account={sheet.key} onClose={onClose} />;
+    case 'space':
+      return <SpaceSheet id={sheet.id} onClose={onClose} onShow={props.onLists} />;
     case 'connect':
       return <ConnectSheet onClose={onClose} />;
     case 'switchPlace':

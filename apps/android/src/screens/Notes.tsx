@@ -1,3 +1,4 @@
+import { PERSONAL_SPACE } from '@flint/core/spaces';
 import { useMemo, useState, type ReactElement } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { appState, saveAppState } from '../app-state';
@@ -10,6 +11,7 @@ import { PageTop } from '../ui/PageTop';
 import { ChoiceRow } from '../ui/ChoiceRow';
 import { IconButton } from '../ui/parts';
 import { Come } from '../ui/presence';
+import { linkFolder, SpaceFolder } from '../ui/space-folder';
 import { shownName } from '../workspace/names';
 import {
   cardRows,
@@ -22,6 +24,7 @@ import {
   type NotesFilter,
 } from '../workspace/notes-view';
 import type { ListsSort, ListsView, ListSummary } from '../workspace/views';
+import { SpaceLine, useSpaces } from './Spaces';
 import { SyncButton } from './Sync';
 
 /** Room for the + button under the last row. */
@@ -33,6 +36,8 @@ export function Notes(props: {
   readonly onSort: (cards: boolean) => void;
   readonly onSearch: () => void;
   readonly onSync: () => void;
+  /** The switcher (SPACE-11). */
+  readonly onSpaces: () => void;
   readonly onOpen: (list: ListSummary) => void;
   readonly onMenu: (list: ListSummary, group: string | null) => void;
   readonly onGroupMenu: (group: GroupSummary) => void;
@@ -40,11 +45,12 @@ export function Notes(props: {
   readonly selected: ReadonlySet<string> | null;
   readonly onSelect: (ids: ReadonlySet<string> | null) => void;
 }): ReactElement {
-  const { workspace, now } = useFlint();
+  const { workspace, now, space } = useFlint();
+  const { any, name } = useSpaces();
   const { sort, selected, onSelect } = props;
   const [filter, setFilter] = useState<NotesFilter>('all');
   const [cards, setCards] = useState(() => appState().notesView !== 'compact');
-  const view = workspace.listsView();
+  const view = workspace.listsView('manual', space);
   const ids = idsOf(onlyKind(view, 'note'));
   /** All that can be seen: a filter leaves the others out. */
   const all = (): string[] =>
@@ -57,6 +63,8 @@ export function Notes(props: {
     <View style={styles.screen}>
       <PageTop
         title="Notes"
+        space={any ? { name, onPress: props.onSpaces } : undefined}
+        under={<SpaceLine />}
         onSearch={props.onSearch}
         editing={
           selected && {
@@ -66,7 +74,7 @@ export function Notes(props: {
           }
         }
       >
-        <SyncButton onPress={props.onSync} />
+        {name === null && <SyncButton onPress={props.onSync} />}
         <IconButton
           icon={cards ? 'viewRows' : 'viewCards'}
           label={cards ? 'Show as a list' : 'Show as cards'}
@@ -83,7 +91,13 @@ export function Notes(props: {
         />
         {ids.length > 0 && <EditButton onPress={() => onSelect(new Set())} />}
       </PageTop>
-      <Come key={cards ? 'cards' : 'compact'} on fresh way="swap" style={styles.screen}>
+      <Come
+        key={`${cards ? 'cards' : 'compact'} ${space}`}
+        on
+        fresh
+        way="swap"
+        style={styles.screen}
+      >
         {cards ? (
           <Cards {...props} filter={filter} onFilter={setFilter} />
         ) : (
@@ -122,9 +136,9 @@ function Cards(props: {
   readonly onOpen: (list: ListSummary) => void;
   readonly onMenu: (list: ListSummary, group: string | null) => void;
 }): ReactElement {
-  const { workspace, now, syncView } = useFlint();
+  const { workspace, now, syncView, space } = useFlint();
   const { sort, selected } = props;
-  const view = workspace.listsView();
+  const view = workspace.listsView('manual', space);
   const groups = noteGroups(view);
   const chosen = shownFilter(view, props.filter);
   const rows = cardRows(view, chosen, sort, now);
@@ -137,7 +151,7 @@ function Cards(props: {
   const connected =
     syncView.mode !== null && syncView.phase !== 'moved' && syncView.lastSync !== null;
   const whereOf = (id: string): string | null =>
-    !connected || syncView.synced.includes(id)
+    !connected || space !== PERSONAL_SPACE || syncView.synced.includes(id)
       ? null
       : syncView.notices.includes(id)
         ? 'no longer synced'
@@ -223,22 +237,25 @@ function Card(props: {
   const { workspace, now } = useFlint();
   const { list, group } = props.note;
   const { id, edited, locked = false } = list;
+  const folder = linkFolder(workspace.folderOf(id));
   const text = useMemo(() => {
     void [edited, locked];
     return workspace.noteStart(id).text;
   }, [workspace, id, edited, locked]);
   return (
-    <NoteCard
-      locked={locked}
-      name={list.quick ? shownName(list.name, now) : list.name}
-      day={props.day}
-      where={props.where}
-      conflict={props.conflict}
-      text={text}
-      selected={props.selected}
-      onPress={() => props.onOpen(list)}
-      onHold={() => props.onMenu(list, group)}
-    />
+    <SpaceFolder.Provider value={folder}>
+      <NoteCard
+        locked={locked}
+        name={list.quick ? shownName(list.name, now) : list.name}
+        day={props.day}
+        where={props.where}
+        conflict={props.conflict}
+        text={text}
+        selected={props.selected}
+        onPress={() => props.onOpen(list)}
+        onHold={() => props.onMenu(list, group)}
+      />
+    </SpaceFolder.Provider>
   );
 }
 

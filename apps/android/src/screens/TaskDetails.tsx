@@ -18,6 +18,8 @@ import { Icon } from '../ui/icons';
 import { LIST_TYPED, ListChoices } from '../ui/ListChoices';
 import { Check, Chip, IconButton, Label, PriorityMark, Stripe } from '../ui/parts';
 import { NotesPreview } from '../ui/NotesPreview';
+import { linkFolder, SpaceFolder } from '../ui/space-folder';
+import { SpaceLetter } from '../ui/SpaceLetter';
 import { Reveal, Rows } from '../ui/presence';
 import { FadeDown } from '../ui/ChoiceRow';
 import { Handle, Word } from '../ui/EditBar';
@@ -43,9 +45,11 @@ export function TaskDetails(props: {
   const task = workspace.task(props.taskKey, now);
   /** The title being edited, as written in the file (LIST-02); null while it isn't. */
   const [editing, setEditing] = useState<TitleEdit | null>(null);
+  /** The list picked in the `##` menu (SPACE-04). */
+  const [picked, setPicked] = useState<string | null>(null);
   const read = useMemo(
-    () => editing && readEdit(editing, (text) => workspace.parse(text, now)),
-    [editing, now, workspace],
+    () => editing && readEdit(editing, (text) => workspace.parse(text, now, picked)),
+    [editing, now, picked, workspace],
   );
   const edit = useRef(0);
   const spot = useSpot(`task:${props.taskKey}`);
@@ -101,6 +105,12 @@ export function TaskDetails(props: {
     target.kind === 'new'
       ? `New list ${target.name}`
       : `# ${target.kind === 'existing' || target.kind === 'close-match' ? target.list.name : task.listName}`;
+  const listSpace =
+    target.kind === 'new'
+      ? undefined
+      : 'list' in target && target.kind !== 'note'
+        ? target.list.space?.name
+        : task.space;
   const copy = subtasks.find((each) => each.key === reorder.lifted);
   const toggle = (row: TaskRow): void => {
     tick();
@@ -114,7 +124,7 @@ export function TaskDetails(props: {
     }
     // The new text stays until it is saved, or the old title would flash.
     const turn = edit.current;
-    void act((flint, at) => flint.editTitle(key, toSave(editing), at))
+    void act((flint, at) => flint.editTitle(key, toSave(editing), at, picked))
       .then((done) => {
         if (done && done.listId !== task.listId) rememberList(done.listId);
       })
@@ -183,6 +193,7 @@ export function TaskDetails(props: {
                 lead={60}
                 line={editing?.text ?? ''}
                 onLine={(line) => setEditing((now) => now && typed(now, line, true))}
+                onPick={setPicked}
               />
             </View>
           </Reveal>
@@ -202,6 +213,7 @@ export function TaskDetails(props: {
                 large
                 label={`List: ${task.listName}`}
                 text={listText}
+                {...(listSpace !== undefined && { mark: <SpaceLetter name={listSpace} /> })}
                 onPress={() => props.onPick('move', task)}
               />
             </Fresh>
@@ -256,7 +268,9 @@ export function TaskDetails(props: {
                   collapsable={false}
                   onLayout={({ nativeEvent }) => setNotesHeight(nativeEvent.layout.height)}
                 >
-                  <NotesPreview text={task.body} onOpenFile={props.onOpenFile} />
+                  <SpaceFolder.Provider value={linkFolder(workspace.folderOf(task.listId))}>
+                    <NotesPreview text={task.body} onOpenFile={props.onOpenFile} />
+                  </SpaceFolder.Provider>
                 </View>
                 {cut && <FadeDown ground={color.groundCard} />}
               </View>

@@ -36,6 +36,7 @@ import { Icon } from '../ui/icons';
 import { Reveal, Rows } from '../ui/presence';
 import { Button, IconButton, Label, Switch } from '../ui/parts';
 import { SyncCard } from './Sync';
+import { driveOf, switcherLine } from '../spaces/words';
 import { newestVersion, releasePage } from '../updates';
 import { dayStamp } from '../workspace/side-files';
 import { isNewer } from '../workspace/versions';
@@ -91,6 +92,64 @@ function Card(props: { readonly label: string; readonly children: ReactNode }): 
   );
 }
 
+/** The accounts, and the spaces that are here (SPACE-10, SPACE-11, mockup 24). */
+function AccountsCard(props: {
+  readonly onAccount: (key: string | null) => void;
+  readonly onSpace: (id: string) => void;
+}): ReactElement {
+  const { accounts, spaces, workspace } = useFlint();
+  const count = (id: string): string => {
+    const { items } = workspace.listsView('manual', id);
+    const all = items.flatMap((item) => (item.kind === 'group' ? item.lists : [item.list])).length;
+    return all === 1 ? '1 list or note' : `${all} lists and notes`;
+  };
+  return (
+    <>
+      <Card label="Accounts">
+        <Rows items={accounts.list().map((account) => ({ id: account.key, account }))}>
+          {({ item: { account } }, index) => (
+            <Row
+              first={index === 0}
+              title={account.address}
+              detail={[
+                driveOf(account.key),
+                ...(account.lists ? ['your own lists'] : []),
+                ...(account.spaces
+                  ? spaces.view.flatMap((each) => (each.account === account.key ? [each.name] : []))
+                  : ['its spaces are off']),
+              ].join(' · ')}
+              onPress={() => props.onAccount(account.key)}
+            />
+          )}
+        </Rows>
+        <Row
+          first={accounts.list().length === 0}
+          title="Add an account…"
+          detail="For spaces in another Google or Microsoft account"
+          bare
+          onPress={() => props.onAccount(null)}
+        >
+          <Icon name="plus" size={18} color={color.textSecondary} />
+        </Row>
+      </Card>
+      <Reveal on={spaces.view.length > 0}>
+        <Card label="Spaces">
+          <Rows items={spaces.view}>
+            {({ item: space }, index) => (
+              <Row
+                first={index === 0}
+                title={space.name}
+                detail={`${switcherLine(space)} · ${count(space.id)}`}
+                onPress={() => props.onSpace(space.id)}
+              />
+            )}
+          </Rows>
+        </Card>
+      </Reveal>
+    </>
+  );
+}
+
 /** MOB-12: the phone's settings. */
 export function Settings(props: {
   /** It is the tab on screen: only then is GitHub asked for a newer version (MOB-12). */
@@ -101,6 +160,9 @@ export function Settings(props: {
   readonly onConnect: () => void;
   readonly onSwitchPlace: () => void;
   readonly onSnooze: () => void;
+  /** An account, or null for another one; a space (SPACE-10, SPACE-11). */
+  readonly onAccount: (key: string | null) => void;
+  readonly onSpace: (id: string) => void;
   readonly onLinks: () => void;
   readonly links: LinkSettings;
   readonly snooze: number;
@@ -110,7 +172,9 @@ export function Settings(props: {
   const [allowed, setAllowed] = useState(notificationsAllowed);
   const [asleep, setAsleep] = useState(() => flintSystem.worksAsleep());
   const [hidden, setHidden] = useState(() => appState().hideReminderText ?? false);
-  const { trash } = workspace.listsView();
+  const trash = workspace
+    .spaces()
+    .reduce((sum, { id }) => sum + workspace.listsView('manual', id).trash, 0);
   const [copying, setCopying] = useState(false);
   const [newest, setNewest] = useState<string | null>(null);
 
@@ -171,6 +235,8 @@ export function Settings(props: {
           onChoose={props.onChooseSync}
         />
       </View>
+
+      <AccountsCard onAccount={props.onAccount} onSpace={props.onSpace} />
 
       <Card label="Reminders">
         <Row first title="Snooze for" bare onPress={props.onSnooze}>

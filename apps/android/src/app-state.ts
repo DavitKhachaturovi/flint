@@ -19,6 +19,8 @@ export interface AppState {
   /** The Lists screen's sort and folded groups (LIST-05, LIST-06). */
   readonly listsSort?: 'manual' | 'edited' | 'created';
   readonly folded?: readonly string[];
+  /** The space Lists and Notes show (SPACE-11); your own unless chosen. */
+  readonly space?: string;
   readonly askedReminders?: boolean;
   /** Asked once whether sync may go on while the phone sleeps (MOB-13). */
   readonly askedAsleep?: boolean;
@@ -30,6 +32,8 @@ export interface AppState {
   readonly previousDraft?: Draft | null;
   /** Files added to the draft, `attachments/…`. */
   readonly draftFiles?: readonly string[];
+  /** The list picked for it in the `##` menu (SPACE-04). */
+  readonly draftList?: string | null;
   /** The first-use screen was answered (MOB-12). */
   readonly started?: boolean;
   /** A row was swiped once: Inbox's hint about it is gone (MOB-05). */

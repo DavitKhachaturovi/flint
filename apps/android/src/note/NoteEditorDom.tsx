@@ -137,7 +137,7 @@ function placeOf(editor: EditorView): NotePlace | null {
 
 function NoteEditorDom(props: {
   readonly ref: Ref<NoteEditorHandle>;
-  /** The Flint folder's address, for its pictures. */
+  /** The address of the folder its pictures are in, with its `/` at the end. */
   readonly root: string;
   readonly note: OpenNote | null;
   readonly outside: OutsideText | null;
@@ -254,7 +254,7 @@ function NoteEditorDom(props: {
           };
           return image;
         };
-        const source = `${latest.current.root}/${link}`;
+        const source = `${latest.current.root}${link}`;
         if (IMAGE.test(link)) holder.append(picture(source));
         else {
           holder.classList.add('file');
