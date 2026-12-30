@@ -71,6 +71,8 @@ export class FakeSpaceStore {
   offline = false;
   /** Addresses the provider has no account for (a silent share to them fails). */
   readonly noAccount = new Set<string>();
+  /** Addresses outside the organisation the store is in (D-222). */
+  readonly outside = new Set<string>();
   /** Called right after a write's revision check, before it lands: another member can write here. */
   beforeWrite: ((fileId: string) => void) | null = null;
   /**
@@ -202,6 +204,7 @@ export class FakeSpaceStore {
         this.later(() => {
           check(`share ${to}`);
           if (this.noAccount.has(to)) throw new SpaceStoreError('no-account');
+          if (this.outside.has(to)) throw new SpaceStoreError('outside');
           for (const fileId of fileIds) {
             const file = this.stored(fileId, address);
             file.shared.add(to);

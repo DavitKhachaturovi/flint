@@ -113,6 +113,8 @@ export type InviteOutcome =
       readonly shared: readonly string[];
       /** Addresses with no account at the provider: nothing was shared with them. */
       readonly noAccount: readonly string[];
+      /** Addresses an organisation's OneDrive didn't share with (D-222): nothing was shared. */
+      readonly outside: readonly string[];
       readonly email: InviteEmail;
       readonly link: string;
       /** Gmail's compose page with the invite filled in (the share sheet's Gmail). */
@@ -177,6 +179,7 @@ const problemText = (error: unknown, account: string): string => {
         gone: `The space’s files are gone from ${names.drive}`,
         changed: `${names.drive} was busy; try again`,
         'no-account': `That address has no ${names.account} account`,
+        outside: 'That address isn’t in the organisation this space belongs to',
         other: `${names.drive} didn’t answer as expected`,
       }[error.problem]
     : 'Something went wrong';
@@ -517,6 +520,7 @@ export class SpaceHub {
       };
     const shared: string[] = [];
     const noAccount: string[] = [];
+    const outside: string[] = [];
     try {
       for (const address of addresses) {
         try {
@@ -524,6 +528,10 @@ export class SpaceHub {
         } catch (error) {
           if (error instanceof SpaceStoreError && error.problem === 'no-account') {
             noAccount.push(address);
+            continue;
+          }
+          if (error instanceof SpaceStoreError && error.problem === 'outside') {
+            outside.push(address);
             continue;
           }
           throw error;
@@ -551,6 +559,7 @@ export class SpaceHub {
       ok: true,
       shared,
       noAccount,
+      outside,
       email,
       link: joinPageLink(request),
       gmail: gmailComposeUrl(shared, email),

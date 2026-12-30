@@ -7,6 +7,7 @@
  */
 import type { MicrosoftJoin } from '@flint/core/spaces';
 import { NeedsAdmin, type MicrosoftTokens } from '../sync/microsoft.js';
+import { inOrganisation, unpackRef } from '../sync/onedrive.js';
 import { SignInCancelled, type SignIn } from '../sync/oauth.js';
 import { accountKey, readAccountKey } from './accounts.js';
 import type { CreateOutcome, SpaceLook } from './hub.js';
@@ -16,7 +17,12 @@ export type OneDriveJoinStep =
   | { readonly step: 'browser' }
   | { readonly step: 'checking' }
   /** This account can't open the space: never invited, or removed since (OneDrive says the same). */
-  | { readonly step: 'no-access'; readonly account: string }
+  | {
+      readonly step: 'no-access';
+      readonly account: string;
+      /** An account of the other kind than the space's OneDrive can never open it (D-222). */
+      readonly kind?: 'work-for-personal' | 'personal-for-work';
+    }
   /** An organisation's administrator has to approve Flint: Microsoft's page for it. */
   | { readonly step: 'needs-admin'; readonly link: string }
   | {
@@ -45,6 +51,16 @@ export interface OneDriveJoinDeps {
 }
 
 const CANCELLED: CreateOutcome = { ok: false, problem: '' };
+
+/** Microsoft keeps personal OneDrives and organisations' apart: which of the two was mixed up. */
+function mixedUp(
+  request: MicrosoftJoin,
+  { personal }: MicrosoftTokens,
+): 'work-for-personal' | 'personal-for-work' | null {
+  const ref = unpackRef(request.spaceFile);
+  if (!ref || inOrganisation(ref) !== personal) return null;
+  return personal ? 'personal-for-work' : 'work-for-personal';
+}
 
 /** The outcome; `null` when the user stopped it. */
 export async function joinOneDrive(
@@ -99,7 +115,8 @@ export async function joinOneDrive(
     if (deps.cancelled()) return null;
     if (look.ok) return done(await ask(account, look));
     if (look.reason === 'other') return { ok: false, problem: look.problem };
-    deps.show({ step: 'no-access', account: tokens.address });
+    const kind = mixedUp(request, tokens);
+    deps.show({ step: 'no-access', account: tokens.address, ...(kind && { kind }) });
     if ((await deps.answer()) !== 'again') return null;
   }
 }

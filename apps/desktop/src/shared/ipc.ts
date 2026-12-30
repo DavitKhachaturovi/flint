@@ -548,6 +548,8 @@ export type SpaceInviteView =
       readonly ok: true;
       readonly shared: readonly string[];
       readonly noAccount: readonly string[];
+      /** Not in the organisation whose OneDrive the space is in (D-222). */
+      readonly outside: readonly string[];
       /** The message (the e-mail's body), shown in the share sheet. */
       readonly message: string;
     }
@@ -583,7 +585,12 @@ export type SpaceJoiningView = {
   | { readonly step: 'browser' | 'checking' }
   /** It didn't work: why, until closed or tried again (a toast is gone before it is read). */
   | { readonly step: 'failed'; readonly problem: string }
-  | { readonly step: 'no-access'; readonly account: string }
+  /** `kind`: an account of the other kind than the space's OneDrive can never open it (D-222). */
+  | {
+      readonly step: 'no-access';
+      readonly account: string;
+      readonly kind?: 'work-for-personal' | 'personal-for-work';
+    }
   | { readonly step: 'needs-admin'; readonly link: string }
   | {
       readonly step: 'question';

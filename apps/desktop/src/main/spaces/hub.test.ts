@@ -96,17 +96,19 @@ describe('making spaces (S3a, D-190 Q14)', () => {
     cloud.person('alex@example.com', 'Alex');
     cloud.person('sam@example.com', 'Sam');
     cloud.noAccount.add('nobody@example.com');
+    cloud.outside.add('guest@example.com');
     const alex = await pc('ALEX-PC', 'alex@example.com', cloud);
     const made = await alex.hub.createSpace({
       name: 'Trip crew',
       kind: 'people',
       account: 'alex@example.com',
-      people: ['sam@example.com', 'nobody@example.com'],
+      people: ['sam@example.com', 'nobody@example.com', 'guest@example.com'],
       note: 'Our trip.',
     });
     if (!made.ok || !made.invite?.ok) throw new Error('not made');
     expect(made.invite.shared).toEqual(['sam@example.com']);
     expect(made.invite.noAccount).toEqual(['nobody@example.com']);
+    expect(made.invite.outside).toEqual(['guest@example.com']);
     expect(made.invite.email.subject).toBe('Join Trip crew in Flint');
     expect(made.invite.email.body).toContain('Our trip.');
     expect(made.invite.link).toMatch(/^https:\/\/flintnotes\.app\/join#/);

@@ -3867,6 +3867,7 @@ async function start(): Promise<void> {
           ok: true,
           shared: outcome.shared,
           noAccount: outcome.noAccount,
+          outside: outcome.outside,
           message: outcome.email.body,
         }
       : outcome;

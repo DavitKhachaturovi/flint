@@ -47,6 +47,8 @@ export type SpaceStoreProblem =
   | 'changed'
   /** The provider has no account for that address (Drive's silent share, R-S2). */
   | 'no-account'
+  /** The space is in an organisation's storage, which didn't share with that address (D-222). */
+  | 'outside'
   | 'other';
 
 export class SpaceStoreError extends Error {

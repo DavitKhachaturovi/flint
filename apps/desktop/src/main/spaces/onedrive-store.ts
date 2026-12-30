@@ -15,6 +15,7 @@ import {
 import {
   GraphError,
   NoMicrosoftAccount,
+  OutsideOrganisation,
   packRef,
   unpackRef,
   type DriveRef,
@@ -40,6 +41,7 @@ async function call<T>(run: () => Promise<T>): Promise<T> {
     return await run();
   } catch (error) {
     if (error instanceof NoMicrosoftAccount) throw new SpaceStoreError('no-account', error.message);
+    if (error instanceof OutsideOrganisation) throw new SpaceStoreError('outside', error.message);
     // Removed from the space, or its files in the owner's recycle bin (R-S4: 404 for both).
     if (error instanceof GraphError && error.status === 404)
       throw new SpaceStoreError('gone', error.message);

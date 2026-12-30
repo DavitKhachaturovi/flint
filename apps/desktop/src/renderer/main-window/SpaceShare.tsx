@@ -645,6 +645,13 @@ export function ShareSheet(props: {
               needs one.
             </span>
           )}
+          {invite.outside.length > 0 && (
+            <span className="space-field-problem">
+              Microsoft didn’t share {space.name} with {names(invite.outside)}. A space in a work or
+              school OneDrive is for people in the same organisation. To share with others, make a
+              space in a personal OneDrive or in Google Drive.
+            </span>
+          )}
           {invite.shared.length > 0 && (
             <>
               <div className="space-ways">
@@ -1197,6 +1204,24 @@ function JoiningBody({ joining }: { readonly joining: SpaceJoiningView }): React
       <div className="space-problem" role="alert">
         {joining.problem}
       </div>
+    );
+  if (step === 'no-access' && joining.kind)
+    return (
+      <>
+        <p className="space-dialog-text">
+          {joining.kind === 'work-for-personal'
+            ? 'This space is in a personal OneDrive, and a work or school account can’t open one.'
+            : 'This space is in an organisation’s OneDrive, and a personal account can’t open one.'}
+        </p>
+        <div className="space-well">
+          {fact(
+            <PeopleIcon size={15} />,
+            joining.kind === 'work-for-personal'
+              ? 'Ask the person who invited you to invite a personal Microsoft account of yours.'
+              : 'Sign in with your account in that organisation, if you have one. Otherwise ask for a space in a personal OneDrive or in Google Drive.',
+          )}
+        </div>
+      </>
     );
   if (step === 'no-access')
     return (

@@ -32,6 +32,9 @@ export function unpackRef(text: string): DriveRef | null {
   return packRef({ drive, item }) === text ? { drive, item } : null;
 }
 
+/** Whether a file is in an organisation's OneDrive: its drive's ID tells (measured, D-222). */
+export const inOrganisation = (ref: DriveRef): boolean => /^b!/i.test(ref.drive);
+
 export interface ItemFacts {
   readonly ref: DriveRef;
   readonly name: string;
@@ -100,6 +103,19 @@ export class NoMicrosoftAccount extends Error {
   constructor(address: string) {
     super(`${address} has no Microsoft account`);
     this.name = 'NoMicrosoftAccount';
+    this.address = address;
+  }
+}
+
+/**
+ * An organisation's OneDrive didn't share with this address: one outside it, as far as is known
+ * (`sharingFailed` too, D-222). Nothing was shared.
+ */
+export class OutsideOrganisation extends Error {
+  readonly address: string;
+  constructor(address: string) {
+    super('an address outside the organisation');
+    this.name = 'OutsideOrganisation';
     this.address = address;
   }
 }
@@ -666,7 +682,9 @@ export class OneDrive {
       });
     } catch (error) {
       if (error instanceof GraphError && error.code === 'sharingFailed')
-        throw new NoMicrosoftAccount(address);
+        throw inOrganisation(ref)
+          ? new OutsideOrganisation(address)
+          : new NoMicrosoftAccount(address);
       throw error;
     }
   }

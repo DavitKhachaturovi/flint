@@ -155,6 +155,16 @@ describe('oneDriveSpaceStore', () => {
     expect(await alex.members(id)).toHaveLength(1);
   });
 
+  it('an organisation’s OneDrive that doesn’t share with an address: outside it, not without an account (D-222)', async () => {
+    const graph = new Graph();
+    graph.accounts.set('kim@contoso.example', 'b!Contoso_0123456789');
+    const kim = graphStore(graph, 'kim@contoso.example');
+    const { id } = await kim.create('Team.flintspace', '', encode('x'));
+    await expect(kim.share([id], 'nobody@example.com')).rejects.toMatchObject({
+      problem: 'outside',
+    });
+  });
+
   it('an address with no Microsoft account, a file in the recycle bin, a reference that is none', async () => {
     const { graph, alex, sam, id } = await shared();
     await expect(alex.share([id], 'nobody@example.com')).rejects.toMatchObject({

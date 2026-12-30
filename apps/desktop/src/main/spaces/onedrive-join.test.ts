@@ -3,6 +3,7 @@ import type { MicrosoftJoin } from '@flint/core/spaces';
 import { describe, expect, it } from 'vitest';
 import { NeedsAdmin, type MicrosoftTokens } from '../sync/microsoft.js';
 import { SignInCancelled } from '../sync/oauth.js';
+import { packRef } from '../sync/onedrive.js';
 import type { SpaceLook } from './hub.js';
 import { joinOneDrive, type OneDriveJoinAnswer, type OneDriveJoinStep } from './onedrive-join.js';
 
@@ -45,6 +46,10 @@ async function run(given: {
   answers?: OneDriveJoinAnswer[];
   /** Cancel is pressed while the space is being looked at. */
   cancelInLook?: boolean;
+  /** The drive the space is in (an organisation's begins with `b!`). */
+  drive?: string;
+  /** A work or school account signs in. */
+  work?: boolean;
 }) {
   let cancelled = false;
   const steps: OneDriveJoinStep[] = [];
@@ -59,7 +64,10 @@ async function run(given: {
         const next = signIns.shift();
         if (next === undefined) throw new Error('no more sign-ins');
         return {
-          result: next instanceof Error ? Promise.reject(next) : Promise.resolve(tokens(next)),
+          result:
+            next instanceof Error
+              ? Promise.reject(next)
+              : Promise.resolve({ ...tokens(next), personal: given.work !== true }),
           cancel: () => undefined,
         };
       },
@@ -77,7 +85,9 @@ async function run(given: {
       answer: () => Promise.resolve(answers.shift() ?? 'cancel'),
       signing: () => undefined,
     },
-    request,
+    given.drive === undefined
+      ? request
+      : { ...request, spaceFile: packRef({ drive: given.drive, item: '01ABC' }) },
   );
   return { outcome, steps, connected, joined, names: steps.map((step) => step.step) };
 }
@@ -114,6 +124,20 @@ describe('joining on OneDrive', () => {
     expect(names).toEqual(['browser', 'checking', 'question', 'checking']);
     expect(connected).toEqual(['you@example.com']);
     expect(joined).toEqual(['microsoft:you@example.com']);
+  });
+
+  it('personal and organisations’ OneDrives don’t mix: says so instead of blaming the address (D-222)', async () => {
+    const last = async (drive: string, work: boolean): Promise<OneDriveJoinStep | undefined> =>
+      (await run({ signIns: ['you@example.com'], looks: {}, drive, work })).steps.at(-1);
+    const step = { step: 'no-access', account: 'you@example.com' };
+    expect(await last('0123456789abcdef', true)).toEqual({ ...step, kind: 'work-for-personal' });
+    expect(await last('b!Contoso_0123456789', false)).toEqual({
+      ...step,
+      kind: 'personal-for-work',
+    });
+    // The right kind of account, only not this one.
+    expect(await last('0123456789abcdef', false)).toEqual(step);
+    expect(await last('b!Contoso_0123456789', true)).toEqual(step);
   });
 
   it('an account without access says which it was, and another can be tried', async () => {
