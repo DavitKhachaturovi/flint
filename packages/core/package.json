@@ -56,6 +56,11 @@
       "types": "./dist/microsoft/index.d.ts",
       "default": "./dist/microsoft/index.js"
     },
+    "./space-sync": {
+      "source": "./src/space-sync/index.ts",
+      "types": "./dist/space-sync/index.d.ts",
+      "default": "./dist/space-sync/index.js"
+    },
     "./spaces": {
       "source": "./src/spaces/index.ts",
       "types": "./dist/spaces/index.d.ts",

@@ -18,9 +18,12 @@ import type {
   WriteJournal,
 } from '@flint/core/spaces';
 import { SPACE_META, readPendingWrite } from '@flint/core/spaces';
+import { readSpaceLink, sharedName, type SpaceLink } from '@flint/core/space-sync';
 import { writeFileAtomic } from '../storage/atomic.js';
-import { accountKey, readAccountKey } from './accounts.js';
+import { accountKey } from './accounts.js';
 import type { SpaceMetaStore } from './local-space.js';
+
+export { sharedName, type SpaceLink } from '@flint/core/space-sync';
 
 /** A space ID safe as a folder name (space.json's own rule is stricter still). */
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -29,63 +32,6 @@ const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export function spaceDataFolder(userData: string, space: string): string {
   if (!SAFE_ID.test(space)) throw new Error(`not a space ID: ${space}`);
   return join(userData, 'spaces', space);
-}
-
-/**
- * A space syncing with a provider on this PC (`state.json`, docs/04 §9; Proposed fields): which
- * provider and account, the space's file there, and your `.flintmine` once found. A space without
- * one is On this PC only. Keys this version doesn't know are kept.
- */
-export interface SpaceLink {
-  readonly space: string;
-  readonly provider: string;
-  /** The account's address. */
-  readonly account: string;
-  /** The `.flintspace` at the provider. */
-  readonly fileId: string;
-  /** Your `.flintmine` for it, in that account (SPACE-09). */
-  readonly mineId?: string;
-  /** The space's `.flintfiles` (its attachments), as `space.json` names it. */
-  readonly filesId?: string;
-  readonly extra?: Readonly<Record<string, unknown>>;
-}
-
-/** A space's name for everyone, when it has another on this PC ("Home 2"); else null. */
-export function sharedName(link: SpaceLink | null): string | null {
-  const name = link?.extra?.['sharedName'];
-  return typeof name === 'string' && name !== '' ? name : null;
-}
-
-function readLink(space: string, text: string | null): SpaceLink | null {
-  if (text === null) return null;
-  let data: unknown;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
-  const {
-    flint: _flint,
-    provider,
-    account,
-    fileId,
-    mineId,
-    filesId,
-    ...extra
-  } = data as Record<string, unknown>;
-  void _flint;
-  if (typeof provider !== 'string' || typeof account !== 'string' || typeof fileId !== 'string')
-    return null;
-  return {
-    space,
-    provider,
-    account: readAccountKey(account).address,
-    fileId,
-    ...(typeof mineId === 'string' && { mineId }),
-    ...(typeof filesId === 'string' && { filesId }),
-    ...(Object.keys(extra).length > 0 && { extra }),
-  };
 }
 
 /** Every space with a link on this PC (app data's `spaces\<id>\state.json`). */
@@ -165,7 +111,7 @@ export class SpaceData implements SpaceBase, SpaceMetaStore, MineState, FilesSta
 
   async readLink(): Promise<SpaceLink | null> {
     const space = basename(this.folder);
-    return readLink(
+    return readSpaceLink(
       space,
       (await readOrNull(join(this.folder, 'state.json')))?.toString('utf8') ?? null,
     );

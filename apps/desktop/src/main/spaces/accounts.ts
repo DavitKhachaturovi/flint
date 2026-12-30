@@ -11,36 +11,13 @@
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { removeFile, writeFileAtomic } from '../storage/atomic.js';
-import type { SpaceProvider } from '@flint/core/spaces';
+import { accountKey, readAccountKey } from '@flint/core/space-sync';
 import { readAccount, type Account, type Cipher } from '../sync/store.js';
+
+export { accountKey, PROVIDER_NAMES, readAccountKey } from '@flint/core/space-sync';
 
 /** A connected account; without `provider` (before S5) it is Google's. */
 export type SpaceAccount = Account;
-
-const MICROSOFT = 'microsoft:';
-
-/** What a provider is called where Flint names it. */
-export const PROVIDER_NAMES: Readonly<
-  Record<SpaceProvider, { readonly drive: string; readonly account: string }>
-> = {
-  google: { drive: 'Google Drive', account: 'Google' },
-  microsoft: { drive: 'OneDrive', account: 'Microsoft' },
-};
-
-export function accountKey(provider: string | undefined, address: string): string {
-  const plain = address.trim().toLowerCase();
-  return provider === 'microsoft' ? `${MICROSOFT}${plain}` : plain;
-}
-
-export function readAccountKey(key: string): {
-  readonly provider: SpaceProvider;
-  readonly address: string;
-} {
-  const plain = key.trim().toLowerCase();
-  return plain.startsWith(MICROSOFT)
-    ? { provider: 'microsoft', address: plain.slice(MICROSOFT.length) }
-    : { provider: 'google', address: plain };
-}
 
 const keyOf = (account: SpaceAccount): string => accountKey(account.provider, account.email);
 
