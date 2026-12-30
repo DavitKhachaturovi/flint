@@ -413,7 +413,8 @@ const styles = StyleSheet.create({
     backgroundColor: color.groundCard,
     boxShadow: shadow.card,
   },
-  ask: { padding: 16, gap: 14 },
+  // Both said: the card's own `paddingVertical` counts before `padding`.
+  ask: { paddingHorizontal: 16, paddingVertical: 16, gap: 14 },
   askTitle: { fontFamily: font.medium, fontSize: 16, color: color.textHighlight },
   roll: {
     flexDirection: 'row',
