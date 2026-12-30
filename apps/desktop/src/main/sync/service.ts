@@ -189,7 +189,14 @@ export class SyncService {
   /** D-197: where another device moved your lists, as last read. */
   private moved: Moved | null = null;
   /** The move under way here, and how far it is. */
-  private move: { done: number; total: number; waits: string | null; tries: number } | null = null;
+  private move: {
+    /** Where this PC moves your lists; null while it follows another one's move. */
+    readonly to: SyncProvider | null;
+    done: number;
+    total: number;
+    waits: string | null;
+    tries: number;
+  } | null = null;
   private giveUp = false;
   /** Why the last switch, or going along with one, failed. */
   private switchError: string | null = null;
@@ -588,23 +595,26 @@ export class SyncService {
 
   status(): SyncStatusView {
     const report = this.lastReport;
+    // From the first moment: the move itself is noted only once this PC's changes are settled and
+    // the new place is looked at, seconds later.
+    const movingTo = this.move && (this.state.moving?.to.provider ?? this.move.to);
     return {
       // A sign-in open in the browser is what the windows show, whatever a sync does meanwhile.
       phase: this.signing
         ? 'signing-in'
         : this.move
-          ? this.state.moving
+          ? movingTo
             ? 'moving'
             : 'syncing'
           : this.phase,
       provider: providerOf(this.account),
       moving:
-        this.move && this.state.moving
+        this.move && movingTo
           ? {
-              to: this.state.moving.to.provider,
+              to: movingTo,
               done: this.move.done,
               total: this.move.total,
-              settled: this.state.moving.marked,
+              settled: this.state.moving?.marked === true,
               waits: this.move.waits,
             }
           : null,
@@ -1060,7 +1070,7 @@ export class SyncService {
     if (this.move) return;
     const engine = this.engine;
     if (!engine || providerOf(account) === providerOf(this.account)) return;
-    this.move = { done: 0, total: 0, waits: null, tries: 0 };
+    this.move = { to: providerOf(account), done: 0, total: 0, waits: null, tries: 0 };
     this.giveUp = false;
     clearTimeout(this.retryTimer);
     this.emit();
@@ -1103,7 +1113,13 @@ export class SyncService {
           await this.dropMove();
           break;
         }
-        this.move = { done: before.done, total: before.total, waits: why, tries };
+        this.move = {
+          to: providerOf(account),
+          done: before.done,
+          total: before.total,
+          waits: why,
+          tries,
+        };
         this.emit();
         await this.pause(delay);
         if (!goesOn()) return;
@@ -1214,7 +1230,7 @@ export class SyncService {
       other ? undefined : moved.account,
     );
     if (!account || this.engine !== engine || this.move) return;
-    this.move = { done: 0, total: 0, waits: null, tries: 0 };
+    this.move = { to: null, done: 0, total: 0, waits: null, tries: 0 };
     this.emit();
     const goesOn = (): boolean => this.engine === engine && !this.stopped;
     await this.looking;

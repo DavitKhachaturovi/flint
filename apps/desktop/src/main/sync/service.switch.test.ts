@@ -233,6 +233,37 @@ const until = (is: () => boolean): Promise<void> =>
   vi.waitFor(() => expect(is()).toBe(true), 20_000);
 
 describe('switching to the other place', () => {
+  it('says that it moves from the first moment after the sign-in (D-222)', async () => {
+    const { a } = await two();
+    a.seen.length = 0;
+    await a.service.act({ kind: 'switch', to: 'microsoft' });
+    await synced(a);
+    const phases = a.seen.map((view) => view.phase);
+    const signed = phases.lastIndexOf('signing-in');
+    const first = phases.indexOf('moving');
+    expect(signed).toBeGreaterThanOrEqual(0);
+    expect(first).toBeGreaterThan(signed);
+    // Not "Syncing…" while this PC's changes are settled and the new place is looked at.
+    expect(phases.slice(signed, first)).not.toContain('syncing');
+    expect(a.seen[first]?.moving).toMatchObject({ to: 'microsoft', total: 0, settled: false });
+  });
+
+  it('cancelled in that first moment: nothing changes (D-222)', async () => {
+    const { a } = await two();
+    const switching = a.service.act({ kind: 'switch', to: 'microsoft' });
+    await until(() => a.service.status().moving !== null);
+    await a.service.act({ kind: 'cancel-switch' });
+    await switching;
+    await synced(a);
+    expect(a.service.status()).toMatchObject({
+      phase: 'synced',
+      provider: 'google',
+      moving: null,
+      switchError: null,
+    });
+    expect(a.text()).toBe(NOTE);
+  });
+
   it('signs in there, moves everything, and keeps Google connected for its spaces', async () => {
     const { a } = await two();
     a.seen.length = 0;
