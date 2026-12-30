@@ -2110,3 +2110,9 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **What was wrong:** the drag knew only a list's place in the order. Right under a group's last list one place in the order is two on screen, in the group or just below it, so a list right below a group couldn't be put in, nor the group's last list right below it; the row showed where it would go, and the drop did nothing. A group at the sidebar's end had no place below it at all.
 - **Now:** the dragged row's edge against the card's tells which one (`sidebar-drop.ts`, tested as a rule of its own), after a pull of 8 px, so a press that shakes changes nothing. After a drop the rows glide from where they were seen last instead of jumping the last few pixels.
 - **With it (REM-11):** Roll over has an arrow, a smaller time (9.5 px on the PC, 10 on the phone) and a highlight only as wide as its words.
+
+### D-222 — Trying OneDrive with a work or school account (SYNC-01, SPACE-10)
+- **Date:** 30 Dec 2026 · **Status:** Being tried with Davit on a real work account; the results go into 06 §8. The audience is unchanged (D-190 Q17: personal accounts).
+- **Files couldn't be read back (fixed):** Graph sends an organisation's downloads to `<organisation>-my.sharepoint.com`, which Flint's own network guard refused, so sync stopped and said "Offline". That host is allowed now, for sync's own session and only while a Microsoft account is connected (05, Network); no other SharePoint site is.
+- **More of Microsoft's refusals count as "an administrator has to approve Flint":** AADSTS90093, 900941 and 900981 beside 90094 and 90095 (from Microsoft's documentation; not seen on a real account).
+- **The log names a blocked request's host only:** a work account's download address holds a short-lived key and the person's name.

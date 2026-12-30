@@ -110,6 +110,21 @@ describe('signInMicrosoft', () => {
     );
   });
 
+  it('knows each of Microsoft’s refusals that only an administrator can lift (D-190 Q17)', async () => {
+    const refusal = (said: string): Promise<unknown> =>
+      signInMicrosoft(
+        answers((state) => ({ error: 'access_denied', error_description: said, state })),
+        endpoint(tokens).fetch,
+      ).result;
+    for (const code of ['90093', '90094', '90095', '900941', '900981'])
+      await expect(refusal(`AADSTS${code}: said by Microsoft.`)).rejects.toBeInstanceOf(NeedsAdmin);
+    // Declined by the person, or another code that only begins like one of them.
+    for (const code of ['65004', '900942'])
+      await expect(refusal(`AADSTS${code}: said by Microsoft.`)).rejects.not.toBeInstanceOf(
+        NeedsAdmin,
+      );
+  });
+
   it('for your own lists asks for Flint’s own folder only, and says what was given (D-197)', async () => {
     const signedIn = async (scope: string | undefined): Promise<string> => {
       const { fetch, bodies } = endpoint({ ...tokens, ...(scope !== undefined && { scope }) });
@@ -196,12 +211,17 @@ describe('isMicrosoftRequest', () => {
     // Downloads: Microsoft's storage for personal accounts.
     expect(isMicrosoftRequest('https://my.microsoftpersonalcontent.com/x')).toBe(true);
     expect(isMicrosoftRequest('https://b0mpua-by3301.files.1drv.com/x')).toBe(true);
+    // And for an organisation's: its people's OneDrives, no other site of it.
+    expect(isMicrosoftRequest('https://contoso-my.sharepoint.com/personal/x')).toBe(true);
     for (const url of [
       'http://graph.microsoft.com/',
       'https://graph.microsoft.com:8443/',
       'https://graph.microsoft.com.evil.example/',
       'https://evilfiles.1drv.com.example/',
       'https://notmicrosoftpersonalcontent.com/',
+      'https://contoso.sharepoint.com/sites/x',
+      'https://contoso-my.sharepoint.com.example/',
+      'http://contoso-my.sharepoint.com/',
       'https://user@graph.microsoft.com/',
       'https://example.com/',
       'nonsense',
