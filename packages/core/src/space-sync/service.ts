@@ -368,8 +368,8 @@ export class SpaceSyncService {
   async getFiles(space: string): Promise<boolean> {
     const runner = this.runners.get(space);
     if (!runner) return false;
-    // (One under way has decided already.)
-    if (runner.running) await runner.running;
+    // (One under way has decided already, and one queued behind it starts by itself.)
+    for (let more = 0; runner.running && more < 5; more++) await runner.running;
     runner.filesOnce = runner.filesHeld = true;
     await this.request(space);
     // (No round began: it isn't kept for a later one, which may be on mobile data.)

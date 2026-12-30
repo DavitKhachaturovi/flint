@@ -96,8 +96,8 @@ export class SpaceMoves {
       done = await workspace.moveToSpace(id, to, now, {
         copied,
         fresh: () => this.wasTakenOut(to, id),
-        guard: this.guard(id, from, to, false),
-        undo: (movedId, back) => this.undo(movedId, from, to, wasSynced, copied, back),
+        guard: this.guard(id, from, to, null),
+        undo: (movedId, back) => this.undo(id, movedId, from, to, wasSynced, copied, back),
       });
     } finally {
       if (!done) await workspace.dropCopies(to, copied);
@@ -108,8 +108,12 @@ export class SpaceMoves {
       : done;
   }
 
-  /** Undo moves it as well: the same, the other way. */
+  /**
+   * Undo moves it as well: the same, the other way. `movedId`: the ID it has now; it gets the one it
+   * had, `id`, back.
+   */
   private async undo(
+    id: string,
     movedId: string,
     home: string,
     left: string,
@@ -121,70 +125,76 @@ export class SpaceMoves {
     }) => Promise<void>,
   ): Promise<void> {
     const { workspace, sync } = this.options;
-    // Tapped in time: nothing goes up, and nothing is recorded, however long the way back waits.
-    const long = this.now() + UNDOING_MS;
-    const arrived = workspace.arriving.get(movedId);
-    if (arrived && arrived.due > this.now())
-      workspace.arriving.set(movedId, { ...arrived, due: long });
-    if (home !== PERSONAL_SPACE)
-      await this.data(home).changeUnsharing((unsharing) => {
-        if ((unsharing.get(movedId) ?? 0) > this.now()) unsharing.set(movedId, long);
-      });
+    const unshared = async (change: (unsharing: Map<string, number>) => void): Promise<void> => {
+      if (home !== PERSONAL_SPACE) await this.data(home).changeUnsharing(change);
+    };
     let stopped = false;
     let undone = false;
     try {
+      // Tapped in time: nothing goes up, and nothing is recorded, however long the way back waits.
+      const long = this.now() + UNDOING_MS;
+      if ((workspace.arriving.get(left, movedId) ?? 0) > this.now())
+        workspace.arriving.set(left, movedId, long);
+      await unshared((unsharing) => {
+        if ((unsharing.get(id) ?? 0) > this.now()) unsharing.set(id, long);
+      });
       stopped = left === PERSONAL_SPACE && (await sync.stopBeforeMove(movedId));
       await back({
         // (Its time was over before that: the others have it as taken out by now.)
-        fresh: () => this.wasTakenOut(home, movedId),
-        guard: this.guard(movedId, left, home, true),
+        fresh: () => this.wasTakenOut(home, id),
+        guard: this.guard(movedId, left, home, id),
       });
       undone = true;
       // It is back: whatever happens to it now is no longer about taking it out.
-      if (home !== PERSONAL_SPACE)
-        await this.data(home).changeUnsharing((unsharing) => void unsharing.delete(movedId));
+      await unshared((unsharing) => void unsharing.delete(id));
       await workspace.dropCopies(left, copied);
     } finally {
       if (!undone) {
-        const again = workspace.arriving.get(movedId);
-        if (again) workspace.arriving.set(movedId, { ...again, due: this.now() });
-        if (home !== PERSONAL_SPACE)
-          await this.data(home).changeUnsharing((unsharing) => {
-            if (unsharing.has(movedId)) unsharing.set(movedId, this.now());
-          });
+        if (workspace.arriving.get(left, movedId) !== null)
+          workspace.arriving.set(left, movedId, this.now());
+        await unshared((unsharing) => {
+          if (unsharing.has(id)) unsharing.set(id, this.now());
+        }).catch(() => undefined);
       }
       this.goOn(movedId, left, home, stopped);
       // It synced with your own lists before: it does again.
-      if (undone && home === PERSONAL_SPACE) sync.afterMove(movedId, wasSynced, true);
+      if (undone && home === PERSONAL_SPACE) sync.afterMove(id, wasSynced, true);
     }
   }
 
   /**
    * What keeps a move from anyone else while Undo is offered; called in the workspace's queue right
-   * before the file moves, and again right after. `returning`: Undo brings it back to where the others
-   * have it already, so nothing there has to wait.
+   * before the file moves, and again right after. `known`: the ID the others where it goes have it
+   * by already (Undo), so that nothing there has to wait.
    */
   private guard(
     id: string,
     from: string,
     to: string,
-    returning: boolean,
+    known: string | null,
   ): (movedId: string) => Promise<void> {
     const { workspace, spaces } = this.options;
+    let there = known;
     /** It came into that space a moment ago and never went up: nobody there has it. */
     let unseen: boolean | null = null;
     return async (movedId) => {
+      const first = unseen === null;
       const due = this.now() + MOVE_UNDO_MS;
+      unseen ??= (workspace.arriving.get(from, id) ?? 0) > this.now();
       if (to !== PERSONAL_SPACE) {
+        const data = this.data(to);
+        // Moved out a moment ago, and back by hand: they still have it, too.
+        if (first && there === null && (await data.readUnsharing()).has(id)) there = id;
         spaces.sync.hold(to, MOVE_UNDO_MS);
-        if (!returning || movedId !== id) workspace.arriving.set(movedId, { space: to, due });
+        if (there !== movedId) workspace.arriving.set(to, movedId, due);
+        // (Once it is there again: before that it would read as deleted.)
+        else if (!first) await data.changeUnsharing((unsharing) => void unsharing.delete(movedId));
       }
       if (from === PERSONAL_SPACE) return;
       spaces.sync.hold(from, MOVE_UNDO_MS);
-      const arrived = workspace.arriving.get(id);
-      unseen ??= arrived?.space === from && arrived.due > this.now();
       if (unseen) {
-        if (arrived?.space === from) workspace.arriving.delete(id);
+        // (Not before it left: a round reading the lists right now would take it for one to share.)
+        if (!first) workspace.arriving.delete(from, id);
         return;
       }
       const data = this.data(from);

@@ -38,6 +38,7 @@ import { spaceFilePath } from '../storage/spaces.js';
 import { stamp, trashFolder, trashedTaskText } from '../storage/trash.js';
 import { localStamp, parseStamp } from '../task-meta.js';
 import { markFromWeb } from './platform.js';
+import { unsharingTurn } from './space-data.js';
 
 /** The space's bookkeeping files the folder doesn't hold itself (kept in app data, Proposed). */
 export interface SpaceMetaStore {
@@ -211,7 +212,11 @@ export class FolderSpace implements LocalSpace {
    * D-190 Q15: lists moved out of the space here go into its `removed.json` (kept here first, so
    * the record survives a failed round); one an Undo brought back is forgotten.
    */
-  private async recordUnshared(): Promise<void> {
+  private recordUnshared(): Promise<void> {
+    return unsharingTurn(this.options.space, () => this.recordNow());
+  }
+
+  private async recordNow(): Promise<void> {
     const unsharing = (await this.options.meta.readUnsharing?.()) ?? new Map<string, number>();
     if (unsharing.size === 0) return;
     const member = (await this.options.member?.()) ?? null;

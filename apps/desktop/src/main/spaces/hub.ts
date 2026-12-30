@@ -37,7 +37,13 @@ import { conflictTime, isTaskList } from '@flint/core/sync';
 import { writeFileAtomic } from '../storage/atomic.js';
 import type { Workspace } from '../capture/workspace.js';
 import { FolderSpace, SpaceAttachments } from './local-space.js';
-import { SpaceData, linkedSpaces, spaceDataFolder, type SpaceLink } from './space-data.js';
+import {
+  SpaceData,
+  linkedSpaces,
+  spaceDataFolder,
+  unsharingTurn,
+  type SpaceLink,
+} from './space-data.js';
 import { spaceOffer, type SpaceOffer } from '@flint/core/space-sync';
 
 export type { SpaceOffer };
@@ -378,9 +384,11 @@ export class SpaceHub {
     const link = await data.readLink();
     if (!link || link.extra?.['ended']) return;
     // Recorded only once the move's Undo is gone (a round already running included: the S3 review).
-    const unsharing = await data.readUnsharing();
-    unsharing.set(listId, this.now() + holdMs);
-    await data.writeUnsharing(unsharing);
+    await unsharingTurn(space, async () => {
+      const unsharing = await data.readUnsharing();
+      unsharing.set(listId, this.now() + holdMs);
+      await data.writeUnsharing(unsharing);
+    });
     this.service.hold(space, holdMs);
   }
 

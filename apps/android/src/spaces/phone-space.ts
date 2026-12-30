@@ -84,11 +84,8 @@ export class PhoneSpace implements LocalSpace {
     // SPACE-07: one that just came in isn't shared, and one that left doesn't read as deleted, while
     // Undo may still bring it back: the round waits.
     const now = this.now().getTime();
-    for (const [id, { space: there, due }] of workspace.arriving) {
-      if (due <= now) workspace.arriving.delete(id);
-      else if (there === space && present.has(id))
-        throw new SpaceFolderError('waiting', 'a list moved into the space is still undoable');
-    }
+    if (workspace.arriving.waiting(space, now).some((id) => present.has(id)))
+      throw new SpaceFolderError('waiting', 'a list moved into the space is still undoable');
     for (const [id, due] of await this.options.data.readUnsharing())
       if (due > now && !present.has(id))
         throw new SpaceFolderError('waiting', 'a list moved out of the space is still undoable');
@@ -221,11 +218,10 @@ export class PhoneSpace implements LocalSpace {
   private async moveDetachedAside(name: string): Promise<void> {
     const { workspace, space } = this.here;
     const detached = await this.options.data.readDetached();
-    const id = workspace.spaceList(space, name);
-    if (id === null || !detached.has(id)) return;
     const texts = await workspace.spaceTexts(space);
     const text = [...texts].find(([each]) => keyOf(each) === keyOf(name))?.[1];
-    if (text === null || text === undefined) return;
+    // (By its own ID: your own lists may have one with the same.)
+    if (text === null || text === undefined || !detached.has(listIdOf(name, text))) return;
     for (let count = 1; count < 100; count++) {
       const aside = count === 1 ? `${name} (not shared)` : `${name} (not shared ${count})`;
       if ((await workspace.spaceRename(space, name, aside, text)) !== 'taken') return;

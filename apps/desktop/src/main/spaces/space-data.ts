@@ -76,6 +76,22 @@ async function readIdMap<T>(
   return out;
 }
 
+/** Whose turn it is to change a space's `unsharing.json`, by space. */
+const turns = new Map<string, Promise<unknown>>();
+
+/**
+ * SPACE-07 (D-224's review): the lists being moved out are read, changed and written in one turn: a
+ * move adds to them while a round records others, and neither may lose the other's.
+ */
+export function unsharingTurn<T>(space: string, work: () => Promise<T>): Promise<T> {
+  const next = (turns.get(space) ?? Promise.resolve()).then(work, work);
+  turns.set(
+    space,
+    next.catch(() => undefined),
+  );
+  return next;
+}
+
 export class SpaceData implements SpaceBase, SpaceMetaStore, MineState, FilesState {
   readonly folder: string;
 

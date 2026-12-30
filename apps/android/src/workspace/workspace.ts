@@ -73,7 +73,7 @@ import {
 import { shownName } from './names';
 import { noteStart, type NoteStart } from './notes-view';
 import { search, type SearchResult } from './search';
-import { Space, SPACES } from './space';
+import { Arrivals, Space, SPACES } from './space';
 import { dayStamp, placeItem, TodayFile, type Destination, type SidebarItem } from './side-files';
 import {
   HEADER,
@@ -490,9 +490,11 @@ export class Workspace {
     const at = key.lastIndexOf(IN_LIST);
     const own = key.slice(at < 0 ? 0 : at + IN_LIST.length);
     const prefix = key.slice(0, key.length - own.length);
-    const list = this.taskLists().find(
-      (each) => findTask(each.file.document, own) && this.prefixOf(each) === prefix,
-    );
+    const lists = this.taskLists().filter(({ file }) => findTask(file.document, own));
+    // (A notification may know it by a list that is gone or elsewhere now: the only one is meant.)
+    const list =
+      lists.find((each) => this.prefixOf(each) === prefix) ??
+      (lists.length === 1 ? lists[0] : undefined);
     return list ? { list, key: own } : null;
   }
 
@@ -780,8 +782,14 @@ export class Workspace {
 
   /** Every reminder still to ring, for Android's alarms (MOB-08). */
   reminders(now: Date): RingingTask[] {
+    const known = new Set<string>();
     return this.withReminders(now)
       .filter(({ at, off }) => !off && at > now.getTime())
+      .filter(({ key, at }) => {
+        // One task that is in two lists (its old copy, SPACE-07) rings once.
+        const one = `${key.slice(key.lastIndexOf(IN_LIST) + 1)} ${at}`;
+        return !known.has(one) && known.add(one);
+      })
       .map(({ key, at, title, listName, priority }) => ({ key, at, title, listName, priority }));
   }
 
@@ -1242,6 +1250,10 @@ export class Workspace {
       const problem = this.nameProblem(to.newList);
       if (problem) throw new NameProblem(problem);
     }
+    // (Asked before a new list is made: one of their pictures may still be on its way.)
+    const goal = typeof to === 'string' ? this.find(to).space : this.personal;
+    for (const { list, tasks } of chosen)
+      if (list.space !== goal) await this.carry(JSON.stringify(tasks), list.space, goal);
     const made = typeof to === 'string' ? null : await this.create(to.newList.trim(), 'tasks');
     const target = made ?? this.find(to as string);
     if (this.modeOf(target) === 'note') return null;
@@ -1777,8 +1789,7 @@ export class Workspace {
 
   // ── Moving between spaces (SPACE-07; `SpaceMoves` does what sync needs around it) ──
 
-  /** Lists that just came into a space: its rounds wait until their Undo is gone. */
-  readonly arriving = new Map<string, { readonly space: string; readonly due: number }>();
+  readonly arriving = new Arrivals();
 
   has(id: string): boolean {
     return this.lists.some((list) => this.idOf(list) === id);
@@ -1794,6 +1805,9 @@ export class Workspace {
     if (this.isQuick(list)) return 'Give it a name first, so it is a note';
     if (id.startsWith('file:')) return 'Change something in it first, so Flint knows it';
     if (list.file.readOnly !== null) return 'It can’t be changed on this phone';
+    // (Its old copy here, of a list your PC moved there: two files would be one list.)
+    if (list.space !== target && this.holds(to, this.sharedId(list)))
+      return `${target.own ? 'Personal' : target.name} has this list already`;
     if (this.nameProblem(list.name, id, to) !== null)
       return `${target.own ? 'Personal' : target.name} has one named ${list.name}`;
     return null;
@@ -1849,7 +1863,9 @@ export class Workspace {
       const [from, target] = [list.space, this.space(to)];
       const order = this.arranged(from);
       const wasLocked = this.lockedNote(list);
+      const original = serializeDocument(list.file.document);
       const movedId = await this.intoSpace(list, target, now, options);
+      const moved = serializeDocument(list.file.document);
       // At the end, as on the PC; else a list the order doesn't know yet comes first.
       const there = this.arranged(target);
       target.sidebar.setItems([
@@ -1865,7 +1881,9 @@ export class Workspace {
             throw new Error('it is elsewhere now');
           if (this.nameProblem(current.name, movedId, from.id) !== null)
             throw new Error('that name is taken now');
-          const homeId = await this.intoSpace(current, from, new Date(), around);
+          // As it was, its IDs too: nobody has seen the ones it got.
+          const asWas = serializeDocument(current.file.document) === moved ? original : null;
+          const homeId = await this.intoSpace(current, from, new Date(), around, asWas);
           from.sidebar.setItems(
             order.map((item) =>
               item.kind === 'group'
@@ -1922,6 +1940,8 @@ export class Workspace {
     target: Space,
     now: Date,
     options: MoveOptions,
+    /** The text to write there instead of its own (an Undo), unless it gets new IDs. */
+    asWas: string | null = null,
   ): Promise<string> {
     const id = this.idOf(list);
     const { document } = list.file;
@@ -1941,8 +1961,11 @@ export class Workspace {
       };
       movedId = fresh();
       text = duplicateDocument(document, movedId, fresh);
+    } else if (asWas !== null && asWas !== before) {
+      text = asWas;
+      movedId = parseDocument(asWas).frontmatter?.id ?? id;
     }
-    for (const [name, other] of renamed)
+    for (const [name, other] of text === asWas ? [] : renamed)
       for (const form of new Set([name, encodeURIComponent(name), encodeURI(name)]))
         text = text.replaceAll(`attachments/${form}`, () => `attachments/${other}`);
     await options.guard?.(movedId);
@@ -1966,7 +1989,9 @@ export class Workspace {
         const times = meta.times(each);
         if (times) target.meta.adopt(each, times);
       }
-    await options.guard?.(movedId);
+    // (It has moved: a phone that is full now doesn't make that untrue. What the first call wrote
+    // stands.)
+    await options.guard?.(movedId).catch(() => undefined);
     return movedId;
   }
 
