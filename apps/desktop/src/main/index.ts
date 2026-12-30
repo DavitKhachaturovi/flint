@@ -74,6 +74,7 @@ import { NoteEditors, type EditorWindow } from './note-editors.js';
 import { NoteGate } from './note-gate.js';
 import { TipsFile } from './tips.js';
 import { UPDATE_VIEW_OFF, type UpdateView } from '../shared/updates.js';
+import { keepingUpdater } from './kept-installer.js';
 import { UpdateService, isUpdateRequest, testUpdater, type UpdaterLike } from './updates.js';
 import { DraftFile } from './capture/drafts.js';
 import {
@@ -3220,7 +3221,7 @@ async function start(): Promise<void> {
   let updates: UpdateService | null = null;
   const updateHooks = e2eHooks();
   const sendUpdates = (view: UpdateView): void => {
-    tray.setUpdateReady(view.phase === 'ready' ? view.version : null);
+    tray.setUpdateReady(view.ready);
     if (!mainWindow.isDestroyed()) mainWindow.webContents.send(Channels.mainUpdatesChanged, view);
   };
   const updaterForBuild = async (): Promise<UpdaterLike | null> => {
@@ -3231,14 +3232,16 @@ async function start(): Promise<void> {
       return fake.updater;
     }
     if (!UPDATES) return null;
-    const { autoUpdater } = (await import('electron-updater')).default;
-    autoUpdater.logger = {
+    const { NsisUpdater } = (await import('electron-updater')).default;
+    // D-225: electron-updater's own for Windows, keeping a ready update while a newer one downloads.
+    const updater = keepingUpdater(NsisUpdater, log);
+    updater.logger = {
       info: (message: unknown) => log(`updater: ${String(message)}`),
       warn: (message: unknown) => log(`updater warning: ${String(message)}`),
       error: (message: unknown) => log(`updater error: ${String(message)}`),
       debug: () => {},
     };
-    return autoUpdater;
+    return updater;
   };
   void updaterForBuild()
     .then((updater) => {

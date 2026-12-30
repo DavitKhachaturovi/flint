@@ -958,10 +958,11 @@ export function App(): ReactElement {
     ];
   };
   useEffect(() => {
-    if (updates.phase !== 'ready' || updates.toastSeen || !onScreen) return;
+    // Once a session, also when a newer version takes the ready one's place (D-225).
+    if (updates.ready === null || updates.toastSeen || !onScreen) return;
     void window.flintMain.updatesToastSeen();
     showToast(
-      `Update ready · Flint ${updates.version ?? ''}`.trim(),
+      `Update ready · Flint ${updates.ready}`,
       false,
       { label: 'Restart now', run: () => void window.flintMain.updatesRestart() },
       { dismiss: { label: 'Later' }, ms: UPDATE_TOAST_MS },
@@ -6259,11 +6260,11 @@ export function App(): ReactElement {
           void window.flintMain.updatesCheck();
         },
       },
-      ...(updates.phase === 'ready'
+      ...(updates.ready !== null
         ? [
             {
               id: 'app:restart-update',
-              label: `Restart to update (Flint ${updates.version ?? ''})`.replace(' ()', ''),
+              label: `Restart to update (Flint ${updates.ready})`,
               keywords: 'update install restart new version',
               run: () => void window.flintMain.updatesRestart(),
             },

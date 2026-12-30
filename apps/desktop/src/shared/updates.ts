@@ -3,14 +3,19 @@
  * palette, the "Update ready" toast). Pure, so the wording is tested without Electron.
  */
 
-/** Where the updater stands. `off`: a development, test or benchmark build, which never updates. */
-export type UpdatePhase = 'off' | 'idle' | 'checking' | 'downloading' | 'ready' | 'error';
+/**
+ * What the updater is doing. `off`: a development, test or benchmark build, which never updates.
+ * Whether an update is ready is apart from it (`ready`, D-225): checks go on beside a ready one.
+ */
+export type UpdatePhase = 'off' | 'idle' | 'checking' | 'downloading' | 'error';
 
 export interface UpdateView {
   readonly phase: UpdatePhase;
   /** When the last check finished (ms), or null before the first. */
   readonly checkedAt: number | null;
-  /** The version being downloaded or ready to install. */
+  /** The downloaded version Restart now installs; it stays while a newer one is looked for. */
+  readonly ready: string | null;
+  /** The version being downloaded, or whose download failed (in `error`). */
   readonly version: string | null;
   /** Download progress, 0 to 100, while downloading. */
   readonly percent: number | null;
@@ -23,6 +28,7 @@ export interface UpdateView {
 export const UPDATE_VIEW_OFF: UpdateView = {
   phase: 'off',
   checkedAt: null,
+  ready: null,
   version: null,
   percent: null,
   error: null,
@@ -39,6 +45,7 @@ function when(at: number, now: number): string {
 
 /** The status line under the version in Settings → About (Q2 of M9). */
 export function updateStatus(view: UpdateView, now: number): string {
+  if (view.ready !== null) return `${view.ready} is ready · ${besideReady(view, now)}`;
   switch (view.phase) {
     case 'off':
       return 'Updates are off in this build (development and test builds never update).';
@@ -46,8 +53,6 @@ export function updateStatus(view: UpdateView, now: number): string {
       return 'Checking for updates…';
     case 'downloading':
       return `Downloading ${view.version ?? 'the update'} · ${Math.round(view.percent ?? 0)}%`;
-    case 'ready':
-      return `${view.version ?? 'An update'} is ready · it installs when you restart Flint.`;
     case 'error':
       return view.error === 'offline'
         ? 'Couldn’t check for updates (offline).'
@@ -56,6 +61,28 @@ export function updateStatus(view: UpdateView, now: number): string {
       return view.checkedAt === null
         ? 'Not checked yet.'
         : `Up to date · checked ${when(view.checkedAt, now)}`;
+  }
+}
+
+/** D-225: the rest of the line while an update is ready. */
+function besideReady(view: UpdateView, now: number): string {
+  switch (view.phase) {
+    case 'checking':
+      return 'checking for a newer version…';
+    case 'downloading':
+      return `downloading ${view.version ?? 'a newer version'} · ${Math.round(view.percent ?? 0)}%`;
+    case 'error': {
+      const what =
+        view.version === null
+          ? 'couldn’t check for a newer version'
+          : `couldn’t download ${view.version}`;
+      return view.error === 'offline' ? `${what} (offline).` : `${what}.`;
+    }
+    case 'off':
+    case 'idle':
+      return view.checkedAt === null
+        ? 'it installs when you restart Flint.'
+        : `it installs when you restart Flint · checked ${when(view.checkedAt, now)}`;
   }
 }
 

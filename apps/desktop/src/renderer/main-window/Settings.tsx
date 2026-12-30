@@ -1030,18 +1030,23 @@ export function SettingsScreen(props: {
           filter={filter}
           words="privacy telemetry network data account offline github updates claude agents"
         />
-        {/* APP-06, D-136: the version, what the updater is doing, and its one action. */}
+        {/* APP-06, D-136: the version, what the updater is doing, and its actions. D-225: Restart now
+            comes before Check for updates, which stays where it is. */}
         <Row
           name={`Flint ${view.version}`}
           note={
-            <span key={updateStatus(updates, Date.now())} className="update-status">
+            // It fades in when what it says changes, not on every percent.
+            <span
+              key={`${updates.phase} ${updates.ready} ${updates.version} ${updates.checkedAt}`}
+              className="update-status"
+            >
               {updateStatus(updates, Date.now())}
             </span>
           }
           filter={filter}
           words="version about update check github download restart"
         >
-          {updates.phase === 'ready' ? (
+          {updates.ready !== null && (
             <button
               key="restart"
               type="button"
@@ -1050,21 +1055,20 @@ export function SettingsScreen(props: {
             >
               Restart now
             </button>
-          ) : (
-            <button
-              key="check"
-              type="button"
-              className="trash-action update-action"
-              disabled={
-                updates.phase === 'off' ||
-                updates.phase === 'checking' ||
-                updates.phase === 'downloading'
-              }
-              onClick={() => void window.flintMain.updatesCheck()}
-            >
-              Check for updates
-            </button>
           )}
+          <button
+            key="check"
+            type="button"
+            className="trash-action update-action"
+            disabled={
+              updates.phase === 'off' ||
+              updates.phase === 'checking' ||
+              updates.phase === 'downloading'
+            }
+            onClick={() => void window.flintMain.updatesCheck()}
+          >
+            Check for updates
+          </button>
         </Row>
         <Row
           name="Automatic updates"

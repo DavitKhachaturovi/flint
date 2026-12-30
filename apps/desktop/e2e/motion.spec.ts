@@ -672,6 +672,16 @@ test('the motion census: every action moves, or is instant by a decision (UI-10,
     await main.locator('.toast').getByRole('button', { name: 'Later' }).click();
     await expect(main.locator('.toast')).toHaveCount(0);
   });
+  // D-225: a check beside the ready update (the status line changes, Check for updates dims).
+  await step(main, 'About: a check while an update is ready', 'motion', async () => {
+    await main
+      .locator('#settings-about')
+      .getByRole('button', { name: 'Check for updates' })
+      .click();
+    await expect(main.locator('#settings-about .update-status')).toHaveText(
+      '9.9.9 is ready · checking for a newer version…',
+    );
+  });
   await step(main, 'Trash opens', 'motion', () => nav('Trash').click());
   const trashed = main.locator('.trash-row', { hasText: 'Buy stamps' });
   await step(main, 'Trash: Delete now asks inline', 'motion', () =>

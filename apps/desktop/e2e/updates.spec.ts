@@ -87,12 +87,20 @@ async function emit(running: ElectronApplication, event: string, arg?: unknown):
   );
 }
 
-async function record(running: ElectronApplication): Promise<{ checks: number; installs: number }> {
+interface Counts {
+  checks: number;
+  downloads: number;
+  installs: number;
+}
+
+async function record(running: ElectronApplication): Promise<Counts> {
   return running.evaluate(() => {
-    const updater = (
-      globalThis as { __flintE2E?: { updater?: { checks: number; installs: number } } }
-    ).__flintE2E?.updater;
-    return { checks: updater?.checks ?? -1, installs: updater?.installs ?? -1 };
+    const updater = (globalThis as { __flintE2E?: { updater?: Counts } }).__flintE2E?.updater;
+    return {
+      checks: updater?.checks ?? -1,
+      downloads: updater?.downloads ?? -1,
+      installs: updater?.installs ?? -1,
+    };
   });
 }
 
@@ -175,7 +183,7 @@ test('an update downloads, then "Update ready" once; Restart now, the palette an
   await expect(toast).toContainText('Update ready · Flint 1.0.1');
   await expect(toast.getByRole('button', { name: 'Restart now' })).toBeVisible();
   await expect(version.locator('.update-status')).toHaveText(
-    '1.0.1 is ready · it installs when you restart Flint.',
+    '1.0.1 is ready · it installs when you restart Flint · checked 10:00',
   );
   // The tray's one exception to its five items, while an update is ready (D-136).
   expect(await trayLabels(running)).toContain('Restart to update');
@@ -209,6 +217,69 @@ test('an update downloads, then "Update ready" once; Restart now, the palette an
     .catch(() => undefined);
   await expect.poll(() => child.exitCode !== null, { timeout: 10_000 }).toBe(true);
   app = undefined;
+});
+
+test('while an update is ready, Check for updates finds a newer one; Restart now stays (APP-06, D-225)', async () => {
+  const { app: running, main } = await launch();
+  await emit(running, 'update-downloaded', { version: '1.0.1' });
+  const toast = main.locator('.toast');
+  await toast.getByRole('button', { name: 'Later' }).click();
+  await expect(toast).toHaveCount(0);
+  await main.locator('.nav', { hasText: 'Settings' }).click();
+  const version = main.locator('#settings-about .settings-row', { hasText: /^Flint \d/ });
+  const status = version.locator('.update-status');
+  const restart = version.getByRole('button', { name: 'Restart now' });
+  const check = version.getByRole('button', { name: 'Check for updates' });
+  await expect(restart).toBeVisible();
+
+  // Nothing newer: the ready one stays, and nothing is downloaded again.
+  await check.click();
+  await expect(status).toHaveText('1.0.1 is ready · checking for a newer version…');
+  await expect(check).toBeDisabled();
+  await expect(restart).toBeEnabled();
+  await emit(running, 'update-available', { version: '1.0.1' });
+  await expect(status).toHaveText(
+    '1.0.1 is ready · it installs when you restart Flint · checked 10:00',
+  );
+  expect(await record(running)).toEqual({ checks: 1, downloads: 0, installs: 0 });
+
+  // A newer one whose download fails.
+  await check.click();
+  await emit(running, 'update-available', { version: '1.0.2' });
+  await emit(running, 'download-progress', { percent: 42.4 });
+  await expect(status).toHaveText('1.0.1 is ready · downloading 1.0.2 · 42%');
+  await expect(restart).toBeEnabled();
+  expect(await trayLabels(running)).toContain('Restart to update');
+  await emit(running, 'error', { message: 'net::ERR_CONNECTION_RESET' });
+  await expect(status).toHaveText('1.0.1 is ready · couldn’t download 1.0.2 (offline).');
+  await expect(restart).toBeEnabled();
+
+  // Ctrl+K has both; its check finds the newer one again, and this time it arrives.
+  await main.keyboard.press('Control+k');
+  const palette = main.locator('.palette[aria-label="Search or run a command"]');
+  const command = (name: string) => palette.locator('.palette-item', { hasText: name });
+  await palette.locator('.palette-field').fill('update');
+  await expect(command('Restart to update (Flint 1.0.1)')).toBeVisible();
+  await command('Check for updates').click();
+  await expect(status).toHaveText('1.0.1 is ready · checking for a newer version…');
+  await emit(running, 'update-available', { version: '1.0.2' });
+  await emit(running, 'update-downloaded', { version: '1.0.2' });
+  await expect(status).toHaveText(
+    '1.0.2 is ready · it installs when you restart Flint · checked 10:00',
+  );
+  await expect(check).toBeEnabled();
+  expect(await record(running)).toEqual({ checks: 3, downloads: 2, installs: 0 });
+  // No second toast for it.
+  await expect(toast).toHaveCount(0);
+
+  const child = running.process();
+  await restart.click().catch(() => undefined);
+  await expect.poll(() => child.exitCode !== null, { timeout: 10_000 }).toBe(true);
+  app = undefined;
+  // The newer one is what was installed.
+  expect(await readFile(join(dataDirectory, 'logs', 'flint.log'), 'utf8')).toContain(
+    'restarting to install 1.0.2',
+  );
 });
 
 test("the palette's Check for updates opens About and checks; nothing is contacted (APP-06, D-136)", async () => {
