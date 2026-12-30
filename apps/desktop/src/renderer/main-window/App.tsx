@@ -18,7 +18,12 @@ import {
   parseCapture,
   type ListInfo,
 } from '@flint/core/shorthand';
-import { parseLocalDateTime, type LocalDateTime } from '@flint/core/time';
+import {
+  describeTime,
+  nextSameTime,
+  parseLocalDateTime,
+  type LocalDateTime,
+} from '@flint/core/time';
 import {
   openClipboardPicker,
   openListPicker,
@@ -3066,6 +3071,27 @@ export function App(): ReactElement {
     [showToast],
   );
 
+  /** REM-11, D-220: overdue reminders to their own time, today or tomorrow; one Undo for all. */
+  const moveOverdue = useCallback(
+    (reminders: readonly TodayReminder[]): void => {
+      const now = new Date();
+      const changes = reminders.flatMap(({ key, at }) => {
+        const was = parseLocalDateTime(at);
+        return was ? [{ kind: 'reminder', key, at: nextSameTime(was.value, now) } as const] : [];
+      });
+      const [first] = changes;
+      if (!first) return;
+      const label =
+        changes.length === 1
+          ? `Moved to ${describeTime(first.at, now).replace(/^To/, 'to')}`
+          : `${changes.length} reminders moved`;
+      void window.flintMain.change(TODAY_ID, { kind: 'many', label, changes }).then((outcome) => {
+        if (outcome) showToast(outcome.label, true);
+      });
+    },
+    [showToast],
+  );
+
   /**
    * AGENT-01, D-198: Copy ID, in a task's, list's and note's menu, to name it to an AI agent. A
    * task or list another program just wrote has none until Flint saves it.
@@ -5788,6 +5814,16 @@ export function App(): ReactElement {
         keywords: 'older version',
         run: go(SNAPSHOTS_ID),
       },
+      ...((view?.today?.overdue.length ?? 0) > 0
+        ? [
+            {
+              id: 'app:move-overdue',
+              label: 'Move overdue reminders to their next time',
+              keywords: 'roll over reschedule snooze today tomorrow',
+              run: () => moveOverdue(view?.today?.overdue ?? []),
+            },
+          ]
+        : []),
       {
         id: 'app:triage',
         label: 'Triage Inbox',
@@ -7179,6 +7215,7 @@ export function App(): ReactElement {
                         onOpen={(reminder) => openFromToday(reminder.key, reminder.listId)}
                         onDone={completeOverdue}
                         onSnooze={snoozeOverdue}
+                        onMove={moveOverdue}
                         spaceFor={spaceFor}
                         onSpace={switchFromLetter}
                       />

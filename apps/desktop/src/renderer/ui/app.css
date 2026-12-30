@@ -4012,6 +4012,12 @@ body[data-tour-step='5'] .main .row .pin-hover {
     color var(--fl-dur-fast) ease;
 }
 
+.overdue-all {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 0 4px;
+}
+
 .overdue-action:hover {
   background: var(--fl-ground-tile);
   color: var(--fl-text-primary);
@@ -4423,7 +4429,8 @@ body[data-tour-step='5'] .main .row .pin-hover {
   color: var(--fl-text-muted);
 }
 
-.today-fold {
+.today-fold,
+.overdue-more {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
@@ -4432,7 +4439,8 @@ body[data-tour-step='5'] .main .row .pin-hover {
     opacity var(--fl-dur-state) ease;
 }
 
-.today-fold.open {
+.today-fold.open,
+.overdue-more.open {
   grid-template-rows: 1fr;
   opacity: 1;
 }

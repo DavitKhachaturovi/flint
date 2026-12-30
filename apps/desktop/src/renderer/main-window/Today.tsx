@@ -7,6 +7,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
+import { describeTime, fromDate, nextSameTime } from '@flint/core/time';
 import type { TodayEntry, TodayExtras, TodayReminder } from '../../shared/ipc.js';
 import { BellIcon, CheckIcon, ChevronIcon, CloseIcon, HashIcon } from './icons.js';
 import { useScrollsWhenTaller } from '../ui/scrolls.js';
@@ -191,6 +192,12 @@ function overdueWhen(at: string, now: Date): string {
   return `${weekday} ${when.getDate()} ${MONTHS[when.getMonth()] ?? ''} ${clock}`;
 }
 
+/** D-220: where one press moves an overdue reminder: "Today 15:00", "Tomorrow 09:00". */
+function nextTime(at: string, now: Date): string {
+  const when = parseAt(at);
+  return when ? describeTime(nextSameTime(fromDate(when), now), now) : '';
+}
+
 /**
  * REM-07, REM-11 (D-94): "Overdue · N": the open tasks whose reminder has passed (missed while
  * Flint was off or the PC slept, or simply not done yet), oldest first, under the rollover card;
@@ -207,12 +214,14 @@ export function OverdueCard(props: {
   readonly onOpen: (reminder: TodayReminder) => void;
   readonly onDone: (reminder: TodayReminder) => void;
   readonly onSnooze: (reminder: TodayReminder, anchor: DOMRect) => void;
+  /** D-220: each to its own time of day, the next time it comes. */
+  readonly onMove: (reminders: readonly TodayReminder[]) => void;
   /** SPACE-03: a list's space when it isn't Personal (the letter before its name). */
   readonly spaceFor?: (listId: string) => SpaceRef | undefined;
   readonly onSpace?: (space: string) => void;
 }): ReactElement | null {
-  const { overdue, reminders, called, onCalled, onOpen, onDone, onSnooze, spaceFor, onSpace } =
-    props;
+  const { overdue, reminders, called, onCalled, onOpen, onDone, onSnooze, onMove } = props;
+  const { spaceFor, onSpace } = props;
   const now = useNow(1000);
   const [open, toggle, setOpen] = useFold('overdue');
   // Today's reminders become overdue as the clock passes them, before the list says so.
@@ -300,6 +309,14 @@ export function OverdueCard(props: {
                 <button
                   type="button"
                   className="overdue-action"
+                  aria-label={`Move ${item.title} to ${nextTime(item.at, now)}`}
+                  onClick={() => onMove([item])}
+                >
+                  {nextTime(item.at, now)}
+                </button>
+                <button
+                  type="button"
+                  className="overdue-action"
                   data-picker-trigger
                   aria-haspopup="menu"
                   onClick={(event) => onSnooze(item, event.currentTarget.getBoundingClientRect())}
@@ -309,6 +326,18 @@ export function OverdueCard(props: {
                 </button>
               </div>
             ))}
+          </div>
+          <div
+            className={items.length > 1 ? 'overdue-more open' : 'overdue-more'}
+            inert={items.length < 2}
+          >
+            <div className="today-fold-inner">
+              <div className="overdue-all">
+                <button type="button" className="overdue-action" onClick={() => onMove(items)}>
+                  Move all
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>

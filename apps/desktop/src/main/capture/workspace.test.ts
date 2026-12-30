@@ -1414,6 +1414,19 @@ describe('Today (TODAY-01, TODAY-02, TODAY-03, M6, D-89, D-92)', () => {
         .view(TODAY_ID, new Date(2026, 9, 29, 16, 1))
         ?.today?.overdue.map((each) => each.key),
     ).toEqual(['kkkk', 'bbbb']);
+    // D-220: Move all, over several lists: one change, one Undo.
+    const late = new Date(2026, 9, 29, 16, 1);
+    const at = { year: 2026, month: 10, day: 30, hour: 15, minute: 30, second: 0 };
+    const label = '2 reminders moved';
+    const changes = ['kkkk', 'bbbb'].map((key) => ({ kind: 'reminder', key, at }) as const);
+    const moved = await workspace.change(TODAY_ID, { kind: 'many', label, changes }, late);
+    expect(moved?.label).toBe(label);
+    expect(workspace.view(TODAY_ID, late)?.today?.overdue).toEqual([]);
+    expect(await workspace.undoLast(late)).toBe(label);
+    expect(workspace.view(TODAY_ID, late)?.today?.overdue.map((each) => each.key)).toEqual([
+      'kkkk',
+      'bbbb',
+    ]);
   });
 
   it('asks about unfinished pins from before today once a day: Roll over or Clear', async () => {
