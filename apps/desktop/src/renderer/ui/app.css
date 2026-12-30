@@ -5142,10 +5142,18 @@ body[data-tour-step='5'] .main .row .pin-hover {
   transform: scale(0.97);
 }
 
-/* APP-06, D-136: About's update status line and its button fade in as they change (D-89). */
+/* APP-06, D-136: About's update status line and its buttons fade in as they change (D-89). */
 .update-status,
 .update-action {
   animation: fade-in var(--fl-dur-fast) ease-out;
+}
+
+/* D-225: Check for updates stays while it works, so it dims and comes back smoothly. */
+.update-action {
+  transition:
+    background-color var(--fl-dur-fast) ease,
+    color var(--fl-dur-fast) ease,
+    opacity var(--fl-dur-fast) ease;
 }
 
 .update-action:disabled {

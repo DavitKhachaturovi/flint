@@ -23,6 +23,7 @@ function fakeUpdater() {
     allowPrerelease: true,
     allowDowngrade: true,
     checks: 0,
+    downloads: 0,
     installed: [] as [boolean | undefined, boolean | undefined][],
     next: null as null | (() => void),
     checkForUpdates: vi.fn((): Promise<unknown> => {
@@ -30,6 +31,10 @@ function fakeUpdater() {
       listeners.get('checking-for-update')?.();
       updater.next?.();
       return Promise.resolve(null);
+    }),
+    downloadUpdate: vi.fn((): Promise<unknown> => {
+      updater.downloads++;
+      return Promise.resolve([]);
     }),
     quitAndInstall(silent?: boolean, run?: boolean) {
       updater.installed.push([silent, run]);
@@ -102,10 +107,10 @@ function service(
 }
 
 describe('UpdateService (APP-06, D-136)', () => {
-  it('sets electron-updater up: background download, install on quit, stable only, no downgrade', () => {
+  it('sets electron-updater up: install on quit, stable only, no downgrade; Flint starts the downloads', () => {
     const { updater } = service();
     expect(updater).toMatchObject({
-      autoDownload: true,
+      autoDownload: false,
       autoInstallOnAppQuit: true,
       allowPrerelease: false,
       allowDowngrade: false,
@@ -170,11 +175,9 @@ describe('UpdateService (APP-06, D-136)', () => {
     updater!.emit('download-progress', { percent: 42.4 });
     expect(updateStatus(updates.view(), 0)).toBe('Downloading 1.0.1 · 42%');
     updater!.emit('update-downloaded', { version: '1.0.1' });
-    expect(updates.view()).toMatchObject({ phase: 'ready', version: '1.0.1' });
-    expect(views.at(-1)?.phase).toBe('ready');
-    // A check while one is ready does nothing.
-    await updates.check();
-    expect(updater!.checks).toBe(1);
+    expect(updates.view()).toMatchObject({ phase: 'idle', ready: '1.0.1', version: null });
+    expect(views.at(-1)?.ready).toBe('1.0.1');
+    expect(updater!.downloads).toBe(1);
     updates.restart();
     // D-140: Flint hides and says so first; the installer starts a moment later.
     expect(beforeInstall).toHaveBeenCalledExactlyOnceWith('1.0.1');
@@ -202,7 +205,7 @@ describe('UpdateService (APP-06, D-136)', () => {
     updater!.next = () => updater!.emit('update-downloaded', { version: '1.0.2' });
     await updates.check();
     updater!.emit('error', new Error('later failure'));
-    expect(updates.view().phase).toBe('ready');
+    expect(updates.view()).toMatchObject({ phase: 'idle', ready: '1.0.2', error: null });
   });
 
   it('a check that throws without an error event still ends in an error state', async () => {
@@ -213,6 +216,136 @@ describe('UpdateService (APP-06, D-136)', () => {
     });
     await updates.check();
     expect(updates.view()).toMatchObject({ phase: 'error', error: 'offline' });
+  });
+
+  describe('while an update is ready (D-225)', () => {
+    /** 1.0.1 is ready; the next check finds what `next` says. */
+    async function ready() {
+      const all = service();
+      const { updates, updater } = all;
+      updater!.next = () => updater!.emit('update-available', { version: '1.0.1' });
+      await updates.check();
+      updater!.emit('update-downloaded', { version: '1.0.1' });
+      updates.toastSeen();
+      const restarts = async (version: string): Promise<void> => {
+        updates.restart();
+        expect(all.beforeInstall).toHaveBeenLastCalledWith(version);
+        await all.time.tick(RESTART_DELAY_MS);
+        expect(updater!.installed).toEqual([[true, true]]);
+      };
+      return { ...all, updater: updater!, restarts };
+    }
+
+    it('a check finds a newer version, downloads it and makes it the ready one', async () => {
+      const { updates, updater, restarts } = await ready();
+      updater.next = () => {
+        expect(updateStatus(updates.view(), 0)).toBe(
+          '1.0.1 is ready · checking for a newer version…',
+        );
+        updater.emit('update-available', { version: '1.0.10' });
+      };
+      await updates.check();
+      expect(updates.view()).toMatchObject({
+        phase: 'downloading',
+        ready: '1.0.1',
+        version: '1.0.10',
+      });
+      updater.emit('download-progress', { percent: 41.6 });
+      expect(updateStatus(updates.view(), 0)).toBe('1.0.1 is ready · downloading 1.0.10 · 42%');
+      // No second check or download meanwhile.
+      await updates.check();
+      expect([updater.checks, updater.downloads]).toEqual([2, 2]);
+      updater.emit('update-downloaded', { version: '1.0.10' });
+      expect(updates.view()).toMatchObject({ phase: 'idle', ready: '1.0.10', version: null });
+      // Once a session: the newer one brings no second toast.
+      expect(updates.view().toastSeen).toBe(true);
+      await restarts('1.0.10');
+    });
+
+    it('Restart now installs the ready one while a newer one downloads', async () => {
+      const { updates, updater, restarts } = await ready();
+      updater.next = () => updater.emit('update-available', { version: '1.0.2' });
+      await updates.check();
+      await restarts('1.0.1');
+    });
+
+    it.each([
+      ['the same version again', 'update-available', { version: '1.0.1' }],
+      ['an older one (the ready one was taken back)', 'update-available', { version: '1.0.0' }],
+      ['nothing', 'update-not-available', undefined],
+    ])('a check that finds %s downloads nothing', async (_name, event, info) => {
+      const { updates, updater, time, restarts } = await ready();
+      updater.next = () => updater.emit(event, info);
+      await time.tick(60_000);
+      await updates.check();
+      expect(updater.checks).toBe(2);
+      expect(updater.downloads).toBe(1);
+      expect(updates.view()).toMatchObject({
+        phase: 'idle',
+        ready: '1.0.1',
+        checkedAt: time.now(),
+      });
+      await restarts('1.0.1');
+    });
+
+    it('a check that fails leaves it ready, and the next check tries again', async () => {
+      const { updates, updater, restarts } = await ready();
+      updater.next = () => updater.emit('error', new Error('net::ERR_INTERNET_DISCONNECTED'));
+      await updates.check();
+      expect(updates.view()).toMatchObject({ phase: 'error', ready: '1.0.1' });
+      expect(updateStatus(updates.view(), 0)).toBe(
+        '1.0.1 is ready · couldn’t check for a newer version (offline).',
+      );
+      await updates.check();
+      expect(updater.checks).toBe(3);
+      await restarts('1.0.1');
+    });
+
+    it('a download that fails leaves it ready, and the next check downloads again', async () => {
+      const { updates, updater, restarts } = await ready();
+      updater.next = () => updater.emit('update-available', { version: '1.0.2' });
+      await updates.check();
+      updater.emit('error', new Error('net::ERR_CONNECTION_RESET'));
+      expect(updates.view()).toMatchObject({ phase: 'error', ready: '1.0.1', version: '1.0.2' });
+      expect(updateStatus(updates.view(), 0)).toBe(
+        '1.0.1 is ready · couldn’t download 1.0.2 (offline).',
+      );
+      await updates.check();
+      expect(updater.downloads).toBe(3);
+      await restarts('1.0.1');
+    });
+
+    it('a download that never starts (no error event) leaves it ready too', async () => {
+      const { updates, updater, restarts } = await ready();
+      updater.next = () => updater.emit('update-available', { version: '1.0.2' });
+      updater.downloadUpdate.mockRejectedValueOnce(new Error('EPERM: ready'));
+      await updates.check();
+      await vi.waitFor(() => expect(updates.view().phase).toBe('error'));
+      expect(updateStatus(updates.view(), 0)).toBe('1.0.1 is ready · couldn’t download 1.0.2.');
+      await restarts('1.0.1');
+    });
+
+    it('an error outside a check or a download changes nothing', async () => {
+      const { updates, updater } = await ready();
+      const before = updates.view();
+      updater.emit('error', new Error('later failure'));
+      expect(updates.view()).toBe(before);
+    });
+
+    it('the automatic checks go on, every 4 hours and on waking when one is due', async () => {
+      const { updates, updater, time } = await ready();
+      updater.next = () => updater.emit('update-available', { version: '1.0.1' });
+      updates.start();
+      await time.tick(FIRST_CHECK_MS);
+      expect(updater.checks).toBe(2);
+      await time.tick(CHECK_EVERY_MS);
+      expect(updater.checks).toBe(3);
+      updater.next = () => updater.emit('update-available', { version: '1.0.2' });
+      await time.tick(CHECK_EVERY_MS);
+      expect(updates.view()).toMatchObject({ phase: 'downloading', version: '1.0.2' });
+      updater.emit('update-downloaded', { version: '1.0.2' });
+      expect(updates.view().ready).toBe('1.0.2');
+    });
   });
 
   it('the toast is seen once a session', () => {
@@ -249,9 +382,14 @@ describe('updateStatus (D-136)', () => {
     [view({ checkedAt: new Date(2026, 2, 10, 14, 2).getTime() }), 'Up to date · checked 14:02'],
     [view({ checkedAt: new Date(2026, 2, 3, 9, 5).getTime() }), 'Up to date · checked 3 Mar 09:05'],
     [view({ phase: 'checking' }), 'Checking for updates…'],
+    [view({ ready: '1.0.2' }), '1.0.2 is ready · it installs when you restart Flint.'],
     [
-      view({ phase: 'ready', version: '1.0.2' }),
-      '1.0.2 is ready · it installs when you restart Flint.',
+      view({ ready: '1.0.2', checkedAt: new Date(2026, 2, 10, 14, 2).getTime() }),
+      '1.0.2 is ready · it installs when you restart Flint · checked 14:02',
+    ],
+    [
+      view({ phase: 'error', error: 'failed', ready: '1.0.2' }),
+      '1.0.2 is ready · couldn’t check for a newer version.',
     ],
     [view({ phase: 'error', error: 'failed' }), 'Couldn’t check for updates.'],
   ])('%j', (input, text) => {

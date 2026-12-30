@@ -4,13 +4,12 @@
  * installs on Restart now, or when Flint quits. Stable releases only, never a downgrade. Errors are
  * only shown in Settings → About, never as a toast. Development, test and benchmark builds pass no
  * updater and never contact anything.
+ *
+ * D-225: the checks go on while an update is ready, and a newer version takes its place once it is
+ * downloaded; until then the ready one stays installable (kept-installer.ts).
  */
-import {
-  UPDATE_VIEW_OFF,
-  isOfflineError,
-  type UpdatePhase,
-  type UpdateView,
-} from '../shared/updates.js';
+import { UPDATE_VIEW_OFF, isOfflineError, type UpdateView } from '../shared/updates.js';
+import { compareVersions } from '../shared/whats-new.js';
 
 /** What Flint uses of electron-updater's AppUpdater (a fake in tests). */
 export interface UpdaterLike {
@@ -19,6 +18,8 @@ export interface UpdaterLike {
   allowPrerelease: boolean;
   allowDowngrade: boolean;
   checkForUpdates(): Promise<unknown>;
+  /** Downloads what the last check found; an update that is ready stays installable (D-225). */
+  downloadUpdate(): Promise<unknown>;
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void;
   on(event: 'checking-for-update' | 'update-not-available', listener: () => void): unknown;
   on(event: 'update-available', listener: (info: { version: string }) => void): unknown;
@@ -58,6 +59,7 @@ export function isUpdateRequest(url: string): boolean {
 export interface TestUpdaterRecord {
   emit: (event: string, arg?: unknown) => void;
   checks: number;
+  downloads: number;
   installs: number;
 }
 
@@ -69,6 +71,7 @@ export function testUpdater(quit: () => void): { updater: UpdaterLike; record: T
   const listeners = new Map<string, ((arg?: unknown) => void)[]>();
   const record: TestUpdaterRecord = {
     checks: 0,
+    downloads: 0,
     installs: 0,
     emit: (event, arg) => {
       for (const listener of listeners.get(event) ?? []) listener(arg);
@@ -83,6 +86,10 @@ export function testUpdater(quit: () => void): { updater: UpdaterLike; record: T
       record.checks++;
       record.emit('checking-for-update');
       return Promise.resolve(null);
+    },
+    downloadUpdate: () => {
+      record.downloads++;
+      return Promise.resolve([]);
     },
     quitAndInstall: () => {
       record.installs++;
@@ -105,6 +112,12 @@ export const FIRST_CHECK_MS = 30_000;
 export const RESTART_DELAY_MS = 200;
 /** Then one check every this long while Flint runs. */
 export const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
+
+/** An error's message (a test's fake updater sends a plain object). */
+function messageOf(error: unknown): string {
+  const message = (error as { readonly message?: unknown } | null | undefined)?.message;
+  return typeof message === 'string' ? message : String(error);
+}
 
 export interface UpdateServiceOptions {
   /** null: this build never updates (development, tests, the benchmark). */
@@ -140,15 +153,22 @@ export class UpdateService {
     this.state = options.updater ? { ...UPDATE_VIEW_OFF, phase: 'idle' } : UPDATE_VIEW_OFF;
     const updater = options.updater;
     if (!updater) return;
-    updater.autoDownload = true;
+    // Flint starts the downloads itself: never again what is ready already (D-225).
+    updater.autoDownload = false;
     updater.autoInstallOnAppQuit = true;
     updater.allowPrerelease = false;
     updater.allowDowngrade = false;
-    updater.on('checking-for-update', () => this.set({ phase: 'checking', error: null }));
-    updater.on('update-not-available', () =>
-      this.set({ phase: 'idle', checkedAt: this.options.now(), version: null, percent: null }),
+    updater.on('checking-for-update', () =>
+      this.set({ phase: 'checking', version: null, percent: null, error: null }),
     );
+    updater.on('update-not-available', () => this.nothingNewer());
     updater.on('update-available', (info) => {
+      const { ready } = this.state;
+      // electron-updater compares with the running version only, so it finds the ready one again.
+      if (ready !== null && compareVersions(info.version, ready) <= 0) {
+        this.nothingNewer();
+        return;
+      }
       this.options.log(`update available: ${info.version}`);
       this.set({
         phase: 'downloading',
@@ -156,24 +176,20 @@ export class UpdateService {
         version: info.version,
         percent: 0,
       });
+      void this.download(updater);
     });
     updater.on('download-progress', (progress) => {
       if (this.state.phase === 'downloading') this.set({ percent: progress.percent });
     });
     updater.on('update-downloaded', (info) => {
       this.options.log(`update downloaded: ${info.version}`);
-      this.set({ phase: 'ready', version: info.version, percent: 100 });
+      this.set({ phase: 'idle', ready: info.version, version: null, percent: null, error: null });
     });
     updater.on('error', (error) => {
       this.options.log(`update error: ${error.message}`);
-      // A failure while downloading or once ready keeps what was there (it is retried later).
-      if (this.state.phase === 'ready') return;
-      this.set({
-        phase: 'error',
-        checkedAt: this.options.now(),
-        error: isOfflineError(error.message) ? 'offline' : 'failed',
-        percent: null,
-      });
+      // Not from a check or a download: a ready update stays as it is.
+      if (this.state.ready !== null && !this.busy()) return;
+      this.failed(error);
     });
   }
 
@@ -208,31 +224,22 @@ export class UpdateService {
   async check(): Promise<void> {
     const updater = this.options.updater;
     if (!updater) return;
-    const busy: readonly UpdatePhase[] = ['checking', 'downloading', 'ready'];
-    if (busy.includes(this.state.phase)) return;
+    if (this.busy()) return;
     this.lastCheck = this.options.now();
     try {
       await updater.checkForUpdates();
     } catch (error) {
       // electron-updater also emits 'error'; this only makes sure nothing is left unhandled.
-      this.options.log(
-        `update check failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      if (this.state.phase === 'checking') {
-        this.set({
-          phase: 'error',
-          checkedAt: this.options.now(),
-          error: error instanceof Error && isOfflineError(error.message) ? 'offline' : 'failed',
-        });
-      }
+      this.options.log(`update check failed: ${messageOf(error)}`);
+      if (this.state.phase === 'checking') this.failed(error);
     }
   }
 
-  /** "Restart now": the update installs silently and Flint starts again. */
+  /** "Restart now": the ready update installs silently (also while a newer one downloads). */
   restart(): void {
     const updater = this.options.updater;
-    if (!updater || this.state.phase !== 'ready') return;
-    const version = this.state.version ?? 'the update';
+    const version = this.state.ready;
+    if (!updater || version === null) return;
     this.options.log(`restarting to install ${version}`);
     this.options.beforeInstall(version);
     this.setTimer(() => updater.quitAndInstall(true, true), RESTART_DELAY_MS);
@@ -245,6 +252,34 @@ export class UpdateService {
 
   dispose(): void {
     this.cancel();
+  }
+
+  private busy(): boolean {
+    return this.state.phase === 'checking' || this.state.phase === 'downloading';
+  }
+
+  private nothingNewer(): void {
+    this.set({ phase: 'idle', checkedAt: this.options.now(), version: null, percent: null });
+  }
+
+  private async download(updater: UpdaterLike): Promise<void> {
+    try {
+      await updater.downloadUpdate();
+    } catch (error) {
+      this.options.log(`update download failed: ${messageOf(error)}`);
+      // electron-updater also emits 'error', except for a download that never started.
+      if (this.state.phase === 'downloading') this.failed(error);
+    }
+  }
+
+  /** The check or the download failed; what is ready stays ready, and the next check tries again. */
+  private failed(error: unknown): void {
+    this.set({
+      phase: 'error',
+      checkedAt: this.options.now(),
+      error: isOfflineError(messageOf(error)) ? 'offline' : 'failed',
+      percent: null,
+    });
   }
 
   private schedule(ms: number): void {

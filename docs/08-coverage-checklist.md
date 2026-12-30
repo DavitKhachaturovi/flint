@@ -1492,3 +1492,12 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 19 | A picture in mini’s note opens large in the main window, without taking the note over | MINI-01, MEDIA-02 · Built | 02, D-205, `tables.spec.ts` |
 | 20 | Moving the Flint folder: what is saved meanwhile goes along; cut off anywhere, it is finished or taken back | DATA-07 · Built | 04, D-209, `folder-move.test.ts`, `quit.spec.ts` |
 | 19 | Source mode says it is on, with Turn off; in view in a scrolled note; mini mode too | NOTE-09 · Built | 02, D-203, `live-preview.spec.ts`, `mini.spec.ts`, `motion.spec.ts` |
+
+## After 1.14.0: updates (D-225)
+
+| # | Item | ID · status | Where |
+|---|---|---|---|
+| 1 | With an update ready: Restart now and Check for updates side by side, both in Ctrl+K; a newer version takes the ready one’s place | APP-06 · Built | 02, D-225, `updates.test.ts`, `updates.spec.ts` |
+| 2 | The ready update stays installable while a newer one downloads, and after a failed download | APP-06 · Built | 05 §5, D-225, `kept-installer.test.ts` |
+| 3 | The automatic checks go on while an update is ready; one "Update ready" toast a session | APP-06 · Built (Proposed) | 02, D-225, `updates.test.ts` |
+| 4 | Motion: the status line fades when what it says changes (not on every percent), Check for updates dims | UI-10 · Built | D-89, `motion.spec.ts` |

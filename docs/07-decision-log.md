@@ -2134,3 +2134,10 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **One client for both apps (Proposed):** the PC's OneDrive client moved to `packages/core/src/microsoft/`, as Google's did.
 - **One sign-in with Microsoft on the phone (Proposed),** forgotten as soon as nothing needs it: after switching back to Google Drive the next switch asks again (the PC keeps accounts connected, for spaces).
 - **Built and tried by Davit on their phone with a real account (30 Dec 2026): it works.** In tests a move cut off after every single request, on either side, ends at the new place with nothing lost; closing or cancelling Microsoft's page changes nothing. The two redirect addresses are in the app registration. The privacy page's part about Android, the README and the home page have it too (Davit OK'd the wording); they went up with the release, since the website publishes from `next` as well.
+
+### D-225 — An update that is ready doesn't stop the next one (APP-06, D-136)
+- **Date:** 30 Dec 2026 · **Status:** Decided (Davit): Check for updates stays next to Restart now; details Proposed. For the version after 1.14.0.
+- **Why:** with 1.13.0 downloaded and 1.14.0 already out, About offered only Restart now: 1.13.0 had to be installed first, then 1.14.0. The automatic checks stopped too once an update was ready.
+- **Now:** a check beside a ready update downloads a newer version, which then takes its place; in every other case (nothing newer, offline, a failed or cut-off download) the ready one stays, and Restart now works all the time.
+- **Found in electron-updater 6.8.12:** a second download first deletes the ready installer, and Restart now or a quit would then have installed nothing. Flint keeps that installer in a folder of its own until the newer one is whole and checked (05 §5).
+- **Proposed:** the automatic checks (every 4 hours, and on waking) go on while an update is ready, so Flint gets the newest version by itself; no second "Update ready" toast in a session.
