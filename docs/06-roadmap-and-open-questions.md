@@ -315,6 +315,8 @@ Users only sign in with Google; the Cloud project and its client ID are set up o
 
 **A5 status (29 Dec 2026):** the release build, its checks and the two workflows are in (05 §8). The release key exists (Davit, 29 Dec 2026; its fingerprint is in `release-key.sha1`), and version 1.0.0, the site, the privacy policy and What's new are written. The OAuth client for `app.flintnotes` exists too. **Released: Flint for Android 1.0.0, 30 Dec 2026** (`android-v1.0.0` = `60108e0`), signed with the release key, beside the desktop's 1.12.4, which stays GitHub's latest release. MOB-14 to MOB-18 are in it.
 
+**1.1.0 (30 Dec 2026):** Davit's notes from trying 1.0.0 (D-217 to D-220: MOB-19, MOB-20), tried by Davit on the phone in four rounds; released with the tag `android-v1.1.0`. The website and the README link to the newest Android release by a search, not to one version. **Next:** locked notes on the PC and the phone (D-216).
+
 **Looking at it without a phone:** `apps/android/scripts/phone-view.mjs` shows the windowless emulator's live screen in a browser, in a phone frame, with clicks, typing and a gallery of pictures.
 
 **Davit's one-time setup (walked through when A0 needs it):**
