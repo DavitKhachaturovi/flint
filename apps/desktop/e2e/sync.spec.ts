@@ -862,6 +862,16 @@ test('D-197: another PC moves your lists: this one pauses, says where, and goes 
   await movedAway('google', 'you@gmail.com');
   await syncNow();
   await expect(statusButton()).toHaveAttribute('aria-label', 'Sync is paused: your lists moved');
+  // Said by itself, once, with the way to go along (D-222).
+  const toast = main.locator('.toast:not(.leaving)');
+  await expect(toast).toContainText(
+    'Your lists moved to Google Drive on LAPTOP. This PC is paused.',
+  );
+  await expect(toast.getByRole('button', { name: 'Switch this PC too…' })).toBeVisible();
+  await toast.getByRole('button', { name: 'Not now' }).click();
+  await expect(toast).toHaveCount(0);
+  await syncNow();
+  await expect(toast).toHaveCount(0);
   await openSettings();
   await expect(own()).toContainText('Paused: your lists moved to Google Drive on LAPTOP, today at');
   await expect(own()).toContainText('Changes you make here wait, and go along when you switch.');

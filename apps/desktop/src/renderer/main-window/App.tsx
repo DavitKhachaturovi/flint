@@ -154,6 +154,7 @@ import {
   isPaused,
   nameList,
   ownLists,
+  pausedText,
   personalNote,
   spacesWith,
 } from './sync-accounts-text.js';
@@ -5364,6 +5365,36 @@ export function App(): ReactElement {
     // AGENT-07, D-185 Q12: the rows an agent changed light up once (never moving anything).
     window.flintMain.onAgentChanged(({ keys }) => flashAgentRows(keys));
   }, []);
+  // SYNC-01, D-222: another PC moved your lists, so this one pauses: said once for each move (and
+  // once more after a restart), when the window can be seen. The cloud's "!" stays.
+  const pausedBy = sync.phase === 'moved' ? sync.moved : null;
+  const pausedKey = pausedBy && `${pausedBy.provider} ${pausedBy.account} ${pausedBy.at}`;
+  const pausedSaid = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pausedBy || pausedSaid.current === pausedKey) return;
+    const say = (): void => {
+      if (document.visibilityState !== 'visible') return;
+      document.removeEventListener('visibilitychange', say);
+      pausedSaid.current = pausedKey;
+      showToastRef.current(
+        pausedText(pausedBy),
+        false,
+        {
+          label: 'Switch this PC too…',
+          run: () => {
+            // Where the sign-in waits, and says so if it fails.
+            openSettingsRef.current('sync');
+            void syncAct({ kind: 'follow' });
+          },
+        },
+        { dismiss: { label: 'Not now' }, ms: UPDATE_TOAST_MS },
+      );
+    };
+    document.addEventListener('visibilitychange', say);
+    say();
+    return () => document.removeEventListener('visibilitychange', say);
+    // (`pausedBy` is a new object with every status; its key says whether it is another move.)
+  }, [pausedKey]);
   // AGENT-06: names change with renames; Settings shows the list fresh each time it opens.
   const refreshAgents = agents.refresh;
   useEffect(() => {

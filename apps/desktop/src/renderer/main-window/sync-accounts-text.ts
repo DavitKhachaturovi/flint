@@ -145,6 +145,15 @@ export function whenMoved(at: number, now: number): string {
   return `on ${then.getDate()} ${MONTHS[then.getMonth()] ?? ''}${year}`;
 }
 
+/** The message as this PC pauses because another one moved your lists (D-222). */
+export function pausedText({
+  provider,
+  device,
+}: Pick<NonNullable<SyncStatusView['moved']>, 'provider' | 'device'>): string {
+  const by = device === '' ? '' : ` on ${device}`;
+  return `Your lists moved to ${PROVIDERS[provider].cloud}${by}. This PC is paused.`;
+}
+
 /** What Microsoft's page asks for when only your own lists sync there (D-197 Q3). */
 export const OWN_FOLDER =
   'It asks for one folder of Flint’s own, Apps › Flint. Flint can’t open the rest of your OneDrive.';

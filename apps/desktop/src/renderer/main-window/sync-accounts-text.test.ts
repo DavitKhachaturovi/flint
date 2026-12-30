@@ -9,6 +9,7 @@ import {
   inOrder,
   nameList,
   ownLists,
+  pausedText,
   personalNote,
   sameAddress,
   sharedNow,
@@ -145,6 +146,15 @@ describe('Sync & accounts: your own lists (SYNC-01)', () => {
 });
 
 describe('from one place to the other (D-197)', () => {
+  it('says that this PC pauses, and who moved your lists when it is known (D-222)', () => {
+    expect(pausedText({ provider: 'microsoft', device: 'LAPTOP' })).toBe(
+      'Your lists moved to OneDrive on LAPTOP. This PC is paused.',
+    );
+    expect(pausedText({ provider: 'google', device: '' })).toBe(
+      'Your lists moved to Google Drive. This PC is paused.',
+    );
+  });
+
   const at = (day: number, hour: number, minute = 0, year = 2026): number =>
     new Date(year, 2, day, hour, minute).getTime();
 
