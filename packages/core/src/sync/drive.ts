@@ -158,6 +158,12 @@ export interface AgentFlag {
   readonly at: string;
 }
 
+/** NOTE-11 (D-216): whether a note is locked, and when that last changed (ISO). */
+export interface LockFlag {
+  readonly locked: boolean;
+  readonly at: string;
+}
+
 /** This PC's side: the Flint folder through the workspace (atomic, re-read before write). */
 export interface LocalSide {
   readonly device: string;
@@ -200,6 +206,10 @@ export interface LocalSide {
   /** AGENT-06: flags another PC changed later than this one. */
   /** (False: they couldn’t be kept here, so they would be gone after a restart.) */
   applyAgentFlags?(flags: Readonly<Record<string, AgentFlag>>): Promise<boolean | void>;
+  /** NOTE-11: this device's locked notes, by ID. (Null: they can't be read now.) */
+  lockFlags?(): Promise<Readonly<Record<string, LockFlag>> | null>;
+  /** NOTE-11: locks another device changed later. (False: they couldn't be kept here.) */
+  applyLockFlags?(flags: Readonly<Record<string, LockFlag>>): Promise<boolean | void>;
   /** Re-IDed incoming tasks (Today's order and reminder bookkeeping follow them). */
   renamedTasks(renamed: ReadonlyMap<string, string>): Promise<void>;
   readAttachment(name: string): Promise<Uint8Array | null>;

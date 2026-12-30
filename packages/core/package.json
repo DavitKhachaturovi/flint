@@ -36,6 +36,11 @@
       "types": "./dist/undo/index.d.ts",
       "default": "./dist/undo/index.js"
     },
+    "./locks": {
+      "source": "./src/locks/index.ts",
+      "types": "./dist/locks/index.d.ts",
+      "default": "./dist/locks/index.js"
+    },
     "./sync": {
       "source": "./src/sync/index.ts",
       "types": "./dist/sync/index.d.ts",

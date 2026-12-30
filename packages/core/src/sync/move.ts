@@ -32,6 +32,7 @@ import {
   DriveError,
   metaOf,
   type AgentFlag,
+  type LockFlag,
   type BaseStore,
   type Drive,
   type RemoteFile,
@@ -814,6 +815,8 @@ async function stillThere(place: Place, { id, copied }: Moving): Promise<RemoteF
 /** What `items.json` says of Hidden from agents (AGENT-06). */
 interface Marks {
   agents?: Record<string, AgentFlag>;
+  /** Which notes are locked (NOTE-11). */
+  locks?: Record<string, LockFlag>;
   hiddenWith?: Record<
     string,
     { readonly group: string; readonly device: string; readonly moved?: true }
@@ -833,7 +836,8 @@ async function marksFirst(
 ): Promise<void> {
   const items = await readMeta<Marks>(from.drive, files, 'items.json');
   const hidden = Object.entries(items?.agents ?? {}).filter(([, flag]) => flag?.hidden === true);
-  if (hidden.length === 0) return;
+  const locked = Object.entries(items?.locks ?? {}).filter(([, flag]) => flag?.locked === true);
+  if (hidden.length + locked.length === 0) return;
   const groups = await readMeta<{ groups?: readonly SyncedGroup[] }>(
     from.drive,
     files,
@@ -846,7 +850,14 @@ async function marksFirst(
   await rewrite<Marks & { items?: object }>(to, 'items.json', device, (known) => {
     const agents = { ...known?.agents };
     const hiddenWith = { ...known?.hiddenWith };
+    const locks = { ...known?.locks };
     let more = false;
+    for (const [id, flag] of locked) {
+      const there = locks[id];
+      if (there && there.at >= flag.at) continue;
+      locks[id] = flag;
+      more = true;
+    }
     for (const [id, flag] of hidden) {
       const there = agents[id];
       if (there && there.at >= flag.at) continue;
@@ -864,6 +875,7 @@ async function marksFirst(
       items: {},
       ...known,
       agents,
+      ...(Object.keys(locks).length > 0 && { locks }),
       ...(Object.keys(hiddenWith).length > 0 && { hiddenWith }),
     };
   });

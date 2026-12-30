@@ -13,6 +13,7 @@ const mark = { hidden: true, at };
 type Marks = {
   agents?: Record<string, { hidden: boolean; at: string }>;
   hiddenWith?: Record<string, { group: string }>;
+  locks?: Record<string, { locked: boolean; at: string }>;
 };
 
 for (const used of [true, false])
@@ -42,7 +43,13 @@ for (const used of [true, false])
         );
     };
     write('groups.json', { flint: 1, groups: [{ id: 'work', name: 'Work', lists: ['gggg'] }] });
-    write('items.json', { flint: 1, items: {}, agents: { ssss: mark, work: mark } });
+    const lock = { locked: true, at: mark.at };
+    write('items.json', {
+      flint: 1,
+      items: {},
+      agents: { ssss: mark, work: mark },
+      locks: { aaaa: lock },
+    });
     if (used) {
       other.set('oooo', taskList('oooo', '- [ ] theirs [id:: the001]'));
       await other.sync();
@@ -67,6 +74,7 @@ for (const used of [true, false])
     if (used) expect(open).toEqual([]);
     const items = JSON.parse(both.microsoft.contents('meta').get('items.json') ?? '{}') as Marks;
     expect(items.agents).toMatchObject({ ssss: mark, work: mark });
+    expect(items.locks).toEqual({ aaaa: lock });
     if (!used) return;
     // The group is there without the list, as another device had it: hidden still, by whoever syncs.
     const microsoft = both.microsoft;

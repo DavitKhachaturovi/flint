@@ -15,6 +15,7 @@ import {
   type LocalSide,
   type RemoteFile,
   type AgentFlag,
+  type LockFlag,
   type TaskTimes,
 } from './drive.js';
 import { mergeLists, type ListVersions } from './merge.js';
@@ -127,6 +128,8 @@ interface ItemsFile {
   items: Record<string, { tasks?: Record<string, TaskTimes>; linked?: Record<string, LinkedFile> }>;
   /** AGENT-06 (D-185): Hidden from agents for synced lists, notes and groups; the later change wins. */
   agents?: Record<string, AgentFlag>;
+  /** NOTE-11 (D-216): the locked notes, by ID; the later change wins. */
+  locks?: Record<string, LockFlag>;
   /**
    * AGENT-06 (D-204): lists on their way into a hidden group, until `groups.json` names them: the
    * group's ID and the device they come from, by list ID.
@@ -2083,6 +2086,37 @@ export class SyncEngine {
         (id) => markOf(id)?.hidden === true,
       );
     };
+    /** NOTE-11 (D-216): the locks in Drive, only well-formed ones. */
+    const locksThere = (): Record<string, LockFlag> => {
+      const out: Record<string, LockFlag> = {};
+      if (!itemsFile.locks || typeof itemsFile.locks !== 'object') return out;
+      for (const [id, flag] of Object.entries(itemsFile.locks as Record<string, unknown>)) {
+        const { locked, at } = (flag ?? {}) as Record<string, unknown>;
+        if (typeof locked === 'boolean' && typeof at === 'string' && !Number.isNaN(Date.parse(at)))
+          out[id] = { locked, at };
+      }
+      return out;
+    };
+    let locksHere = local.lockFlags ? await local.lockFlags() : {};
+    /** The later of this device's lock and Drive's. */
+    const lockOf = (id: string): LockFlag | undefined => {
+      const [here, there] = [locksHere?.[id], locksThere()[id]];
+      return here && there ? (there.at > here.at ? there : here) : (here ?? there);
+    };
+    // A locked note is so before its text is here, as what is hidden from agents.
+    if (local.applyLockFlags) {
+      const arriving = [...versions, ...copied].map(({ listId }) => listId);
+      const locked: Record<string, LockFlag> = {};
+      for (const id of arriving) {
+        const [here, there] = [locksHere?.[id], locksThere()[id]];
+        if (there?.locked && (!here || there.at > here.at)) locked[id] = there;
+      }
+      const kept = (await local.applyLockFlags(locked)) !== false;
+      if (!kept && arriving.some((id) => !localById.has(id) && lockOf(id)?.locked)) {
+        setAgain('which notes are locked can’t be written here');
+        return report('synced');
+      }
+    }
     if (marksHere && local.applyAgentFlags) {
       const there = marksThere();
       const arriving = [...versions, ...copied].map(({ listId }) => listId);
@@ -2292,24 +2326,38 @@ export class SyncEngine {
     const newGroups = groupsNow.filter(
       ({ id }) => ownGroups.has(id) && !knownGroups.has(id) && markOf(id)?.hidden,
     );
+    // The locks of new notes (NOTE-11) go up before them, the same way.
+    locksHere = local.lockFlags ? await local.lockFlags() : {};
+    const locking = local.lockFlags
+      ? going.filter(({ id }) => isNew(id) && (!locksHere || lockOf(id)?.locked))
+      : [];
     // (Marks that can't be read: whether what is new is hidden isn't known, and it waits.)
-    let marked = marksHere !== null;
-    if (local.agentFlags && marked && hiding.length + newGroups.length > 0) {
+    let marked = marksHere !== null && locksHere !== null;
+    const agentsFirst = local.agentFlags !== undefined && hiding.length + newGroups.length > 0;
+    if (marked && (agentsFirst || locking.length > 0)) {
+      if (locking.length > 0) {
+        const locks = locksThere();
+        for (const { id } of locking) {
+          const flag = lockOf(id);
+          if (flag) locks[id] = flag;
+        }
+        itemsFile.locks = locks;
+      }
       const marks: Record<string, AgentFlag> = { ...marksThere() };
       const mark = (id: string): void => {
         const flag = markOf(id);
         if (flag) marks[id] = flag;
       };
       const hiddenWith = { ...itemsFile.hiddenWith };
-      for (const { id } of newGroups) mark(id);
-      for (const { id } of hiding) {
+      for (const { id } of agentsFirst ? newGroups : []) mark(id);
+      for (const { id } of agentsFirst ? hiding : []) {
         mark(id);
         const group = hiddenGroupOf(id);
         if (group === undefined) continue;
         mark(group);
         hiddenWith[id] = { group, device };
       }
-      itemsFile.agents = marks;
+      if (agentsFirst) itemsFile.agents = marks;
       if (Object.keys(hiddenWith).length > 0) itemsFile.hiddenWith = hiddenWith;
       marked = await writeMeta('items.json', itemsBefore, itemsFile, itemsFileRemote);
       // Made by two at once: the older one counts, and it hasn't got them.
@@ -2328,7 +2376,7 @@ export class SyncEngine {
     if (!marked) {
       // They wait for it (another PC wrote the file meanwhile, or Drive is full), and with them a list
       // that gives one of them a task: the others would have it nowhere.
-      const held = [...hiding];
+      const held = [...new Set([...hiding, ...locking])];
       for (const one of held) {
         going.splice(going.indexOf(one), 1);
         const gets = taskIds(one.text);
@@ -2662,6 +2710,27 @@ export class SyncEngine {
       }
       if (Object.keys(theirs).length > 0 || itemsFile.agents) itemsFile.agents = theirs;
       if (Object.keys(adopt).length > 0) await local.applyAgentFlags(adopt);
+    }
+    // NOTE-11 (D-216): which notes are locked travels with them; per note, the later change wins.
+    const locksNow = local.lockFlags ? await local.lockFlags() : null;
+    if (locksNow && local.applyLockFlags) {
+      const theirs = locksThere();
+      const adopt: Record<string, LockFlag> = {};
+      for (const id of Object.keys(state.items)) {
+        const [here, there] = [locksNow[id], theirs[id]];
+        if (here && (!there || here.at > there.at)) theirs[id] = here;
+        else if (there && (!here || there.at > here.at)) adopt[id] = there;
+      }
+      for (const id of Object.keys(theirs))
+        if (
+          !state.items[id] &&
+          !remote.has(id) &&
+          !localById.has(id) &&
+          removedFile.removed[id]?.device === device
+        )
+          delete theirs[id];
+      if (Object.keys(theirs).length > 0 || itemsFile.locks) itemsFile.locks = theirs;
+      if (Object.keys(adopt).length > 0) await local.applyLockFlags(adopt);
     }
     // The base of the next group merge only once Drive has it: a group made here whose write was
     // refused would read as deleted there.

@@ -16,6 +16,7 @@ import { emptyState, readState, type SyncMode, type SyncState } from './state.js
 import { DriveError } from './drive.js';
 import type {
   AgentFlag,
+  LockFlag,
   BaseStore,
   Drive,
   LocalGroup,
@@ -1165,6 +1166,140 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
         await inTurn(phone, phone, pc);
         expect(pc.groupList).toEqual([work, home]);
       }
+    });
+  });
+
+  describe('locked notes, on every device from the first moment (NOTE-11, D-216)', () => {
+    const at = '2026-03-10T08:00:00.000Z';
+    const later = '2026-03-10T08:30:00.000Z';
+    /** As the phone: it knows locks, and nothing of Hidden from agents. */
+    class Locks extends Pc {
+      readonly locks: Record<string, LockFlag> = {};
+      damaged = false;
+      full = false;
+      lockFlags = (): Promise<Record<string, LockFlag> | null> =>
+        Promise.resolve(this.damaged ? null : { ...this.locks });
+      applyLockFlags = (more: Readonly<Record<string, LockFlag>>): Promise<boolean> => {
+        if (!this.full && !this.damaged) Object.assign(this.locks, more);
+        return Promise.resolve(!this.full);
+      };
+      readable(id: string): boolean {
+        return this.lists.has(id) && !this.damaged && !this.locks[id]?.locked;
+      }
+    }
+    const inTurn = async (...all: Pc[]): Promise<void> => {
+      for (const each of all) await each.sync();
+    };
+    const pair = (): { drive: FakeDrive; pc: Locks; phone: Locks } => {
+      const drive = new FakeDrive();
+      const [pc, phone] = [new Locks('PC', drive), new Locks('PHONE', drive)];
+      delete (phone as Partial<LocalSide>).agentFlags;
+      return { drive, pc, phone };
+    };
+    const inDrive = (drive: FakeDrive): unknown =>
+      (JSON.parse(drive.contents('meta').get('items.json') ?? '{}') as { locks?: unknown }).locks;
+
+    it('a new locked note comes locked, whichever step another device looks at', async () => {
+      const drive = new FakeDrive();
+      const view = { ...drive.as() };
+      const pc = new Locks('PC', drive, 'everything', emptyState(), view);
+      for (const id of ['aaaa', 'bbbb']) pc.add(id, id, head(id));
+      await inTurn(pc, pc);
+      pc.add('ssss', 'ssss', head('ssss'));
+      pc.locks['ssss'] = { locked: true, at };
+      const real = { ...view };
+      const read: string[] = [];
+      let steps = 0;
+      const look = async (what: string): Promise<void> => {
+        const next = new Locks(`NEW${++steps}`, drive);
+        const write = next.write.bind(next);
+        next.write = async (id, text, name) => {
+          const used = await write(id, text, name);
+          if (id === 'ssss' && next.readable(id)) read.push(`arriving, before ${what}`);
+          return used;
+        };
+        await next.sync();
+        if (next.readable('ssss')) read.push(`before ${what}`);
+      };
+      view.create = async (...args) => {
+        await look(`create ${args[3]}`);
+        return real.create(...args);
+      };
+      view.update = async (...args) => {
+        await look(`update ${args[0].flintId}`);
+        return real.update(...args);
+      };
+      await pc.sync();
+      Object.assign(view, real);
+      await look('nothing more');
+      expect(steps).toBeGreaterThan(2);
+      expect(read).toEqual([]);
+      expect(drive.contents('list').has('ssss')).toBe(true);
+    });
+
+    it('the later change wins, both ways, and is written once', async () => {
+      const { drive, pc, phone } = pair();
+      pc.add('aaaa', 'Alpha', head('aaaa'));
+      await inTurn(pc, phone);
+      phone.locks['aaaa'] = { locked: true, at };
+      await inTurn(phone, pc);
+      expect(pc.locks).toEqual({ aaaa: { locked: true, at } });
+      pc.locks['aaaa'] = { locked: false, at: later };
+      await inTurn(pc, phone);
+      expect(phone.locks).toEqual({ aaaa: { locked: false, at: later } });
+      const files = (): string =>
+        drive
+          .list(pc.engine.state.folderId ?? '')
+          .map(({ flintId, revision }) => `${flintId} ${revision}`)
+          .join();
+      const before = files();
+      await inTurn(phone, pc, phone);
+      expect([files(), inDrive(drive)]).toEqual([before, { aaaa: { locked: false, at: later } }]);
+    });
+
+    it('a device that doesn’t know locks keeps them in Drive', async () => {
+      const { drive, pc } = pair();
+      const old = new Pc('OLD', drive);
+      pc.add('aaaa', 'Alpha', head('aaaa'));
+      pc.locks['aaaa'] = { locked: true, at };
+      await inTurn(pc, old);
+      old.add('bbbb', 'Beta', head('bbbb'));
+      old.flags = { bbbb: { hidden: true, at } };
+      await inTurn(old, pc, old);
+      expect(inDrive(drive)).toEqual({ aaaa: { locked: true, at } });
+      expect(pc.locks).toEqual({ aaaa: { locked: true, at } });
+    });
+
+    it('while its locks can’t be read, nothing new goes up; one that can’t be kept doesn’t come', async () => {
+      const { drive, pc, phone } = pair();
+      pc.add('aaaa', 'Alpha', head('aaaa'));
+      await inTurn(pc, phone);
+      phone.damaged = true;
+      phone.add('ssss', 'ssss', head('ssss'));
+      await inTurn(phone, phone);
+      expect(drive.contents('list').has('ssss')).toBe(false);
+      phone.damaged = false;
+      phone.locks['ssss'] = { locked: true, at };
+      pc.full = true;
+      await inTurn(phone, pc);
+      expect([drive.contents('list').has('ssss'), pc.lists.has('ssss')]).toEqual([true, false]);
+      pc.full = false;
+      await inTurn(pc);
+      expect([pc.lists.has('ssss'), pc.readable('ssss')]).toEqual([true, false]);
+    });
+
+    it('a deleted note takes its lock along, and brings it back', async () => {
+      const { drive, pc, phone } = pair();
+      for (const id of ['aaaa', 'ssss']) pc.add(id, id, head(id));
+      pc.locks['ssss'] = { locked: true, at };
+      await inTurn(pc, phone);
+      const note = pc.lists.get('ssss') ?? { name: 'ssss', text: head('ssss') };
+      pc.lists.delete('ssss');
+      await inTurn(pc, phone, pc);
+      expect([inDrive(drive), phone.lists.has('ssss')]).toEqual([{}, false]);
+      pc.lists.set('ssss', note);
+      await inTurn(pc, phone);
+      expect([phone.lists.has('ssss'), phone.readable('ssss')]).toEqual([true, false]);
     });
   });
 
