@@ -54,6 +54,8 @@ export interface PhoneSpacesOptions {
   readonly mayCarry?: () => boolean;
   /** D-224 Q5: whether your own drive has that list and brings it here next. */
   readonly offered?: (listId: string) => boolean;
+  /** Its copy in a space went: your own drive's comes now. */
+  readonly bring?: () => void;
   readonly now?: () => number;
   readonly timers?: SpaceTimers;
   readonly log?: (message: string) => void;
@@ -93,6 +95,8 @@ export class PhoneSpaces {
           data: new PhoneSpaceData(files, space),
           typing,
           ...(options.offered && { offered: options.offered }),
+          ...(options.bring && { bring: options.bring }),
+          ownOf: (other) => new PhoneSpaceData(files, other).readOwn(),
           ...(options.now && { now: options.now }),
         }),
       attachments: (space) => phoneAttachments(workspace, space),

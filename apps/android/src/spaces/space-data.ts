@@ -1,10 +1,12 @@
 import { ID_PATTERN } from '@flint/core/format';
 import {
+  mergeMoved,
   readMineFile,
   readMoved,
   readPendingWrite,
   SPACE_ID,
   SPACE_META,
+  type MineFile,
   type MovedTo,
   type SpaceMetaName,
   type WriteJournal,
@@ -137,7 +139,7 @@ export class PhoneSpaceData implements SpaceSyncData {
     );
   }
 
-  /** D-224 Q5: lists taken out of the space on this phone, and where they went. */
+  /** D-224 Q5: lists taken out of the space on this phone, and where they went: still to be sent. */
   async readMovedHere(): Promise<ReadonlyMap<string, MovedTo>> {
     try {
       const { moved } = JSON.parse((await this.text('moved.json')) ?? '{}') as { moved?: unknown };
@@ -163,11 +165,58 @@ export class PhoneSpaceData implements SpaceSyncData {
     });
   }
 
-  /** What all your devices took out of it, as last synced. */
-  async readMovedAll(): Promise<ReadonlyMap<string, MovedTo>> {
+  /** They are at the provider now; one noted again meanwhile stays. */
+  async movedSent(sent: ReadonlyMap<string, MovedTo>): Promise<void> {
+    await this.changeUnsharing(async () => {
+      const left = [...(await this.readMovedHere())].filter(
+        ([id, { at }]) => sent.get(id)?.at !== at,
+      );
+      await this.save(
+        'moved.json',
+        JSON.stringify({ flint: 1, moved: Object.fromEntries(left) }, null, 2),
+      );
+    });
+  }
+
+  /** Your own fields on the space's tasks, and what your devices took out, as this phone knows. */
+  async readOwn(): Promise<MineFile> {
     const text = await this.readMine();
     const read = text === null ? null : readMineFile(text, this.space, new Date());
-    return (read?.kind === 'ok' ? read.file.moved : undefined) ?? new Map<string, MovedTo>();
+    const file: MineFile =
+      read?.kind === 'ok' ? read.file : { space: this.space, tasks: new Map() };
+    const moved = mergeMoved(file.moved ?? new Map(), await this.readMovedHere());
+    return { ...file, moved };
+  }
+
+  async readMovedAll(): Promise<ReadonlyMap<string, MovedTo>> {
+    return (await this.readOwn()).moved ?? new Map<string, MovedTo>();
+  }
+
+  /**
+   * Copies that went to the Trash here by themselves, with when the list was taken out: one that is
+   * restored stays, until it is taken out another time.
+   */
+  async readTidied(): Promise<ReadonlyMap<string, number>> {
+    try {
+      const { tidied } = JSON.parse((await this.text('tidied.json')) ?? '{}') as {
+        tidied?: Record<string, unknown>;
+      };
+      return new Map(
+        Object.entries(tidied ?? {}).flatMap(([id, at]) =>
+          ID_PATTERN.test(id) && typeof at === 'number' ? [[id, at] as const] : [],
+        ),
+      );
+    } catch {
+      return new Map();
+    }
+  }
+
+  async noteTidied(id: string, at: number): Promise<void> {
+    const tidied = new Map(await this.readTidied()).set(id, at);
+    await this.save(
+      'tidied.json',
+      JSON.stringify({ flint: 1, tidied: Object.fromEntries(tidied) }, null, 2),
+    );
   }
 
   /** SPACE-07 (D-190 Q15): lists moved out here, with when their Undo is gone. */

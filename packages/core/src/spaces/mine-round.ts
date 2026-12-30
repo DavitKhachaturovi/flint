@@ -55,7 +55,11 @@ export interface MineRoundOptions {
   readonly journal?: WriteJournal;
   /** D-190 Q23: the space this file is for (its name and files), so your other devices find it. */
   readonly about?: MineAbout;
-  /** D-224 Q5: lists taken out of the space on this device, and where they went. */
+  /**
+   * D-224 Q5: lists taken out of the space on this device since the last round, and where they went.
+   * Sent once: an older Flint on another device leaves them out when it writes, and putting them back
+   * each time would keep the two writing without end.
+   */
   readonly moved?: ReadonlyMap<string, MovedTo>;
 }
 
@@ -114,11 +118,12 @@ export async function mineRound(options: MineRoundOptions): Promise<MineRoundRep
   const read = before === null ? null : readMineFile(before, space, now);
   const previous: MineFile = read?.kind === 'ok' ? read.file : { space, tasks: new Map() };
   const recordedTasks = recordMine(previous, mine, present, now);
-  const movedHere = mergeMoved(previous.moved ?? new Map(), options.moved ?? new Map());
+  const { moved: knownBefore = new Map<string, MovedTo>(), ...rest } = recordedTasks;
+  const sending = options.moved ?? new Map<string, MovedTo>();
   const recorded: MineFile = {
-    ...recordedTasks,
+    ...rest,
     ...(options.about && { about: options.about }),
-    ...(movedHere.size > 0 && { moved: movedHere }),
+    ...(sending.size > 0 && { moved: sending }),
   };
 
   // 2. Up, merged with the provider's copy (its times bounded by its upload).
@@ -180,10 +185,12 @@ export async function mineRound(options: MineRoundOptions): Promise<MineRoundRep
     if (entry) applied.set(id, entry);
     else applied.delete(id);
   }
-  const moved = result.moved ?? new Map<string, MovedTo>();
-  await state.writeMine(writeMineFile({ space, tasks: applied, ...(moved.size > 0 && { moved }) }));
-  const news = [...moved].some(
-    ([id, { at }]) => movedHere.get(id)?.at !== at || !previous.moved?.has(id),
+  // (Kept here also when an older Flint has left them out since.)
+  const moved = mergeMoved(knownBefore, result.moved ?? new Map());
+  const mineNow = pruneMine({ space, tasks: applied, moved }, now);
+  await state.writeMine(writeMineFile(mineNow));
+  const news = [...(result.moved ?? [])].some(
+    ([id, { at }]) => !sending.has(id) && knownBefore.get(id)?.at !== at,
   );
   return { uploaded: written.wrote, moved: news, ...report };
 }

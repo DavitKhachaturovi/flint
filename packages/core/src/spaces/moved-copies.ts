@@ -1,4 +1,5 @@
-import { ID_PATTERN, parseDocument, serializeDocument } from '../format/index.js';
+import { allTasks, ID_PATTERN, parseDocument, serializeDocument } from '../format/index.js';
+import { atDefaultTime, toDate } from '../time/index.js';
 import { splitPersonal } from './personal.js';
 import { sha256 } from './sha256.js';
 import { PERSONAL_SPACE, SPACE_ID } from './space-file.js';
@@ -17,6 +18,8 @@ export interface MovedTo {
   readonly as?: string;
   /** SHA-256 of its text as the space last had it (without anyone's own fields). */
   readonly was?: string;
+  /** SHA-256 of all of it as it moved, your own pins and reminders included. */
+  readonly all?: string;
   /** An ISO time; the later of two wins. */
   readonly at: string;
 }
@@ -34,7 +37,7 @@ export function readMoved(
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return out;
   for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
     if (!ID_PATTERN.test(id) || typeof entry !== 'object' || entry === null) continue;
-    const { to, as, was, at } = entry as Record<string, unknown>;
+    const { to, as, was, all, at } = entry as Record<string, unknown>;
     const time = readTime(at);
     if (typeof to !== 'string' || (to !== PERSONAL_SPACE && !SPACE_ID.test(to)) || time === null)
       continue;
@@ -43,6 +46,7 @@ export function readMoved(
       at: time,
       ...(typeof as === 'string' && ID_PATTERN.test(as) && { as }),
       ...(typeof was === 'string' && HASH.test(was) && { was }),
+      ...(typeof all === 'string' && HASH.test(all) && { all }),
     });
   }
   return out;
@@ -67,6 +71,7 @@ export const sharedText = (text: string): string =>
   serializeDocument(splitPersonal(parseDocument(text)).shared);
 
 export const sharedHash = (text: string): string => sha256(encodeUtf8(sharedText(text)));
+export const wholeHash = (text: string): string => sha256(encodeUtf8(text));
 
 const HEADER = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
 
@@ -89,18 +94,75 @@ function hasAll(moved: string, copy: string): boolean {
   });
 }
 
+const words = (title: string): string => title.trim().replace(/\s+/g, ' ');
+
 /**
- * Whether the copy that stayed behind may go to the Trash. `moved`: the text of the list where it went,
- * on this device; null: it isn't here, but your own drive has it and brings it next (`offered`).
+ * Whether a pin or a reminder still to come in the copy would be gone with it: the task is open there
+ * too, has none, and none was taken off it there (`known`: your own file for that space has heard of
+ * the field).
  */
-export function copyMayGo(
+function losesFields(
   copy: string,
-  move: MovedTo | undefined,
-  moved: string | null,
-  offered = false,
+  moved: string,
+  known: (task: string, field: 'pinned' | 'reminder') => boolean,
+  now: Date,
 ): boolean {
-  // The very text the space had when it was taken out: all of it went along.
+  const there = [...allTasks(parseDocument(moved))].map(({ task }) => task);
+  return [...allTasks(parseDocument(copy))].some(({ task }) => {
+    const { pinned, reminder, muted } = task.line.fields;
+    const rings = reminder && !muted && toDate(atDefaultTime(reminder.value)) > now;
+    if (task.line.status !== ' ' || (!pinned && !rings)) return false;
+    const twin =
+      there.find(({ key }) => key === task.key) ??
+      there.find(({ line }) => words(line.title) === words(task.line.title));
+    if (!twin || twin.line.status !== ' ') return false;
+    const { fields } = twin.line;
+    return Boolean(
+      (pinned && !fields.pinned && !known(twin.key, 'pinned')) ||
+      (rings && !fields.reminder && !known(twin.key, 'reminder')),
+    );
+  });
+}
+
+export interface LeftCopy {
+  /** The copy that stayed behind, as it is on this device. */
+  readonly copy: string;
+  /** Where it went, when your own file says so. */
+  readonly move?: MovedTo | undefined;
+  /** The text of the list where it went, on this device; null: it isn't here. */
+  readonly moved: string | null;
+  /** It isn't here, but your own drive has it and brings it next. */
+  readonly offered?: boolean;
+  readonly known?: (task: string, field: 'pinned' | 'reminder') => boolean;
+  readonly now: Date;
+}
+
+/** Whether the copy that stayed behind may go to the Trash: nothing in it would be missing. */
+export function copyMayGo({ copy, move, moved, offered, known, now }: LeftCopy): boolean {
+  // As it moved, to the letter: all of it went along.
+  const whole = move?.all !== undefined && wholeHash(copy) === move.all;
+  if (moved === null) return offered === true && whole;
+  if (whole) return true;
+  // The very text the space had then, or one that is all there.
   const same = move?.was !== undefined && sharedHash(copy) === move.was;
-  if (moved === null) return offered && same;
-  return same || hasAll(moved, copy);
+  if (!same && !hasAll(moved, copy)) return false;
+  return !losesFields(copy, moved, known ?? (() => false), now);
+}
+
+/** A list may go on from where it went: the last place your own files know of, from space to space. */
+export async function followMoves(
+  space: string,
+  id: string,
+  movesOf: (space: string) => Promise<ReadonlyMap<string, MovedTo>>,
+): Promise<{ readonly first?: MovedTo; readonly to: string | null; readonly as: string }> {
+  const first = (await movesOf(space)).get(id);
+  if (!first) return { to: null, as: id };
+  let at = { to: first.to, as: first.as ?? id };
+  for (let hop = 0; hop < 20 && at.to !== PERSONAL_SPACE; hop++) {
+    const next = (await movesOf(at.to)).get(at.as);
+    // (`to` the space itself: it came back there, and is there now.)
+    if (!next || next.to === at.to) break;
+    at = { to: next.to, as: next.as ?? at.as };
+  }
+  return { first, ...at };
 }

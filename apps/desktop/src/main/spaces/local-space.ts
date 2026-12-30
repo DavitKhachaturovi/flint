@@ -24,7 +24,10 @@ import {
   writeSpaceItems,
   withUnshared,
   copyMayGo,
+  followMoves,
   PERSONAL_SPACE,
+  type MineEntry,
+  type MineFile,
   type MovedTo,
   type SpaceRemoval,
   type ItemTimes,
@@ -55,8 +58,11 @@ export interface SpaceMetaStore {
   /** D-190 Q15: lists another member took out, kept here out of the space's sync. */
   readDetached?(): Promise<Map<string, { by: string; at: number }>>;
   writeDetached?(detached: ReadonlyMap<string, { by: string; at: number }>): Promise<void>;
-  /** D-224 Q5: what your devices took out of the space, and where it went. */
-  readMovedAll?(): Promise<ReadonlyMap<string, MovedTo>>;
+  /** D-224 Q5: your own file for the space: what your devices took out of it, and where it went. */
+  readOwn?(): Promise<MineFile>;
+  /** Copies that went to the Trash by themselves, with when the list was taken out. */
+  readTidied?(): Promise<Map<string, number>>;
+  noteTidied?(id: string, at: number): Promise<void>;
 }
 
 export interface FolderSpaceOptions {
@@ -70,6 +76,10 @@ export interface FolderSpaceOptions {
   readonly member?: () => Promise<string | null>;
   /** D-224 Q5: whether your own drive has that list and brings it here next. */
   readonly offered?: (listId: string) => boolean;
+  /** Such a copy went: your own drive's comes now. */
+  readonly bring?: () => void;
+  /** Your own file for another space, as this PC knows it. */
+  readonly ownOf?: (space: string) => Promise<MineFile>;
   readonly now?: () => number;
 }
 
@@ -175,7 +185,7 @@ export class FolderSpace implements LocalSpace {
       present.add(id);
       const gone = detached.get(id);
       if (gone !== undefined) {
-        if (await this.tidied(name, id, read.text, gone.by)) present.delete(id);
+        if (await this.tidied(name, id, read.text, gone)) present.delete(id);
         continue;
       }
       out.set(name, read.text);
@@ -200,21 +210,47 @@ export class FolderSpace implements LocalSpace {
    * D-224 Q5: a copy of a list you took out of the space yourself, on another device: it goes to the
    * Trash once the list is where it went, with all that the copy says. Someone else's stays.
    */
-  private async tidied(name: string, id: string, text: string, by: string): Promise<boolean> {
-    const { meta, member, offered, space, busy } = this.options;
+  private async tidied(
+    name: string,
+    id: string,
+    text: string,
+    { by, at }: { readonly by: string; readonly at: number },
+  ): Promise<boolean> {
+    const { meta, member, offered, bring, ownOf, space, busy } = this.options;
+    if (!meta.readOwn || !meta.readTidied || !meta.noteTidied) return false;
     const account = await member?.();
     if (!account || by.toLowerCase() !== account) return false;
     const loaded = this.workspace.listAt(this.path(name));
     if (loaded === null || busy(loaded)) return false;
-    const move = (await meta.readMovedAll?.())?.get(id);
-    if (move?.to === space) return false;
-    const as = move?.as ?? id;
-    const there = this.workspace.textElsewhere(as, move?.to ?? null, space);
-    const next = move?.to === PERSONAL_SPACE && offered?.(as) === true;
-    if (!copyMayGo(text, move, there, next)) return false;
+    // (Restored from the Trash: it was wanted.)
+    if ((await meta.readTidied()).get(id) === at) return false;
+    const mine = await meta.readOwn();
+    const own = async (each: string): Promise<MineFile> =>
+      each === space || !ownOf ? mine : ownOf(each);
+    const { first, to, as } = await followMoves(
+      space,
+      id,
+      async (each) => (await own(each)).moved ?? new Map<string, MovedTo>(),
+    );
+    if (to === space && as === id) return false;
+    const moved = this.workspace.textElsewhere(as, to, to === space ? '' : space);
+    const tasks =
+      to === null || to === PERSONAL_SPACE ? new Map<string, MineEntry>() : (await own(to)).tasks;
+    const next = moved === null && to === PERSONAL_SPACE && offered?.(as) === true;
+    const may = copyMayGo({
+      copy: text,
+      move: first,
+      moved,
+      offered: next,
+      known: (task, field) => tasks.get(task)?.[field] !== undefined,
+      now: this.now(),
+    });
+    if (!may) return false;
     this.seen.set(keyOf(name), text);
     try {
       await this.trash(name);
+      await meta.noteTidied(id, at);
+      if (next) bring?.();
       return true;
     } catch {
       // Changed this very moment, or held by another program: the next round looks again.

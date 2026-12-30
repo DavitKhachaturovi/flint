@@ -66,8 +66,10 @@ export interface SpaceSyncData extends SpaceBase, MineState, FilesState {
   readMeta(name: SpaceMetaName): Promise<string | null>;
   writeMeta(name: SpaceMetaName, text: string): Promise<void>;
   writeLink(link: SpaceLink): Promise<void>;
-  /** D-224 Q5: lists taken out of the space on this device, and where they went. */
+  /** D-224 Q5: lists taken out of the space on this device, and where they went: still to be sent. */
   readMovedHere?(): Promise<ReadonlyMap<string, MovedTo>>;
+  /** They are at the provider now. */
+  movedSent?(sent: ReadonlyMap<string, MovedTo>): Promise<void>;
   readonly mineJournal: WriteJournal;
 }
 
@@ -540,7 +542,8 @@ export class SpaceSyncService {
           runner.link = { ...runner.link, mineId: mineFile.id };
           await data.writeLink(runner.link);
         }
-        return await mineRound({
+        const moved = await data.readMovedHere?.();
+        const report = await mineRound({
           store,
           fileId: mineFile.id,
           space,
@@ -548,7 +551,7 @@ export class SpaceSyncService {
           state: data,
           now: () => new Date(this.now()),
           journal: data.mineJournal,
-          ...(data.readMovedHere && { moved: await data.readMovedHere() }),
+          ...(moved && { moved }),
           // D-190 Q23: your other devices find the space through this file.
           about: {
             name: sharedName(runner.link) ?? name,
@@ -556,6 +559,8 @@ export class SpaceSyncService {
             ...(runner.link.filesId !== undefined && { filesId: runner.link.filesId }),
           },
         });
+        if (moved && moved.size > 0) await data.movedSent?.(moved);
+        return report;
       };
       const mine = await syncMine().catch((error: unknown) => {
         if (!(error instanceof SpaceStoreError) || error.problem !== 'quota') throw error;

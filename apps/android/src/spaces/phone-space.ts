@@ -1,5 +1,6 @@
 import {
   copyMayGo,
+  followMoves,
   isSafeAttachmentName,
   listIdOf,
   PERSONAL_SPACE,
@@ -13,12 +14,15 @@ import {
   writeSpaceItems,
   type LocalFiles,
   type LocalSpace,
+  type MineEntry,
+  type MineFile,
+  type MovedTo,
   type SpaceMetaName,
   type SpaceRemoval,
 } from '@flint/core/spaces';
 import { SpaceFolderError } from '@flint/core/space-sync';
 import type { Workspace } from '../workspace/workspace';
-import type { PhoneSpaceData } from './space-data';
+import type { Detached, PhoneSpaceData } from './space-data';
 
 const keyOf = (name: string): string => windowsKeys(name)[0] ?? name;
 
@@ -38,6 +42,10 @@ export class PhoneSpace implements LocalSpace {
     readonly now?: () => number;
     /** D-224 Q5: whether your own drive has that list and brings it here next. */
     readonly offered?: (listId: string) => boolean;
+    /** Such a copy went: your own drive's comes now. */
+    readonly bring?: () => void;
+    /** Your own file for another space, as this phone knows it. */
+    readonly ownOf?: (space: string) => Promise<MineFile>;
   };
   /** What each list held when the round last read or wrote it. */
   private readonly seen = new Map<string, string>();
@@ -83,7 +91,7 @@ export class PhoneSpace implements LocalSpace {
       // (Taken out by another member: it stays here, out of the space's sync.)
       const gone = detached.get(id);
       if (gone !== undefined) {
-        if (await this.tidied(name, id, text, gone.by)) present.delete(id);
+        if (await this.tidied(name, id, text, gone)) present.delete(id);
         continue;
       }
       out.set(name, text);
@@ -106,19 +114,43 @@ export class PhoneSpace implements LocalSpace {
    * D-224 Q5: a copy of a list you took out of the space yourself, on another device: it goes to the
    * Trash once the list is where it went, with all that the copy says. Someone else's stays.
    */
-  private async tidied(name: string, id: string, text: string, by: string): Promise<boolean> {
+  private async tidied(
+    name: string,
+    id: string,
+    text: string,
+    { by, at }: Detached,
+  ): Promise<boolean> {
     const { workspace, space } = this.here;
-    const { data, offered } = this.options;
+    const { data, offered, bring, ownOf } = this.options;
     const account = (await data.readLink())?.account.toLowerCase();
     if (account === undefined || by.toLowerCase() !== account || this.typedIn(name)) return false;
-    const move = (await data.readMovedAll()).get(id);
-    if (move?.to === space) return false;
-    const as = move?.as ?? id;
-    const there = workspace.textElsewhere(as, move?.to ?? null, space);
-    const next = move?.to === PERSONAL_SPACE && offered?.(as) === true;
-    return (
-      copyMayGo(text, move, there, next) && workspace.spaceTrash(space, name, text, this.now())
+    // (Restored from the Trash: it was wanted.)
+    if ((await data.readTidied()).get(id) === at) return false;
+    const own = (each: string): Promise<MineFile> =>
+      each === space || !ownOf ? data.readOwn() : ownOf(each);
+    const { first, to, as } = await followMoves(
+      space,
+      id,
+      async (each) => (await own(each)).moved ?? new Map<string, MovedTo>(),
     );
+    if (to === space && as === id) return false;
+    const moved = workspace.textElsewhere(as, to, to === space ? '' : space);
+    const tasks =
+      to === null || to === PERSONAL_SPACE ? new Map<string, MineEntry>() : (await own(to)).tasks;
+    const next = moved === null && to === PERSONAL_SPACE && offered?.(as) === true;
+    const may = copyMayGo({
+      copy: text,
+      move: first,
+      moved,
+      offered: next,
+      known: (task, field) => tasks.get(task)?.[field] !== undefined,
+      now: this.now(),
+    });
+    if (!may) return false;
+    if (!(await workspace.spaceTrash(space, name, text, this.now()))) return false;
+    await data.noteTidied(id, at);
+    if (next) bring?.();
+    return true;
   }
 
   async meta(): Promise<ReadonlyMap<SpaceMetaName, string>> {

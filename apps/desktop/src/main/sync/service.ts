@@ -737,13 +737,11 @@ export class SyncService {
 
   /** D-224 Q5: your own drive has that list, and it comes here once no space here has it. */
   offers(listId: string): boolean {
-    const yes =
+    return (
       this.state.mode === 'everything' &&
       !this.state.stopped.includes(listId) &&
-      this.lastReport?.remoteOnly.some((item) => item.listId === listId) === true;
-    // (Its copy in a space goes now: the next round brings it.)
-    if (yes) setTimeout(() => void this.request(), 1_000).unref?.();
-    return yes;
+      this.lastReport?.remoteOnly.some((item) => item.listId === listId) === true
+    );
   }
 
   /** D-224 Q5: a space changed here: a list that moved there on another device may have come. */

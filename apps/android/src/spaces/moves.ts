@@ -1,4 +1,4 @@
-import { PERSONAL_SPACE, readSpaceRemoved } from '@flint/core/spaces';
+import { PERSONAL_SPACE, readSpaceRemoved, wholeHash } from '@flint/core/spaces';
 import { join } from '../sync/words';
 import type { FlintFiles } from '../workspace/files';
 import { NameProblem, type Done, type Workspace } from '../workspace/workspace';
@@ -210,11 +210,13 @@ export class SpaceMoves {
       if (first) return;
       // For your other devices only: where it went, so that their copies go (D-224 Q5).
       const was = await spaces.lastHash(from, id);
+      const whole = movedId === id ? workspace.textElsewhere(id, to, from) : null;
       await data.noteMoved(id, {
         to,
         at: new Date(this.now()).toISOString(),
         ...(movedId !== id && { as: movedId }),
         ...(was !== undefined && { was }),
+        ...(whole !== null && { all: wholeHash(whole) }),
       });
       spaces.sync.sendOwn(from);
     };

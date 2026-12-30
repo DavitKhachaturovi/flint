@@ -1339,6 +1339,70 @@ describe('a list moved between spaces, on your other devices (D-224 Q5)', () => 
     expect(trash(pc)).toHaveLength(1);
   });
 
+  it('stays when you restore it from the Trash', async () => {
+    const { phone, pc } = await both();
+    await phone.moves.move('gro1', 's-work1', NOW);
+    await later(phone, pc);
+    const [item] = await pc.flint.trash();
+    expect(item?.title).toBe('Groceries');
+    await pc.flint.restore(item?.file ?? '', NOW);
+    await later(phone, pc);
+    await later(phone, pc);
+    expect(at(pc, 'Home')).toContain('Milk');
+  });
+
+  it('stays with a reminder set on it that the phone hadn’t seen', async () => {
+    const { phone, pc } = await both();
+    const tomorrow = { year: 2026, month: 3, day: 11, hour: 9, minute: 0, second: 0 };
+    await pc.flint.setReminder('mi01', tomorrow, NOW);
+    await phone.moves.move('gro1', 's-work1', NOW);
+    await later(phone, pc);
+    await later(phone, pc);
+    expect(at(pc, 'Home')).toContain('reminder');
+    expect(pc.flint.reminders(NOW)).toHaveLength(1);
+  });
+
+  it('is found where the list went on to, though the PC was off all the while', async () => {
+    const { phone, pc } = await both();
+    await phone.moves.move('gro1', 's-work1', NOW);
+    await later(phone);
+    const back = await phone.moves.move('gro1', 's-home1', NOW);
+    await later(phone);
+    await later(phone, pc);
+    // One list in Home, the new one, and no old copy beside it.
+    expect(pc.flint.listInfos().filter(({ name }) => name.startsWith('Groceries'))).toMatchObject([
+      { id: back?.listId },
+    ]);
+  });
+
+  it('doesn’t keep two devices writing when one has an older Flint', async () => {
+    const { cloud, phone } = await both();
+    await phone.moves.move('gro1', 's-work1', NOW);
+    await later(phone);
+    const mine = cloud.as(ALEX);
+    const { mineId } = (await new PhoneSpaceData(phone.kept.sync, 's-home1').readLink()) ?? {};
+    const read = async () => {
+      const { ref, content } = await mine.read(mineId ?? '');
+      return { ref, text: new TextDecoder().decode(content) };
+    };
+    const { ref, text } = await read();
+    expect(text).toContain('s-work1');
+    // The older one writes it without what it doesn't know.
+    const { moved: _moved, ...rest } = JSON.parse(text) as Record<string, unknown>;
+    void _moved;
+    await mine.write(
+      mineId ?? '',
+      new TextEncoder().encode(`${JSON.stringify(rest, null, 2)}\n`),
+      ref.revision,
+    );
+    const before = (await read()).ref.revision;
+    for (let round = 0; round < 4; round++) await phone.run();
+    expect((await read()).ref.revision).toBe(before);
+    // The phone itself still knows.
+    const own = await new PhoneSpaceData(phone.kept.sync, 's-home1').readMovedAll();
+    expect(own.get('gro1')?.to).toBe('s-work1');
+  });
+
   it('is undone without a trace, and later by hand too', async () => {
     const { phone, pc, sam } = await both();
     await phone.moves.move('gro1', 's-work1', NOW);

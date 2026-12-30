@@ -3621,6 +3621,7 @@ async function start(): Promise<void> {
       development: BUILD !== 'installed',
       busy: (listId) => noteEditors.busy(listId),
       offered: (listId) => sync?.offers(listId) === true,
+      bring: () => void setTimeout(() => void sync?.request(), 1_000),
       log,
       onChange: () => {
         void refreshSharedSpaces().finally(() => mainWindowSend(Channels.mainSpacesChanged));

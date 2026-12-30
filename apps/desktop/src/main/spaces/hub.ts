@@ -17,6 +17,7 @@ import {
   PERSONAL_SPACE,
   readSpaceArchive,
   sharedHash,
+  wholeHash,
   readSpaceFile,
   readSpaceGroups,
   currentPeople,
@@ -163,6 +164,8 @@ export interface SpaceHubOptions {
   readonly onChange: () => void;
   /** D-224 Q5: whether your own drive has that list and brings it here next. */
   readonly offered?: (listId: string) => boolean;
+  /** Its copy in a space went: your own drive's comes now. */
+  readonly bring?: () => void;
   readonly timers?: SpaceTimers;
   readonly now?: () => number;
 }
@@ -293,6 +296,8 @@ export class SpaceHub {
       meta: this.data(space),
       member: async () => (await this.data(space).readLink())?.account.toLowerCase() ?? null,
       ...(this.options.offered && { offered: this.options.offered }),
+      ...(this.options.bring && { bring: this.options.bring }),
+      ownOf: (other) => this.data(other).readOwn(),
     });
   }
 
@@ -424,11 +429,13 @@ export class SpaceHub {
     } catch {
       // (Without it, the list itself has to show that nothing is missing.)
     }
+    const whole = as === id ? this.options.workspace().textElsewhere(id, to, from) : null;
     await this.data(from).noteMoved(id, {
       to,
       at: new Date(this.now()).toISOString(),
       ...(as !== id && { as }),
       ...(was !== undefined && { was }),
+      ...(whole !== null && { all: wholeHash(whole) }),
     });
     this.service.sendOwn(from);
   }
