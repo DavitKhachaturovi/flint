@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SyncView } from './service';
-import { ago, countsLine, explanation, stateLine } from './words';
+import { ago, countsLine, explanation, pausedText, stateLine } from './words';
 
 const NOW = new Date(2026, 2, 10, 11, 20).getTime();
 const view = (change: Partial<SyncView>): SyncView => ({
@@ -71,6 +71,12 @@ describe('sync in words (MOB-13)', () => {
     });
     expect(stateLine(gone, NOW)).toBe('Paused: your lists moved to OneDrive');
     expect(explanation(gone)).toContain('DESKTOP');
+    expect(pausedText({ provider: 'microsoft', device: 'DESKTOP' })).toBe(
+      'Your lists moved to OneDrive on DESKTOP. Sync is paused here.',
+    );
+    expect(pausedText({ provider: 'google', device: '' })).toBe(
+      'Your lists moved to Google Drive. Sync is paused here.',
+    );
   });
 
   it('counts what syncs, and names what waits in a full Drive', () => {

@@ -181,7 +181,14 @@ export class SyncService {
   private devices: readonly SyncDevice[] = [];
   private connectError: string | null = null;
   private signing: SyncProvider | null = null;
-  private move: { done: number; total: number; waits: string | null; tries: number } | null = null;
+  private move: {
+    /** Where this phone moves your lists; null while it goes along with another one's move. */
+    readonly to: SyncProvider | null;
+    done: number;
+    total: number;
+    waits: string | null;
+    tries: number;
+  } | null = null;
   /** Cancel was pressed: until the other devices know, the move is given up. */
   private giveUp = false;
   private switchError: string | null = null;
@@ -223,18 +230,21 @@ export class SyncService {
   private look(): SyncView {
     const { state, report, move } = this;
     const { moving, left } = state;
+    // From the first moment (D-222): the move itself is noted only once this phone's changes are
+    // settled and the new place is looked at, seconds later.
+    const movingTo = move && (moving?.to.provider ?? move.to);
     const provider = this.provider;
     return {
-      phase: this.signing ? 'signing-in' : move ? (moving ? 'moving' : 'syncing') : this.phase,
+      phase: this.signing ? 'signing-in' : move ? (movingTo ? 'moving' : 'syncing') : this.phase,
       provider,
       signingAt: this.signing,
       moving:
-        move && moving
+        move && movingTo
           ? {
-              to: moving.to.provider,
+              to: movingTo,
               done: move.done,
               total: move.total,
-              settled: moving.marked,
+              settled: moving?.marked === true,
               waits: move.waits,
             }
           : null,
@@ -610,8 +620,8 @@ export class SyncService {
   private resting: Promise<void> = Promise.resolve();
   private rest: () => void = () => undefined;
 
-  private beginMove(): void {
-    this.move = { done: 0, total: 0, waits: null, tries: 0 };
+  private beginMove(to: SyncProvider | null): void {
+    this.move = { to, done: 0, total: 0, waits: null, tries: 0 };
     this.giveUp = false;
     this.resting = new Promise((done) => (this.rest = done));
     clearTimeout(this.timers.get('again'));
@@ -760,7 +770,7 @@ export class SyncService {
   private async runMove(account: SyncAccount): Promise<void> {
     const { engine } = this;
     if (this.move || !engine || account.provider === this.provider) return;
-    this.beginMove();
+    this.beginMove(account.provider);
     /** Still this move's to go on with: not disconnected, or signed in again. */
     const goesOn = (): boolean => this.engine === engine;
     // A sync under way finishes first; nothing starts another one while `move` is set.
@@ -812,7 +822,7 @@ export class SyncService {
           await this.dropMove();
           break;
         }
-        this.move = { done, total, waits: why, tries };
+        this.move = { to: account.provider, done, total, waits: why, tries };
         this.rest();
         this.emit();
         await this.pause(delay);
@@ -916,7 +926,7 @@ export class SyncService {
     this.switchOther = false;
     const account = await this.accountAt(moved.provider, other ? null : moved.account);
     if (!account || this.engine !== engine || this.move) return;
-    this.beginMove();
+    this.beginMove(null);
     const goesOn = (): boolean => this.engine === engine;
     await this.running?.catch(() => undefined);
     for (let tries = 1, delay = 1_000; goesOn(); tries++, delay *= 2) {

@@ -1,3 +1,4 @@
+import type { Moved } from '@flint/core/sync';
 import { DRIVE_NAMES, type SyncProvider, type SyncView } from './service';
 
 /** Sync in words (SYNC-01, MOB-13), for every screen that says how it is. */
@@ -82,6 +83,12 @@ export function countsLine(
     ...some(view.syncedGroups.length, 'group'),
   ];
   return words.length === 0 ? 'Nothing yet' : join(words);
+}
+
+/** The message as this phone pauses because another device moved your lists (D-222). */
+export function pausedText({ provider, device }: Pick<Moved, 'provider' | 'device'>): string {
+  const by = device === '' ? '' : ` on ${device}`;
+  return `Your lists moved to ${DRIVE_NAMES[provider]}${by}. Sync is paused here.`;
 }
 
 /** What to do about it, in a sentence; null when the line says it all. */

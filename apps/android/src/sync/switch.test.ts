@@ -173,6 +173,28 @@ describe('one place at a time, on the phone (D-223)', () => {
     }
   });
 
+  it('says that it moves from the first moment after the sign-in, and can be cancelled then', async () => {
+    const drives = cloud();
+    const phone = await Device.open('PHONE', drives, { 'Trip.md': TRIP });
+    const phases: string[] = [];
+    let began: unknown = null;
+    phone.sync.subscribe(() => {
+      const { phase, moving } = phone.sync.view;
+      phases.push(phase);
+      if (began !== null || moving === null) return;
+      began = moving;
+      phone.sync.cancelSwitch();
+    });
+    await phone.sync.switchTo('microsoft');
+    await phone.run();
+    expect(began).toMatchObject({ to: 'microsoft', total: 0, settled: false });
+    const first = phases.indexOf('moving');
+    expect(first).toBeGreaterThan(phases.lastIndexOf('signing-in'));
+    expect(phases.slice(phases.lastIndexOf('signing-in'), first)).not.toContain('syncing');
+    expect(phone.sync.view).toMatchObject({ phase: 'synced', provider: 'google', moving: null });
+    expect(phone.text).toBe(TRIP);
+  });
+
   it('goes back again, and keeps no sign-in it doesn’t need', async () => {
     const drives = cloud();
     const phone = await Device.open('PHONE', drives, { 'Trip.md': TRIP });

@@ -12,10 +12,11 @@ import {
   type ReactNode,
 } from 'react';
 import { AppState } from 'react-native';
-import { appState } from './app-state';
+import { appState, saveAppState } from './app-state';
 import { openFlint, type OpenFlint } from './open-flint';
 import { applyReminderActions, syncReminders } from './reminders';
 import { syncInBackground } from './sync/background';
+import { pausedText } from './sync/words';
 import type { SyncService, SyncView } from './sync/service';
 import { NameProblem, type Done, type Workspace } from './workspace/workspace';
 
@@ -24,6 +25,8 @@ export interface Notice {
   readonly id: number;
   readonly text: string;
   readonly undo: boolean;
+  /** What can be done about it, in Undo's place; it stays longer then. */
+  readonly way?: { readonly label: string; readonly run: () => void };
 }
 
 interface Flint {
@@ -47,6 +50,8 @@ interface Flint {
 export const FlintContext = createContext<Flint | null>(null);
 /** MOB-10: about 5 seconds. */
 const NOTICE_MS = 5_000;
+/** One with something to decide. */
+const CHOICE_MS = 12_000;
 
 export function useFlint(): Flint {
   const flint = useContext(FlintContext);
@@ -92,9 +97,35 @@ function Running({
   const [notice, setNotice] = useState<Notice | null>(null);
   const notices = useRef(0);
 
-  const say = useCallback((text: string, undo: boolean): void => {
-    setNotice({ id: ++notices.current, text, undo });
+  const say = useCallback((text: string, undo: boolean, way?: Notice['way']): void => {
+    setNotice({ id: ++notices.current, text, undo, ...(way && { way }) });
   }, []);
+
+  // SYNC-01, D-222: another device moved your lists, so this phone pauses: said once for each move,
+  // when Flint can be seen. The cloud's "!" stays.
+  const pausedBy = syncView.phase === 'moved' ? syncView.moved : null;
+  const pausedKey = pausedBy && `${pausedBy.provider} ${pausedBy.account} ${pausedBy.at}`;
+  useEffect(() => {
+    if (!pausedBy || pausedKey === null || appState().toldMoved === pausedKey) return undefined;
+    const tell = (): void => {
+      if (AppState.currentState !== 'active' || appState().toldMoved === pausedKey) return;
+      saveAppState({ toldMoved: pausedKey });
+      say(pausedText(pausedBy), false, {
+        label: 'Switch too',
+        run: () => {
+          setNotice(null);
+          void sync.follow().then(() => {
+            const { switchError } = sync.view;
+            if (switchError !== null) say(switchError, false);
+          });
+        },
+      });
+    };
+    tell();
+    const state = AppState.addEventListener('change', tell);
+    return () => state.remove();
+    // (`pausedBy` is a new object with every sync; its key says whether it is another move.)
+  }, [pausedKey]);
 
   // Sync knows whether Flint is in front, and goes on in the background while something syncs.
   useEffect(() => {
@@ -145,7 +176,7 @@ function Running({
 
   useEffect(() => {
     if (!notice) return undefined;
-    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+    const timer = setTimeout(() => setNotice(null), notice.way ? CHOICE_MS : NOTICE_MS);
     return () => clearTimeout(timer);
   }, [notice]);
 

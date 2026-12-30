@@ -53,6 +53,8 @@ export interface AppState {
   readonly draftNote?: { readonly id: string | null } | null;
   /** Where notes and tasks' notes were left, the last one last (D-218). */
   readonly spots?: readonly (readonly [key: string, line: number, offset: number])[];
+  /** The last move of your lists by another device that this phone told about (D-222). */
+  readonly toldMoved?: string;
   /** The newest release seen, and when it was looked for (MOB-12). */
   readonly newest?: { readonly version: string; readonly at: number };
 }

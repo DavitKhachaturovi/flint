@@ -15,7 +15,7 @@ export function UndoBar(props: { readonly bottom: number }): ReactElement | null
         <Animated.Text
           key={notice?.id}
           entering={FadeIn.duration(duration.fast)}
-          numberOfLines={2}
+          numberOfLines={3}
           style={styles.text}
         >
           {notice?.text}
@@ -23,10 +23,12 @@ export function UndoBar(props: { readonly bottom: number }): ReactElement | null
         <Pressable
           accessibilityRole="button"
           hitSlop={6}
-          onPress={notice?.undo ? undo : dismiss}
+          onPress={notice?.undo ? undo : (notice?.way?.run ?? dismiss)}
           style={({ pressed }) => [styles.action, pressed && styles.pressed]}
         >
-          <Text style={styles.actionText}>{notice?.undo ? 'Undo' : 'OK'}</Text>
+          <Text style={styles.actionText}>
+            {notice?.undo ? 'Undo' : (notice?.way?.label ?? 'OK')}
+          </Text>
         </Pressable>
       </View>
     </Come>
