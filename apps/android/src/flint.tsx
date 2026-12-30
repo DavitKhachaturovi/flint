@@ -17,6 +17,7 @@ import { appState, saveAppState } from './app-state';
 import { openFlint, type OpenFlint } from './open-flint';
 import { applyReminderActions, syncReminders } from './reminders';
 import type { Accounts } from './spaces/accounts';
+import type { SpaceMoves } from './spaces/moves';
 import type { PhoneSpaces } from './spaces/spaces';
 import { syncInBackground } from './sync/background';
 import type { MobileChoice, MobileData, MobileView } from './sync/mobile-data';
@@ -40,6 +41,7 @@ interface Flint {
   /** The accounts and spaces of this phone (SPACE-11, D-224). */
   readonly accounts: Accounts;
   readonly spaces: PhoneSpaces;
+  readonly moves: SpaceMoves;
   /** What syncs on mobile data (D-224 Q3). */
   readonly mobile: MobileData;
   readonly mobileView: MobileView;
@@ -105,6 +107,7 @@ function Running({
   sync,
   accounts,
   spaces,
+  moves,
   mobile,
   chooseMobile,
   setFront,
@@ -218,6 +221,7 @@ function Running({
       syncView,
       accounts,
       spaces,
+      moves,
       mobile,
       mobileView,
       chooseMobile,
@@ -250,6 +254,7 @@ function Running({
     syncView,
     accounts,
     spaces,
+    moves,
     mobile,
     mobileView,
     chooseMobile,

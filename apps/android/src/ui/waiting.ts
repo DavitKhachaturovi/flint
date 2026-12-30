@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useFlint } from '../flint';
 import { linkFolder } from './space-folder';
 
-const megabytes = (bytes: number): string => {
+export const megabytes = (bytes: number): string => {
   const size = bytes / 1_048_576;
   return size < 1 ? 'under 1 MB' : `${size < 10 ? size.toFixed(1) : Math.round(size)} MB`;
 };

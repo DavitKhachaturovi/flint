@@ -108,7 +108,7 @@ type Mode = 'tasks' | 'note';
 
 interface Loaded {
   /** Whose it is (SPACE-11): its file is in that space's folder. */
-  readonly space: Space;
+  space: Space;
   name: string;
   file: ListFile;
   /** Last written, epoch ms (LIST-06, Recently edited). */
@@ -217,6 +217,8 @@ export class Workspace {
   private lastUndo: Undo | null = null;
   /** The file whose whole text the last undo puts back: over a sync's changes it must not. */
   private undoText: ListFile | null = null;
+  /** The Undo of a move between spaces, until something else is done (`SpaceMoves`). */
+  private wayBack: (() => Promise<void>) | null = null;
   /** TASK-06: where a completed task was, for un-checking it in this session. */
   private readonly completedAfter = new Map<string, string | null>();
   private queue: Promise<unknown> = Promise.resolve();
@@ -701,6 +703,7 @@ export class Workspace {
     const start = (): Promise<T> => {
       if (by === 'user') {
         this.undoText = null;
+        this.wayBack = null;
         this.ownChanges++;
       }
       return work();
@@ -786,7 +789,14 @@ export class Workspace {
   }
 
   /** Undoes the last change, once; false when there is none. */
-  undo(now: Date): Promise<boolean> {
+  async undo(now: Date): Promise<boolean> {
+    const { wayBack } = this;
+    if (wayBack) {
+      // (Outside the queue: sync may have to finish something that waits for it.)
+      this.wayBack = null;
+      await wayBack();
+      return true;
+    }
     return this.run(async () => {
       const undo = this.lastUndo;
       if (!undo) return false;
@@ -1649,6 +1659,147 @@ export class Workspace {
       };
       return { ...done, listId: id, key: null };
     });
+  }
+
+  // ── Moving between spaces (SPACE-07; `SpaceMoves` does what sync needs around it) ──
+
+  /** Lists that just came into a space: its rounds wait until their Undo is gone. */
+  readonly arriving = new Map<string, { readonly space: string; readonly due: number }>();
+
+  has(id: string): boolean {
+    return this.lists.some((list) => this.idOf(list) === id);
+  }
+
+  /** Why a list or note can't move to that space; null: it can. */
+  moveProblem(id: string, to: string): string | null {
+    const list = this.lists.find((each) => this.idOf(each) === id);
+    if (!list) return 'That list is gone';
+    const target = this.all.find((each) => each.id === to);
+    if (!target) return 'That space is gone';
+    if (id === INBOX) return 'Inbox stays in Personal';
+    if (this.isQuick(list)) return 'Give it a name first, so it is a note';
+    if (id.startsWith('file:')) return 'Change something in it first, so Flint knows it';
+    if (list.file.readOnly !== null) return 'It can’t be changed on this phone';
+    if (this.nameProblem(list.name, id, to) !== null)
+      return `${target.own ? 'Personal' : target.name} has one named ${list.name}`;
+    return null;
+  }
+
+  /** What goes along: its open and completed tasks, and its pictures and files that are here. */
+  async moveContents(id: string): Promise<{
+    readonly mode: Mode;
+    readonly tasks: number;
+    readonly files: number;
+    readonly bytes: number;
+  }> {
+    const list = this.find(id);
+    const { document } = list.file;
+    const names = attachmentNames(serializeDocument(document));
+    const sizes = await Promise.all(
+      names.map((name) => {
+        const path = this.attachment(name);
+        return path === null ? Promise.resolve(null) : list.space.files.size(path);
+      }),
+    );
+    const here = sizes.flatMap((size) => (size === null ? [] : [size]));
+    const mode = this.modeOf(list);
+    return {
+      mode,
+      tasks: mode === 'note' ? 0 : [...allTasks(document)].length,
+      files: here.length,
+      bytes: here.reduce((sum, size) => sum + size, 0),
+    };
+  }
+
+  /**
+   * Its file goes to that space's folder, with its pictures, its times and its place at the end of
+   * the order; Undo brings it back to where it was. `fresh`: with new IDs (D-190 Q15). `undo` gets
+   * the way back, to do around it what sync needs.
+   */
+  moveToSpace(
+    id: string,
+    to: string,
+    now: Date,
+    options: {
+      readonly fresh?: boolean;
+      readonly undo?: (movedId: string, back: () => Promise<void>) => Promise<void>;
+    } = {},
+  ): Promise<Done | null> {
+    return this.run(async () => {
+      const problem = this.moveProblem(id, to);
+      if (problem !== null) throw new NameProblem(problem);
+      const list = this.find(id);
+      const [from, target] = [list.space, this.space(to)];
+      const order = this.arranged(from);
+      const wasLocked = this.lockedNote(list);
+      const text = serializeDocument(list.file.document);
+      await this.carry(text, from, target);
+      await this.intoSpace(list, target);
+      let movedId = id;
+      if (options.fresh) {
+        const made = new Set<string>();
+        const fresh = (): string => {
+          const next = generateId((taken) => made.has(taken) || this.isTaken(taken));
+          made.add(next);
+          return next;
+        };
+        movedId = fresh();
+        const copy = duplicateDocument(list.file.document, movedId, fresh);
+        await this.files.write(list.file.path, copy);
+        list.file = await ListFile.open(this.files, list.file.path);
+        target.meta.seen([...made], now);
+        const waits = this.arriving.get(id);
+        this.arriving.delete(id);
+        if (waits) this.arriving.set(movedId, waits);
+      }
+      // (A lock would seem to keep the others out, D-216; the question said that it comes off.)
+      if (wasLocked && !target.own) this.locks.set(id, false, now);
+      const back = async (): Promise<void> => {
+        await this.run(async () => {
+          const current = this.lists.find((each) => this.idOf(each) === movedId);
+          if (current?.space !== target || !this.all.includes(from)) return;
+          if (this.nameProblem(current.name, movedId, from.id) !== null)
+            throw new Error('that name is taken now');
+          await this.intoSpace(current, from);
+          from.sidebar.setItems(
+            order.map((item) =>
+              item.kind === 'group'
+                ? { ...item, lists: item.lists.map((each) => (each === id ? movedId : each)) }
+                : item.id === id
+                  ? { ...item, id: movedId }
+                  : item,
+            ),
+          );
+          if (wasLocked && !target.own) this.locks.set(movedId, true, new Date());
+        });
+      };
+      this.lastUndo = null;
+      this.wayBack = () => (options.undo ? options.undo(movedId, back) : back());
+      const name = target.own ? 'Personal' : target.name;
+      return { label: `Moved to ${name}`, listId: movedId, key: null };
+    });
+  }
+
+  /** Its pictures and files, ahead of it: a large one takes a while. */
+  async carryTo(id: string, to: string): Promise<void> {
+    const list = this.find(id);
+    await this.carry(serializeDocument(list.file.document), list.space, this.space(to));
+  }
+
+  /** Its file, and what is known of its times, in another space's folder; never over a file. */
+  private async intoSpace(list: Loaded, target: Space): Promise<void> {
+    const ids = [this.idOf(list), ...[...allTasks(list.file.document)].map(({ task }) => task.key)];
+    const path = target.path(`${list.name}.md`);
+    if ((await this.files.read(path)).kind !== 'missing')
+      throw new NameProblem('A list with that name exists');
+    await this.files.rename(list.file.path, path);
+    const { meta } = list.space;
+    list.space = target;
+    list.file = await ListFile.open(this.files, path);
+    for (const id of ids) {
+      const times = meta.times(id);
+      if (times) target.meta.adopt(id, times);
+    }
   }
 
   duplicateList(id: string, now: Date): Promise<Done> {

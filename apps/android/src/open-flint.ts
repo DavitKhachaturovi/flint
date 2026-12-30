@@ -14,6 +14,7 @@ import { phoneCodec, phoneFiles, phoneHash, syncFiles } from '../modules/flint-f
 import { flintSystem } from '../modules/flint-system';
 import { appState, saveAppState } from './app-state';
 import { Accounts } from './spaces/accounts';
+import { SpaceMoves } from './spaces/moves';
 import { PhoneSpaces } from './spaces/spaces';
 import { googleDrive, signInToGoogle } from './sync/google';
 import { microsoft } from './sync/microsoft';
@@ -30,6 +31,8 @@ export interface OpenFlint {
   /** The accounts whose spaces are here (D-224). */
   readonly accounts: Accounts;
   readonly spaces: PhoneSpaces;
+  /** Lists and notes from one space into another (SPACE-07). */
+  readonly moves: SpaceMoves;
   /** What syncs on mobile data (D-224 Q3). */
   readonly mobile: MobileData;
   readonly chooseMobile: (choice: MobileChoice) => void;
@@ -185,6 +188,7 @@ async function open(): Promise<OpenFlint> {
     sync,
     accounts,
     spaces,
+    moves: new SpaceMoves({ workspace, files: syncFiles, sync, spaces }),
     mobile,
     chooseMobile: (choice) => goOn(mobile.choose(choice)),
     started,

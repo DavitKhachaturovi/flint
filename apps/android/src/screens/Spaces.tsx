@@ -1,17 +1,18 @@
 import type { SpaceOffer } from '@flint/core/space-sync';
 import { PERSONAL_SPACE } from '@flint/core/spaces';
-import { useState, type ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { tick, useFlint } from '../flint';
 import { driveOf, spaceLine, switcherLine, withPeople } from '../spaces/words';
 import { DRIVE_NAMES } from '../sync/service';
 import { join } from '../sync/words';
 import { color, font, radius, size } from '../theme';
-import { Icon } from '../ui/icons';
+import { Icon, type IconName } from '../ui/icons';
 import { Button } from '../ui/parts';
 import { Come, Rows } from '../ui/presence';
 import { Sheet } from '../ui/Sheet';
 import { SpaceLetter } from '../ui/SpaceLetter';
+import { megabytes } from '../ui/waiting';
 
 /** Whether there is anything to switch between: without it the tabs keep their names. */
 export function useSpaces(): {
@@ -40,6 +41,122 @@ export function useDeleteText(): (ids: readonly string[], one: boolean) => strin
         : 'What is synced goes on all your devices. They go to Trash for 30 days.';
     return `${it} to Trash for 30 days.`;
   };
+}
+
+/** SPACE-07: where a list or note can go: your own lists, or another space. */
+export function MoveToSpaceSheet(props: {
+  readonly id: string;
+  readonly name: string;
+  /** To a space others are in, or out of one: asked first (`MoveQuestion`). */
+  readonly onAsk: (to: string) => void;
+  readonly onMove: (to: string) => void;
+  readonly onClose: () => void;
+}): ReactElement {
+  const { workspace, spaces, moves } = useFlint();
+  const from = workspace.spaceOf(props.id);
+  const targets = workspace.spaces().filter(({ id }) => id !== from);
+  return (
+    <Sheet label="Move to a space" onClose={props.onClose}>
+      <Text numberOfLines={2} style={styles.title}>
+        Move “{props.name}” to
+      </Text>
+      <ScrollView style={styles.list}>
+        {targets.map(({ id, name }) => {
+          const problem = moves.problem(props.id, id);
+          const { to, from: left } = moves.plan(props.id, id);
+          const own = id === PERSONAL_SPACE;
+          return (
+            <SpaceRow
+              key={id}
+              name={own ? null : name}
+              title={own ? 'Personal' : name}
+              detail={
+                problem ??
+                (to.people.length > 0
+                  ? `Shares it with ${join(to.people)}`
+                  : own
+                    ? 'Only you'
+                    : withPeople(spaces.view.find((each) => each.id === id)?.people ?? []))
+              }
+              {...(problem === null && {
+                onPress: () =>
+                  to.people.length > 0 || left.people.length > 0 || workspace.isLocked(props.id)
+                    ? props.onAsk(id)
+                    : props.onMove(id),
+              })}
+            />
+          );
+        })}
+      </ScrollView>
+    </Sheet>
+  );
+}
+
+/** Before a move that others see: who gets it, or who keeps a copy (mockup 24, screen 7). */
+export function MoveQuestion(props: {
+  readonly id: string;
+  readonly name: string;
+  readonly to: string;
+  readonly onMove: () => void;
+  readonly onClose: () => void;
+}): ReactElement {
+  const { workspace, moves } = useFlint();
+  const [plan] = useState(() => moves.plan(props.id, props.to));
+  const [locked] = useState(() => workspace.isLocked(props.id));
+  const [what, setWhat] = useState<Awaited<ReturnType<typeof workspace.moveContents>> | null>(null);
+  useEffect(() => {
+    workspace.moveContents(props.id).then(setWhat, () => undefined);
+  }, [props.id, workspace]);
+  const { to, from } = plan;
+  const shares = to.people.length > 0;
+  const its =
+    what === null || what.mode === 'note'
+      ? 'it'
+      : what.tasks === 1
+        ? 'its 1 task'
+        : `its ${what.tasks} tasks`;
+  const files =
+    what === null || what.files === 0
+      ? ''
+      : `, and ${to.people.length === 1 ? 'gets' : 'get'} its ${
+          what.files === 1 ? 'picture or file' : `${what.files} pictures and files`
+        } (${megabytes(what.bytes)})`;
+  const fact = (icon: IconName, text: string): ReactElement => (
+    <View style={styles.fact}>
+      <Icon name={icon} size={18} color={color.textIcon} />
+      <Text style={styles.factText}>{text}</Text>
+    </View>
+  );
+  return (
+    <Sheet label="Move to a space" onClose={props.onClose}>
+      <Text style={styles.title}>
+        {shares
+          ? `Share “${props.name}” with ${join(to.people)}?`
+          : from.people.length > 0
+            ? `Take “${props.name}” out of ${from.name}?`
+            : `Move “${props.name}” to ${to.name}?`}
+      </Text>
+      <View style={styles.facts}>
+        {fact('folder', `It moves from ${from.name} into ${to.name}.`)}
+        {shares && fact('person', `${join(to.people)} can see, change and delete ${its}${files}.`)}
+        {from.people.length > 0 &&
+          fact(
+            'cloudOff',
+            from.people.length === 1
+              ? `${join(from.people)} keeps their copy, which stops syncing.`
+              : `${join(from.people)} keep their copies, which stop syncing.`,
+          )}
+        {locked && fact('lockOpen', 'Its lock comes off: in a space it would hide nothing.')}
+        {shares && fact('bell', 'Your pins and reminders in it stay yours.')}
+      </View>
+      <Button
+        primary
+        label={shares ? 'Move and share' : from.people.length > 0 ? 'Move out' : 'Move'}
+        onPress={props.onMove}
+      />
+      <Button label="Cancel" onPress={props.onClose} />
+    </Sheet>
+  );
 }
 
 /** Under the title: who is in the space, and how its sync is (mockup 24, screen 1). */
@@ -188,6 +305,15 @@ const styles = StyleSheet.create({
   dim: { opacity: 0.6 },
   lineText: { fontFamily: font.regular, fontSize: 13, color: color.textSecondary },
   wrong: { color: color.textHighlight },
+  facts: { gap: 6, paddingBottom: 4 },
+  fact: { flexDirection: 'row', gap: 12, paddingVertical: 3 },
+  factText: {
+    flex: 1,
+    fontFamily: font.regular,
+    fontSize: 15,
+    lineHeight: 22,
+    color: color.textSecondary,
+  },
   title: { fontFamily: font.semibold, fontSize: 17, color: color.textHighlight },
   list: { maxHeight: 460, marginHorizontal: -6 },
   row: {

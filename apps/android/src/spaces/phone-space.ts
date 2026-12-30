@@ -5,6 +5,7 @@ import {
   readSpaceGroups,
   readSpaceItems,
   windowsKeys,
+  withUnshared,
   writeSpaceFile,
   writeSpaceGroups,
   writeSpaceItems,
@@ -76,6 +77,17 @@ export class PhoneSpace implements LocalSpace {
       out.set(name, text);
       this.seen.set(keyOf(name), text);
     }
+    // SPACE-07: one that just came in isn't shared, and one that left doesn't read as deleted, while
+    // Undo may still bring it back: the round waits.
+    const now = this.now().getTime();
+    for (const [id, { space: there, due }] of workspace.arriving) {
+      if (due <= now) workspace.arriving.delete(id);
+      else if (there === space && present.has(id))
+        throw new SpaceFolderError('waiting', 'a list moved into the space is still undoable');
+    }
+    for (const [id, due] of await this.options.data.readUnsharing())
+      if (due > now && !present.has(id))
+        throw new SpaceFolderError('waiting', 'a list moved out of the space is still undoable');
     const kept = new Map([...detached].filter(([id]) => present.has(id)));
     if (kept.size !== detached.size) await this.options.data.writeDetached(kept);
     return out;
@@ -96,11 +108,43 @@ export class PhoneSpace implements LocalSpace {
     }
     out.set('groups.json', writeSpaceGroups(workspace.syncGroups(space)));
     out.set('items.json', writeSpaceItems(workspace.spaceItems(space)));
+    await this.recordUnshared();
     for (const name of ['removed.json', 'compat.json', 'people.json'] as const) {
       const kept = await data.readMeta(name);
       if (kept !== null) out.set(name, kept);
     }
     return out;
+  }
+
+  /**
+   * D-190 Q15: lists moved out of the space here go into its `removed.json` (kept here first, so the
+   * record survives a round that fails): the others keep their copies. One Undo brought back is
+   * forgotten.
+   */
+  private async recordUnshared(): Promise<void> {
+    const { data } = this.options;
+    const unsharing = await data.readUnsharing();
+    if (unsharing.size === 0) return;
+    const { workspace, space } = this.here;
+    const now = this.now().getTime();
+    const waiting = new Map<string, number>();
+    let removed = (await data.readMeta('removed.json')) ?? undefined;
+    let recorded = false;
+    for (const [id, due] of unsharing) {
+      if (workspace.has(id) && workspace.spaceOf(id) === space) continue;
+      if (due > now) {
+        waiting.set(id, due);
+        continue;
+      }
+      const member = (await data.readLink())?.account;
+      // Never without its record: it would read as deleted for everyone.
+      if (member === undefined)
+        throw new SpaceFolderError('waiting', 'a list moved out waits for its account');
+      removed = withUnshared(removed, [id], member, due);
+      recorded = true;
+    }
+    if (recorded && removed !== undefined) await data.writeMeta('removed.json', removed);
+    if (waiting.size !== unsharing.size) await data.writeUnsharing(waiting);
   }
 
   async changedSince(name: string, text: string): Promise<boolean> {

@@ -11,11 +11,16 @@ import {
   type ZipCodec,
 } from '@flint/core/spaces';
 import type { SpaceTimers } from '@flint/core/space-sync';
+import { FakeDrive } from '@flint/core/sync';
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { MemoryFiles } from '../workspace/memory-files';
 import { Workspace } from '../workspace/workspace';
 import { PhoneSpaceData } from './space-data';
+import { SyncService } from '../sync/service';
+import { PhoneSide } from '../sync/side';
+import { SyncStore } from '../sync/store';
+import { MOVE_UNDO_MS, SpaceMoves } from './moves';
 import { PhoneSpaces } from './spaces';
 
 /** Spaces on the phone, with several devices and people (SPACE-02, SPACE-11, D-224). */
@@ -48,6 +53,10 @@ const nothing = (): Kept => ({
   sync: new MemoryFiles(),
 });
 
+/** How long after `NOW` it is: Undo's time passes when a test says so. */
+const clock = { ahead: 0 };
+beforeEach(() => void (clock.ahead = 0));
+
 /** One device: its files outlive the app. */
 class Device {
   readonly flint: Workspace;
@@ -58,6 +67,9 @@ class Device {
   readonly typing = new Set<string>();
   /** On mobile data: what may go (D-224 Q3). */
   may = { run: true, carry: true };
+  readonly moves: SpaceMoves;
+  /** What its own lists' sync was told about moves. */
+  readonly told: string[] = [];
   private readonly who: string;
 
   private constructor(
@@ -92,7 +104,22 @@ class Device {
       mayRun: () => this.may.run,
       mayCarry: () => this.may.carry,
       timers: still,
-      now: () => NOW.getTime(),
+      now: () => NOW.getTime() + clock.ahead,
+    });
+    this.moves = new SpaceMoves({
+      workspace: flint,
+      files: kept.sync,
+      spaces: this.spaces,
+      sync: {
+        busyMoving: false,
+        stopBeforeMove: (id) => {
+          this.told.push(`stop ${id}, in ${flint.spaceOf(id)}`);
+          return Promise.resolve(true);
+        },
+        afterMove: (id, was, here) =>
+          void this.told.push(`after ${id}: ${was && here ? 'syncs again' : 'left'}`),
+      },
+      now: () => NOW.getTime() + clock.ahead,
     });
   }
 
@@ -450,6 +477,276 @@ describe('spaces on the phone (SPACE-11, D-224)', () => {
         // Nothing of the space ever reached anyone's own lists.
         for (const device of devices)
           expect(device.flint.syncEntries().map(({ listId }) => listId)).toEqual(['inbox']);
+      }),
+      { numRuns: Math.max(60, Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 2000) / 20)) },
+    );
+  }, 120_000);
+});
+
+describe('moving a list between spaces (SPACE-07, D-224 Q4)', () => {
+  const PLANS = list(
+    'pla1',
+    '- [ ] Boat [pinned:: true] [id:: bo01]\n    ![](attachments/boat.png)\n',
+  );
+  /** Alex's phone and PC, and Sam's PC, with "Home"; "Plans" is in the phone's own lists. */
+  const three = async () => {
+    const { cloud, pc, linked } = await home([SAM]);
+    const sam = await linked('SAM-PC', SAM);
+    const kept = nothing();
+    kept.flint.set('Plans.md', PLANS);
+    kept.flint.bytes.set('attachments/boat.png', new Uint8Array([1, 2, 3]));
+    const phone = await Device.open('PHONE', cloud, ALEX, kept);
+    const [offer] = phone.spaces.offers;
+    if (offer) await phone.spaces.add(offer);
+    return { cloud, pc, sam, phone, kept };
+  };
+  const inTrash = (device: Device): string[] =>
+    [...device.kept.flint.texts.keys()].filter((path) => path.includes('/trash/'));
+  const personal = (device: Device): string[] =>
+    device.flint.listsView().items.map((item) => (item.kind === 'list' ? item.list.name : ''));
+
+  it('shares it once Undo is gone, with its pictures and without your pins', async () => {
+    const { pc, sam, phone } = await three();
+    const done = await phone.moves.move('pla1', 's-home1', NOW);
+    expect(done).toMatchObject({ listId: 'pla1', label: 'Shared with Sam · in Home' });
+    expect(phone.told).toEqual(['stop pla1, in personal', 'after pla1: left']);
+    await settle(phone, sam);
+    expect(sam.names()).toEqual(['Groceries']);
+    clock.ahead = MOVE_UNDO_MS;
+    await settle(phone, sam, pc);
+    expect(sam.names()).toEqual(['Groceries', 'Plans']);
+    expect(sam.text('Plans')).toContain('Boat');
+    expect(sam.text('Plans')).not.toContain('pinned');
+    expect(sam.kept.flint.bytes.has('Spaces/Home/attachments/boat.png')).toBe(true);
+    expect(pc.text('Plans')).toContain('pinned');
+    expect(personal(phone)).toEqual([]);
+  });
+
+  it('reaches nobody when it is undone, and syncs with your own lists again', async () => {
+    const { sam, phone } = await three();
+    await phone.moves.move('pla1', 's-home1', NOW);
+    // (A round that was asked for meanwhile, too.)
+    await phone.run();
+    expect(await phone.flint.undo(NOW)).toBe(true);
+    expect(phone.told.at(-1)).toBe('after pla1: syncs again');
+    expect(phone.kept.flint.texts.get('Plans.md')).toBe(PLANS);
+    clock.ahead = 10 * MOVE_UNDO_MS;
+    await settle(phone, sam);
+    expect(sam.names()).toEqual(['Groceries']);
+    expect(phone.names()).toEqual(['Groceries']);
+    // As if it had never been there: moved in again, it is the same list.
+    expect((await phone.moves.move('pla1', 's-home1', NOW))?.listId).toBe('pla1');
+  });
+
+  it('is finished at the next start when Android closed Flint while it waited', async () => {
+    const { cloud, sam, phone, kept } = await three();
+    await phone.moves.move('pla1', 's-home1', NOW);
+    clock.ahead = MOVE_UNDO_MS;
+    const again = await Device.open('PHONE', cloud, ALEX, kept);
+    await settle(again, sam);
+    expect(sam.names()).toEqual(['Groceries', 'Plans']);
+    await again.moves.move('gro1', 'personal', NOW);
+    clock.ahead += MOVE_UNDO_MS;
+    const third = await Device.open('PHONE', cloud, ALEX, kept);
+    await settle(third, sam);
+    // Taken out: Sam keeps a copy, and nothing went to anyone's Trash.
+    expect(sam.text()).toContain('Milk');
+    expect([...inTrash(sam), ...inTrash(third)]).toEqual([]);
+  });
+
+  it('leaves the others their copies when it is taken out, once Undo is gone', async () => {
+    const { pc, sam, phone } = await three();
+    await phone.moves.move('gro1', 'personal', NOW);
+    expect(phone.kept.flint.texts.get('Groceries.md')).toContain('Milk');
+    await settle(phone, sam);
+    await sam.flint.capture('Tea', 'gro1', NOW);
+    clock.ahead = MOVE_UNDO_MS;
+    await settle(phone, sam, pc);
+    for (const device of [sam, pc]) {
+      expect(device.text()).toContain('Milk');
+      expect(inTrash(device)).toEqual([]);
+    }
+    // It no longer syncs: what one of them adds stays with them.
+    await sam.flint.capture('Rice', 'gro1', NOW);
+    await settle(sam, phone, pc);
+    expect(phone.kept.flint.texts.get('Groceries.md')).not.toContain('Rice');
+    // Back in the space it is a fresh list beside their copies.
+    const back = await phone.moves.move('gro1', 's-home1', NOW);
+    expect(back?.listId).not.toBe('gro1');
+    clock.ahead += MOVE_UNDO_MS;
+    await settle(phone, sam);
+    expect(sam.flint.listInfos().map(({ id }) => id)).toEqual(
+      expect.arrayContaining(['gro1', back?.listId]),
+    );
+  });
+
+  it('takes nothing out for the others when that is undone', async () => {
+    const { sam, phone } = await three();
+    await phone.moves.move('gro1', 'personal', NOW);
+    await phone.run();
+    await phone.flint.undo(NOW);
+    clock.ahead = MOVE_UNDO_MS;
+    await sam.flint.capture('Tea', 'gro1', NOW);
+    await settle(phone, sam);
+    expect(phone.text()).toContain('Tea');
+    expect(phone.names()).toEqual(['Groceries']);
+  });
+
+  it('refuses what can’t move, and changes nothing', async () => {
+    const { phone } = await three();
+    await phone.flint.newList('Groceries', 'tasks', NOW);
+    const own = phone.flint.listInfos().find((each) => each.name === 'Groceries' && !each.space);
+    const before = JSON.stringify([...phone.kept.flint.texts]);
+    const problems = [
+      phone.moves.problem('inbox', 's-home1'),
+      phone.moves.problem(own?.id ?? '', 's-home1'),
+    ];
+    expect(problems).toEqual(['Inbox stays in Personal', 'Home has one named Groceries']);
+    await expect(phone.moves.move(own?.id ?? '', 's-home1', NOW)).rejects.toThrow('Home has one');
+    expect(JSON.stringify([...phone.kept.flint.texts])).toBe(before);
+    expect(phone.told).toEqual([]);
+  });
+
+  it('takes a lock off on the way into a space, and Undo puts it back', async () => {
+    const { phone } = await three();
+    const { listId } = await phone.flint.newList('Diary', 'note', NOW);
+    await phone.flint.lockNote(listId, true, NOW);
+    await phone.moves.move(listId, 's-home1', NOW);
+    expect(phone.flint.isLocked(listId)).toBe(false);
+    await phone.flint.undo(NOW);
+    expect(phone.flint.isLocked(listId)).toBe(true);
+  });
+
+  it('never reads as deleted in your own sync, on the phone or on your PC', async () => {
+    const { phone } = await three();
+    const drive = new FakeDrive();
+    const own = async (device: Device): Promise<SyncService> => {
+      const service = new SyncService({
+        store: new SyncStore(device.kept.sync),
+        local: new PhoneSide({ workspace: device.flint, device: 'x', typing: () => false }),
+        places: {
+          google: { drive: () => drive.as(), signIn: () => Promise.resolve(ALEX) },
+          microsoft: { drive: () => drive.as(), signIn: () => Promise.resolve(null) },
+        },
+        folderName: 'Flint',
+        app: { name: 'Flint for Android', version: '1.4.0' },
+      });
+      await service.load();
+      await service.connect();
+      await service.setMode('everything');
+      await service.request();
+      return service;
+    };
+    const sync = await own(phone);
+    const pc = await Device.open('PC2', new FakeSpaceStore(), ALEX);
+    const pcSync = await own(pc);
+    expect(personal(pc)).toContain('Plans');
+    const moves = new SpaceMoves({
+      workspace: phone.flint,
+      files: phone.kept.sync,
+      spaces: phone.spaces,
+      sync,
+    });
+    // A run is under way while it moves.
+    const running = sync.request();
+    await moves.move('pla1', 's-home1', NOW);
+    await running;
+    for (let round = 0; round < 3; round++) await Promise.all([sync.request(), pcSync.request()]);
+    expect(personal(pc)).toContain('Plans');
+    expect([...inTrash(pc), ...inTrash(phone)]).toEqual([]);
+    expect(drive.contents().has('Plans')).toBe(true);
+    expect(personal(phone)).not.toContain('Plans');
+    // Undone, it syncs as before.
+    await phone.flint.undo(NOW);
+    await phone.flint.capture('Sails', 'pla1', NOW);
+    for (let round = 0; round < 3; round++) await Promise.all([sync.request(), pcSync.request()]);
+    expect(pc.kept.flint.texts.get('Plans.md')).toContain('Sails');
+    sync.setFront(false);
+  });
+
+  it('loses nothing anyone saw, and shares nothing undone, whatever happens (random)', async () => {
+    const step = fc.record({
+      who: fc.nat(2),
+      kind: fc.constantFrom('in', 'out', 'undo', 'add', 'wait', 'round', 'cut', 'closed'),
+      n: fc.nat(6),
+    });
+    await fc.assert(
+      fc.asyncProperty(fc.array(step, { maxLength: 18 }), async (steps) => {
+        clock.ahead = 0;
+        const { cloud, pc, linked } = await home([SAM]);
+        const sam = await linked('SAM-PC', SAM);
+        const phone = await Device.open('PHONE', cloud);
+        const [offer] = phone.spaces.offers;
+        if (offer) await phone.spaces.add(offer);
+        const devices = [phone, pc, sam];
+        const people = [ALEX, ALEX, SAM];
+        const names = ['PHONE', 'PC', 'SAM-PC'];
+        const visible = (device: Device): string =>
+          [...device.kept.flint.texts]
+            .filter(([path]) => /^(Spaces\/Home\/)?[^/.]+(\.md| \(.*\)\.md)$/.test(path))
+            .map(([, text]) => text)
+            .join('\n');
+        const words: string[] = [];
+        const seen = devices.map(() => new Set<string>());
+        const look = (): void =>
+          devices.forEach((device, index) => {
+            const text = visible(device);
+            for (const word of words) if (text.includes(word)) seen[index]?.add(word);
+          });
+        let count = 0;
+        /** Moved in and undone before it could go up: nobody else may ever see it. */
+        const secret = new Map<string, number>();
+        const last = new Map<number, { readonly word: string | null; readonly due: number }>();
+        for (const { who, kind, n } of steps) {
+          const device = devices[who];
+          if (!device) continue;
+          const { flint } = device;
+          const inHome = flint.listInfos().filter(({ id }) => flint.spaceOf(id) === 's-home1');
+          const some = inHome[n % Math.max(1, inHome.length)];
+          if (kind === 'wait') clock.ahead += MOVE_UNDO_MS;
+          else if (kind === 'round') await device.run();
+          else if (kind === 'cut') {
+            device.left = n;
+            await device.run();
+            device.left = Number.POSITIVE_INFINITY;
+          } else if (kind === 'closed') {
+            await device.spaces.sync.stop();
+            devices[who] = await Device.open(names[who] ?? '', cloud, people[who], device.kept);
+            last.delete(who);
+          } else if (kind === 'in') {
+            const word = `Word${++count}x`;
+            words.push(word);
+            const { listId } = await flint.newList(`Own ${count}`, 'tasks', NOW);
+            await flint.capture(word, listId, NOW);
+            await device.moves.move(listId, 's-home1', NOW);
+            last.set(who, { word, due: clock.ahead + MOVE_UNDO_MS });
+          } else if (kind === 'undo') {
+            const move = last.get(who);
+            // (The bar is gone by then.)
+            if (!move || move.due <= clock.ahead) continue;
+            last.delete(who);
+            const done = await flint.undo(NOW).catch(() => false);
+            if (done && move.word !== null) secret.set(move.word, who);
+          } else if (!some) continue;
+          else if (kind === 'add') {
+            words.push(`Word${++count}x`);
+            await flint.capture(words.at(-1) ?? '', some.id, NOW);
+            last.delete(who);
+          } else if (device.moves.problem(some.id, 'personal') === null) {
+            await device.moves.move(some.id, 'personal', NOW);
+            last.set(who, { word: null, due: clock.ahead + MOVE_UNDO_MS });
+          }
+          look();
+        }
+        clock.ahead += MOVE_UNDO_MS;
+        await settle(...devices);
+        look();
+        devices.forEach((device, index) => {
+          const text = visible(device);
+          for (const word of seen[index] ?? []) expect(text).toContain(word);
+          expect(inTrash(device)).toEqual([]);
+          for (const [word, who] of secret) if (who !== index) expect(text).not.toContain(word);
+        });
       }),
       { numRuns: Math.max(60, Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 2000) / 20)) },
     );

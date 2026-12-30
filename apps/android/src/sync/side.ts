@@ -1,3 +1,4 @@
+import { PERSONAL_SPACE } from '@flint/core/spaces';
 import type { LocalGroup, LocalItem, LocalSide, LockFlag, TaskTimes } from '@flint/core/sync';
 import type { Workspace } from '../workspace/workspace';
 
@@ -29,6 +30,11 @@ export class PhoneSide implements LocalSide {
 
   busy(listId: string): boolean {
     return this.typing(listId);
+  }
+
+  /** SPACE-07: a list that is in a space now is never taken for deleted, nor brought back beside it. */
+  elsewhere(listId: string): boolean {
+    return this.workspace.spaceOf(listId) !== PERSONAL_SPACE;
   }
 
   items(): Promise<LocalItem[]> {

@@ -134,6 +134,29 @@ export class PhoneSpaceData implements SpaceSyncData {
     );
   }
 
+  /** SPACE-07 (D-190 Q15): lists moved out here, with when their Undo is gone. */
+  async readUnsharing(): Promise<ReadonlyMap<string, number>> {
+    try {
+      const { unsharing } = JSON.parse((await this.text('unsharing.json')) ?? '{}') as {
+        unsharing?: Record<string, unknown>;
+      };
+      return new Map(
+        Object.entries(unsharing ?? {}).flatMap(([id, due]) =>
+          ID_PATTERN.test(id) && typeof due === 'number' ? [[id, due] as const] : [],
+        ),
+      );
+    } catch {
+      return new Map();
+    }
+  }
+
+  writeUnsharing(unsharing: ReadonlyMap<string, number>): Promise<void> {
+    return this.save(
+      'unsharing.json',
+      JSON.stringify({ flint: 1, unsharing: Object.fromEntries(unsharing) }, null, 2),
+    );
+  }
+
   async readMeta(name: SpaceMetaName): Promise<string | null> {
     return (SPACE_META as readonly string[]).includes(name) ? this.text(`meta/${name}`) : null;
   }

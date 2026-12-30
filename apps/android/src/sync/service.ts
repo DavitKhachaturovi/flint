@@ -1111,6 +1111,44 @@ export class SyncService {
     });
   }
 
+  /** Your lists are moving to the other place, or wait for this phone to go along (D-223). */
+  get busyMoving(): boolean {
+    return this.move !== null || this.state.moving !== null || this.moved !== null;
+  }
+
+  /**
+   * SPACE-07: before a list's file leaves your own lists, syncing stops for it on this phone, so that
+   * no run reads it as deleted; what is in Drive and on your other devices stays. Resolves once no
+   * run that may have read it before is under way, and that is saved. Whether it synced here.
+   */
+  async stopBeforeMove(id: string): Promise<boolean> {
+    const { engine } = this;
+    if (!engine) return false;
+    const groups = await this.options.local.groups();
+    const was = engine.wanted(id, (list) =>
+      groups.filter(({ lists }) => lists.includes(list)).map((group) => group.id),
+    );
+    const stop = async (): Promise<void> => {
+      engine.stop([id], false, () => []);
+      delete this.state.items[id];
+      await this.options.store.writeState(this.state);
+    };
+    await stop();
+    if (this.running) {
+      await this.running.catch(() => undefined);
+      // (That run may have written its state after the first stop.)
+      if (this.engine === engine) await stop();
+    }
+    this.emit();
+    return was;
+  }
+
+  /** After such a move, or one that wasn't made: a list still here syncs again if it did before. */
+  afterMove(id: string, wasSynced: boolean, stillHere: boolean): void {
+    if (stillHere && wasSynced) void this.startItem(id);
+    else void this.request();
+  }
+
   dismissNotice(id: string): Promise<void> {
     return this.asked(() => {
       this.state.notices = this.state.notices.filter((each) => each !== id);

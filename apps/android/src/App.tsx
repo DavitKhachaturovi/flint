@@ -73,7 +73,7 @@ import {
 } from './screens/Sync';
 import { Today } from './screens/Today';
 import { AccountSheet, SpaceSheet } from './screens/Accounts';
-import { SpacesSheet, useDeleteText } from './screens/Spaces';
+import { MoveQuestion, MoveToSpaceSheet, SpacesSheet, useDeleteText } from './screens/Spaces';
 import { Trash } from './screens/Trash';
 import { color, duration, font } from './theme';
 import { Icon, type IconName } from './ui/icons';
@@ -132,6 +132,8 @@ type SheetState =
   | { readonly kind: 'newGroup'; readonly listId: string }
   | { readonly kind: 'newGroupMany'; readonly ids: readonly string[] }
   | { readonly kind: 'toGroup'; readonly list: Named; readonly group: string | null }
+  /** Into another space (SPACE-07); with `to`, the question before others get it. */
+  | { readonly kind: 'toSpace'; readonly list: Named; readonly to?: string }
   | { readonly kind: 'sortTasks'; readonly listId: string }
   /** `cards`: notes by month, which have no order of one's own (MOB-18). */
   | { readonly kind: 'sortLists'; readonly of: 'lists' | 'notes'; readonly cards?: boolean }
@@ -1296,7 +1298,7 @@ function Sheets(props: {
   /** A task was deleted or became a note: its own screens close. */
   readonly onTaskGone: (key: string) => void;
 }): ReactElement {
-  const { act, workspace, now, say, sync, syncView, space } = useFlint();
+  const { act, workspace, now, say, sync, syncView, space, moves } = useFlint();
   /** One list, note or group on or off (SYNC-01); nothing while Drive isn't connected. */
   const deleteText = useDeleteText();
   const syncChoice = (
@@ -1541,6 +1543,16 @@ function Sheets(props: {
                       void act((flint) => flint.placeList(list.id, { group, index: 0 })),
                   },
                 ]),
+            // Never by dragging, only from here (SPACE-07).
+            ...(!inbox && !quick && workspace.spaces().length > 1
+              ? [
+                  {
+                    label: 'Move to a space',
+                    icon: 'move' as const,
+                    onPress: () => onSheet({ kind: 'toSpace', list }),
+                  },
+                ]
+              : []),
             ...(list.mode === 'note'
               ? [
                   ...(props.onFind
@@ -1641,6 +1653,42 @@ function Sheets(props: {
               onPress: () => onSheet({ kind: 'newGroup', listId: list.id }),
             },
           ]}
+        />
+      );
+    }
+    case 'toSpace': {
+      const { list, to } = sheet;
+      const name = shownName(list.name, now);
+      const moveTo = (space: string): void => {
+        onClose();
+        // A locked note's text would be there for all to read (NOTE-11).
+        void props.allowed(list).then(async (yes) => {
+          if (!yes) return;
+          const done = await act((_flint, at) => moves.move(list.id, space, at)).catch(
+            (error: unknown) => {
+              say(error instanceof Error ? error.message : 'That couldn’t be moved');
+              return null;
+            },
+          );
+          // It has another ID when it comes back into a space it was taken out of.
+          if (done && done.listId !== list.id) props.onGone(list.id);
+        });
+      };
+      return to === undefined ? (
+        <MoveToSpaceSheet
+          id={list.id}
+          name={name}
+          onAsk={(space) => onSheet({ kind: 'toSpace', list, to: space })}
+          onMove={moveTo}
+          onClose={onClose}
+        />
+      ) : (
+        <MoveQuestion
+          id={list.id}
+          name={name}
+          to={to}
+          onMove={() => moveTo(to)}
+          onClose={onClose}
         />
       );
     }
