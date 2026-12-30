@@ -709,6 +709,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .fl-phone-media.away > .waiting { visibility: hidden; }
 /* D-224 Q3: a picture that waits for Wi-Fi, with a button of its own (mockup 24, screen 5). */
 .fl-phone-media.wifi { display: block; margin: 6px 0; }
+.fl-phone-note .cm-fl-image:has(> .fl-phone-media.wifi) { display: block; }
 .fl-phone-wait {
   position: relative; display: flex; align-items: center; gap: 12px; padding: 14px; overflow: hidden;
   border-radius: 14px; background: var(--fl-ground-card); box-shadow: inset 0 0 0 1px var(--fl-edge-card);
