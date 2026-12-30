@@ -3,48 +3,8 @@
 // (a new one, or one in another package) fails at once. `--today=YYYY-MM-DD` checks another day.
 import { execFileSync } from 'node:child_process';
 
-const EXCEPTIONS = [
-  {
-    // D-30, 11 Dec 2026 (Davit): tar 7.5.22 is used only by electron-builder and node-gyp at build
-    // time, on their own downloads; its fix is tar 8, an API rewrite electron-builder 26.18.1
-    // doesn't support. Until it does (checked at each release), or this date.
-    package: 'tar',
-    until: '2027-01-31',
-    advisories: [
-      'GHSA-25mm-r35j-6hgm',
-      'GHSA-343g-5v7x-x325',
-      'GHSA-3wwj-8j6r-q339',
-      'GHSA-4pf9-5fpx-xmr6',
-      'GHSA-5qxq-cgm8-6j7r',
-      'GHSA-6wwr-g865-f46r',
-      'GHSA-72fp-85cc-g945',
-      'GHSA-7c32-79xj-j3jp',
-      'GHSA-9239-v992-p74f',
-      'GHSA-98v3-7xjr-fg83',
-      'GHSA-9hmx-4f52-v64x',
-      'GHSA-ffhw-4r4q-5cwv',
-      'GHSA-gvrf-jx37-rjv5',
-      'GHSA-hqgx-p3r3-2cfg',
-      'GHSA-jmj2-9c5q-vw73',
-      'GHSA-mhqm-9wj8-w7r4',
-      'GHSA-mpg7-vg3p-wc3m',
-      'GHSA-ph3c-p786-j4rp',
-      'GHSA-qv2w-fc3h-pm27',
-      'GHSA-rgjp-p5j7-w36x',
-      'GHSA-wpwg-r92p-fjjh',
-      'GHSA-xm6h-2993-3ch9',
-    ],
-  },
-  {
-    // D-30, 22 Dec 2026 (Davit): plist 3.1.0 is used only by electron-builder's macOS signing
-    // (@electron/osx-sign) and expo's iOS project tools (xcode, simple-plist), at build time, on
-    // .plist files of our own builds; nothing in the app or the Windows build parses one. Its fix
-    // is plist 5, which neither supports yet. Until they do (checked at each release), or this date.
-    package: 'plist',
-    until: '2027-01-31',
-    advisories: ['GHSA-rwwr-mcmf-whxp'],
-  },
-];
+/** @type {{ package: string, until: string, advisories: string[] }[]} */
+const EXCEPTIONS = [];
 
 const todayArg = process.argv.find((arg) => arg.startsWith('--today='));
 const today = todayArg ? todayArg.slice('--today='.length) : new Date().toISOString().slice(0, 10);

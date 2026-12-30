@@ -92,7 +92,7 @@ The plan is in `docs/06` §8 (R-S4 and S5) and D-190 Q17. In short:
 - **Conflicts when two people type into one line at the same moment** are accepted for now (Davit, 21 Dec 2026): tune once real use shows how often.
 - **Performance:** switching to a 1,000-task list measures 258–335 ms p95 locally against the 200 ms hard limit (`performance.spec.ts:338`); on CI the check is advisory and has measured 196–374 ms for months. For the next performance pass (Davit: features first).
 - **Flaky tests** (`docs/06` §0): `onboarding.spec.ts:101` (the pin's pop, line 201) has now failed four times on CI and is first in the next flaky batch; `smoke.spec.ts:3542` once.
-- **Audit exceptions expire on 31 Jan 2027** (tar and plist): before then, check whether electron-builder (and expo) moved to tar 8 and plist 5, and drop the exceptions.
+- **No audit exceptions are left** (tar and plist, D-30, 31 Dec 2026). To raise in `package.json` `overrides` once 7 days old: `minimatch` to 11.0.25 (from 2 Jan 2027), `tar` to 8.2.2 (from 3 Jan). Drop the `tar` and `node-gyp` overrides when electron-builder 27 is stable and used.
 - **S4, the phone**, stays paused (D-190 Q16).
 
 ## 4. Where spaces live in the code
