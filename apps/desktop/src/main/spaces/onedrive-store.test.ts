@@ -184,6 +184,12 @@ describe('oneDriveSpaceStore', () => {
     expect((await other.mine('s-trip2', 'Trip.flintmine', mine.id)).id).not.toBe(mine.id);
     expect((await other.mines()).map((each) => each.space)).toEqual(['s-home1', 's-trip2']);
     expect(await graphStore(graph, 'sam@example.com').mines()).toEqual([]);
+    // An organisation's OneDrive, with its own way to write the mark (D-222): no file is read.
+    graph.organisation = true;
+    const work = graphStore(graph, 'alex@example.com');
+    graph.calls.length = 0;
+    expect((await work.mines()).map((each) => each.space)).toEqual(['s-home1', 's-trip2']);
+    expect(graph.calls.filter((call) => call.includes('content'))).toEqual([]);
     // Without the mark (Graph may leave descriptions out of a listing): by its name and content.
     graph.noMarks = true;
     const third = graphStore(graph, 'alex@example.com');

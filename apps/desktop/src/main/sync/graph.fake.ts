@@ -32,6 +32,8 @@ export class Graph {
   behind = 0;
   /** Listings and items come without their descriptions. */
   noMarks = false;
+  /** An organisation's OneDrive: descriptions come back written for a web page (D-222). */
+  organisation = false;
   readonly accounts = new Map<string, string>([
     ['alex@example.com', 'aaaaaaaaaaaaaaaa'],
     ['sam@example.com', 'bbbbbbbbbbbbbbbb'],
@@ -147,7 +149,12 @@ export class Graph {
           .map((name) => `/${encodeURIComponent(name)}`)
           .join('')}`,
       },
-      ...(item.description !== '' && !this.noMarks && { description: item.description }),
+      ...(item.description !== '' &&
+        !this.noMarks && {
+          description: this.organisation
+            ? item.description.replaceAll('&', '&amp;').replaceAll(':', '&#58;')
+            : item.description,
+        }),
       ...(item.folder && { folder: {} }),
     };
   }

@@ -2116,6 +2116,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Files couldn't be read back (fixed):** Graph sends an organisation's downloads to `<organisation>-my.sharepoint.com`, which Flint's own network guard refused, so sync stopped and said "Offline". That host is allowed now, for sync's own session and only while a Microsoft account is connected (05, Network); no other SharePoint site is.
 - **More of Microsoft's refusals count as "an administrator has to approve Flint":** AADSTS90093, 900941 and 900981 beside 90094 and 90095 (from Microsoft's documentation; not seen on a real account).
 - **The log names a blocked request's host only:** a work account's download address holds a short-lived key and the person's name.
+- **A list's mark, measured on that account (30 Dec 2026):** a description comes back written for a web page (`Flint list&#58; inbox`), so Flint didn't recognise its own mark and set it again at every sync, a version more each time. Descriptions are now read as they were set, for lists and spaces, on the PC and the phone; and a file is marked at most once while Flint runs, should a mark never come back.
 
 ### D-223 — OneDrive on the phone: your own lists first (SYNC-01, MOB-13, D-197)
 - **Date:** 30 Dec 2026 · **Status:** Decided (Davit) for what comes first; details Proposed; being built.

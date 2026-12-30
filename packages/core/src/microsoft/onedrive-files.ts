@@ -37,6 +37,11 @@ export function oneDriveFiles(drive: OneDrive): Drive {
   const subfolders = new Map<string, DriveRef>();
   /** What unmarked files said their list is, by their content. */
   const told = new Map<string, string | null>();
+  /**
+   * Files marked here: once each. A mark that doesn't come back as it was set would else be set at
+   * every sync, each time a version more (an organisation's OneDrive, D-222).
+   */
+  const marked = new Set<string>();
 
   const remote = (facts: ItemFacts, kind: RemoteFile['kind'], flintId: string): RemoteFile => {
     // The version it holds, as `versions` names it: known for sure once they were listed.
@@ -86,7 +91,10 @@ export function oneDriveFiles(drive: OneDrive): Drive {
       // A copy someone made by hand of a list that is there: not another device's list.
       if (id === null || !LIST_ID.test(id) || known.has(id)) continue;
       known.add(id);
-      out.push(remote(await drive.describe(facts.ref, LIST_MARK + id), 'list', id));
+      const again = marked.has(facts.ref.item);
+      out.push(remote(again ? facts : await drive.describe(facts.ref, LIST_MARK + id), 'list', id));
+      // (Not when that failed: it is tried again.)
+      marked.add(facts.ref.item);
     }
     return out;
   };

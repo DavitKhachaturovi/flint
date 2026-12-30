@@ -164,6 +164,28 @@ export const requestName = (path: string): string =>
     .replace(/:\/[^/]*?(?=:\/|:?$)/g, ':/…')
     .replace(/(drives|items|permissions|versions)\/[^/:]+/g, '$1/…');
 
+const NAMED: Readonly<Record<string, string>> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
+/**
+ * A description as it was set: an organisation's OneDrive answers with it written for a web page,
+ * `Flint list&#58; l-1` (measured, D-222); a personal one as it is.
+ */
+export const plainText = (text: string): string =>
+  text.replace(
+    /&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(amp|lt|gt|quot|apos));/gi,
+    (all, ten, hex, name) => {
+      if (typeof name === 'string') return NAMED[name.toLowerCase()] ?? all;
+      const code = typeof ten === 'string' ? Number(ten) : Number.parseInt(String(hex), 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
+    },
+  );
+
 const time = (text: string | undefined): number => (text === undefined ? 0 : Date.parse(text) || 0);
 
 export interface OneDriveOptions {
@@ -283,7 +305,7 @@ export class OneDrive {
       size: item.size ?? 0,
       modifiedTime: time(item.lastModifiedDateTime),
       createdTime: time(item.createdDateTime),
-      description: item.description ?? '',
+      description: plainText(item.description ?? ''),
     };
   }
 

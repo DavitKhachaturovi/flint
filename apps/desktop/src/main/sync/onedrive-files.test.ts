@@ -85,6 +85,30 @@ describe('files', () => {
     expect((await drive.versions(first as RemoteFile)).at(-1)?.revision).toBe(first?.revision);
   });
 
+  it('an organisation’s OneDrive: its marks are read, and none is set again (D-222)', async () => {
+    graph.organisation = true;
+    await make('Trip', 'l-1');
+    const versions = (): number | undefined => graph.named('Trip.md')?.versions.length;
+    const before = versions();
+    // Another PC, which hasn't read the list: known by its mark alone.
+    const other = oneDriveFiles(graph.drive('alex@example.com'));
+    graph.calls.length = 0;
+    for (let sync = 0; sync < 3; sync++)
+      expect(await other.list(folder)).toMatchObject([{ kind: 'list', flintId: 'l-1' }]);
+    expect(graph.calls.filter((call) => /PATCH|content/.test(call))).toEqual([]);
+    expect(versions()).toBe(before);
+  });
+
+  it('a mark that never comes back is set once, not at every sync (D-222)', async () => {
+    graph.noMarks = true;
+    await make('Trip', 'l-1');
+    const versions = (): number | undefined => graph.named('Trip.md')?.versions.length;
+    const before = versions() ?? 0;
+    for (let sync = 0; sync < 3; sync++)
+      expect(await drive.list(folder)).toMatchObject([{ kind: 'list', flintId: 'l-1' }]);
+    expect(versions()).toBeLessThanOrEqual(before + 1);
+  });
+
   it('a copy made by hand is not taken for the list', async () => {
     const { id } = await make('Trip', 'l-1');
     graph.push(graph.add('aaaaaaaaaaaaaaaa', 'Trip - Copy.md', false, folder), list('l-1', 'old'));
