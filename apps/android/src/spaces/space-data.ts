@@ -150,11 +150,39 @@ export class PhoneSpaceData implements SpaceSyncData {
     }
   }
 
-  writeUnsharing(unsharing: ReadonlyMap<string, number>): Promise<void> {
-    return this.save(
-      'unsharing.json',
-      JSON.stringify({ flint: 1, unsharing: Object.fromEntries(unsharing) }, null, 2),
+  /**
+   * Changes them, one change at a time: a move adds to them while a round records others. `change`
+   * may wait, but never for the workspace's queue (a move is in it).
+   */
+  changeUnsharing(change: (unsharing: Map<string, number>) => void | Promise<void>): Promise<void> {
+    const turns = TURNS.get(this.files) ?? new Map<string, Promise<void>>();
+    TURNS.set(this.files, turns);
+    const next = (turns.get(this.space) ?? Promise.resolve()).then(async () => {
+      const unsharing = new Map(await this.readUnsharing());
+      const before = JSON.stringify([...unsharing]);
+      await change(unsharing);
+      if (JSON.stringify([...unsharing]) === before) return;
+      await this.save(
+        'unsharing.json',
+        JSON.stringify({ flint: 1, unsharing: Object.fromEntries(unsharing) }, null, 2),
+      );
+    });
+    turns.set(
+      this.space,
+      next.catch(() => undefined),
     );
+    return next;
+  }
+
+  /**
+   * Forgets what an earlier time here synced: a new folder would read as if everything in it had been
+   * deleted, for everyone. Which lists were taken out stays, as on the PC.
+   */
+  async reset(): Promise<void> {
+    for (const folder of [this.folder, `${this.folder}/meta`])
+      for (const { name, directory } of await this.files.list(folder))
+        if (!directory && !['removed.json', 'detached.json'].includes(name))
+          await this.files.remove(`${folder}/${name}`);
   }
 
   async readMeta(name: SpaceMetaName): Promise<string | null> {
@@ -167,6 +195,9 @@ export class PhoneSpaceData implements SpaceSyncData {
     return this.save(`meta/${name}`, text);
   }
 }
+
+/** Whose turn it is to change a space's `unsharing.json`, whichever `PhoneSpaceData` asks. */
+const TURNS = new WeakMap<FlintFiles, Map<string, Promise<void>>>();
 
 /** Every space with a link on this phone. */
 export async function linkedSpaces(files: FlintFiles): Promise<SpaceLink[]> {

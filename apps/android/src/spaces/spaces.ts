@@ -67,6 +67,8 @@ export class PhoneSpaces {
   /** Looking and adding: one at a time, so nothing is added twice. */
   private turn: Promise<unknown> = Promise.resolve();
   private links = new Map<string, SpaceLink>();
+  /** Every space with a link, also one whose folder isn't there or couldn't be read. */
+  private known: ReadonlySet<string> = new Set();
   private people = new Map<string, readonly string[]>();
   offers: readonly SpaceOffer[] = [];
   view: readonly SpaceView[] = [];
@@ -121,9 +123,16 @@ export class PhoneSpaces {
   /** The spaces that sync: linked, there, and not ended. One stopped half-way is added again. */
   private async readLinks(): Promise<SpaceLink[]> {
     const here = new Set(this.options.workspace.spaces().map(({ id }) => id));
-    const links = (await linkedSpaces(this.options.files)).filter(({ space }) => here.has(space));
+    const all = await linkedSpaces(this.options.files);
+    this.known = new Set(all.map(({ space }) => space));
+    const links = all.filter(({ space }) => here.has(space));
     this.links = new Map(links.map((link) => [link.space, link]));
-    return links.filter(({ extra }) => extra?.['ended'] === undefined);
+    // (An account whose spaces were turned off here isn't asked, and nothing is wrong with it.)
+    const accounts = new Set(this.options.accounts());
+    return links.filter(
+      ({ extra, provider, account }) =>
+        extra?.['ended'] === undefined && accounts.has(accountKey(provider, account)),
+    );
   }
 
   private looking: Promise<void> = Promise.resolve();
@@ -236,11 +245,18 @@ export class PhoneSpaces {
     });
   }
 
+  /** It is here, but its folder couldn't be read at the start: never made a second time. */
+  private unread(space: string): boolean {
+    return this.options.workspace.spacesUnread && this.known.has(space);
+  }
+
   private async ask(account: string, left: ReadonlySet<string>): Promise<readonly SpaceOffer[]> {
     const store = this.options.storeFor(account);
     if (!store) return [];
     try {
-      const mines = (await store.mines()).filter(({ space }) => !this.links.has(space));
+      const mines = (await store.mines()).filter(
+        ({ space }) => !this.links.has(space) && !this.unread(space),
+      );
       const offers = await Promise.all(
         mines.map((mine) =>
           spaceOffer(store, account, mine, left.has(mine.space), new Date(this.now())).catch(
@@ -263,7 +279,7 @@ export class PhoneSpaces {
   /** Adds an offered space; resolves once its first round ran. */
   async add(offer: SpaceOffer): Promise<void> {
     await this.inTurn(async () => {
-      if (this.links.has(offer.space)) return;
+      if (this.links.has(offer.space) || this.unread(offer.space)) return;
       await this.put(offer);
       this.offers = this.offers.filter(({ space }) => space !== offer.space);
     });
@@ -281,6 +297,8 @@ export class PhoneSpaces {
     own,
   }: SpaceOffer): Promise<void> {
     const { provider, address } = readAccountKey(account);
+    // A new folder: a base of an earlier time here would delete for everyone what it lacks.
+    await new PhoneSpaceData(this.options.files, space).reset();
     await this.options.workspace.addSpace({ id: space, name, extra: {} });
     // (Stopped in between: the space has no link, and is found and linked at the next look.)
     await new PhoneSpaceData(this.options.files, space).writeLink({

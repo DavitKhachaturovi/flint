@@ -29,6 +29,7 @@ import {
   type SpaceDevice,
   type SpaceMetaName,
   type SpaceStore,
+  type UnreadableFiles,
   type WriteJournal,
   type ZipCodec,
 } from '../spaces/index.js';
@@ -138,6 +139,8 @@ interface Runner {
   holdTimer: unknown;
   /** When your pins and the attachments last synced (a quick round sends only the text). */
   fullAt: number;
+  /** The `.flintfiles` that couldn't be read: not loaded again until it is another. */
+  readonly unreadable: UnreadableFiles;
   /** The attachments were held back in the last full round. */
   filesHeld: boolean;
   /** They go with the next round, whatever `attachmentsNow` says (Get now). */
@@ -296,6 +299,7 @@ export class SpaceSyncService {
           heldUntil: 0,
           holdTimer: null,
           fullAt: 0,
+          unreadable: { revision: null, error: null },
           filesHeld: false,
           filesOnce: false,
           fullNext: true,
@@ -360,13 +364,17 @@ export class SpaceSyncService {
   }
 
   /** Get now (D-224 Q3): a space's pictures and files with a round of their own, on any network. */
-  async getFiles(space: string): Promise<void> {
+  /** Whether they were had. */
+  async getFiles(space: string): Promise<boolean> {
     const runner = this.runners.get(space);
-    if (!runner) return;
+    if (!runner) return false;
     // (One under way has decided already.)
     if (runner.running) await runner.running;
     runner.filesOnce = runner.filesHeld = true;
     await this.request(space);
+    // (No round began: it isn't kept for a later one, which may be on mobile data.)
+    runner.filesOnce = false;
+    return !runner.filesHeld;
   }
 
   /** How much Get now would load: all of a space's pictures are one file. Null: not known. */
@@ -473,6 +481,9 @@ export class SpaceSyncService {
   private async runOnce(runner: Runner): Promise<void> {
     const { space } = runner.link;
     const name = this.options.name(space) ?? space;
+    // Get now is for this round, however it ends.
+    const once = runner.filesOnce;
+    runner.filesOnce = false;
     this.timers.clearTimeout(runner.retry);
     const store = this.options.storeFor(runner.link);
     if (!store) {
@@ -498,7 +509,7 @@ export class SpaceSyncService {
         member: runner.link.account,
       });
       // Your pins or the attachments linked changed here: they go now too (not at their turn).
-      const hold = this.options.attachmentsNow?.() === false && !runner.filesOnce;
+      const hold = this.options.attachmentsNow?.() === false && !once;
       const full =
         runner.fullNext ||
         (runner.filesHeld && !hold) ||
@@ -550,13 +561,13 @@ export class SpaceSyncService {
               codec: this.options.codec,
               hash: this.options.hash,
               member: runner.link.account,
+              unreadable: runner.unreadable,
             })
           : null;
       if (yours !== null) return await this.failed(runner, store, yours, name, 'yours');
       runner.fullAt = this.now();
       runner.beside = text.beside;
       runner.filesHeld = runner.link.filesId !== undefined && hold;
-      if (!hold) runner.filesOnce = false;
       this.finished(runner, text, mine, files);
     } catch (error) {
       await this.failed(runner, store, error, name);

@@ -143,6 +143,7 @@ export {
   type FilesRoundReport,
   type FilesState,
   type LocalFiles,
+  type UnreadableFiles,
 } from './files-round.js';
 export {
   SPACE_SYNC_VERSION,

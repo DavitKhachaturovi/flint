@@ -9,7 +9,7 @@ import {
   readAccountKey,
   type FeedSource,
 } from '@flint/core/space-sync';
-import type { SpaceStore } from '@flint/core/spaces';
+import { PERSONAL_SPACE, type SpaceStore } from '@flint/core/spaces';
 import { phoneCodec, phoneFiles, phoneHash, syncFiles } from '../modules/flint-files';
 import { flintSystem } from '../modules/flint-system';
 import { appState, saveAppState } from './app-state';
@@ -35,6 +35,8 @@ export interface OpenFlint {
   readonly moves: SpaceMoves;
   /** What syncs on mobile data (D-224 Q3). */
   readonly mobile: MobileData;
+  /** Asks Android again: with no screen, nothing may have said that it changed. */
+  readonly lookAtNetwork: () => void;
   readonly chooseMobile: (choice: MobileChoice) => void;
   /** The first sync since the start is done. */
   readonly started: Promise<void>;
@@ -74,7 +76,7 @@ async function open(): Promise<OpenFlint> {
       const { provider, address } = readAccountKey(key);
       return provider === 'google' || (await microsoft.access(address)) === 'all';
     },
-    tidy: (needed) => microsoft.keepOnly(microsoftOf(needed)),
+    tidy: (needed) => microsoft.keepOnly([...microsoftOf(needed), ...sync.needs('microsoft')]),
   });
   const sync: SyncService = new SyncService({
     store: new SyncStore(syncFiles),
@@ -88,7 +90,7 @@ async function open(): Promise<OpenFlint> {
         signIn: (hint) => microsoft.signIn(hint),
         has: microsoft.has,
         // (What a space needs stays, when your own lists let go of it.)
-        keepOnly: (emails) => microsoft.keepOnly([...emails, ...microsoftOf(accounts.forSpaces())]),
+        keepOnly: (emails) => microsoft.keepOnly([...emails, ...microsoftOf(accounts.needed())]),
       },
     },
     folderName,
@@ -161,6 +163,18 @@ async function open(): Promise<OpenFlint> {
     log: (message) => console.log(message),
   });
   workspace.onOwnChange(() => spaces.sync.changed());
+  workspace.filesLate = (space) => {
+    const synced =
+      space === PERSONAL_SPACE
+        ? sync.view.email !== null
+        : spaces.view.some(({ id, status }) => id === space && status !== null);
+    if (!synced) return null;
+    if (mobile.view.network === 'none')
+      return 'Its pictures aren’t on this phone yet. Try again once you’re online.';
+    return mobile.view.filesWait
+      ? 'Its pictures wait for Wi-Fi. Open it and tap Get now, or do this on Wi-Fi.'
+      : null;
+  };
   const goOn = (may: boolean): void => {
     if (!may) return;
     void sync.request();
@@ -169,14 +183,21 @@ async function open(): Promise<OpenFlint> {
     void feed.fresh();
   };
   flintSystem.addListener('onNetwork', ({ network }) => goOn(mobile.on(network)));
-  let own = sync.view.email;
+  const lookAtNetwork = (): void => goOn(mobile.on(flintSystem.network()));
+  // (It may have changed since the start.)
+  lookAtNetwork();
+  // (One address may be at Google and at Microsoft: the account, not the address.)
+  const ownKey = (): string | null =>
+    sync.view.email === null ? null : accountKey(sync.view.provider, sync.view.email);
+  let own = ownKey();
   sync.subscribe(() => {
-    if (sync.view.email === own) return;
-    own = sync.view.email;
+    if (ownKey() === own) return;
+    own = ownKey();
     void accounts.settle().then(() => spaces.findMore());
   });
   accounts.subscribe(() => {
-    void spaces.sync.requestAll();
+    // (Those of an account whose spaces are off don't sync, and say so; others may again.)
+    void spaces.sync.reload().then(() => spaces.shown());
     void spaces.findMore();
     void feed.fresh();
   });
@@ -192,7 +213,9 @@ async function open(): Promise<OpenFlint> {
     mobile,
     chooseMobile: (choice) => goOn(mobile.choose(choice)),
     started,
+    lookAtNetwork,
     setFront: (front) => {
+      if (front) lookAtNetwork();
       sync.setFront(front);
       if (front) feed.start();
       else feed.stop();

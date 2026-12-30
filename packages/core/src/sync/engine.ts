@@ -2684,6 +2684,8 @@ export class SyncEngine {
     }
     await each(missing, READS_AT_ONCE, async (there) => {
       const name = there.flintId;
+      // (Wi-Fi may be gone since the run began.)
+      if (!this.attachmentsNow()) return void left.add(name);
       await local.writeAttachment(name, await drive.read(there));
       state.attachments[name] = { fileId: there.id, revision: there.revision };
     });
@@ -2691,7 +2693,7 @@ export class SyncEngine {
     /** They go up only once every text has room. */
     let room = !full;
     await each(uploads, WRITES_AT_ONCE, async ({ name }) => {
-      if (!room) return void left.add(name);
+      if (!room || !this.attachmentsNow()) return void left.add(name);
       const content = await local.readAttachment(name);
       if (content === null) return;
       try {
@@ -2704,7 +2706,7 @@ export class SyncEngine {
       }
     });
     // Those are tried again on the next runs, once there is room.
-    out.didNotFit.push(...uploads.filter(({ name }) => left.has(name)));
+    if (!room) out.didNotFit.push(...uploads.filter(({ name }) => left.has(name)));
     state.pending = [...new Set([...left].flatMap((name) => needed.get(name) ?? []))];
 
     // AGENT-06 (D-185 Q15): Hidden from agents travels with synced lists, notes and groups; per

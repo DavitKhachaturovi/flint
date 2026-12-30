@@ -224,11 +224,12 @@ export class FolderSpace implements LocalSpace {
     const waiting = new Map<string, number>();
     let recorded = false;
     for (const [id, due] of unsharing) {
-      if (here.has(id)) continue;
+      // (Also while it is still here: its file may be about to leave.)
       if (due > now) {
         waiting.set(id, due);
         continue;
       }
+      if (here.has(id)) continue;
       // Never up without its record (it would read as deleted for everyone): the round waits.
       if (member === null)
         throw new SpaceFolderError('waiting', "a list moved out waits for this PC's account");

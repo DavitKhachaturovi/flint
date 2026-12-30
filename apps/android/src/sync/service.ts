@@ -157,8 +157,13 @@ export interface SyncServiceOptions {
   readonly log?: (message: string) => void;
 }
 
+const FOR_WIFI = 'It waits for Wi-Fi, as it copies your pictures and files too.';
+
 /** The new place couldn't be written down on this phone (a full disk). */
 class CantSave extends Error {}
+
+/** What carries a file's content. */
+const COPIES = new Set<PropertyKey>(['read', 'create', 'update']);
 
 /** What answers at once and changes nothing, whoever asks. */
 const ASKED = new Set<PropertyKey>(['now', 'busy', 'holds']);
@@ -406,7 +411,11 @@ export class SyncService {
   request(): Promise<void> {
     if (!this.engine || this.state.mode === null) return Promise.resolve();
     // A move syncs by itself what it needs to; one that was cut off goes on before anything else.
-    if (this.move) return this.resting;
+    if (this.move) {
+      // (Wi-Fi may be what it waits for.)
+      if (this.moveHeld) this.wakeMove?.();
+      return this.resting;
+    }
     if (this.state.moving && !this.state.moving.dropped) return this.resumeMove();
     if (this.options.mayRun?.() === false) return Promise.resolve();
     if (this.running) {
@@ -651,6 +660,8 @@ export class SyncService {
 
   private endMove(): void {
     this.move = null;
+    this.movingTo = null;
+    this.onAny = false;
     this.rest();
     this.emit();
   }
@@ -678,16 +689,22 @@ export class SyncService {
   }
 
   /** Forgets a sign-in kept on this phone that nothing here needs any more. */
-  private async tidy(): Promise<void> {
+  /** The sign-ins your own lists need there: also where they move to, or were moved. */
+  needs(provider: SyncProvider): readonly string[] {
     const { account, moved } = this;
     const { moving } = this.state;
+    return [
+      ...(account?.provider === provider ? [account.email] : []),
+      ...(moving?.to.provider === provider ? [moving.to.account] : []),
+      ...(this.movingTo?.provider === provider ? [this.movingTo.email] : []),
+      ...(moved?.provider === provider ? [moved.account] : []),
+    ];
+  }
+
+  private async tidy(): Promise<void> {
     for (const provider of ['google', 'microsoft'] as const) {
       if (this.signing === provider) continue;
-      const needed = [
-        ...(account?.provider === provider ? [account.email] : []),
-        ...(moving?.to.provider === provider ? [moving.to.account] : []),
-        ...(moved?.provider === provider ? [moved.account] : []),
-      ];
+      const needed = this.needs(provider);
       await this.options.places[provider]
         .keepOnly?.(needed)
         .catch((error: unknown) => this.options.log?.(`sign-in not forgotten: ${String(error)}`));
@@ -695,7 +712,7 @@ export class SyncService {
   }
 
   /** Moves your lists to the other place, for all your devices. */
-  async switchTo(to: SyncProvider): Promise<void> {
+  async switchTo(to: SyncProvider, onAny = false): Promise<void> {
     const from = this.account;
     if (!from || this.state.mode === null || this.signing || this.move || to === from.provider)
       return;
@@ -716,6 +733,7 @@ export class SyncService {
       this.emit();
       return;
     }
+    this.onAny = onAny;
     await this.runMove(account);
   }
 
@@ -758,8 +776,10 @@ export class SyncService {
     const { signal } = this.requests;
     const inCharge = (): boolean => this.charge === mine;
     return {
-      from: this.bound(places[account.provider].drive(account.email, signal), inCharge),
-      to: this.bound(places[to.provider].drive(to.email, signal), inCharge),
+      from: this.onWifi(
+        this.bound(places[account.provider].drive(account.email, signal), inCharge),
+      ),
+      to: this.onWifi(this.bound(places[to.provider].drive(to.email, signal), inCharge)),
       place: { provider: to.provider, account: to.email },
       state,
       save: () =>
@@ -793,16 +813,64 @@ export class SyncService {
     };
   }
 
+  private moveHeld = false;
+  /** Where the move that runs, or waits to, goes; its sign-in is needed. */
+  private movingTo: SyncAccount | null = null;
+  /** The user said to do it on mobile data too; until it ends, or Flint is closed. */
+  private onAny = false;
+  private mayMove(): boolean {
+    const { mayRun, mayCarry } = this.options;
+    if (this.onAny) return true;
+    return this.state.moving?.marked === true ? (mayRun?.() ?? true) : (mayCarry?.() ?? true);
+  }
+
+  /** Wi-Fi gone in the middle of a move: as if it were offline, so it waits and goes on after. */
+  private onWifi<T extends object>(drive: T): T {
+    return new Proxy(drive, {
+      get: (of, key) => {
+        const value: unknown = Reflect.get(of, key, of);
+        if (typeof value !== 'function' || !COPIES.has(key)) return value;
+        return (...args: unknown[]): unknown =>
+          this.mayMove()
+            ? Reflect.apply(value, of, args)
+            : Promise.reject(new DriveError('offline'));
+      },
+    });
+  }
+
   /** Moves your lists there; what it can't do now it tries again by itself. */
   private async runMove(account: SyncAccount): Promise<void> {
     const { engine } = this;
     if (this.move || !engine || account.provider === this.provider) return;
+    this.movingTo = account;
     this.beginMove(account.provider);
     /** Still this move's to go on with: not disconnected, or signed in again. */
     const goesOn = (): boolean => this.engine === engine;
     // A sync under way finishes first; nothing starts another one while `move` is set.
     await this.running?.catch(() => undefined);
     for (let delay = FIRST_RETRY_MS; goesOn(); delay = Math.min(delay * 2, EVERY_MS)) {
+      // It copies pictures and files too (D-224 Q3); once the other devices know, little is left.
+      this.moveHeld = !this.mayMove();
+      if (this.moveHeld) {
+        const at: NonNullable<SyncService['move']> = this.move ?? {
+          to: account.provider,
+          done: 0,
+          total: 0,
+          waits: null,
+          tries: 0,
+        };
+        this.move = { ...at, waits: FOR_WIFI };
+        this.rest();
+        this.emit();
+        await this.pause(EVERY_MS);
+        if (!goesOn()) return;
+        if (this.giveUp && this.state.moving?.marked !== true) {
+          await this.dropMove();
+          break;
+        }
+        delay = FIRST_RETRY_MS / 2;
+        continue;
+      }
       try {
         const next = await movePlace(this.moveOptions(account));
         await this.arrive(engine, account, next);

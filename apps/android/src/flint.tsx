@@ -23,7 +23,7 @@ import { syncInBackground } from './sync/background';
 import type { MobileChoice, MobileData, MobileView } from './sync/mobile-data';
 import { pausedText } from './sync/words';
 import type { SyncService, SyncView } from './sync/service';
-import { NameProblem, type Done, type Workspace } from './workspace/workspace';
+import { NameProblem, NotYet, type Done, type Workspace } from './workspace/workspace';
 
 /** The undo bar's text (MOB-10): what was done, or that it couldn't be. */
 export interface Notice {
@@ -237,6 +237,10 @@ function Running({
         } catch (error) {
           // A name that can't be used is said beside the field.
           if (error instanceof NameProblem) throw error;
+          if (error instanceof NotYet) {
+            say(error.message, false);
+            return null;
+          }
           say('That couldn’t be saved. Nothing was changed.', false);
           return null;
         }

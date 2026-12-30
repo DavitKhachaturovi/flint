@@ -17,14 +17,15 @@ export interface Waiting {
 
 /** Null: nothing waits on this network. `folder`: where the note's files are (`SpaceFolder`). */
 export function useWaiting(folder: string, needed = true): Waiting | null {
-  const { sync, syncView, spaces, workspace, mobileView, say } = useFlint();
+  const { sync, syncView, spaces, workspace, mobile, mobileView, say } = useFlint();
   const space = workspace.spaces().find((each) => linkFolder(each.folder) === folder);
   const id = space && space.folder !== '' ? space.id : null;
   const synced = id === null ? syncView.email !== null : spaces.view.some((each) => each.id === id);
   const waits = needed && mobileView.filesWait && synced;
   const [size, setSize] = useState<number | null>(null);
   useEffect(() => {
-    if (!waits || id === null) return undefined;
+    // (Even that is a request: none while nothing may sync.)
+    if (!waits || id === null || mobileView.waits) return undefined;
     let shown = true;
     spaces.sync.filesSize(id).then(
       (bytes) => shown && setSize(bytes),
@@ -33,7 +34,7 @@ export function useWaiting(folder: string, needed = true): Waiting | null {
     return () => {
       shown = false;
     };
-  }, [id, spaces, waits]);
+  }, [id, mobileView.waits, spaces, waits]);
   if (!waits) return null;
   return {
     what:
@@ -41,12 +42,16 @@ export function useWaiting(folder: string, needed = true): Waiting | null {
         ? 'Pictures and files of your lists'
         : `${space?.name ?? ''}’s pictures${size === null ? '' : `, ${megabytes(size)}`}`,
     get: async () => {
-      await (id === null ? sync.getFiles() : spaces.sync.getFiles(id));
-      const wrong =
-        id === null
-          ? sync.view.phase !== 'synced'
-          : spaces.sync.statuses().find((each) => each.space === id)?.phase !== 'synced';
-      if (wrong) say('That couldn’t be loaded now');
+      let had = false;
+      // (Asked for, so it goes also while nothing syncs on mobile data.)
+      await mobile.once(async () => {
+        if (id !== null) had = await spaces.sync.getFiles(id);
+        else {
+          await sync.getFiles();
+          had = sync.view.phase === 'synced';
+        }
+      });
+      if (!had) say('That couldn’t be loaded now');
     },
   };
 }

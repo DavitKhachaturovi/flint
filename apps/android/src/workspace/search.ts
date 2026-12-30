@@ -38,6 +38,8 @@ export interface Searchable {
   readonly name: string;
   readonly mode: 'tasks' | 'note';
   readonly space?: string;
+  /** What tells its tasks from those of a list with the same ones (`Home`). */
+  readonly prefix?: string;
   readonly document: FlintDocument;
   readonly noteText: string;
 }
@@ -101,7 +103,7 @@ export function search(lists: readonly Searchable[], query: string): SearchResul
     const low = fold(text);
     return words.every((word) => low.includes(word));
   };
-  for (const { id, name, mode, space, document, noteText } of lists) {
+  for (const { id, name, mode, space, prefix = '', document, noteText } of lists) {
     const base = {
       listId: id,
       mode,
@@ -128,7 +130,7 @@ export function search(lists: readonly Searchable[], query: string): SearchResul
       const inBody = words.some((word) => !fold(title).includes(word));
       result.tasks.push({
         ...base,
-        id: task.key,
+        id: prefix + task.key,
         title: marked(title, words),
         detail: inBody ? marked(excerpt(body, words), words) : [{ text: name, hit: false }],
         done: task.line.status !== ' ',

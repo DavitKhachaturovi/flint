@@ -120,7 +120,12 @@ class FlintFilesModule : Module() {
     }
 
     AsyncFunction("list") { root: String, path: String ->
-      (at(root, path).listFiles() ?: emptyArray()).map {
+      val folder = at(root, path)
+      // (Null for a folder that is there means that it couldn't be read: never "nothing in it".)
+      val files =
+        folder.listFiles()
+          ?: if (folder.exists()) throw IOException("the folder can't be read") else emptyArray()
+      files.map {
         mapOf(
           "name" to it.name,
           "directory" to it.isDirectory,

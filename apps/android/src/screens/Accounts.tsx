@@ -145,7 +145,7 @@ export function SpaceSheet(props: {
   /** Lists, on this space. */
   readonly onShow: () => void;
 }): ReactElement | null {
-  const { accounts, spaces, showSpace, now } = useFlint();
+  const { accounts, spaces, showSpace, now, mobile, mobileView } = useFlint();
   const { busy, run } = useSignIn();
   const space = spaces.view.find(({ id }) => id === props.id);
   if (!space) return null;
@@ -167,7 +167,11 @@ export function SpaceSheet(props: {
       )}
       <Fact
         icon={status?.phase === 'attention' ? 'cloudAlert' : 'cloud'}
-        text={sentence(status?.problem ?? spaceState(space, now.getTime()))}
+        text={
+          mobileView.waits && status !== null && status.phase !== 'attention'
+            ? 'Waiting for Wi-Fi: Flint is set to sync nothing on mobile data.'
+            : sentence(status?.problem ?? spaceState(space, now.getTime()))
+        }
       />
       <Fact icon="bell" text="Your pins and reminders in it stay yours." />
       {signIn && (
@@ -192,8 +196,18 @@ export function SpaceSheet(props: {
           props.onShow();
         }}
       />
-      {account !== null && !signIn && (
-        <Button label="Sync now" onPress={() => void spaces.sync.request(space.id)} />
+      {account !== null && status !== null && !signIn && (
+        <Button
+          label={mobileView.waits ? 'Sync once now' : 'Sync now'}
+          onPress={() => void mobile.once(() => spaces.sync.request(space.id))}
+        />
+      )}
+      {account !== null && status === null && !accounts.forSpaces().includes(account) && (
+        <Button
+          label={`Sync the spaces of ${readAccountKey(account).address}`}
+          disabled={busy}
+          onPress={() => run(() => accounts.turnOn(account))}
+        />
       )}
     </Sheet>
   );

@@ -330,8 +330,13 @@ describe('a list moved out, during its Undo (D-190 Q15, the S3 review)', () => {
     await expect(alex.round()).rejects.toMatchObject({ problem: 'waiting' });
     await sam.round();
     expect(await sam.file('Groceries')).toContain('Eggs');
-    // Undone: the list is back, the waiting move forgotten, nothing recorded.
+    // Undone: the list is back and nothing is recorded. The waiting move is kept until its time is
+    // up (a round under way as a list leaves still sees it here: D-224's review), then forgotten.
     await alex.workspace.moveToSpace('gro1', SPACE, new Date());
+    await alex.round();
+    expect(await alex.data.readMeta('removed.json')).toBeNull();
+    expect((await alex.data.readUnsharing()).size).toBe(1);
+    await alex.data.writeUnsharing(new Map([['gro1', Date.now() - 1]]));
     await alex.round();
     expect((await alex.data.readUnsharing()).size).toBe(0);
     expect(await alex.data.readMeta('removed.json')).toBeNull();

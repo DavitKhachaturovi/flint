@@ -72,6 +72,13 @@ export class Accounts {
     for (const listener of this.listeners) listener();
   }
 
+  private coming: string | null = null;
+
+  /** Whose sign-ins spaces need, one just being added included. */
+  needed(): readonly string[] {
+    return [...this.forSpaces(), ...(this.coming === null ? [] : [this.coming])];
+  }
+
   /** The accounts whose spaces are on this phone, by `accountKey`. */
   forSpaces(): readonly string[] {
     const own = this.options.own();
@@ -103,6 +110,16 @@ export class Accounts {
     const address = await this.options.signIn(provider, hint);
     if (address === null) return null;
     const key = accountKey(provider, address);
+    // (Signed in, and not written down yet: your own lists' tidying must leave it.)
+    this.coming = key;
+    try {
+      return await this.take(key);
+    } finally {
+      this.coming = null;
+    }
+  }
+
+  private async take(key: string): Promise<string> {
     if (!(await this.options.opens(key)))
       throw new Error('That account didn’t let Flint open its spaces.');
     await this.save(

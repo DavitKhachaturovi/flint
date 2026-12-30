@@ -56,7 +56,15 @@ export interface FilesState {
   writeFiles(text: string): Promise<void>;
 }
 
+/** A `.flintfiles` of up to 100 MB that can't be read, remembered so that it is loaded only once. */
+export interface UnreadableFiles {
+  revision: string | null;
+  error: unknown;
+}
+
 export interface FilesRoundOptions {
+  /** Kept by the caller between rounds. */
+  readonly unreadable?: UnreadableFiles;
   readonly store: SpaceStore;
   /** The space's `.flintfiles` at the provider. */
   readonly fileId: string;
@@ -153,8 +161,15 @@ export async function filesRound(options: FilesRoundOptions): Promise<FilesRound
   let current: FilesArchive | null = null;
   let revision = info.revision;
   if (info.revision !== synced.revision) {
+    const { unreadable } = options;
+    if (unreadable && unreadable.revision === info.revision) throw unreadable.error;
     const read = await store.read(fileId);
-    current = readFilesArchive(read.content, codec, hash);
+    try {
+      current = readFilesArchive(read.content, codec, hash);
+    } catch (error) {
+      if (unreadable) Object.assign(unreadable, { revision: read.ref.revision, error });
+      throw error;
+    }
     revision = read.ref.revision;
     synced.leftOut.clear();
     synced.stuck.clear();

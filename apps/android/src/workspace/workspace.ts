@@ -15,6 +15,7 @@ import {
   findTask,
   generateId,
   getBody,
+  ID_PATTERN,
   moveTasksToList,
   parseDocument,
   placeTask,
@@ -51,7 +52,7 @@ import {
   toDate,
   type LocalDateTime,
 } from '@flint/core/time';
-import { readText, type FlintFiles } from './files';
+import { readText, type FileEntry, type FlintFiles } from './files';
 import { ListFile } from './list-file';
 import {
   conflictTime,
@@ -150,6 +151,19 @@ export interface RingingTask {
 
 /** Why a name can't be used, said next to it. */
 export class NameProblem extends Error {}
+/** It can be done later, not now: said as it is. */
+export class NotYet extends Error {}
+
+/** Around a file that moves between spaces (`SpaceMoves`). */
+interface MoveOptions {
+  readonly copied?: string[];
+  /** Whether it comes in with new IDs, asked right before. */
+  readonly fresh?: () => Promise<boolean>;
+  readonly guard?: (movedId: string) => Promise<void>;
+}
+
+/** Between a list's path and a task's ID: no list's name and no ID has it. */
+const IN_LIST = '|';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const quickHeader = (id: string): string =>
@@ -239,10 +253,15 @@ export class Workspace {
 
   static async open(files: FlintFiles, now: Date): Promise<Workspace> {
     const workspace = new Workspace(files);
-    workspace.all = [workspace.personal, ...(await workspace.findSpaces())];
-    workspace.lists = (
-      await Promise.all(workspace.all.map((space) => workspace.load(space)))
-    ).flat();
+    workspace.lists = await workspace.load(workspace.personal);
+    for (const space of await workspace.findSpaces())
+      try {
+        workspace.lists.push(...(await workspace.load(space)));
+        workspace.all.push(space);
+      } catch {
+        // Its lists would read as deleted for everyone in it: it isn't there until it can be read.
+        workspace.spacesUnread = true;
+      }
     await workspace.today.load(files);
     await workspace.readLocks();
     // LIST-03, D-23: `id: inbox`, else a file called Inbox (made a task list), else a new one.
@@ -264,23 +283,40 @@ export class Workspace {
 
   // ── Spaces (SPACE-11, docs/04 §9) ──
 
+  /** A space's folder couldn't be read at the start: it is there, though it doesn't show. */
+  spacesUnread = false;
+
   /** The folders in `Spaces/` that are spaces: those with a `space.json`, each ID once. */
   private async findSpaces(): Promise<Space[]> {
-    const folders = (await this.files.list(SPACES)).filter(({ directory }) => directory);
+    const all = await this.files.list(SPACES).catch(() => {
+      this.spacesUnread = true;
+      return [];
+    });
+    const folders = all.filter(({ directory }) => directory);
     folders.sort((a, b) => a.name.localeCompare(b.name));
     const found: Space[] = [];
     for (const { name } of folders) {
       const folder = `${SPACES}/${name}`;
-      const said = readSpaceFile(await readText(this.files, `${folder}/${SPACE_FILE}`));
+      const read = await this.files.read(`${folder}/${SPACE_FILE}`);
+      if (read.kind !== 'text' && read.kind !== 'missing') this.spacesUnread = true;
+      const said = readSpaceFile(read.kind === 'text' ? read.text : null);
       if (said && !found.some(({ id }) => id === said.id))
         found.push(new Space(this.files, said.id, said.name, folder));
     }
     return found.sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  /** What is in a space's folder. One without its `.flint` wasn't read right: never "no lists". */
+  private async entriesOf(space: Space): Promise<readonly FileEntry[]> {
+    const entries = await space.files.list('');
+    if (!space.own && !entries.some(({ name }) => name === '.flint'))
+      throw new Error('the space’s folder can’t be read');
+    return entries;
+  }
+
   /** A space's bookkeeping, and its lists and notes. */
   private async load(space: Space): Promise<Loaded[]> {
-    const entries = (await space.files.list('')).filter(
+    const entries = (await this.entriesOf(space)).filter(
       ({ name, directory }) => !directory && name.toLowerCase().endsWith('.md'),
     );
     entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -421,6 +457,45 @@ export class Workspace {
     return first === list ? id : byName;
   }
 
+  /** Its ID for the others in a space, also when another space has one with the same (SPACE-07). */
+  private sharedId(list: Loaded): string {
+    const id = list.file.document.frontmatter?.id;
+    return id && ID_PATTERN.test(id) ? id : `file:${list.name}`;
+  }
+
+  /** Each list's ID here, with the one the others in its space know; your own have only one. */
+  private sharedIds(space: Space): ReadonlyMap<string, string> {
+    if (space.own) return new Map();
+    return new Map(this.inSpace(space).map((list) => [this.idOf(list), this.sharedId(list)]));
+  }
+
+  /** Whether a space has a list with that ID, as the others know it. */
+  holds(spaceId: string, sharedId: string): boolean {
+    return this.inSpace(this.space(spaceId)).some((list) => this.sharedId(list) === sharedId);
+  }
+
+  /**
+   * A task is known by its ID; where two lists have the same tasks (a list your PC moved into a space
+   * leaves its copy here), those of the second one by their list as well.
+   */
+  private prefixOf(list: Loaded): string {
+    const id = list.file.document.frontmatter?.id;
+    // (A file that calls itself Inbox in a space is another list, not a copy of yours.)
+    if (!id || id === INBOX || this.idOf(list) === id) return '';
+    return `${list.space.path(list.name)}${IN_LIST}`;
+  }
+
+  /** The list a task is in, and its ID there. */
+  private taskAt(key: string): { readonly list: Loaded; readonly key: string } | null {
+    const at = key.lastIndexOf(IN_LIST);
+    const own = key.slice(at < 0 ? 0 : at + IN_LIST.length);
+    const prefix = key.slice(0, key.length - own.length);
+    const list = this.taskLists().find(
+      (each) => findTask(each.file.document, own) && this.prefixOf(each) === prefix,
+    );
+    return list ? { list, key: own } : null;
+  }
+
   private nameOf(list: Loaded): string {
     return this.idOf(list) === INBOX ? 'Inbox' : list.name;
   }
@@ -443,9 +518,12 @@ export class Workspace {
     readonly listId: string;
     readonly listName: string;
     readonly space?: string;
+    readonly prefix?: string;
   } {
     const { space } = list;
+    const prefix = this.prefixOf(list);
     return {
+      ...(prefix !== '' && { prefix }),
       listId: this.idOf(list),
       listName: this.nameOf(list),
       ...(!space.own && { space: space.name }),
@@ -479,8 +557,8 @@ export class Workspace {
 
   /** The list a task is in now: a moved task keeps its ID (docs/04 §3). */
   locate(key: string): string | null {
-    const list = this.taskLists().find(({ file }) => findTask(file.document, key));
-    return list ? this.idOf(list) : null;
+    const at = this.taskAt(key);
+    return at ? this.idOf(at.list) : null;
   }
 
   private readonly isTaken = (id: string): boolean =>
@@ -506,6 +584,7 @@ export class Workspace {
       { id: listId, name: listName, mode: this.modeOf(list), readOnly: list.file.readOnly },
       now,
       this.added,
+      this.prefixOf(list),
     );
     if (!this.lockedNote(list)) return view;
     // (Closed, its text isn't here at all.)
@@ -515,12 +594,11 @@ export class Workspace {
   }
 
   task(key: string, now: Date): TaskRow | null {
-    for (const list of this.taskLists()) {
-      const found = findTask(list.file.document, key);
-      if (found)
-        return taskRow(found.task, this.home(list), now, this.added, found.parent !== null);
-    }
-    return null;
+    const at = this.taskAt(key);
+    const found = at && findTask(at.list.file.document, at.key);
+    return found
+      ? taskRow(found.task, this.home(at.list), now, this.added, found.parent !== null)
+      : null;
   }
 
   private summary(list: Loaded): ListSummary {
@@ -586,7 +664,7 @@ export class Workspace {
     const lists = [...this.lists].sort((a, b) => Number(b === inbox) - Number(a === inbox));
     return search(
       lists.map((list) => {
-        const { listId, listName } = this.home(list);
+        const { listId, listName, prefix = '' } = this.home(list);
         const mode = this.modeOf(list);
         const { document } = list.file;
         // (NOTE-11: a locked note is found by its name only.)
@@ -599,6 +677,7 @@ export class Workspace {
           id: listId,
           name: shownName(listName, now),
           mode,
+          prefix,
           document,
           noteText,
           ...(!list.space.own && { space: list.space.name }),
@@ -684,7 +763,17 @@ export class Workspace {
         const at = toDate(atDefaultTime(reminder.value)).getTime();
         const { title, listName, priority } = taskRow(task, this.home(list), now);
         const off = Boolean(muted) || task.line.status !== ' ';
-        return [{ key: task.key, at, title, listId: this.idOf(list), listName, priority, off }];
+        return [
+          {
+            key: this.prefixOf(list) + task.key,
+            at,
+            title,
+            listId: this.idOf(list),
+            listName,
+            priority,
+            off,
+          },
+        ];
       }),
     );
   }
@@ -771,19 +860,27 @@ export class Workspace {
     this.lastUndo = async (later) => {
       await this.apply(this.at(file), inverse, later);
     };
-    return { label, listId: this.idOf(list), key };
+    // (A new task's own ID: as its row has it.)
+    const row = key === '' || key.includes(IN_LIST) ? key : this.prefixOf(list) + key;
+    return { label, listId: this.idOf(list), key: row };
   }
 
   private onTask(
     key: string,
-    make: (list: Loaded, task: TaskNode) => readonly [op: Op | null, label: string],
+    make: (
+      list: Loaded,
+      task: TaskNode,
+      /** As its list knows it (`taskAt`). */
+      id: string,
+    ) => readonly [op: Op | null, label: string],
     now: Date,
   ): Promise<Done | null> {
     return this.run(async () => {
-      const list = this.taskLists().find(({ file }) => findTask(file.document, key));
-      const found = list && findTask(list.file.document, key);
-      if (!list || !found) return null;
-      const [op, label] = make(list, found.task);
+      const at = this.taskAt(key);
+      const found = at && findTask(at.list.file.document, at.key);
+      if (!at || !found) return null;
+      const { list } = at;
+      const [op, label] = make(list, found.task, at.key);
       return op ? this.change(list, op, label, key, now) : null;
     });
   }
@@ -809,20 +906,20 @@ export class Workspace {
   setDone(key: string, done: boolean, now: Date): Promise<Done | null> {
     return this.onTask(
       key,
-      ({ file }, task) => {
+      ({ file }, task, id) => {
         if ((task.line.status !== ' ') === done) return [null, ''];
         if (!done)
           return [
             uncompleteTask(
               file.document,
               file.path,
-              key,
-              (id) => this.completedAfter.get(id) ?? null,
+              id,
+              (each) => this.completedAfter.get(each) ?? null,
             ),
             'Task reopened',
           ];
-        const completion = completeTask(file.document, file.path, key, fromDate(now));
-        if (completion) this.completedAfter.set(key, completion.completedAfter);
+        const completion = completeTask(file.document, file.path, id, fromDate(now));
+        if (completion) this.completedAfter.set(id, completion.completedAfter);
         return [completion?.op ?? null, 'Task completed'];
       },
       now,
@@ -840,17 +937,18 @@ export class Workspace {
     picked: string | null = null,
   ): Promise<Done | null> {
     return this.run(async () => {
-      const list = this.taskLists().find(({ file }) => findTask(file.document, key));
-      const task = list && findTask(list.file.document, key)?.task;
-      if (!list || !task) return null;
+      const at = this.taskAt(key);
+      const task = at && findTask(at.list.file.document, at.key)?.task;
+      if (!at || !task) return null;
+      const { list, key: id } = at;
       const { file } = list;
       const parsed = this.parse(text, now, picked);
       const title = parsed.title.trim();
       const usable = title !== '' || getBody(task).trim() !== '';
       const op = bulk([
-        usable && title !== task.line.title.trim() ? editTitle(file.path, key, title) : null,
-        parsed.priority ? setPriority(file.path, key, parsed.priority) : null,
-        parsed.reminder ? setReminder(file.path, key, parsed.reminder) : null,
+        usable && title !== task.line.title.trim() ? editTitle(file.path, id, title) : null,
+        parsed.priority ? setPriority(file.path, id, parsed.priority) : null,
+        parsed.reminder ? setReminder(file.path, id, parsed.reminder) : null,
       ]);
       const done = op && (await this.change(list, op, 'Task changed', key, now));
       const { target } = parsed;
@@ -877,11 +975,11 @@ export class Workspace {
   setBody(key: string, typed: string, now: Date, over?: Over): Promise<Done | null> {
     return this.onTask(
       key,
-      ({ file }, task) => {
+      ({ file }, task, id) => {
         const current = getBody(task).trim();
         const from = over && { ...over, base: over.base.trim() };
         const body = this.overlaid(typed.trim(), current, now, from).trim();
-        return [body === current ? null : setBody(file.path, key, body), 'Notes changed'];
+        return [body === current ? null : setBody(file.path, id, body), 'Notes changed'];
       },
       now,
     );
@@ -890,8 +988,8 @@ export class Workspace {
   setPriority(key: string, priority: Priority | null, now: Date): Promise<Done | null> {
     return this.onTask(
       key,
-      ({ file }) => [
-        setPriority(file.path, key, priority),
+      ({ file }, _task, id) => [
+        setPriority(file.path, id, priority),
         priority ? `Priority ${priority}` : 'No priority',
       ],
       now,
@@ -901,7 +999,10 @@ export class Workspace {
   setReminder(key: string, at: LocalDateTime | null, now: Date): Promise<Done | null> {
     return this.onTask(
       key,
-      ({ file }) => [setReminder(file.path, key, at), at ? 'Reminder set' : 'Reminder removed'],
+      ({ file }, _task, id) => [
+        setReminder(file.path, id, at),
+        at ? 'Reminder set' : 'Reminder removed',
+      ],
       now,
     );
   }
@@ -909,8 +1010,8 @@ export class Workspace {
   setMuted(key: string, muted: boolean, now: Date): Promise<Done | null> {
     return this.onTask(
       key,
-      ({ file }, task) => [
-        task.line.fields.reminder ? setMuted(file.path, key, muted) : null,
+      ({ file }, task, id) => [
+        task.line.fields.reminder ? setMuted(file.path, id, muted) : null,
         muted ? 'Reminder off' : 'Reminder on',
       ],
       now,
@@ -920,10 +1021,10 @@ export class Workspace {
   setPinned(key: string, pinned: boolean, now: Date): Promise<Done | null> {
     return this.onTask(
       key,
-      ({ file }, task) => {
+      ({ file }, task, id) => {
         if ((task.line.fields.pinned !== undefined) === pinned) return [null, ''];
         if (pinned) this.today.pinnedNow(key, now);
-        return [setPinned(file.path, key, pinned), pinned ? 'Pinned to Today' : 'Unpinned'];
+        return [setPinned(file.path, id, pinned), pinned ? 'Pinned to Today' : 'Unpinned'];
       },
       now,
     );
@@ -932,8 +1033,8 @@ export class Workspace {
   duplicate(key: string, now: Date): Promise<Done | null> {
     return this.onTask(
       key,
-      ({ file }) => [
-        duplicateTask(file.document, file.path, key, () => this.newId()),
+      ({ file }, _task, id) => [
+        duplicateTask(file.document, file.path, id, () => this.newId()),
         'Task duplicated',
       ],
       now,
@@ -944,12 +1045,12 @@ export class Workspace {
   addSubtask(key: string, text: string, now: Date): Promise<Done | null> {
     return this.onTask(
       key,
-      ({ file }) => {
+      ({ file }, _task, id) => {
         const { title, priority, reminder } = parseCapture(text, { now, lists: [] });
-        const parent = findTask(file.document, key)?.parent;
+        const parent = findTask(file.document, id)?.parent;
         if (title.trim() === '' || parent) return [null, ''];
         const task = { id: this.newId(), title, priority, reminder };
-        const where = { at: 'child', parent: key, index: 'last' } as const;
+        const where = { at: 'child', parent: id, index: 'last' } as const;
         return [addTask(file.document, file.path, task, where), 'Subtask added'];
       },
       now,
@@ -960,7 +1061,10 @@ export class Workspace {
   place(key: string, at: 'before' | 'after', other: string, now: Date): Promise<Done | null> {
     return this.onTask(
       key,
-      ({ file }) => [placeTask(file.document, file.path, key, { at, key: other }), 'Task moved'],
+      ({ file }, _task, id) => [
+        placeTask(file.document, file.path, id, { at, key: this.taskAt(other)?.key ?? other }),
+        'Task moved',
+      ],
       now,
     );
   }
@@ -1015,9 +1119,10 @@ export class Workspace {
       );
       const chosen = this.taskLists().flatMap((list) => {
         if (list.file.readOnly !== null) return [];
+        const prefix = this.prefixOf(list);
         const tasks = [...allTasks(list.file.document)]
           .map(({ task }) => task)
-          .filter(({ key }) => due.has(key));
+          .filter(({ key }) => due.has(prefix + key));
         return tasks.length > 0 ? [{ list, tasks }] : [];
       });
       if (chosen.length === 0) return null;
@@ -1025,7 +1130,13 @@ export class Workspace {
         chosen.map(({ list, tasks }) => ({
           list,
           op: bulk(
-            tasks.map((task) => setReminder(list.file.path, task.key, due.get(task.key) ?? null)),
+            tasks.map((task) =>
+              setReminder(
+                list.file.path,
+                task.key,
+                due.get(this.prefixOf(list) + task.key) ?? null,
+              ),
+            ),
           ),
         })),
         now,
@@ -1184,8 +1295,12 @@ export class Workspace {
     const wanted = new Set(keys);
     return this.taskLists().flatMap((list) => {
       if (list.file.readOnly !== null) return [];
+      const prefix = this.prefixOf(list);
       const tasks = [...allTasks(list.file.document)]
-        .filter(({ task, parent }) => wanted.has(task.key) && !(parent && wanted.has(parent.key)))
+        .filter(
+          ({ task, parent }) =>
+            wanted.has(prefix + task.key) && !(parent && wanted.has(prefix + parent.key)),
+        )
         .map(({ task }) => task);
       return tasks.length > 0 ? [{ list, tasks }] : [];
     });
@@ -1637,11 +1752,10 @@ export class Workspace {
    */
   taskToNote(key: string, now: Date): Promise<Done | null> {
     return this.run(async () => {
-      const from = this.locate(key);
-      if (from === null) return null;
-      const list = this.find(from);
-      const task = findTask(list.file.document, key)?.task;
-      if (!task || list.file.readOnly !== null) return null;
+      const at = this.taskAt(key);
+      const task = at && findTask(at.list.file.document, at.key)?.task;
+      if (!at || !task || at.list.file.readOnly !== null) return null;
+      const { list } = at;
       const base = noteName(taskLabel(titlePlain(task.line.title.trim()), getBody(task)));
       let name = base;
       for (let count = 2; this.nameProblem(name, undefined, list.space.id) !== null; count++)
@@ -1651,7 +1765,7 @@ export class Workspace {
       const text = header(id, 'note') + (body === '' ? '' : `${body}\n`);
       const note = await this.create(name, 'note', id, text, list.space);
       const label = `Converted to note ${name}`;
-      const done = await this.change(list, deleteTask(list.file.path, key), label, key, now);
+      const done = await this.change(list, deleteTask(list.file.path, at.key), label, key, now);
       const back = this.lastUndo;
       this.lastUndo = async (later) => {
         await back?.(later);
@@ -1713,16 +1827,19 @@ export class Workspace {
 
   /**
    * Its file goes to that space's folder, with its pictures, its times and its place at the end of
-   * the order; Undo brings it back to where it was. `fresh`: with new IDs (D-190 Q15). `undo` gets
-   * the way back, to do around it what sync needs.
+   * the order; Undo brings it back to where it was. `fresh`: with new IDs (D-190 Q15). `guard` is
+   * called right before the file moves, with the ID it gets, and again right after: what sync needs
+   * then (`SpaceMoves`). `undo` gets the way back, to do the same around it.
    */
   moveToSpace(
     id: string,
     to: string,
     now: Date,
-    options: {
-      readonly fresh?: boolean;
-      readonly undo?: (movedId: string, back: () => Promise<void>) => Promise<void>;
+    options: MoveOptions & {
+      readonly undo?: (
+        movedId: string,
+        back: (options: MoveOptions) => Promise<void>,
+      ) => Promise<void>;
     } = {},
   ): Promise<Done | null> {
     return this.run(async () => {
@@ -1732,26 +1849,7 @@ export class Workspace {
       const [from, target] = [list.space, this.space(to)];
       const order = this.arranged(from);
       const wasLocked = this.lockedNote(list);
-      const text = serializeDocument(list.file.document);
-      await this.carry(text, from, target);
-      await this.intoSpace(list, target);
-      let movedId = id;
-      if (options.fresh) {
-        const made = new Set<string>();
-        const fresh = (): string => {
-          const next = generateId((taken) => made.has(taken) || this.isTaken(taken));
-          made.add(next);
-          return next;
-        };
-        movedId = fresh();
-        const copy = duplicateDocument(list.file.document, movedId, fresh);
-        await this.files.write(list.file.path, copy);
-        list.file = await ListFile.open(this.files, list.file.path);
-        target.meta.seen([...made], now);
-        const waits = this.arriving.get(id);
-        this.arriving.delete(id);
-        if (waits) this.arriving.set(movedId, waits);
-      }
+      const movedId = await this.intoSpace(list, target, now, options);
       // At the end, as on the PC; else a list the order doesn't know yet comes first.
       const there = this.arranged(target);
       target.sidebar.setItems([
@@ -1760,25 +1858,25 @@ export class Workspace {
       ]);
       // (A lock would seem to keep the others out, D-216; the question said that it comes off.)
       if (wasLocked && !target.own) this.locks.set(id, false, now);
-      const back = async (): Promise<void> => {
-        await this.run(async () => {
+      const back = (around: MoveOptions = {}): Promise<void> =>
+        this.run(async () => {
           const current = this.lists.find((each) => this.idOf(each) === movedId);
-          if (current?.space !== target || !this.all.includes(from)) return;
+          if (current?.space !== target || !this.all.includes(from))
+            throw new Error('it is elsewhere now');
           if (this.nameProblem(current.name, movedId, from.id) !== null)
             throw new Error('that name is taken now');
-          await this.intoSpace(current, from);
+          const homeId = await this.intoSpace(current, from, new Date(), around);
           from.sidebar.setItems(
             order.map((item) =>
               item.kind === 'group'
-                ? { ...item, lists: item.lists.map((each) => (each === id ? movedId : each)) }
+                ? { ...item, lists: item.lists.map((each) => (each === id ? homeId : each)) }
                 : item.id === id
-                  ? { ...item, id: movedId }
+                  ? { ...item, id: homeId }
                   : item,
             ),
           );
-          if (wasLocked && !target.own) this.locks.set(movedId, true, new Date());
+          if (wasLocked && !target.own) this.locks.set(homeId, true, new Date());
         });
-      };
       this.lastUndo = null;
       this.wayBack = () => (options.undo ? options.undo(movedId, back) : back());
       const name = target.own ? 'Personal' : target.name;
@@ -1786,26 +1884,90 @@ export class Workspace {
     });
   }
 
-  /** Its pictures and files, ahead of it: a large one takes a while. */
-  async carryTo(id: string, to: string): Promise<void> {
+  /** Its pictures and files, ahead of it: a large one takes a while. `copied`: those it copied. */
+  async carryTo(id: string, to: string, copied: string[] = []): Promise<void> {
     const list = this.find(id);
-    await this.carry(serializeDocument(list.file.document), list.space, this.space(to));
+    await this.carry(serializeDocument(list.file.document), list.space, this.space(to), copied);
   }
 
-  /** Its file, and what is known of its times, in another space's folder; never over a file. */
-  private async intoSpace(list: Loaded, target: Space): Promise<void> {
-    const ids = [this.idOf(list), ...[...allTasks(list.file.document)].map(({ task }) => task.key)];
+  /** Copies a move made and that nothing in that space links (an Undo, a move that failed). */
+  async dropCopies(spaceId: string, names: readonly string[]): Promise<void> {
+    const space = this.all.find(({ id }) => id === spaceId);
+    if (!space || names.length === 0) return;
+    const linked = new Set(
+      this.inSpace(space).flatMap(({ file }) => attachmentNames(serializeDocument(file.document))),
+    );
+    for (const name of names)
+      if (!linked.has(name)) await space.files.remove(`attachments/${name}`).catch(() => undefined);
+  }
+
+  /** The pictures and files a list links that aren't on this phone. */
+  async missingFiles(id: string): Promise<string[]> {
+    const list = this.find(id);
+    const missing: string[] = [];
+    for (const name of attachmentNames(serializeDocument(list.file.document))) {
+      const path = this.attachment(name);
+      if (path !== null && (await list.space.files.size(path)) === null) missing.push(name);
+    }
+    return missing;
+  }
+
+  /**
+   * Its file, and what is known of its times, in another space's folder; never over a file. The ID
+   * it has there. One whose text changes on the way (new IDs, a picture under another name) is
+   * written there whole before it leaves here, so that a phone that is full changes nothing.
+   */
+  private async intoSpace(
+    list: Loaded,
+    target: Space,
+    now: Date,
+    options: MoveOptions,
+  ): Promise<string> {
+    const id = this.idOf(list);
+    const { document } = list.file;
     const path = target.path(`${list.name}.md`);
     if ((await this.files.read(path)).kind !== 'missing')
       throw new NameProblem('A list with that name exists');
-    await this.files.rename(list.file.path, path);
+    const before = serializeDocument(document);
+    const renamed = await this.carry(before, list.space, target, options.copied, true);
+    let movedId = id;
+    let text = before;
+    const made = new Set<string>();
+    if (await options.fresh?.()) {
+      const fresh = (): string => {
+        const next = generateId((taken) => made.has(taken) || this.isTaken(taken));
+        made.add(next);
+        return next;
+      };
+      movedId = fresh();
+      text = duplicateDocument(document, movedId, fresh);
+    }
+    for (const [name, other] of renamed)
+      for (const form of new Set([name, encodeURIComponent(name), encodeURI(name)]))
+        text = text.replaceAll(`attachments/${form}`, () => `attachments/${other}`);
+    await options.guard?.(movedId);
+    const old = list.file.path;
+    if (text === before) await this.files.rename(old, path);
+    else {
+      await this.files.write(path, text);
+      try {
+        await this.files.remove(old);
+      } catch (error) {
+        await this.files.remove(path).catch(() => undefined);
+        throw error;
+      }
+    }
     const { meta } = list.space;
     list.space = target;
     list.file = await ListFile.open(this.files, path);
-    for (const id of ids) {
-      const times = meta.times(id);
-      if (times) target.meta.adopt(id, times);
-    }
+    if (made.size > 0) target.meta.seen([...made], now);
+    else
+      for (const each of [id, ...[...allTasks(document)].map(({ task }) => task.key)]) {
+        const times = meta.times(each);
+        if (times) target.meta.adopt(each, times);
+      }
+    await options.guard?.(movedId);
+    return movedId;
   }
 
   duplicateList(id: string, now: Date): Promise<Done> {
@@ -2186,8 +2348,11 @@ export class Workspace {
   }
 
   syncGroups(spaceId: string = PERSONAL_SPACE): LocalGroup[] {
+    const shared = this.sharedIds(this.space(spaceId));
     return this.arranged(this.space(spaceId)).flatMap((item) =>
-      item.kind === 'group' ? [{ id: item.id, name: item.name, lists: item.lists }] : [],
+      item.kind === 'group'
+        ? [{ id: item.id, name: item.name, lists: item.lists.map((id) => shared.get(id) ?? id) }]
+        : [],
     );
   }
 
@@ -2286,12 +2451,17 @@ export class Workspace {
 
   /** Synced groups made so here (D-161 Q3): new ones last; a list that left one stays beside it. */
   applySyncGroups(
-    groups: readonly LocalGroup[],
+    given: readonly LocalGroup[],
     removed: readonly string[],
     spaceId: string = PERSONAL_SPACE,
   ): Promise<void> {
     return this.run(() => {
       const space = this.space(spaceId);
+      const here = new Map([...this.sharedIds(space)].map(([id, shared]) => [shared, id]));
+      const groups = given.map((group) => ({
+        ...group,
+        lists: group.lists.map((id) => here.get(id) ?? id),
+      }));
       const before = this.arranged(space);
       const known = new Set(
         before.flatMap((item) => (item.kind === 'group' ? item.lists : [item.id])),
@@ -2445,7 +2615,7 @@ export class Workspace {
     const space = this.space(spaceId);
     const out = new Map<string, SpaceItem>();
     for (const list of this.inSpace(space)) {
-      const listId = this.idOf(list);
+      const listId = this.sharedId(list);
       const tasks = new Map(
         [...allTasks(list.file.document)].flatMap(({ task }) => {
           const times = space.meta.times(task.key);
@@ -2502,22 +2672,67 @@ export class Workspace {
     }, 'sync');
   }
 
+  /** A list in a space's folder that isn't loaded here; null: all are. Fails when it can't be read. */
+  async unreadIn(spaceId: string): Promise<string | null> {
+    const space = this.space(spaceId);
+    const entries = await this.entriesOf(space);
+    const here = new Set(this.inSpace(space).map(({ name }) => `${name}.md`.toLowerCase()));
+    const unread = entries.find(
+      ({ name, directory }) =>
+        !directory && name.toLowerCase().endsWith('.md') && !here.has(name.toLowerCase()),
+    );
+    return unread?.name ?? null;
+  }
+
   spaceAttachments(spaceId: string): FlintFiles {
     return this.space(spaceId).files;
   }
 
+  /** Why a space's pictures and files may still be on their way; null: they aren't (D-224 Q3). */
+  filesLate: (spaceId: string) => string | null = () => null;
+
   /**
    * SPACE-07: the pictures and files a text links go along into another space, as copies: other
-   * lists may use the originals. One of that name already there is kept.
+   * lists may use the originals. `copied` gets the names of those made. One that isn't here yet stops
+   * it: it would never come. With `rename`, one whose name another file has there goes under a new
+   * name (the answer: old to new); else the one that is there is meant.
    */
-  private async carry(text: string, from: Space, to: Space): Promise<void> {
-    if (from === to) return;
+  private async carry(
+    text: string,
+    from: Space,
+    to: Space,
+    copied: string[] = [],
+    rename = false,
+  ): Promise<ReadonlyMap<string, string>> {
+    const renamed = new Map<string, string>();
+    if (from === to) return renamed;
     for (const name of attachmentNames(text)) {
       const path = this.attachment(name);
-      if (path === null || (await to.files.size(path)) !== null) continue;
+      if (path === null) continue;
+      const size = await from.files.size(path);
+      if (size === null) {
+        const late = (await to.files.size(path)) === null ? this.filesLate(from.id) : null;
+        if (late !== null) throw new NotYet(late);
+        continue;
+      }
+      const there = await to.files.size(path);
+      if (there !== null && !rename) continue;
       const content = await from.files.readBytes(path);
-      if (content) await to.files.writeBytes(path, content);
+      if (!content) continue;
+      let free = path;
+      if (there !== null) {
+        const other = there === size ? await to.files.readBytes(path) : null;
+        if (other?.every((byte, index) => byte === content[index])) continue;
+        const dot = name.lastIndexOf('.');
+        const [stem, end] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+        const next = `${stem}-${generateId(() => false)}${end}`;
+        free = `attachments/${next}`;
+        renamed.set(name, encodeURIComponent(next));
+        copied.push(next);
+      } else copied.push(name);
+      await to.files.writeBytes(free, content);
     }
+    return renamed;
   }
 
   /** What was just added, `attachments/…`, where a list's own files are: the same links. */

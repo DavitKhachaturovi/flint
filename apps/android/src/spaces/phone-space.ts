@@ -64,6 +64,10 @@ export class PhoneSpace implements LocalSpace {
     const { workspace, space } = this.here;
     const out = new Map<string, string>();
     this.seen.clear();
+    // A list on the disk that the app doesn't have (its folder couldn't be read whole at the start)
+    // would read as deleted for everyone.
+    const unread = await workspace.unreadIn(space).catch(() => 'the folder');
+    if (unread !== null) throw new SpaceFolderError('unreadable', `${unread} couldn't be read`);
     const detached = await this.options.data.readDetached();
     const present = new Set<string>();
     for (const [name, text] of await workspace.spaceTexts(space)) {
@@ -123,28 +127,28 @@ export class PhoneSpace implements LocalSpace {
    */
   private async recordUnshared(): Promise<void> {
     const { data } = this.options;
-    const unsharing = await data.readUnsharing();
-    if (unsharing.size === 0) return;
     const { workspace, space } = this.here;
-    const now = this.now().getTime();
-    const waiting = new Map<string, number>();
-    let removed = (await data.readMeta('removed.json')) ?? undefined;
-    let recorded = false;
-    for (const [id, due] of unsharing) {
-      if (workspace.has(id) && workspace.spaceOf(id) === space) continue;
-      if (due > now) {
-        waiting.set(id, due);
-        continue;
+    await data.changeUnsharing(async (unsharing) => {
+      const now = this.now().getTime();
+      let removed = (await data.readMeta('removed.json')) ?? undefined;
+      let recorded = false;
+      for (const [id, due] of [...unsharing]) {
+        // (Also while it is still here: its file may be about to leave.)
+        if (due > now) continue;
+        if (workspace.holds(space, id)) {
+          unsharing.delete(id);
+          continue;
+        }
+        const member = (await data.readLink())?.account;
+        // Never without its record: it would read as deleted for everyone.
+        if (member === undefined)
+          throw new SpaceFolderError('waiting', 'a list moved out waits for its account');
+        removed = withUnshared(removed, [id], member, due);
+        unsharing.delete(id);
+        recorded = true;
       }
-      const member = (await data.readLink())?.account;
-      // Never without its record: it would read as deleted for everyone.
-      if (member === undefined)
-        throw new SpaceFolderError('waiting', 'a list moved out waits for its account');
-      removed = withUnshared(removed, [id], member, due);
-      recorded = true;
-    }
-    if (recorded && removed !== undefined) await data.writeMeta('removed.json', removed);
-    if (waiting.size !== unsharing.size) await data.writeUnsharing(waiting);
+      if (recorded && removed !== undefined) await data.writeMeta('removed.json', removed);
+    });
   }
 
   async changedSince(name: string, text: string): Promise<boolean> {

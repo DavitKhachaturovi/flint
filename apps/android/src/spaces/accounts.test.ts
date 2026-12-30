@@ -45,6 +45,21 @@ describe('accounts for spaces (SPACE-10, D-224 Q2)', () => {
     expect((await open(null)).accounts.list()).toEqual([]);
   });
 
+  it('keeps a sign-in that is just being written down', async () => {
+    const files = new MemoryFiles();
+    const { accounts, phone } = await open(ALEX, files);
+    phone.next = 'alex@contoso.example';
+    let during: readonly string[] = [];
+    const write = files.write.bind(files);
+    files.write = (path, text) => {
+      during = accounts.needed();
+      return write(path, text);
+    };
+    await accounts.add('microsoft');
+    expect(during).toContain(WORK);
+    expect(accounts.needed()).toEqual([ALEX, WORK]);
+  });
+
   it('adds others, remembers them, and asks Microsoft for all files only then', async () => {
     const { accounts, phone, files } = await open(WORK);
     expect(await accounts.add('google')).toBeNull();

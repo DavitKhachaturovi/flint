@@ -10,7 +10,8 @@ const TASK = 'flint-sync';
 // Defined whenever the app's code is loaded: Android may start it with no screen.
 defineTask(TASK, async () => {
   try {
-    const { workspace, sync, spaces, started } = await openFlint();
+    const { workspace, sync, spaces, started, lookAtNetwork } = await openFlint();
+    lookAtNetwork();
     await applyReminderActions(workspace);
     await started;
     await Promise.all([sync.request(), spaces.sync.requestAll()]);

@@ -389,7 +389,7 @@ export function ConnectSheet(props: { readonly onClose: () => void }): ReactElem
 
 /** Switching to the other place (D-197): what happens, before it does. */
 export function SwitchSheet(props: { readonly onClose: () => void }): ReactElement {
-  const { sync, syncView } = useFlint();
+  const { sync, syncView, mobileView } = useFlint();
   const { provider, leftOther, synced, devices } = syncView;
   const to = otherPlace(provider);
   const [here, there] = [DRIVE_NAMES[provider], DRIVE_NAMES[to]];
@@ -415,6 +415,11 @@ export function SwitchSheet(props: { readonly onClose: () => void }): ReactEleme
         'check',
         `Then this phone syncs there. What’s in ${here} stays, but is no longer updated.`,
       )}
+      {mobileView.filesWait &&
+        fact(
+          'wifi',
+          'Your pictures and files are copied too. On mobile data that can use a lot: better on Wi-Fi.',
+        )}
       {others.length > 0 &&
         fact(
           'phone',
@@ -422,10 +427,16 @@ export function SwitchSheet(props: { readonly onClose: () => void }): ReactEleme
         )}
       <Button
         primary
-        label={leftOther ? 'Switch and replace' : `Switch to ${there}`}
+        label={
+          mobileView.filesWait
+            ? 'Switch on mobile data'
+            : leftOther
+              ? 'Switch and replace'
+              : `Switch to ${there}`
+        }
         onPress={() => {
           props.onClose();
-          void sync.switchTo(to);
+          void sync.switchTo(to, mobileView.filesWait);
         }}
       />
       <Button label="Cancel" onPress={props.onClose} />
@@ -695,7 +706,7 @@ export function SyncCard(props: {
   readonly onWhat: () => void;
   readonly onChoose: () => void;
 }): ReactElement {
-  const { sync, syncView, now } = useFlint();
+  const { sync, syncView, now, mobile, mobileView } = useFlint();
   const lists = useLists();
   const { email, phase, mode, folderPath, connectError, devices, provider, switchError } = syncView;
   const drive = DRIVE_NAMES[provider];
@@ -777,7 +788,11 @@ export function SyncCard(props: {
       {mode !== null && (
         <View style={[styles.row, styles.divider]}>
           <View style={styles.grow}>
-            <Text style={styles.body}>{stateLine(syncView, now.getTime())}</Text>
+            <Text style={styles.body}>
+              {markOf(syncView, mobileView.waits) === 'wait'
+                ? WAITS
+                : stateLine(syncView, now.getTime())}
+            </Text>
             <Text style={styles.small}>
               {attention ? (explanation(syncView) ?? '') : countsLine(syncView, lists)}
             </Text>
@@ -785,9 +800,9 @@ export function SyncCard(props: {
           {!attention && (
             <Button
               size="small"
-              label={busy ? 'Syncing…' : 'Sync now'}
+              label={busy ? 'Syncing…' : mobileView.waits ? 'Sync once now' : 'Sync now'}
               disabled={busy}
-              onPress={() => void sync.request()}
+              onPress={() => void mobile.once(() => sync.request())}
             />
           )}
         </View>

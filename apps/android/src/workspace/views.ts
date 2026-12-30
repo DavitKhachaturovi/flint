@@ -143,9 +143,17 @@ export interface TrashItem {
 
 const IMAGE = /!\[[^\]\n]*\]\([^)\n]+\)/g;
 
+/** Whose a row is. `prefix`: what tells its tasks from those of a list with the same ones. */
+export interface Home {
+  readonly listId: string;
+  readonly listName: string;
+  readonly space?: string;
+  readonly prefix?: string;
+}
+
 export function taskRow(
   task: TaskNode,
-  home: { readonly listId: string; readonly listName: string },
+  { prefix = '', ...home }: Home,
   now: Date,
   added: (key: string) => string | null = () => null,
   isSubtask = false,
@@ -159,7 +167,7 @@ export function taskRow(
   const images = body.match(IMAGE)?.length ?? 0;
   const first = added(task.key) ?? '';
   return {
-    key: task.key,
+    key: prefix + task.key,
     ...home,
     title: taskLabel(titlePlain(line.title.trim()), body, 400),
     source: line.title.trim(),
@@ -180,7 +188,7 @@ export function taskRow(
     added: first,
     isSubtask,
     subtasks: task.children.flatMap((child) =>
-      child.kind === 'task' ? [taskRow(child, home, now, added, true)] : [],
+      child.kind === 'task' ? [taskRow(child, { prefix, ...home }, now, added, true)] : [],
     ),
   };
 }
@@ -193,6 +201,7 @@ export function listView(
   list: Pick<ListView, 'id' | 'name' | 'mode' | 'readOnly'>,
   now: Date,
   added?: (key: string) => string | null,
+  prefix = '',
 ): ListView {
   if (list.mode === 'note')
     return {
@@ -202,7 +211,7 @@ export function listView(
       completed: [],
       noteText: serializeDocument(document).replace(HEADER, ''),
     };
-  const home = { listId: list.id, listName: list.name };
+  const home = { listId: list.id, listName: list.name, prefix };
   const items: ListItem[] = [];
   const completed: TaskRow[] = [];
   let below = false;

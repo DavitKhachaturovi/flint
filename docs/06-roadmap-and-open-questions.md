@@ -217,6 +217,7 @@ Each has a proposed default that is used until decided. Record decisions in [07]
 | Q-20 | ~~Creating a note before the note editor exists.~~ **Resolved (D-64):** Task list and Note under +; plain monospace note editing until M5. | — |
 | Q-21 | ~~Reminders don't fire before M6.~~ **Resolved (D-64):** they fire from M4 step 3, its first item; missed ones show once at the next start; the date/time picker stays in step 5. | — |
 | Q-22 | ~~Versioning and release notes.~~ **Resolved (D-64, D-101):** each build has a short entry in `docs/release-notes.md`; 0.4.x from M4 to M8 step 1, then the middle number follows the milestone (0.8.x in M8, 0.9.x in M9) and (D-132) M9's builds stay 0.9.x; 1.0.0 is the first release on GitHub Releases (§5, D-135). "v1" stays the name of the feature scope. | — |
+| Q-24 | **A list moved into a space on one device: its copy on your other devices** (D-224). It stays in your own lists there today, beside the space's. Proposed: it goes to the Trash there once the space's list has arrived, told by your own sync (never by the space, as others can write that). | Ask Davit |
 | ~~Q-23~~ | ~~Attachments in a shared space (D-189).~~ **Decided (D-190 Q8):** a second file per space for attachments (`.flintfiles`), written only when they change, at most 100 MB; past that, a new picture or file stays on the PC that added it (MEDIA-03's look: "only on ALEX-PC", Copy into Flint) until there is room. | — |
 
 ## 5. The move to GitHub (D-135; planned after v1 in D-132, brought forward)

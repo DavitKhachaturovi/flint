@@ -37,6 +37,8 @@ class Device {
   signIns = 0;
   /** Asked before every request to OneDrive; may refuse it. */
   before: (call: string) => void = () => undefined;
+  /** On mobile data: what may go (D-224 Q3). */
+  may = { run: true, carry: true };
   /** Requests it still makes, to either place, before it is cut off for good. */
   left = Number.POSITIVE_INFINITY;
 
@@ -78,6 +80,8 @@ class Device {
       },
       folderName: 'Flint',
       app: { name: 'Flint for Android', version: '1.3.0' },
+      mayRun: () => this.may.run,
+      mayCarry: () => this.may.carry,
     });
   }
 
@@ -193,6 +197,52 @@ describe('one place at a time, on the phone (D-223)', () => {
     expect(phases.slice(phases.lastIndexOf('signing-in'), first)).not.toContain('syncing');
     expect(phone.sync.view).toMatchObject({ phase: 'synced', provider: 'google', moving: null });
     expect(phone.text).toBe(TRIP);
+  });
+
+  it('waits for Wi-Fi with a move, as it copies pictures too (D-224 Q3)', async () => {
+    const drives = cloud();
+    const phone = await Device.open('PHONE', drives, { 'Trip.md': TRIP });
+    phone.may = { run: true, carry: false };
+    void phone.sync.switchTo('microsoft');
+    await vi.waitFor(() => expect(phone.sync.view.moving?.waits).toContain('Wi-Fi'));
+    expect(phone.sync.view.provider).toBe('google');
+    expect(drives.microsoft.contents().size).toBe(0);
+    // Its sign-in is needed until then, whatever else is tidied up.
+    expect(phone.sync.needs('microsoft')).toEqual([MICROSOFT]);
+
+    // Wi-Fi, and gone again in the middle.
+    let requests = 0;
+    phone.before = () => {
+      if (++requests === 8) phone.may = { run: true, carry: false };
+    };
+    phone.may = { run: true, carry: true };
+    void phone.sync.request();
+    await vi.waitFor(() => expect(requests).toBeGreaterThanOrEqual(8));
+    await vi.waitFor(() => expect(phone.sync.view.moving?.waits ?? null).not.toBeNull());
+    expect(phone.sync.view.provider).toBe('google');
+
+    // Closed and opened again, it waits by itself, and goes on once there is Wi-Fi.
+    phone.left = 0;
+    const again = await Device.again('PHONE', drives, phone.kept);
+    again.may = { run: true, carry: false };
+    void again.sync.request();
+    await vi.waitFor(() => expect(again.sync.view.moving?.waits).toContain('Wi-Fi'));
+    again.may = { run: true, carry: true };
+    void again.sync.request();
+    await vi.waitFor(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(again.sync.view.provider).toBe('microsoft');
+    });
+    expect(drives.microsoft.contents().has('Trip')).toBe(true);
+  });
+
+  it('moves on mobile data when that was asked for', async () => {
+    const drives = cloud();
+    const phone = await Device.open('PHONE', drives, { 'Trip.md': TRIP });
+    phone.may = { run: true, carry: false };
+    await phone.sync.switchTo('microsoft', true);
+    expect(phone.sync.view.provider).toBe('microsoft');
+    expect(phone.sync.needs('microsoft')).toEqual([MICROSOFT]);
   });
 
   it('goes back again, and keeps no sign-in it doesn’t need', async () => {
