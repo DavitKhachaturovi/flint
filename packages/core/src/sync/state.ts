@@ -126,6 +126,13 @@ export interface SyncState {
   notices: string[];
   /** Lists and groups to stop syncing everywhere at the next run ("Also remove from Drive"). */
   removals: string[];
+  /**
+   * D-224 Q5: lists moved into a space here, that synced: once Undo is gone (`due`), they leave Drive
+   * with a word where they went. `was`: SHA-256 of the text this device last synced.
+   */
+  movedOut: Record<string, MovedOut>;
+  /** Moved into a space on another device: kept here until the space has them here too. */
+  movedAway: Record<string, Omit<MovedOut, 'due'>>;
   /** Lists whose attachments didn't all reach Drive yet (it was full, or a run stopped): tried again. */
   pending: string[];
   /** D-199: Drive had no room for a text in the last run. */
@@ -150,6 +157,17 @@ export interface SyncState {
   left: Left | null;
 }
 
+/** SPACE-07: a move into a space counts for your other devices once its Undo is long gone. */
+export const MOVED_AFTER_MS = 15_000;
+
+/** A list that went into a space (SPACE-07), by its ID. */
+export interface MovedOut {
+  /** The space's ID. */
+  readonly to: string;
+  readonly due: number;
+  readonly was: string;
+}
+
 export function emptyState(): SyncState {
   return {
     flint: 1,
@@ -164,6 +182,8 @@ export function emptyState(): SyncState {
     linked: {},
     notices: [],
     removals: [],
+    movedOut: {},
+    movedAway: {},
     pending: [],
     full: false,
     lastSync: null,
@@ -243,6 +263,18 @@ export function readState(text: string | null): SyncState {
     state.linked = record(value.linked);
     state.notices = list(value.notices);
     state.removals = list(value.removals);
+    const moves = record<Partial<MovedOut> | null>(value.movedOut);
+    for (const [id, move] of Object.entries(moves))
+      if (
+        typeof move?.to === 'string' &&
+        typeof move.due === 'number' &&
+        typeof move.was === 'string'
+      )
+        state.movedOut[id] = { to: move.to, due: move.due, was: move.was };
+    const away = record<Partial<MovedOut> | null>(value.movedAway);
+    for (const [id, move] of Object.entries(away))
+      if (typeof move?.to === 'string' && typeof move.was === 'string')
+        state.movedAway[id] = { to: move.to, was: move.was };
     state.pending = list(value.pending);
     state.full = value.full === true;
     // Anything not in this form (another build's) is left out, never a reason to stop syncing.

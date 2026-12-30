@@ -624,6 +624,13 @@ describe('a space that couldn’t be read, or is added again (SPACE-11)', () => 
       device.flint.syncGroups('s-home1').find(({ name }) => name === 'Food')?.lists;
     expect([food(phone), food(pc), food(sam)]).toEqual([['gro1'], ['gro1'], ['gro1']]);
 
+    // What your own sync asks before a copy that moved there on another device goes (D-224 Q5).
+    const side = new PhoneSide({ workspace: phone.flint, device: 'x', typing: () => false });
+    expect(side.arrived('s-home1', 'gro1')).toBe(true);
+    expect(side.arrived('s-home1', 'inbox')).toBe(false);
+    expect(side.arrived('s-nowhere', 'gro1')).toBe(false);
+    expect(side.elsewhere('gro1')).toBe(false);
+
     const milk = phone.flint.search('milk', NOW).tasks.map(({ id }) => id);
     expect(new Set(milk).size).toBe(2);
     const shared = milk.find((key) => key.includes('Home')) ?? '';

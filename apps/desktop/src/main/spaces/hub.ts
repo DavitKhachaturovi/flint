@@ -392,6 +392,12 @@ export class SpaceHub {
     this.service.hold(space, holdMs);
   }
 
+  /** Whether that space syncs: your other devices have it, or can. */
+  async syncs(space: string): Promise<boolean> {
+    const link = await this.data(space).readLink();
+    return link !== null && !link.extra?.['ended'];
+  }
+
   /** D-190 Q15: whether a list was taken out of this space (it comes back in as a fresh copy). */
   async wasUnshared(space: string, listId: string): Promise<boolean> {
     const data = this.data(space);

@@ -1,6 +1,7 @@
 import {
   DriveError,
   MoveError,
+  MOVED_AFTER_MS,
   SyncEngine,
   cancelMove,
   countConflicts,
@@ -1189,7 +1190,7 @@ export class SyncService {
    * no run reads it as deleted; what is in Drive and on your other devices stays. Resolves once no
    * run that may have read it before is under way, and that is saved. Whether it synced here.
    */
-  async stopBeforeMove(id: string): Promise<boolean> {
+  async stopBeforeMove(id: string, to: string | null = null): Promise<boolean> {
     const { engine } = this;
     if (!engine) return false;
     const groups = await this.options.local.groups();
@@ -1197,6 +1198,7 @@ export class SyncService {
       groups.filter(({ lists }) => lists.includes(list)).map((group) => group.id),
     );
     const stop = async (): Promise<void> => {
+      if (to !== null) await engine.leaves(id, to, Date.now() + MOVED_AFTER_MS);
       engine.stop([id], false, () => []);
       delete this.state.items[id];
       await this.options.store.writeState(this.state);
@@ -1209,6 +1211,11 @@ export class SyncService {
     }
     this.emit();
     return was;
+  }
+
+  /** D-224 Q5: a space changed here: a list that moved there on another device may have come. */
+  spacesChanged(): void {
+    if (Object.keys(this.state.movedAway).length > 0) void this.request();
   }
 
   /** After such a move, or one that wasn't made: a list still here syncs again if it did before. */

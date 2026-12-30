@@ -1293,7 +1293,11 @@ async function start(): Promise<void> {
     // SPACE-07: a synced space's upload waits until the move's toast (and its Undo) is gone.
     if (target !== 'personal') spaceHub?.service.hold(target, MOVE_UNDO_MS);
     if (!leaving) return workspace.moveToSpace(id, target, now);
-    const wasSynced = await sync.stopHereBeforeMove(id);
+    // (Your other devices get it from the space, when that syncs: D-224 Q5.)
+    const wasSynced = await sync.stopHereBeforeMove(
+      id,
+      (await spaceHub?.syncs(target)) === true ? target : null,
+    );
     try {
       return await workspace.moveToSpace(id, target, now);
     } finally {
@@ -3614,6 +3618,7 @@ async function start(): Promise<void> {
       log,
       onChange: () => {
         void refreshSharedSpaces().finally(() => mainWindowSend(Channels.mainSpacesChanged));
+        sync?.spacesChanged();
       },
     });
     const hub = spaceHub;

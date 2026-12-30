@@ -4338,6 +4338,11 @@ export class Workspace {
   }
 
   /** SPACE-07: a list living in a space other than Personal (personal sync never touches it). */
+  /** D-224 Q5: whether that space has a list with that ID of its own (Personal may have one, too). */
+  spaceHas(space: string, id: string): boolean {
+    return this.lists.some(({ entry }) => entry.space === space && entry.id === id);
+  }
+
   inOtherSpace(id: string): boolean {
     return this.lists.some(
       ({ entry }) =>

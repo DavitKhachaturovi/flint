@@ -6,6 +6,7 @@
 import {
   DriveError,
   MoveError,
+  MOVED_AFTER_MS,
   SyncEngine,
   cancelMove,
   countConflicts,
@@ -697,8 +698,10 @@ export class SyncService {
    * after that round: its own state write may have begun before the stop and landed after it, and
    * a crash then would bring the list back as synced and missing (the review of preview 3).
    */
-  async stopHereBeforeMove(id: string): Promise<boolean> {
+  async stopHereBeforeMove(id: string, to: string | null = null): Promise<boolean> {
     if (!this.engine) return false;
+    const { engine } = this;
+    if (to !== null) await engine.leaves(id, to, Date.now() + MOVED_AFTER_MS);
     // Whether it synced here before: a move that then doesn't happen starts it again.
     const groups = await this.options.groups();
     const was = this.engine.wanted(id, (list) =>
@@ -708,6 +711,11 @@ export class SyncService {
     const running = this.running;
     if (running) {
       await running.catch(() => undefined);
+      // (That round may have synced it once more.)
+      if (to !== null && this.engine === engine && this.state.items[id]) {
+        await engine.leaves(id, to, Date.now() + MOVED_AFTER_MS);
+        delete this.state.items[id];
+      }
       await this.save();
     }
     return was;
@@ -721,6 +729,11 @@ export class SyncService {
   afterMove(id: string, wasSynced: boolean, stillHere: boolean): void {
     if (stillHere && wasSynced) void this.act({ kind: 'start', id });
     else void this.request();
+  }
+
+  /** D-224 Q5: a space changed here: a list that moved there on another device may have come. */
+  spacesChanged(): void {
+    if (Object.keys(this.state.movedAway).length > 0) void this.request();
   }
 
   async act(action: SyncAction): Promise<void> {

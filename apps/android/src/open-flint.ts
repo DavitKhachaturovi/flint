@@ -163,6 +163,7 @@ async function open(): Promise<OpenFlint> {
     log: (message) => console.log(message),
   });
   workspace.onOwnChange(() => spaces.sync.changed());
+  spaces.subscribe(() => sync.spacesChanged());
   workspace.filesLate = (space) => {
     const synced =
       space === PERSONAL_SPACE

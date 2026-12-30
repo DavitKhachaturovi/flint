@@ -37,6 +37,12 @@ export class PhoneSide implements LocalSide {
     return this.workspace.spaceOf(listId) !== PERSONAL_SPACE;
   }
 
+  arrived(space: string, listId: string): boolean {
+    return (
+      this.workspace.spaces().some(({ id }) => id === space) && this.workspace.holds(space, listId)
+    );
+  }
+
   items(): Promise<LocalItem[]> {
     return Promise.resolve(this.workspace.syncEntries());
   }

@@ -74,6 +74,10 @@ export class WorkspaceSide implements LocalSide {
     return this.workspace.inOtherSpace(listId);
   }
 
+  arrived(space: string, listId: string): boolean {
+    return this.workspace.spaceHas(space, listId);
+  }
+
   items(): Promise<LocalItem[]> {
     return Promise.resolve(
       this.workspace.syncEntries().map((entry) => ({

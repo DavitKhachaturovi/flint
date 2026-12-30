@@ -100,7 +100,7 @@ export function MoveQuestion(props: {
   readonly onMove: () => void;
   readonly onClose: () => void;
 }): ReactElement {
-  const { workspace, moves } = useFlint();
+  const { workspace, moves, syncView } = useFlint();
   const [plan] = useState(() => moves.plan(props.id, props.to));
   const [locked] = useState(() => workspace.isLocked(props.id));
   const [what, setWhat] = useState<Awaited<ReturnType<typeof workspace.moveContents>> | null>(null);
@@ -146,6 +146,9 @@ export function MoveQuestion(props: {
               ? `${join(from.people)} keeps their copy, which stops syncing.`
               : `${join(from.people)} keep their copies, which stop syncing.`,
           )}
+        {from.name === 'Personal' &&
+          syncView.synced.includes(props.id) &&
+          fact('phone', `Your other devices get it through ${to.name} from now on.`)}
         {locked && fact('lockOpen', 'Its lock comes off: in a space it would hide nothing.')}
         {shares && fact('bell', 'Your pins and reminders in it stay yours.')}
       </View>

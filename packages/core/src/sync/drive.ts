@@ -181,6 +181,8 @@ export interface LocalSide {
    * here; a list synced before is only forgotten (Drive and the other devices keep it).
    */
   elsewhere?(listId: string): boolean;
+  /** D-224 Q5: whether that space is on this device and has the list by now. */
+  arrived?(space: string, listId: string): boolean;
   read(listId: string): Promise<string | null>;
   /** Writes a list or note (creating it as `name`, or a free variant, when new); returns its name. */
   write(listId: string, text: string, name: string): Promise<string>;

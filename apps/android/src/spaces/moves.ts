@@ -15,7 +15,8 @@ export interface OwnSync {
   /** Your lists are moving between Google Drive and OneDrive. */
   readonly busyMoving: boolean;
   request(): Promise<void>;
-  stopBeforeMove(id: string): Promise<boolean>;
+  /** `to`: the space it goes to, when your other devices get it from there (D-224 Q5). */
+  stopBeforeMove(id: string, to?: string | null): Promise<boolean>;
   afterMove(id: string, wasSynced: boolean, stillHere: boolean): void;
 }
 
@@ -92,7 +93,11 @@ export class SpaceMoves {
     try {
       // Before anything stops for it: from here on it is quick.
       await workspace.carryTo(id, to, copied);
-      wasSynced = from === PERSONAL_SPACE && (await sync.stopBeforeMove(id));
+      if (from === PERSONAL_SPACE) {
+        const link = await this.data(to).readLink();
+        const synced = link !== null && link.extra?.['ended'] === undefined;
+        wasSynced = await sync.stopBeforeMove(id, synced ? to : null);
+      }
       done = await workspace.moveToSpace(id, to, now, {
         copied,
         fresh: () => this.wasTakenOut(to, id),
