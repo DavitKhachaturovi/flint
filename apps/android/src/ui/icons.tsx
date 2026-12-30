@@ -82,6 +82,8 @@ const LINES = {
   copy: ['M9 9h11v11H9Z', 'M5 15H4V4h11v1'],
   settings: ['M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6'],
   image: ['m3.5 17 5-5 4 4 2.5-2.5 5.5 5.5'],
+  lock: ['M8 11V8a4 4 0 0 1 8 0v3'],
+  lockOpen: ['M8 11V7.5a4 4 0 0 1 7.6-1.8'],
   task: [],
   more: [],
 } as const;
@@ -135,6 +137,9 @@ export function Icon(props: {
       {name === 'image' && <Rect x={3} y={4} width={18} height={16} rx={3} />}
       {name === 'image' && <Circle cx={15.5} cy={9} r={1.5} />}
       {name === 'task' && <Rect x={4} y={4} width={16} height={16} rx={5} />}
+      {(name === 'lock' || name === 'lockOpen') && (
+        <Rect x={5} y={11} width={14} height={9.5} rx={2.2} />
+      )}
       {name === 'more' &&
         [5, 12, 19].map((x) => (
           <Circle key={x} cx={x} cy={12} r={1.8} fill={stroke} stroke="none" />

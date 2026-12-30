@@ -163,7 +163,7 @@ test('search finds it by its title only', async () => {
   await expect(main.locator('.palette')).toHaveCount(0);
 });
 
-test('a copy and a PDF ask first, and nothing is made when the answer is no', async () => {
+test('a PDF asks first, and none is made when the answer is no; a copy is locked too', async () => {
   const target = join(dataDirectory, 'Birthday.pdf');
   await app.evaluate((_electron, path) => {
     const hooks = (globalThis as { __flintE2E?: Hooks }).__flintE2E;
@@ -171,10 +171,7 @@ test('a copy and a PDF ask first, and nothing is made when the answer is no', as
   }, target);
   await hello('cancelled');
   await menu('Birthday surprise', 'Export as PDF…');
-  await menu('Birthday surprise', 'Duplicate');
-  await expect(nav('Birthday surprise copy')).toHaveCount(0);
   await expect(stat(target)).rejects.toThrow();
-  await hello('verified');
   await menu('Birthday surprise', 'Duplicate');
   await expect(nav('Birthday surprise copy').locator('.lock-mark')).toBeVisible();
 });

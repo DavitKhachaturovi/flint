@@ -515,13 +515,20 @@ export class Workspace {
     return /^mode:\s*note\s*$/m.test(header) && id !== undefined && this.locks.isLocked(id);
   }
 
-  /** The user locks a note, or takes its lock off (NOTE-11). False: it can't be done here. */
-  async lockNote(id: string, lock: boolean, now: Date): Promise<boolean> {
+  /** The user locks a note, or takes its lock off (NOTE-11): its ID, or null when it can't be. */
+  async lockNote(id: string, lock: boolean, now: Date): Promise<string | null> {
     const list = this.find(id);
-    if (!list || list.entry.mode !== 'note' || list.entry.space !== undefined) return false;
-    const done = await this.locks.set(id, lock, now);
+    if (!list || list.entry.mode !== 'note' || list.entry.space !== undefined) return null;
+    let known = id;
+    if (id.startsWith('file:')) {
+      // D-23: a file without Flint's header is known by its name, which can change: an ID first.
+      const outcome = await this.serial(() => this.writeNote(id, (text) => text, '', now));
+      if (!outcome.ok || outcome.listId.startsWith('file:')) return null;
+      known = outcome.listId;
+    }
+    const done = await this.locks.set(known, lock, now);
     this.notify();
-    return done;
+    return done ? known : null;
   }
 
   /** SYNC-01: locks another device changed. False: they aren't in the file here. */

@@ -222,13 +222,14 @@ function Card(props: {
 }): ReactElement {
   const { workspace, now } = useFlint();
   const { list, group } = props.note;
-  const { id, edited } = list;
+  const { id, edited, locked = false } = list;
   const text = useMemo(() => {
-    void edited;
+    void [edited, locked];
     return workspace.noteStart(id).text;
-  }, [workspace, id, edited]);
+  }, [workspace, id, edited, locked]);
   return (
     <NoteCard
+      locked={locked}
       name={list.quick ? shownName(list.name, now) : list.name}
       day={props.day}
       where={props.where}

@@ -1,3 +1,4 @@
+import { LockMarks, type LockChange } from '@flint/core/locks';
 import {
   addTask,
   applyOp,
@@ -188,6 +189,8 @@ export interface Over {
   readonly merged: () => void;
 }
 
+const LOCKS = '.flint/locks.json';
+
 /** An operation that puts a whole text back, whatever is there by then. */
 const wholeText = (op: Op): boolean =>
   op.type === 'setText' || (op.type === 'batch' && op.ops.some(wholeText));
@@ -198,6 +201,10 @@ export class Workspace {
   private readonly meta = new MetaFile();
   private readonly today = new TodayFile();
   private readonly sidebar = new SidebarFile();
+  /** NOTE-11 (D-216): the locked notes, and the one that is open now. */
+  private readonly locks = new LockMarks();
+  private locksSaved = '';
+  private openNow: string | null = null;
   /** IDs in the Trash stay taken (D-29). */
   private readonly trashedIds = new Set<string>();
   private trashCount = 0;
@@ -236,6 +243,7 @@ export class Workspace {
     await Promise.all(
       [workspace.meta, workspace.today, workspace.sidebar].map((file) => file.load(files)),
     );
+    await workspace.readLocks();
     // LIST-03, D-23: `id: inbox`, else a file called Inbox (made a task list), else a new one.
     const inbox = workspace.inboxOrNone();
     if (!inbox) await workspace.create('Inbox', 'tasks', INBOX);
@@ -261,6 +269,73 @@ export class Workspace {
     this.ownListeners.add(listener);
     return () => this.ownListeners.delete(listener);
   };
+
+  // ── Locked notes (NOTE-11, MOB-21, D-216) ──
+
+  /** While the file can't be read, every note is locked and it is never written over. */
+  private async readLocks(): Promise<void> {
+    const read = await this.files.read(LOCKS);
+    this.locks.take(read.kind === 'text' ? read.text : read.kind === 'missing' ? null : undefined);
+    if (!this.locks.broken) this.locksSaved = this.locks.text();
+  }
+
+  isLocked(id: string): boolean {
+    const list = this.lists.find((each) => this.idOf(each) === id);
+    return list !== undefined && this.lockedNote(list);
+  }
+
+  private lockedNote(list: Loaded): boolean {
+    return this.modeOf(list) === 'note' && this.locks.isLocked(this.idOf(list));
+  }
+
+  /** Android said it is the user: this one note's text shows until it is closed. */
+  openLocked(id: string): void {
+    this.openNow = id;
+    this.lookAgain();
+  }
+
+  closeLocked(): void {
+    if (this.openNow === null) return;
+    this.openNow = null;
+    this.lookAgain();
+  }
+
+  private lookAgain(): void {
+    this.version++;
+    for (const listener of this.listeners) listener();
+  }
+
+  /** Locks a note, or takes its lock off. Null: which notes are locked can't be read. */
+  lockNote(id: string, lock: boolean, now: Date): Promise<Done | null> {
+    return this.run(async () => {
+      if (this.locks.broken) await this.readLocks();
+      const list = this.find(id);
+      // (A file without Flint's header is known by its name, which can change: it gets an ID first.)
+      if (this.locks.broken || this.modeOf(list) !== 'note' || id.startsWith('file:')) return null;
+      this.locks.set(id, lock, now);
+      this.lastUndo = (later) => {
+        this.locks.set(id, !lock, later);
+        return Promise.resolve();
+      };
+      return { label: lock ? 'Locked' : 'Lock removed', listId: id, key: null };
+    });
+  }
+
+  /** SYNC-01: every lock with its last change; null while they can't be read. */
+  async lockChanges(): Promise<Readonly<Record<string, LockChange>> | null> {
+    if (this.locks.broken) await this.readLocks();
+    return this.locks.broken ? null : this.locks.changes();
+  }
+
+  /** SYNC-01: locks another device changed. False: they aren't in the file here. */
+  async adoptLocks(changes: Readonly<Record<string, LockChange>>, now: Date): Promise<boolean> {
+    let changed = false;
+    for (const [id, change] of Object.entries(changes))
+      changed = this.locks.adopt(id, change, now) || changed;
+    if (changed) await this.run(() => Promise.resolve(), 'sync');
+    // (While the file can't be read, every note is locked.)
+    return this.locks.broken || this.locks.text() === this.locksSaved;
+  }
 
   // ── Finding things ──
 
@@ -343,12 +418,17 @@ export class Workspace {
     const list = this.lists.find((each) => this.idOf(each) === id);
     if (!list) return null;
     const { listId, listName } = this.home(list);
-    return listView(
+    const view = listView(
       list.file.document,
       { id: listId, name: listName, mode: this.modeOf(list), readOnly: list.file.readOnly },
       now,
       this.added,
     );
+    if (!this.lockedNote(list)) return view;
+    // (Closed, its text isn't here at all.)
+    return this.openNow === listId
+      ? { ...view, locked: 'open' }
+      : { ...view, noteText: null, locked: 'closed' };
   }
 
   task(key: string, now: Date): TaskRow | null {
@@ -371,6 +451,7 @@ export class Workspace {
       mode,
       open: mode === 'tasks' ? open : 0,
       quick: this.isQuick(list),
+      ...(this.lockedNote(list) && { locked: true as const }),
       edited: list.edited,
       created: this.meta.created(this.idOf(list)) ?? '',
     };
@@ -404,7 +485,7 @@ export class Workspace {
 
   /** What a note's card or row shows of it (MOB-18). */
   noteStart(id: string): NoteStart {
-    const list = this.lists.find((each) => this.idOf(each) === id);
+    const list = this.lists.find((each) => this.idOf(each) === id && !this.lockedNote(each));
     return noteStart(list ? serializeDocument(list.file.document).replace(HEADER, '') : '');
   }
 
@@ -421,7 +502,11 @@ export class Workspace {
         const { listId, listName } = this.home(list);
         const mode = this.modeOf(list);
         const { document } = list.file;
-        const noteText = mode === 'note' ? serializeDocument(document).replace(HEADER, '') : '';
+        // (NOTE-11: a locked note is found by its name only.)
+        const noteText =
+          mode === 'note' && !this.lockedNote(list)
+            ? serializeDocument(document).replace(HEADER, '')
+            : '';
         // A quick note as the Lists screen names it.
         return { id: listId, name: shownName(listName, now), mode, document, noteText };
       }),
@@ -540,6 +625,13 @@ export class Workspace {
 
   private async saveSideFiles(): Promise<void> {
     await Promise.all([this.meta, this.today, this.sidebar].map((file) => file.save(this.files)));
+    // A write that failed is tried again with the next change.
+    const locks = this.locks.broken ? this.locksSaved : this.locks.text();
+    if (locks === this.locksSaved) return;
+    await this.files.write(LOCKS, locks).then(
+      () => (this.locksSaved = locks),
+      () => undefined,
+    );
   }
 
   /** Applies an operation and writes it; what undoes it, naming tasks by the IDs just written. */
@@ -1180,7 +1272,8 @@ export class Workspace {
     let latest: { readonly id: string; readonly at: string } | null = null;
     for (const list of this.lists) {
       const id = this.idOf(list);
-      const at = this.isQuick(list) ? (this.meta.created(id) ?? '') : '';
+      // (NOTE-11: nothing is written into a note you can't see.)
+      const at = this.isQuick(list) && !this.lockedNote(list) ? (this.meta.created(id) ?? '') : '';
       // Made in the same minute, the later one in the list was made last.
       if (at.startsWith(today) && list.file.readOnly === null && at >= (latest?.at ?? ''))
         latest = { id, at };
@@ -1209,7 +1302,11 @@ export class Workspace {
       if (text === '') return null;
       const wanted = noteId ?? this.latestQuickNote(now);
       const there = this.lists.find((list) => this.idOf(list) === wanted);
-      const usable = there && this.modeOf(there) === 'note' && there.file.readOnly === null;
+      const usable =
+        there &&
+        this.modeOf(there) === 'note' &&
+        there.file.readOnly === null &&
+        !this.lockedNote(there);
       const note = usable ? there : await this.createQuick(now);
       const before = serializeDocument(note.file.document);
       const head = HEADER.exec(before)?.[0] ?? '';
@@ -1477,6 +1574,9 @@ export class Workspace {
     };
     const copyId = fresh();
     const text = duplicateDocument(list.file.document, copyId, fresh);
+    // NOTE-11: a locked note's copy is locked from the first moment.
+    if (this.lockedNote(list) && !this.locks.set(copyId, true, now))
+      throw new NameProblem('Flint can’t read which notes are locked');
     const copy = await this.create(name, this.modeOf(list), copyId, text);
     this.meta.seen([...made], now);
     const items = this.arranged();
@@ -1627,7 +1727,7 @@ export class Workspace {
   appendToNote(id: string, text: string, now: Date): Promise<Done | null> {
     return this.run(async () => {
       const list = this.find(id);
-      if (this.modeOf(list) !== 'note' || text.trim() === '') return null;
+      if (this.modeOf(list) !== 'note' || text.trim() === '' || this.lockedNote(list)) return null;
       const { day, month, year, hour, minute } = fromDate(now);
       const two = (value: number): string => String(value).padStart(2, '0');
       const line = `**${day} ${MONTHS[month - 1] ?? ''} ${year}, ${two(hour)}:${two(minute)}**`;

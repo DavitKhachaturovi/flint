@@ -56,6 +56,8 @@ export interface ListView {
   readonly items: readonly ListItem[];
   readonly completed: readonly TaskRow[];
   readonly noteText: string | null;
+  /** NOTE-11: a locked note, and whether it is open now; closed, there is no text here. */
+  readonly locked?: 'closed' | 'open';
 }
 
 export interface TodayView {
@@ -82,6 +84,8 @@ export interface ListSummary {
   readonly mode: 'tasks' | 'note';
   readonly open: number;
   readonly quick: boolean;
+  /** NOTE-11: a locked note. */
+  readonly locked?: true;
   /** For Recently edited and Created (LIST-06), newest first. */
   readonly edited: number;
   readonly created: string;

@@ -43,7 +43,10 @@ export function Capture(props: {
   const asNote = forNote !== null;
   const parsed = useMemo(() => workspace.parse(text, now), [workspace, text, now]);
   const noteId = asNote ? (forNote.id ?? workspace.latestQuickNote(now)) : null;
-  const notes = asNote ? workspace.listInfos().filter(({ mode }) => mode === 'note') : [];
+  // (NOTE-11: nothing is written into a note you can't see.)
+  const notes = asNote
+    ? workspace.listInfos().filter(({ id, mode }) => mode === 'note' && !workspace.isLocked(id))
+    : [];
   const note = notes.find(({ id }) => id === noteId);
   const home = workspace.list(props.listId, now)?.name ?? 'Inbox';
   const { target } = parsed;

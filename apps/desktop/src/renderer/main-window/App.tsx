@@ -2954,7 +2954,11 @@ export function App(): ReactElement {
       void window.flintMain.lockNote(id, lock, id === listId).then((outcome) => {
         if (outcome && !outcome.ok) {
           if (outcome.problem) showToast(outcome.problem, false);
-        } else if (outcome?.label) showToast(outcome.label, false);
+        } else if (outcome) {
+          // (A file without Flint's header got its ID with it, D-23.)
+          if (outcome.listId !== id && id === listId) setListId(outcome.listId);
+          if (outcome.label) showToast(outcome.label, false);
+        }
       }),
     [listId, showToast],
   );

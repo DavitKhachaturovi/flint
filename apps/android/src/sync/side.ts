@@ -1,4 +1,4 @@
-import type { LocalGroup, LocalItem, LocalSide, TaskTimes } from '@flint/core/sync';
+import type { LocalGroup, LocalItem, LocalSide, LockFlag, TaskTimes } from '@flint/core/sync';
 import type { Workspace } from '../workspace/workspace';
 
 /**
@@ -73,6 +73,15 @@ export class PhoneSide implements LocalSide {
 
   applyTaskTimes(_listId: string, times: ReadonlyMap<string, TaskTimes>): Promise<void> {
     return times.size === 0 ? Promise.resolve() : this.workspace.adoptTimes(times);
+  }
+
+  /** NOTE-11 (D-216): the locked notes. */
+  lockFlags(): Promise<Readonly<Record<string, LockFlag>> | null> {
+    return this.workspace.lockChanges();
+  }
+
+  applyLockFlags(flags: Readonly<Record<string, LockFlag>>): Promise<boolean> {
+    return this.workspace.adoptLocks(flags, new Date(this.now()));
   }
 
   renamedTasks(renamed: ReadonlyMap<string, string>): Promise<void> {

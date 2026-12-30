@@ -39,9 +39,9 @@ afterEach(async () => {
 describe('locked notes in the workspace', () => {
   it('locks notes and quick notes, never a task list, and keeps it over a restart', async () => {
     const workspace = await open();
-    expect(await workspace.lockNote('party', true, now)).toBe(true);
-    expect(await workspace.lockNote('work', true, now)).toBe(false);
-    expect(await workspace.lockNote('nothing', true, now)).toBe(false);
+    expect(await workspace.lockNote('party', true, now)).toBe('party');
+    expect(await workspace.lockNote('work', true, now)).toBeNull();
+    expect(await workspace.lockNote('nothing', true, now)).toBeNull();
     expect(['party', 'quick', 'work'].map((id) => workspace.isLocked(id))).toEqual([
       true,
       false,
@@ -102,10 +102,19 @@ describe('locked notes in the workspace', () => {
       true,
       false,
     ]);
-    expect(await workspace.lockNote('party', false, now)).toBe(false);
+    expect(await workspace.lockNote('party', false, now)).toBeNull();
     expect((await workspace.duplicateList('party', now)).ok).toBe(false);
     expect(await readdir(folder)).not.toContain('Birthday surprise copy.md');
     expect(await readFile(path, 'utf8')).toBe('{"locked":');
+  });
+
+  it('a file without Flint’s header gets its ID with the lock', async () => {
+    await writeFile(join(folder, 'Plain.md'), `${SECRET}\n`);
+    const workspace = await open();
+    const id = await workspace.lockNote('file:Plain', true, now);
+    expect(id).toMatch(/^[a-z0-9]{4,6}$/);
+    expect(workspace.isLocked(id ?? '')).toBe(true);
+    expect(await readFile(join(folder, 'Plain.md'), 'utf8')).toContain(`id: ${id ?? ''}`);
   });
 
   it('takes another device’s later change', async () => {

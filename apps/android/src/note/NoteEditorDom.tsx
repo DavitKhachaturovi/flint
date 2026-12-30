@@ -282,8 +282,8 @@ function NoteEditorDom(props: {
   useEffect(() => {
     const { note } = latest.current;
     if (!host.current || !note) return;
-    clearTimeout(timer.current);
-    timer.current = undefined;
+    // What was typed last in the one before is saved to that one (a locked note closing, NOTE-11).
+    if (timer.current !== undefined) save('away');
     const text = toEditor(note.text);
     open.current = { turn: note.turn, saved: text, eol: lineEndingOf(note.text) };
     const state = EditorState.create({

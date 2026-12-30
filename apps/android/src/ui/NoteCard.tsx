@@ -1,6 +1,6 @@
 import { memo, useId, useMemo, type ReactElement } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { LinearTransition } from 'react-native-reanimated';
+import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { flintSystem } from '../../modules/flint-system';
 import { color, duration, font, radius, shadow } from '../theme';
@@ -22,6 +22,8 @@ export const NoteCard = memo(function NoteCard(props: {
   readonly where: string | null;
   readonly conflict: boolean;
   readonly text: string;
+  /** NOTE-11: only a padlock on its sheet. */
+  readonly locked: boolean;
   /** Marked or not, while editing (MOB-19); a card has no handle, as cards go by month. */
   readonly selected?: boolean | undefined;
   readonly onPress: () => void;
@@ -36,7 +38,7 @@ export const NoteCard = memo(function NoteCard(props: {
   return (
     <Pressable
       accessibilityRole={editing ? 'checkbox' : 'button'}
-      accessibilityLabel={`${name}, ${day}`}
+      accessibilityLabel={`${name}, ${props.locked ? 'locked, ' : ''}${day}`}
       {...(editing
         ? { accessibilityState: { checked: selected } }
         : {
@@ -62,11 +64,18 @@ export const NoteCard = memo(function NoteCard(props: {
             layout={LinearTransition.duration(duration.base)}
             style={[styles.text, editing && !top && styles.textUnder]}
           >
-            {blocks.length === 0 && <Text style={styles.nothing}>Nothing written yet</Text>}
+            {blocks.length === 0 && !props.locked && (
+              <Text style={styles.nothing}>Nothing written yet</Text>
+            )}
             {(top ? blocks.slice(1) : blocks).map((block, index) => (
               <Small key={index} block={block} />
             ))}
           </Animated.View>
+          {props.locked && (
+            <Animated.View entering={FadeIn.duration(duration.state)} style={styles.locked}>
+              <Icon name="lock" size={28} color={color.textMuted} weight={1.7} />
+            </Animated.View>
+          )}
           <Svg style={styles.fade} width="100%" height={FADE} pointerEvents="none">
             <Defs>
               <LinearGradient id={fade} x1="0" y1="0" x2="0" y2="1">
@@ -151,6 +160,7 @@ function Small(props: { readonly block: Block }): ReactElement {
 
 const FADE = 44;
 const styles = StyleSheet.create({
+  locked: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   // On a ground of its own: a picture may be under it.
   mark: {
     position: 'absolute',

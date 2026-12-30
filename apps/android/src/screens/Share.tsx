@@ -30,7 +30,8 @@ export function Share(props: {
   const [choosing, setChoosing] = useState(false);
   const [saving, setSaving] = useState(false);
   const infos = workspace.listInfos();
-  const notes = infos.filter(({ mode }) => mode === 'note');
+  // (NOTE-11: nothing is written into a note you can't see.)
+  const notes = infos.filter(({ id, mode }) => mode === 'note' && !workspace.isLocked(id));
   const [noteId, setNoteId] = useState(
     () => notes.find(({ id }) => id === appState().lastSharedNote)?.id ?? notes[0]?.id ?? '',
   );

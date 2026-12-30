@@ -22,6 +22,8 @@ export interface AppState {
   readonly askedReminders?: boolean;
   /** Asked once whether sync may go on while the phone sleeps (MOB-13). */
   readonly askedAsleep?: boolean;
+  /** What a lock is, and isn't, was said on this phone (NOTE-11). */
+  readonly lockExplained?: boolean;
   /** Which reminders this phone has taken care of (REM-07). */
   readonly rung?: Rung;
   /** What was being captured when its sheet was closed (D-220). */

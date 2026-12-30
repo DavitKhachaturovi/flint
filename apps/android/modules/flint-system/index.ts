@@ -40,6 +40,13 @@ interface FlintSystem {
   worksAsleep(): boolean;
   /** Has Android ask the user for it. */
   askToWorkAsleep(): void;
+  /** NOTE-11: whether the phone has a screen lock (a PIN, a pattern, a password). */
+  hasScreenLock(): boolean;
+  /** NOTE-11: Android asks for the fingerprint, face or screen lock. */
+  unlock(title: string): Promise<'verified' | 'cancelled' | 'none' | 'failed'>;
+  openLockSettings(): void;
+  /** NOTE-11: no screenshots, and nothing among the recent apps, while a locked note is open. */
+  keepPrivate(on: boolean): Promise<void>;
   /** The keyboard for the note editor, once its page has the cursor. */
   showEditorKeyboard(): Promise<boolean>;
 }

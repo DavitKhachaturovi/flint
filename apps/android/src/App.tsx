@@ -48,6 +48,7 @@ import { flintSystem, type Launch } from '../modules/flint-system';
 import { pickAttachments } from './attachments';
 import type { LinkSettings } from './note/NoteEditorDom';
 import { NoteScreen, type NoteSession } from './note/NoteScreen';
+import { askToUnlock, useLockedNote } from './note/useLockedNote';
 import { Capture } from './screens/Capture';
 import { Lists } from './screens/Lists';
 import { Notes } from './screens/Notes';
@@ -123,6 +124,8 @@ type SheetState =
   | { readonly kind: 'sortLists'; readonly of: 'lists' | 'notes'; readonly cards?: boolean }
   | { readonly kind: 'allow' }
   | { readonly kind: 'asleep' }
+  /** What a lock is, and isn't, the first time on this phone (NOTE-11). */
+  | { readonly kind: 'lock'; readonly name: string; readonly onLock: () => void }
   | { readonly kind: 'snooze' }
   | { readonly kind: 'sync' }
   | { readonly kind: 'whatSyncs' }
@@ -405,14 +408,75 @@ function Main(): ReactElement {
       if (done && after === 'end') setSelected(null);
     });
   };
+  const noteOnTop =
+    top?.kind === 'note' ? workspace.list(noteIds.current.get(top.id) ?? top.id, now) : null;
+  const lock = useLockedNote({
+    workspace,
+    route: top?.kind === 'note' ? top : null,
+    id: noteOnTop?.id ?? null,
+    name: noteOnTop ? shownName(noteOnTop.name, now) : '',
+    locked: noteOnTop?.locked,
+    say,
+  });
+  /** Android's question, for what would show a closed note's text (NOTE-11). */
+  const allowed = async (list: Named): Promise<boolean> => {
+    if (workspace.list(list.id, now)?.locked !== 'closed') return true;
+    const answer = await askToUnlock(shownName(list.name, now));
+    if (answer === 'none') say('Set up a screen lock on this phone first');
+    return answer === 'verified';
+  };
+  /** Lock, or Remove lock (NOTE-11, MOB-21). */
+  const lockList = (list: Named): void => {
+    const on = !workspace.isLocked(list.id);
+    const change = (): void =>
+      void act(async (flint, at) => {
+        // A file without Flint's header is known by its name (D-23): it gets an ID first.
+        const text = list.id.startsWith('file:') ? flint.list(list.id, at)?.noteText : null;
+        const id = typeof text === 'string' ? await flint.saveNote(list.id, text, at) : list.id;
+        if (id !== list.id) noteIds.current.set(list.id, id);
+        // On screen now: it stays open until it is left.
+        if (on && noteOnTop?.id === list.id) flint.openLocked(id);
+        const done = await flint.lockNote(id, on, at);
+        if (!done) say('Flint can’t read which notes are locked');
+        return done;
+      });
+    if (!on) void allowed(list).then((yes) => yes && change());
+    else if (!flintSystem.hasScreenLock()) say('Set up a screen lock to lock notes on this phone');
+    else if (appState().lockExplained) change();
+    else setSheet({ kind: 'lock', name: shownName(list.name, now), onLock: change });
+  };
   const session = ((): NoteSession | null => {
     if (top?.kind === 'note') {
       const id = noteIds.current.get(top.id) ?? top.id;
-      const note = workspace.list(id, now);
+      const note = noteOnTop;
       if (note?.mode !== 'note') return null;
+      if (note.locked === 'closed')
+        return {
+          id: `note:${top.id}:closed`,
+          title: shownName(note.name, now),
+          ofTask: false,
+          synced: syncView.synced.includes(id),
+          text: '',
+          mono: false,
+          readOnly: true,
+          line: null,
+          place: null,
+          onPlace: () => undefined,
+          onMore: () => listMenu(id),
+          current: () => null,
+          onTyping: () => undefined,
+          // Nothing of it is in the editor, so nothing is ever saved from there.
+          onSave: () => Promise.resolve(null),
+          closed: {
+            none: lock.none,
+            onOpen: lock.none ? () => flintSystem.openLockSettings() : lock.unlock,
+          },
+        };
+      const inside = note.locked === 'open' ? lock.touched : (): void => undefined;
       return {
         id: `note:${top.id}`,
         title: shownName(note.name, now),
+        ...(note.locked === 'open' && { onLockNow: lock.lockNow }),
         ofTask: false,
         synced: syncView.synced.includes(id),
         text: note.noteText ?? '',
@@ -420,7 +484,10 @@ function Main(): ReactElement {
         readOnly: note.readOnly !== null,
         line: top.line ?? null,
         place: spotOf(id),
-        onPlace: (place) => keepSpot(noteIds.current.get(top.id) ?? top.id, place),
+        onPlace: (place) => {
+          inside();
+          keepSpot(noteIds.current.get(top.id) ?? top.id, place);
+        },
         naming: {
           untitled: isUntitled(note.name),
           check: (name) => workspace.nameProblem(name, noteIds.current.get(top.id) ?? top.id),
@@ -442,7 +509,10 @@ function Main(): ReactElement {
         },
         onMore: () => listMenu(id),
         current: () => workspace.list(noteIds.current.get(top.id) ?? top.id, now)?.noteText ?? null,
-        onTyping: () => typingIn(noteIds.current.get(top.id) ?? top.id),
+        onTyping: () => {
+          inside();
+          typingIn(noteIds.current.get(top.id) ?? top.id);
+        },
         onSave: async (text, _moment, base) => {
           let result: Awaited<ReturnType<NoteSession['onSave']>> = null;
           await act(async (flint, at) => {
@@ -834,7 +904,13 @@ function Main(): ReactElement {
         onBack={leaveNote}
         onSync={openSync}
         onOpenFile={openFile}
-        onAttach={() => new Promise((done) => setSheet({ kind: 'attach', done }))}
+        onAttach={() => {
+          // The photos and files are another app: a locked note stays open for that (NOTE-11).
+          lock.away.current = true;
+          return new Promise<readonly string[]>((done) =>
+            setSheet({ kind: 'attach', done }),
+          ).finally(() => (lock.away.current = false));
+        }}
       />
       <UndoBar bottom={bottom} />
       {sheets.rows.map(({ item, on }) => (
@@ -883,7 +959,13 @@ function Main(): ReactElement {
               }
               onlyPinned={tabOnTop === 'today'}
               onMoved={() => setSelected(null)}
-              onFind={top?.kind === 'note' ? () => setFinding(true) : undefined}
+              onFind={
+                top?.kind === 'note' && noteOnTop?.locked !== 'closed'
+                  ? () => setFinding(true)
+                  : undefined
+              }
+              onLock={lockList}
+              allowed={allowed}
               onTaskGone={(key) =>
                 setStack((before) =>
                   before.filter((route) => !('key' in route) || route.key !== key),
@@ -1157,6 +1239,10 @@ function Sheets(props: {
   readonly onMoved: () => void;
   /** Find in the open note; undefined while none is open. */
   readonly onFind: (() => void) | undefined;
+  /** Lock a note, or take its lock off (NOTE-11). */
+  readonly onLock: (list: Named) => void;
+  /** Whether a closed note's text may show now: Android asks. */
+  readonly allowed: (list: Named) => Promise<boolean>;
   /** A task was deleted or became a note: its own screens close. */
   readonly onTaskGone: (key: string) => void;
 }): ReactElement {
@@ -1418,6 +1504,11 @@ function Sheets(props: {
                     on: props.mono.includes(list.id),
                     onPress: () => props.onMono(list.id, !props.mono.includes(list.id)),
                   },
+                  {
+                    label: workspace.isLocked(list.id) ? 'Remove lock' : 'Lock',
+                    icon: workspace.isLocked(list.id) ? ('lockOpen' as const) : ('lock' as const),
+                    onPress: () => props.onLock(list),
+                  },
                 ]
               : []),
             ...syncChoice(list.id, named),
@@ -1433,7 +1524,10 @@ function Sheets(props: {
                     label: `Convert to a ${other}`,
                     icon: 'swap' as const,
                     onPress: () =>
-                      void act((flint, at) => flint.convertList(list.id, at)).then((done) => {
+                      // A locked note's text would show as tasks (NOTE-11).
+                      void props.allowed(list).then(async (yes) => {
+                        if (!yes) return;
+                        const done = await act((flint, at) => flint.convertList(list.id, at));
                         if (done)
                           props.onConverted(list.id, list.mode === 'note' ? 'tasks' : 'note');
                       }),
@@ -1744,6 +1838,29 @@ function Sheets(props: {
         </Sheet>
       );
     }
+    case 'lock':
+      return (
+        <Sheet label={`Lock ${sheet.name}`} onClose={onClose}>
+          <Text style={styles.sheetTitle}>Lock “{sheet.name}”?</Text>
+          <Text style={styles.sheetText}>
+            Only its title shows until you unlock it with your fingerprint, face or PIN.
+          </Text>
+          <Text style={styles.sheetText}>
+            The file itself isn’t encrypted: anyone who can open your Drive can read it. Don’t keep
+            passwords in it.
+          </Text>
+          <Button
+            label="Lock"
+            primary
+            onPress={() => {
+              saveAppState({ lockExplained: true });
+              onClose();
+              sheet.onLock();
+            }}
+          />
+          <Button label="Cancel" onPress={onClose} />
+        </Sheet>
+      );
     case 'allow': {
       const answered = (): void => {
         saveAppState({ askedReminders: true });

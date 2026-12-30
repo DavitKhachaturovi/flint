@@ -852,13 +852,15 @@ async function start(): Promise<void> {
         // On screen now: it stays open until it is left.
         if (onScreen === true) gate.keepOpen(id);
       } else if (!(await lockAllows(id))) return { ok: false, problem: '' };
-      if (!(await workspace.lockNote(id, lock, new Date())))
+      const known = await workspace.lockNote(id, lock, new Date());
+      if (known === null)
         return {
           ok: false,
           problem: 'Flint can’t read which notes are locked (.flint/locks.json)',
         };
       log(lock ? 'a note locked' : 'a note’s lock taken off');
-      return { ok: true, listId: id, label: lock ? 'Locked' : 'Lock removed' };
+      if (known !== id && onScreen === true && lock) gate.keepOpen(known);
+      return { ok: true, listId: known, label: lock ? 'Locked' : 'Lock removed' };
     },
   );
   ipcMain.handle(Channels.mainUnlockNote, async (event, id: unknown): Promise<UnlockResult> => {
@@ -1298,11 +1300,9 @@ async function start(): Promise<void> {
     if (!owns(event.sender) || typeof action !== 'object' || action === null) return null;
     const request = action as ListAction;
     const now = new Date();
-    // NOTE-11: a copy, a task list or a shared space would show a locked note's text.
+    // NOTE-11: a task list or a shared space would show a locked note's text (a copy is locked too).
     if (
-      (request.kind === 'duplicate' ||
-        request.kind === 'convert' ||
-        request.kind === 'moveToSpace') &&
+      (request.kind === 'convert' || request.kind === 'moveToSpace') &&
       !(await lockAllows(request.id))
     )
       return { ok: false, problem: '' };

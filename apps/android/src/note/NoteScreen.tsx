@@ -32,7 +32,7 @@ import { SyncButton } from '../screens/Sync';
 import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon, type IconName } from '../ui/icons';
 import { NotesPreview } from '../ui/NotesPreview';
-import { IconButton } from '../ui/parts';
+import { Button, IconButton } from '../ui/parts';
 import NoteEditorDom, {
   type LinkSettings,
   type NoteEditorHandle,
@@ -83,6 +83,14 @@ export interface NoteSession {
   };
   readonly onTyping: () => void;
   readonly onMore?: () => void;
+  /** NOTE-11: a locked note, closed: no text, and how it opens. */
+  readonly closed?: {
+    /** The phone has no screen lock to ask for. */
+    readonly none: boolean;
+    readonly onOpen: () => void;
+  };
+  /** NOTE-11: a locked note, open now: closes it at once. */
+  readonly onLockNow?: () => void;
 }
 
 /** The keyboard bar's buttons (D-165 Q3, mockup 14). */
@@ -355,6 +363,18 @@ export function NoteScreen(props: {
                 }}
               />
             )}
+            {session?.onLockNow && (
+              <Animated.View entering={FadeIn.duration(duration.base)}>
+                <IconButton
+                  icon="lockOpen"
+                  label="Lock now"
+                  onPress={() => {
+                    editor.current?.run('blur');
+                    session.onLockNow?.();
+                  }}
+                />
+              </Animated.View>
+            )}
             {session?.onMore && (
               <IconButton
                 icon="more"
@@ -392,16 +412,47 @@ export function NoteScreen(props: {
             />
           )}
           {/* The text at once, until the web view has it. */}
-          {session && note && note.line === null && note.place === null && ready !== note.turn && (
+          {session &&
+            !session.closed &&
+            note &&
+            note.line === null &&
+            note.place === null &&
+            ready !== note.turn && (
+              <Animated.View
+                exiting={FadeOut.duration(duration.fast)}
+                pointerEvents="none"
+                style={[StyleSheet.absoluteFill, styles.preview]}
+              >
+                <Text style={[styles.title, session.ofTask && styles.titleTask]}>
+                  {session.title}
+                </Text>
+                <NotesPreview text={note.text} page />
+              </Animated.View>
+            )}
+          {session?.closed && (
             <Animated.View
-              exiting={FadeOut.duration(duration.fast)}
-              pointerEvents="none"
+              // (Over the editor from the first moment, never fading in over its text.)
+              exiting={FadeOut.duration(duration.base)}
               style={[StyleSheet.absoluteFill, styles.preview]}
             >
-              <Text style={[styles.title, session.ofTask && styles.titleTask]}>
-                {session.title}
-              </Text>
-              <NotesPreview text={note.text} page />
+              <Text style={styles.title}>{session.title}</Text>
+              <View style={styles.closed}>
+                <View style={styles.pad}>
+                  <Icon name="lock" size={24} color={color.textHeadingSoft} />
+                </View>
+                <Text style={styles.closedText}>
+                  {session.closed.none
+                    ? 'Set up a screen lock to open this note here'
+                    : 'This note is locked'}
+                </Text>
+                <View>
+                  <Button
+                    label={session.closed.none ? 'Open settings' : 'Unlock'}
+                    primary={!session.closed.none}
+                    onPress={session.closed.onOpen}
+                  />
+                </View>
+              </View>
             </Animated.View>
           )}
         </View>
@@ -498,6 +549,28 @@ function FindBar(props: {
 }
 
 const styles = StyleSheet.create({
+  closed: {
+    flex: 1,
+    marginTop: 16,
+    marginBottom: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 16,
+    borderRadius: radius.card,
+    backgroundColor: color.groundCard,
+    boxShadow: shadow.card,
+  },
+  pad: {
+    width: 54,
+    height: 54,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: color.edgeChip,
+    backgroundColor: color.groundTile,
+  },
+  closedText: { fontFamily: font.regular, fontSize: 16, color: color.textSecondary },
   over: {
     position: 'absolute',
     left: 0,

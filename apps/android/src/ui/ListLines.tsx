@@ -137,7 +137,11 @@ export function ListLines(props: {
     return (
       <Pressable
         accessibilityRole={editing ? 'checkbox' : 'button'}
-        accessibilityLabel={list.mode === 'note' ? `${name}, note` : `${name}, ${list.open} open`}
+        accessibilityLabel={
+          list.mode === 'note'
+            ? `${name}, ${list.locked ? 'locked ' : ''}note`
+            : `${name}, ${list.open} open`
+        }
         {...(editing
           ? { accessibilityState: { checked: marked } }
           : {
@@ -157,7 +161,9 @@ export function ListLines(props: {
         {editing && <Mark on={marked} />}
         <View style={styles.tile}>
           <Icon
-            name={list.quick ? 'file' : list.mode === 'note' ? 'note' : 'lists'}
+            name={
+              list.locked ? 'lock' : list.quick ? 'file' : list.mode === 'note' ? 'note' : 'lists'
+            }
             size={16}
             color={color.textHeadingSoft}
             weight={2}
@@ -167,7 +173,7 @@ export function ListLines(props: {
           <Text numberOfLines={1} style={styles.name}>
             {name}
           </Text>
-          {kind === 'note' && <FirstLine list={list} />}
+          {kind === 'note' && !list.locked && <FirstLine list={list} />}
         </View>
         {words !== null && <Text style={styles.where}>{words}</Text>}
         {syncView.conflicts[list.id] !== undefined && (

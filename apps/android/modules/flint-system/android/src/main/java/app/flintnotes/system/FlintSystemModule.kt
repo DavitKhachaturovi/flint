@@ -1,15 +1,19 @@
 package app.flintnotes.system
 
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -17,6 +21,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.MimeTypeMap
 import android.webkit.WebView
@@ -50,6 +55,7 @@ class FlintSystemModule : Module() {
   private var picking: Pair<Promise, String>? = null
   private var exporting: Pair<Promise, String>? = null
   private var photo: File? = null
+  private var unlocking: CancellationSignal? = null
 
   /** Started by another app's share or the shortcut, until JavaScript takes it. */
   private var launch: Map<String, Any?>? = null
@@ -390,6 +396,82 @@ class FlintSystemModule : Module() {
         context.startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
       }
     }
+
+    // ── Locked notes (NOTE-11, MOB-21) ──
+
+    /** Whether the phone has a screen lock at all: without one there is nothing to ask for. */
+    Function("hasScreenLock") {
+      context.getSystemService(KeyguardManager::class.java).isDeviceSecure
+    }
+
+    /** Android's own sheet: fingerprint or face, or the PIN, pattern or password. */
+    AsyncFunction("unlock") { title: String, promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null || activity.isFinishing) {
+        promise.resolve("failed")
+        return@AsyncFunction
+      }
+      if (!context.getSystemService(KeyguardManager::class.java).isDeviceSecure) {
+        promise.resolve("none")
+        return@AsyncFunction
+      }
+      unlocking?.cancel()
+      val signal = CancellationSignal()
+      unlocking = signal
+      BiometricPrompt.Builder(activity)
+        .setTitle(title)
+        .setAllowedAuthenticators(
+          BiometricManager.Authenticators.BIOMETRIC_WEAK or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+        )
+        // A face that was seen is enough: no button to press after it.
+        .setConfirmationRequired(false)
+        .build()
+        .authenticate(
+          signal,
+          activity.mainExecutor,
+          object : BiometricPrompt.AuthenticationCallback() {
+            // Once each: Android calls either of these last. (A finger not recognised isn't the end.)
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+              promise.resolve("verified")
+            }
+
+            override fun onAuthenticationError(code: Int, message: CharSequence) {
+              promise.resolve(
+                when (code) {
+                  BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL -> "none"
+                  BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE,
+                  BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS,
+                  BiometricPrompt.BIOMETRIC_ERROR_VENDOR -> "failed"
+                  else -> "cancelled"
+                },
+              )
+            }
+          },
+        )
+    }.runOnQueue(Queues.MAIN)
+
+    /** Where a screen lock is set up. */
+    Function("openLockSettings") {
+      val settings = Intent(Settings.ACTION_BIOMETRIC_ENROLL).putExtra(
+        Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED,
+        BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+      )
+      try {
+        context.startActivity(settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      } catch (error: ActivityNotFoundException) {
+        context.startActivity(
+          Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+      }
+    }
+
+    /** While a locked note is open: no screenshots, and a blank card among the recent apps. */
+    AsyncFunction("keepPrivate") { on: Boolean ->
+      val window = appContext.currentActivity?.window ?: return@AsyncFunction
+      if (on) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }.runOnQueue(Queues.MAIN)
 
     /** The phone's name from Android's settings, for "On this phone". */
     Function("deviceName") {
