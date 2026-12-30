@@ -830,8 +830,8 @@ export class Workspace {
       const to = key === undefined ? undefined : due.get(key);
       return this.said(
         chosen,
-        to ? `Moved to ${lowerDay(describeTime(to, now))}` : 'Moved',
-        'moved',
+        to ? `Rolled over to ${lowerDay(describeTime(to, now))}` : 'Rolled over',
+        'rolled over',
       );
     });
   }

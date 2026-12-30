@@ -309,10 +309,11 @@ export function OverdueCard(props: {
                 <button
                   type="button"
                   className="overdue-action overdue-to"
-                  aria-label={`Move ${item.title} to ${nextTime(item.at, now)}`}
+                  aria-label={`Roll over ${item.title} to ${nextTime(item.at, now)}`}
                   onClick={() => onMove([item])}
                 >
-                  {nextTime(item.at, now)}
+                  <span>Roll over</span>
+                  <span className="overdue-when">{nextTime(item.at, now)}</span>
                 </button>
                 <button
                   type="button"
@@ -334,7 +335,7 @@ export function OverdueCard(props: {
             <div className="today-fold-inner">
               <div className="overdue-all">
                 <button type="button" className="overdue-action" onClick={() => onMove(items)}>
-                  Move all
+                  Roll over all
                 </button>
               </div>
             </div>

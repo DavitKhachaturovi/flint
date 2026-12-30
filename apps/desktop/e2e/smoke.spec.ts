@@ -2843,11 +2843,11 @@ test('the rest of M6: the Overdue card, Snooze, the missed toast, R, the chime (
   const row = (title: string) => card.locator('.overdue-row:not(.leaving)', { hasText: title });
   await expect(row('Missed while away')).toContainText('Yesterday');
   await expect(row('Overdue this morning')).toHaveCount(1);
-  // D-220: a button named after where it goes (its time today has passed), and one for all.
+  // D-220: Roll over, with where to (its time today has passed), and one for all.
   await expect(row('Overdue this morning').locator('.overdue-action').nth(1)).toHaveText(
-    /^Tomorrow \d\d:\d\d$/,
+    /^Roll over\s*Tomorrow \d\d:\d\d$/,
   );
-  await expect(card.getByRole('button', { name: 'Move all' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Roll over all' })).toBeVisible();
   // It folds, and stays folded (remembered).
   await card.locator('.overdue-head').click();
   await expect(card.locator('.today-fold')).not.toHaveClass(/open/);

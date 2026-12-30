@@ -3083,8 +3083,8 @@ export function App(): ReactElement {
       if (!first) return;
       const label =
         changes.length === 1
-          ? `Moved to ${describeTime(first.at, now).replace(/^To/, 'to')}`
-          : `${changes.length} reminders moved`;
+          ? `Rolled over to ${describeTime(first.at, now).replace(/^To/, 'to')}`
+          : `${changes.length} reminders rolled over`;
       void window.flintMain.change(TODAY_ID, { kind: 'many', label, changes }).then((outcome) => {
         if (outcome) showToast(outcome.label, true);
       });
@@ -5818,8 +5818,8 @@ export function App(): ReactElement {
         ? [
             {
               id: 'app:move-overdue',
-              label: 'Move overdue reminders to their next time',
-              keywords: 'roll over reschedule snooze today tomorrow',
+              label: 'Roll over overdue reminders',
+              keywords: 'move reschedule snooze next time today tomorrow',
               run: () => moveOverdue(view?.today?.overdue ?? []),
             },
           ]

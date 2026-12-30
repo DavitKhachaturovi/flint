@@ -280,7 +280,7 @@ describe('Today (MOB-04)', () => {
     const early = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate(), 0, 1);
     const first = String(before[0]?.[0]);
     expect((await flint.moveOverdue(NOW, first))?.label).toMatch(
-      /^Moved to (today|tomorrow) \d\d:\d\d$/,
+      /^Rolled over to (today|tomorrow) \d\d:\d\d$/,
     );
     expect(flint.todayView(NOW).overdue.map(({ key }) => key)).not.toContain(first);
     expect(flint.todayView(NOW).overdue).toHaveLength(before.length - 1);

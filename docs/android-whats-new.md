@@ -7,7 +7,7 @@ The text of each phone release on GitHub (D-165), which Settings → About → W
 - **Edit, on every list:** tap **Edit** at the top to select several tasks, lists or notes, or drag them by their handles, also into a group. Holding one now only opens its menu.
 - **One + everywhere:** the same button on every tab, with the same menu: a task, a quick note, a new list, note or group.
 - **Settings is a tab now,** with Trash in it and a new part for **Permissions**. If you sync, Flint asks once whether it may go on while the phone sleeps, so that reminders from your PC come on time.
-- **A timeline on Today:** tap the next reminder to see the whole day. Hold a reminder there and drag it to change its time. An overdue task has a button that moves it on, to **Today 15:00** or **Tomorrow 09:00**.
+- **A timeline on Today:** tap the next reminder to see the whole day. Hold a reminder there and drag it to change its time. An overdue task has **Roll over**, which moves it to the next time its hour comes, today or tomorrow.
 - **A closed task doesn't come back by itself:** the next one starts empty, and **Restore** brings back what you had written.
 - **Smoother all round:** screens and rows come and go without jumps, a note's name changes with a tap on it, and lists and notes open where you left them.
 

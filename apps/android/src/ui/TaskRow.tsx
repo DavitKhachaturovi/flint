@@ -11,11 +11,11 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { tick } from '../flint';
-import { color, duration, font, shadow, size } from '../theme';
+import { color, duration, font, radius, shadow, size } from '../theme';
 import type { TaskRow as Row } from '../workspace/views';
 import { Handle } from './EditBar';
 import { Icon } from './icons';
-import { Button, Check, Chip, Mark, Stripe } from './parts';
+import { Check, Chip, Mark, Stripe } from './parts';
 import { Come, Reveal } from './presence';
 
 /** What stands beside something that comes or goes moves over. */
@@ -212,13 +212,16 @@ export const TaskRow = memo(function TaskRow(props: {
             (task.done ? (
               <Text style={styles.doneAt}>{task.doneAt === null ? '' : clock(task.doneAt)}</Text>
             ) : props.move ? (
-              <Button
-                size="small"
-                tight
-                label={props.move.to}
-                hint={`Move ${task.title} to ${props.move.to}`}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Roll over ${task.title} to ${props.move.to}`}
+                hitSlop={6}
                 onPress={props.move.onPress}
-              />
+                style={({ pressed }) => [styles.roll, pressed && styles.pressed]}
+              >
+                <Text style={styles.rollText}>Roll over</Text>
+                <Text style={styles.rollTo}>{props.move.to}</Text>
+              </Pressable>
             ) : (
               <Chip text={task.listName} />
             ))}
@@ -324,6 +327,18 @@ const styles = StyleSheet.create({
   text: { flex: 1, minHeight: 24 },
   textToday: { justifyContent: 'center' },
   pressed: { opacity: 0.6 },
+  roll: {
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    minHeight: 44,
+    paddingHorizontal: 11,
+    borderRadius: radius.button,
+    borderWidth: 1,
+    borderColor: color.edgeChip,
+    backgroundColor: color.groundTile,
+  },
+  rollText: { fontFamily: font.medium, fontSize: 14, color: color.textPrimary },
+  rollTo: { marginTop: 1, fontFamily: font.regular, fontSize: 11.5, color: color.textMuted },
   was: { marginTop: 3, fontFamily: font.regular, fontSize: size.meta, color: color.textMuted },
   title: { fontFamily: font.regular, fontSize: size.body, lineHeight: 20.4, color: color.textBody },
   titleDone: {

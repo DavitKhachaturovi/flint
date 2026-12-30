@@ -1,6 +1,12 @@
 import { useCallback, useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeIn, useAnimatedStyle, withTiming } from 'react-native-reanimated';
+import Animated, {
+  FadeIn,
+  useAnimatedProps,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { describeTime, fromDate, nextSameTime } from '@flint/core/time';
 import { appState, saveAppState } from '../app-state';
 import { useFlint } from '../flint';
@@ -51,6 +57,8 @@ export function Today(props: {
   const [shownTimeline, setShownTimeline] = useState(() => appState().timeline ?? false);
   /** A reminder of the timeline is held. */
   const [held, setHeld] = useState(false);
+  /** A finger is on the timeline, which scrolls by itself. */
+  const inside = useSharedValue(false);
   const select = (task: Row): void => {
     const next = new Set(selected);
     if (!next.delete(task.key)) next.add(task.key);
@@ -77,6 +85,8 @@ export function Today(props: {
     [act, joined],
   );
   const reorder = useReorder(joined === '' ? [] : joined.split('\n'), onDrop);
+  const free = reorder.lifted === null && !held;
+  const scrolling = useAnimatedProps(() => ({ scrollEnabled: free && !inside.value }));
   const copy = pinned.find(({ key }) => key === reorder.lifted);
   const rows = (tasks: readonly Row[], part: string): ReactElement => (
     <Rows
@@ -129,7 +139,7 @@ export function Today(props: {
     <View ref={reorder.areaRef} collapsable={false} style={styles.grow}>
       <Animated.ScrollView
         ref={reorder.scrollRef}
-        scrollEnabled={reorder.lifted === null && !held}
+        animatedProps={scrolling}
         // The bar stays while the page scrolls under it.
         {...(editing && { stickyHeaderIndices: STICKY })}
         contentContainerStyle={styles.page}
@@ -219,7 +229,7 @@ export function Today(props: {
                     <Text style={[styles.foldText, styles.grow]}>Each to its next time</Text>
                     <Button
                       size="small"
-                      label="Move all"
+                      label="Roll over all"
                       onPress={() => void act((flint, at) => flint.moveOverdue(at))}
                     />
                   </View>
@@ -291,6 +301,7 @@ export function Today(props: {
                   onOpen={actions.open}
                   onTime={props.onTime}
                   onHeld={setHeld}
+                  inside={inside}
                   onMove={(task, at) =>
                     act((flint, moment) => flint.setReminder(task.key, fromDate(at), moment))
                   }

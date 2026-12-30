@@ -10,6 +10,7 @@ import Animated, {
   useScrollOffset,
   useSharedValue,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { tick, useFlint } from '../flint';
@@ -53,9 +54,11 @@ export function Timeline(props: {
   readonly onMove: (task: TaskRow, at: Date) => Promise<unknown>;
   /** While one is held the page doesn't scroll. */
   readonly onHeld: (held: boolean) => void;
+  /** A finger is on it and it can scroll: the page keeps still, also when it is at its end. */
+  readonly inside: SharedValue<boolean>;
 }): ReactElement {
   const { workspace, now } = useFlint();
-  const { onHeld, onMove } = props;
+  const { inside, onHeld, onMove } = props;
   const shape = timelineOf(props.reminders, now);
   const room = Math.min(shape.height, WINDOW);
   const [held, setHeld] = useState<Held | null>(null);
@@ -169,6 +172,25 @@ export function Timeline(props: {
     [dragging, land, onMove, setActive, workspace],
   );
 
+  // On the UI thread, at the touch itself: later, the page would have taken the swipe already.
+  const scrolls = held === null && shape.height > WINDOW;
+  const touch = useMemo(
+    () =>
+      Gesture.Manual()
+        .onTouchesDown(() => {
+          inside.value = scrolls;
+        })
+        .onTouchesUp((event, manager) => {
+          if (event.numberOfTouches === 0) manager.fail();
+        })
+        .onTouchesCancelled((_event, manager) => {
+          manager.fail();
+        })
+        .onFinalize(() => {
+          inside.value = false;
+        }),
+    [inside, scrolls],
+  );
   const place = useAnimatedStyle(() => ({ height: height.value }));
   const rest = useAnimatedStyle(() => ({ opacity: 1 - lift.value }));
   const hours = useAnimatedStyle(() => ({
@@ -180,83 +202,86 @@ export function Timeline(props: {
   }));
 
   return (
-    <Animated.View style={[styles.window, place]}>
-      <Animated.View style={[styles.grow, rest]}>
-        <Animated.ScrollView
-          ref={scrollRef}
-          nestedScrollEnabled
-          // What fits doesn't scroll: a swipe on it moves the page.
-          scrollEnabled={held === null && shape.height > WINDOW}
-          contentOffset={{ x: 0, y: first }}
-          onScroll={({ nativeEvent }) =>
-            setEnded(nativeEvent.contentOffset.y >= shape.height - WINDOW - 4)
-          }
-          scrollEventThrottle={32}
-          showsVerticalScrollIndicator={shape.height > WINDOW}
-        >
-          <View style={{ height: shape.height, marginRight: shape.height > WINDOW ? BAR : 0 }}>
-            <View style={styles.rail} />
-            <Now at={shape.now} now={now} />
-            {shape.rows.map((row) => (
-              <Reminder
-                key={row.task.key}
-                row={row}
-                away={held?.row.task.key === row.task.key}
-                y={y}
-                taken={taken}
-                dragging={dragging}
-                offset={offset}
-                start={start}
-                onTake={take}
-                onDrop={drop}
-                onOpen={props.onOpen}
-                onTime={props.onTime}
-              />
-            ))}
-          </View>
-        </Animated.ScrollView>
-        {!ended && shape.height > WINDOW && <FadeDown ground={color.groundNext} height={44} />}
-      </Animated.View>
-      {held && (
-        <>
-          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, hours]}>
-            <View style={{ height: held.rail.height }}>
+    <GestureDetector gesture={touch}>
+      <Animated.View collapsable={false} style={[styles.window, place]}>
+        <Animated.View style={[styles.grow, rest]}>
+          <Animated.ScrollView
+            ref={scrollRef}
+            // Not nested: Android would hand the page what is left of a swipe at its end.
+            nestedScrollEnabled={false}
+            // What fits doesn't scroll: a swipe on it moves the page.
+            scrollEnabled={scrolls}
+            contentOffset={{ x: 0, y: first }}
+            onScroll={({ nativeEvent }) =>
+              setEnded(nativeEvent.contentOffset.y >= shape.height - WINDOW - 4)
+            }
+            scrollEventThrottle={32}
+            showsVerticalScrollIndicator={shape.height > WINDOW}
+          >
+            <View style={{ height: shape.height, marginRight: shape.height > WINDOW ? BAR : 0 }}>
               <View style={styles.rail} />
-              {held.rail.hours.map(({ label, place: top }) => (
-                <View key={label} style={[styles.hour, { top: top - 8 }]}>
-                  <Text style={styles.hourText}>{label}</Text>
-                  <View style={styles.hourLine} />
-                </View>
+              <Now at={shape.now} now={now} />
+              {shape.rows.map((row) => (
+                <Reminder
+                  key={row.task.key}
+                  row={row}
+                  away={held?.row.task.key === row.task.key}
+                  y={y}
+                  taken={taken}
+                  dragging={dragging}
+                  offset={offset}
+                  start={start}
+                  onTake={take}
+                  onDrop={drop}
+                  onOpen={props.onOpen}
+                  onTime={props.onTime}
+                />
               ))}
-              <Now at={held.rail.now} now={now} quiet />
-              {held.rail.rows.map(({ task, place: top, more }) => (
-                <View key={task.key} style={[styles.row, styles.dim, { top: top - HALF }]}>
-                  <View style={styles.time} />
-                  <View style={styles.dot} />
-                  <View style={styles.box}>
-                    <Text numberOfLines={1} style={styles.title}>
-                      {task.title}
-                    </Text>
-                    {more > 0 && <Text style={styles.more}>+{more}</Text>}
+            </View>
+          </Animated.ScrollView>
+          {!ended && shape.height > WINDOW && <FadeDown ground={color.groundNext} height={44} />}
+        </Animated.View>
+        {held && (
+          <>
+            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, hours]}>
+              <View style={{ height: held.rail.height }}>
+                <View style={styles.rail} />
+                {held.rail.hours.map(({ label, place: top }) => (
+                  <View key={label} style={[styles.hour, { top: top - 8 }]}>
+                    <Text style={styles.hourText}>{label}</Text>
+                    <View style={styles.hourLine} />
                   </View>
-                </View>
-              ))}
-            </View>
-          </Animated.View>
-          <Animated.View pointerEvents="none" style={[styles.row, copy]}>
-            <Text accessibilityLiveRegion="polite" style={[styles.time, styles.timeHeld]}>
-              {clock(minutes)}
-            </Text>
-            <View style={[styles.dot, styles.dotNext]} />
-            <View style={[styles.box, styles.boxHeld]}>
-              <Text numberOfLines={1} style={[styles.title, styles.titleNext]}>
-                {held.row.task.title}
+                ))}
+                <Now at={held.rail.now} now={now} quiet />
+                {held.rail.rows.map(({ task, place: top, more }) => (
+                  <View key={task.key} style={[styles.row, styles.dim, { top: top - HALF }]}>
+                    <View style={styles.time} />
+                    <View style={styles.dot} />
+                    <View style={styles.box}>
+                      <Text numberOfLines={1} style={styles.title}>
+                        {task.title}
+                      </Text>
+                      {more > 0 && <Text style={styles.more}>+{more}</Text>}
+                    </View>
+                  </View>
+                ))}
+              </View>
+            </Animated.View>
+            <Animated.View pointerEvents="none" style={[styles.row, copy]}>
+              <Text accessibilityLiveRegion="polite" style={[styles.time, styles.timeHeld]}>
+                {clock(minutes)}
               </Text>
-            </View>
-          </Animated.View>
-        </>
-      )}
-    </Animated.View>
+              <View style={[styles.dot, styles.dotNext]} />
+              <View style={[styles.box, styles.boxHeld]}>
+                <Text numberOfLines={1} style={[styles.title, styles.titleNext]}>
+                  {held.row.task.title}
+                </Text>
+              </View>
+            </Animated.View>
+          </>
+        )}
+      </Animated.View>
+    </GestureDetector>
   );
 }
 
