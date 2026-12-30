@@ -85,6 +85,7 @@ import { UndoBar } from './ui/UndoBar';
 import { Viewer } from './ui/Viewer';
 import { fileName, fileType } from './workspace/note-blocks';
 import type { ListsSort, ListSummary, TaskRow, TaskSort } from './workspace/views';
+import { DRIVE_NAMES } from './sync/service';
 import { typingIn } from './sync/typing';
 import { isUntitled, shownName } from './workspace/names';
 import { INBOX, type Done, type Workspace } from './workspace/workspace';

@@ -2,6 +2,7 @@ import Constants from 'expo-constants';
 import { phoneFiles, syncFiles } from '../modules/flint-files';
 import { flintSystem } from '../modules/flint-system';
 import { googleDrive, signInToGoogle } from './sync/google';
+import { microsoft } from './sync/microsoft';
 import { SyncService } from './sync/service';
 import { PhoneSide } from './sync/side';
 import { SyncStore } from './sync/store';
@@ -27,8 +28,7 @@ async function open(): Promise<OpenFlint> {
   const sync = new SyncService({
     store: new SyncStore(syncFiles),
     local: new PhoneSide({ workspace, device, typing: isTypedIn }),
-    drive: googleDrive,
-    signIn: signInToGoogle,
+    places: { google: { drive: googleDrive, signIn: signInToGoogle }, microsoft },
     folderName,
     app: { name: 'Flint for Android', version },
     log: (message) => console.log(message),

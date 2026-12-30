@@ -116,7 +116,7 @@ class Device {
   }
 
   get accounts(): unknown {
-    return JSON.parse(this.kept.sync.texts.get('account.json') ?? 'null');
+    return JSON.parse(this.kept.sync.texts.get('account.json') ?? 'null') as unknown;
   }
 }
 

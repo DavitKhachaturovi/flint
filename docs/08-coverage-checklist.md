@@ -1293,7 +1293,7 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 11 | Swipes (right completes, left Move and Delete), long-press menu and drag | MOB-05 · Built (A1), dragging too (25 Dec 2026) | 02, 03 §8 |
 | 12 | Reminders as local notifications with exact alarms, Done / Snooze / Later…; both devices ring, the other cancelled once synced | MOB-08 · Built (A1); R-A3 passed on Davit's phone (28 Dec 2026) | 02, 05 §8, D-165 |
 | 13 | Search: names, task titles and bodies, note text, grouped; no commands (D-106's phone exception) | MOB-11 · Built (A4, 25 Dec 2026) | 02, D-165 Q8 |
-| 14 | Sync on the phone: the same engine, Android sign-in with its own client in the same project, background runs; the phone chooses what syncs | MOB-13 · Built for Google Drive (A3, 28 Dec 2026); OneDrive later | 02, 05 §8, D-165 |
+| 14 | Sync on the phone: the same engine, Android sign-in with its own client in the same project, background runs; the phone chooses what syncs | MOB-13 · Built for Google Drive (A3, 28 Dec 2026) and OneDrive (30 Dec 2026, not tried with a real account) | 02, 05 §8, D-165, D-223 |
 | 15 | First use, Settings (sync and devices, storage and Export, reminders, link patterns, About with the update line) | MOB-12 · Built (A4, 25 Dec 2026) but for the sync part (A3) | 02, mockup 14 |
 | 16 | Separate versions from 1.0.0, tags `android-v*`, `versionCode` per build; APK on GitHub Releases; Play Store later | MOB-* · Decided (A5) | 05 §8, 06 §7, D-165 |
 | 17 | App ID `app.flintnotes`, Android 12 or newer | MOB-* · Proposed | D-165 |

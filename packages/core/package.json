@@ -51,6 +51,11 @@
       "types": "./dist/google/index.d.ts",
       "default": "./dist/google/index.js"
     },
+    "./microsoft": {
+      "source": "./src/microsoft/index.ts",
+      "types": "./dist/microsoft/index.d.ts",
+      "default": "./dist/microsoft/index.js"
+    },
     "./spaces": {
       "source": "./src/spaces/index.ts",
       "types": "./dist/spaces/index.d.ts",

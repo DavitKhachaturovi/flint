@@ -5,7 +5,6 @@ import { SLOW_SYNC_MS, settledPhase, shownPhase } from '@flint/core/sync';
 import { useFlint } from '../flint';
 import { DRIVE_NAMES, type SyncProvider, type SyncService, type SyncView } from '../sync/service';
 import {
-  COMPANY,
   countsLine,
   explanation,
   markOf,
@@ -270,7 +269,7 @@ export function ConnectSheet(props: { readonly onClose: () => void }): ReactElem
         <Text style={styles.small}>Use the one Flint on your PC syncs with.</Text>
       </View>
       {place('google', 'Flint sees only the files it made itself.')}
-      {place('microsoft', 'Flint opens only a folder of its own. You sign in in your browser.')}
+      {place('microsoft', 'Flint opens only a folder of its own. Signing in opens your browser.')}
       <Text style={styles.hint}>You can switch later in Settings.</Text>
     </Sheet>
   );

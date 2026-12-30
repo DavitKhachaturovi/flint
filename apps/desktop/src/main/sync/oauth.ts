@@ -7,7 +7,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { AuthExpired } from '@flint/core/microsoft';
 import { AUTH_URL, DRIVE_SCOPE, TOKEN_URL } from './google.js';
+
+export { AuthExpired };
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -262,13 +265,6 @@ async function exchange(
     accessToken: body.access_token,
     expires: Date.now() + (body.expires_in ?? 3600) * 1000,
   };
-}
-
-export class AuthExpired extends Error {
-  constructor() {
-    super('Sign in again');
-    this.name = 'AuthExpired';
-  }
 }
 
 /** A new access token from the refresh token; `AuthExpired` when Google refuses it (revoked). */
