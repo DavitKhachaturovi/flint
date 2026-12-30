@@ -828,6 +828,7 @@ async function start(): Promise<void> {
   const lockAllows = async (id: string): Promise<boolean> =>
     (await gate.allow(id, noteName(id))) === 'verified';
   mainWindow.on('hide', () => gate.leave());
+  mainWindow.on('minimize', () => gate.leave());
   mainWindow.webContents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) gate.leave();
   });
@@ -844,13 +845,15 @@ async function start(): Promise<void> {
       if (event.sender !== mainWindow.webContents || typeof id !== 'string') return null;
       if (typeof lock !== 'boolean' || lock === workspace.isLocked(id))
         return { ok: true, listId: id, label: '' };
+      const { leaves } = gate;
       if (lock) {
         if ((await helloState()) === 'none')
           return { ok: false, problem: 'Set up Windows Hello to lock notes on this PC' };
         if (!settingsFile.current.locksExplained)
           await settingsFile.update({ locksExplained: true });
         // On screen now: it stays open until it is left.
-        if (onScreen === true) gate.keepOpen(id);
+        // (Not when it was left meanwhile.)
+        if (onScreen === true && gate.leaves === leaves) gate.keepOpen(id);
       } else if (!(await lockAllows(id))) return { ok: false, problem: '' };
       const known = await workspace.lockNote(id, lock, new Date());
       if (known === null)
@@ -859,7 +862,7 @@ async function start(): Promise<void> {
           problem: 'Flint can’t read which notes are locked (.flint/locks.json)',
         };
       log(lock ? 'a note locked' : 'a note’s lock taken off');
-      if (known !== id && onScreen === true && lock) gate.keepOpen(known);
+      if (known !== id && onScreen === true && lock && gate.leaves === leaves) gate.keepOpen(known);
       return { ok: true, listId: known, label: lock ? 'Locked' : 'Lock removed' };
     },
   );
@@ -1207,7 +1210,7 @@ async function start(): Promise<void> {
     owns(event.sender) ? workspace.summaries(new Date()) : [],
   );
   ipcMain.handle(Channels.mainView, (event, id: unknown) =>
-    typeof id === 'string'
+    owns(event.sender) && typeof id === 'string'
       ? gate.seal(workspace.view(id, new Date()), windowOf(event.sender) ?? 'mini')
       : null,
   );
@@ -1825,6 +1828,8 @@ async function start(): Promise<void> {
     if (typeof id !== 'string') return null;
     if (kind === 'seen') unsaved.seen(id);
     if (kind !== 'copy') return null;
+    // (NOTE-11: a locked note's text only for its user.)
+    if (!(await lockAllows(id))) return false;
     const text = unsaved.text(id);
     if (text !== null) await copyText(text);
     return text !== null;

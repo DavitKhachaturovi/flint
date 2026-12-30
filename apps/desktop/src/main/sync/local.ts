@@ -223,7 +223,7 @@ export class WorkspaceSide implements LocalSide {
   }
 
   applyLockFlags(flags: Readonly<Record<string, LockFlag>>): Promise<boolean> {
-    return this.workspace.adoptLocks(flags, new Date(this.now()));
+    return this.workspace.adoptLocks(flags);
   }
 
   renamedTasks(renamed: ReadonlyMap<string, string>): Promise<void> {

@@ -104,6 +104,12 @@ describe('who may see a locked note (NOTE-11, D-216)', () => {
     expect(text('aaaa')).toBeNull();
   });
 
+  it('says that a note was left, also one that isn’t open yet', () => {
+    const { leaves } = gate;
+    gate.leave('aaaa');
+    expect(gate.leaves).not.toBe(leaves);
+  });
+
   it('an action that asks doesn’t open the note', async () => {
     const allowed = gate.allow('aaaa', 'x');
     await vi.advanceTimersByTimeAsync(100);
@@ -131,10 +137,7 @@ describe('.flint/locks.json on the PC', () => {
     const again = new LocksFile(folder);
     await again.load();
     expect([again.isLocked('aaaa'), again.isLocked('bbbb')]).toEqual([true, false]);
-    await again.adopt(
-      { aaaa: { locked: false, at: '2026-03-10T11:00:00.000Z' } },
-      new Date('2026-03-10T12:00:00.000Z'),
-    );
+    await again.adopt({ aaaa: { locked: false, at: '2026-03-10T11:00:00.000Z' } });
     expect(again.isLocked('aaaa')).toBe(false);
   });
 

@@ -138,6 +138,10 @@ export function NoteScreen(props: {
   const [found, setFound] = useState('');
   const [naming, setNaming] = useState(false);
   const [note, setNote] = useState<OpenNote | null>(null);
+  /** NOTE-11: the editor had a locked note's text last: covered until it has the next one's. */
+  const [covered, setCovered] = useState(false);
+  const secret = useRef(false);
+  if (props.session?.onLockNow) secret.current = true;
   const [ready, setReady] = useState(0);
   const latest = useRef(props);
   latest.current = props;
@@ -168,6 +172,8 @@ export function NoteScreen(props: {
     });
     setFound('');
     setFormats('');
+    setCovered(secret.current);
+    secret.current = next.onLockNow !== undefined;
   }, []);
 
   // The text is read when a note opens; what the editor saves never comes back into it.
@@ -175,7 +181,21 @@ export function NoteScreen(props: {
   useEffect(() => {
     leaving.current = false;
     const next = latest.current.session;
-    if (!next) return;
+    if (!next) {
+      // A locked note was left: its text doesn't stay in the editor, out of sight or not.
+      if (secret.current) {
+        turn.current += 1;
+        setNote({
+          turn: turn.current,
+          text: '',
+          mono: false,
+          readOnly: true,
+          line: null,
+          place: null,
+        });
+      }
+      return;
+    }
     setWarm(true);
     open(next, next.text);
   }, [id, open]);
@@ -415,8 +435,7 @@ export function NoteScreen(props: {
           {session &&
             !session.closed &&
             note &&
-            note.line === null &&
-            note.place === null &&
+            (covered || (note.line === null && note.place === null)) &&
             ready !== note.turn && (
               <Animated.View
                 exiting={FadeOut.duration(duration.fast)}

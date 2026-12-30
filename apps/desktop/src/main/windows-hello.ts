@@ -131,18 +131,28 @@ function verifier(iid: string): Pointer {
 }
 
 /** What an operation answers, once it has: 1 is done, 2 cancelled, 3 an error. */
-async function answer(operation: Pointer, every: number): Promise<number | null> {
+async function answer(
+  operation: Pointer,
+  every: number,
+  /** Taken back when it takes longer: an answer that never comes must not block the next question. */
+  atMost: number,
+): Promise<number | null> {
   const { call, protos } = winrt();
   const out: Pointer[] = [null];
   let info: Pointer = null;
   try {
     check('its state', call(operation, 0, protos.query, guidBytes(ASYNC_INFO), out));
     info = out[0];
+    const until = Date.now() + atMost;
     for (;;) {
       const status: number[] = [0];
       check('its state', call(info, 7, protos.number, status));
       if (status[0] === 1) break;
       if (status[0] !== 0) return null;
+      if (Date.now() > until) {
+        call(info, 9, protos.plain);
+        return null;
+      }
       await wait(every);
     }
     const result: number[] = [0];
@@ -168,7 +178,7 @@ export async function helloAvailability(): Promise<HelloAvailability> {
     } finally {
       release(statics);
     }
-    const state = await answer(operation[0], 10);
+    const state = await answer(operation[0], 10, 5_000);
     return state === 0 ? 'available' : state === 4 ? 'busy' : 'none';
   } catch {
     return 'none';
@@ -191,7 +201,7 @@ export async function askHello(window: bigint, message: string): Promise<HelloRe
     } finally {
       release(interop);
     }
-    const result = await answer(operation[0], 60);
+    const result = await answer(operation[0], 60, 3 * 60_000);
     if (result === 0) return 'verified';
     if (result === 5 || result === 6 || result === null) return 'cancelled';
     return result >= 1 && result <= 3 ? 'none' : 'failed';

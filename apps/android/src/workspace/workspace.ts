@@ -328,10 +328,10 @@ export class Workspace {
   }
 
   /** SYNC-01: locks another device changed. False: they aren't in the file here. */
-  async adoptLocks(changes: Readonly<Record<string, LockChange>>, now: Date): Promise<boolean> {
+  async adoptLocks(changes: Readonly<Record<string, LockChange>>): Promise<boolean> {
     let changed = false;
     for (const [id, change] of Object.entries(changes))
-      changed = this.locks.adopt(id, change, now) || changed;
+      changed = this.locks.adopt(id, change) || changed;
     if (changed) await this.run(() => Promise.resolve(), 'sync');
     // (While the file can't be read, every note is locked.)
     return this.locks.broken || this.locks.text() === this.locksSaved;

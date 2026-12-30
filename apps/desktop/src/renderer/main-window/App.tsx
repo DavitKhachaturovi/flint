@@ -2934,6 +2934,16 @@ export function App(): ReactElement {
     return () => window.flintMain.leaveLocked(listId);
   }, [listId]);
   const lockOpen = view?.locked === 'open';
+  const lockClosed = view?.locked === 'closed';
+  // Closed, a picture of it isn't on screen either.
+  useEffect(() => {
+    if (lockClosed) setLightbox(null);
+  }, [lockClosed]);
+  // It opened without a question: one that closes later waits for Unlock.
+  const shownNote = view?.id;
+  useEffect(() => {
+    if (shownNote === lockAsk.current && !lockClosed) lockAsk.current = null;
+  }, [shownNote, lockClosed]);
   useEffect(() => {
     if (!lockOpen) return;
     let last = 0;
@@ -2956,7 +2966,10 @@ export function App(): ReactElement {
           if (outcome.problem) showToast(outcome.problem, false);
         } else if (outcome) {
           // (A file without Flint's header got its ID with it, D-23.)
-          if (outcome.listId !== id && id === listId) setListId(outcome.listId);
+          if (outcome.listId !== id && id === listId) {
+            noteIdHandover.current = { from: id, to: outcome.listId };
+            setListId(outcome.listId);
+          }
           if (outcome.label) showToast(outcome.label, false);
         }
       }),

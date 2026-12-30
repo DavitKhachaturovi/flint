@@ -20,6 +20,8 @@ export interface NoteGateDeps {
 export class NoteGate {
   private open: string | null = null;
   private asking: { readonly id: string; left: boolean } | null = null;
+  /** How often a note was left: whoever waits for something can tell that it was. */
+  leaves = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly deps: NoteGateDeps;
 
@@ -72,6 +74,7 @@ export class NoteGate {
 
   /** `id` was left (any note, when none is given: the window hidden, the PC locked). */
   leave(id?: string): void {
+    this.leaves++;
     if (this.asking && (id === undefined || this.asking.id === id)) this.asking.left = true;
     if (this.open === null || (id !== undefined && this.open !== id)) return;
     this.open = null;

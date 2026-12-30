@@ -122,12 +122,12 @@ describe('locked notes on the phone', () => {
     const { flint, files } = await open();
     const at = (hour: number): string => new Date(2026, 2, 10, hour).toISOString();
     files.failing.add('.flint/locks.json');
-    expect(await flint.adoptLocks({ party: { locked: true, at: at(9) } }, NOW)).toBe(false);
+    expect(await flint.adoptLocks({ party: { locked: true, at: at(9) } })).toBe(false);
     expect(flint.isLocked('party')).toBe(true);
     files.failing.clear();
-    expect(await flint.adoptLocks({ party: { locked: true, at: at(10) } }, NOW)).toBe(true);
+    expect(await flint.adoptLocks({ party: { locked: true, at: at(10) } })).toBe(true);
     expect((await open({}, files)).flint.isLocked('party')).toBe(true);
-    await flint.adoptLocks({ party: { locked: false, at: at(9) } }, NOW);
+    await flint.adoptLocks({ party: { locked: false, at: at(9) } });
     expect(flint.isLocked('party')).toBe(true);
   });
 });

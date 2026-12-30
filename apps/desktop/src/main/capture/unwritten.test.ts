@@ -82,6 +82,20 @@ describe('a file that can’t be written (D-201)', { timeout: 20_000 }, () => {
     },
   );
 
+  it('of a locked note, the other version is locked too (NOTE-11)', async () => {
+    const workspace = await open();
+    await workspace.lockNote('trip', true, now);
+    let made = '';
+    workspace.onOtherVersion((other) => (made = other.listId));
+    await hold('Trip');
+    await workspace.saveNote('trip', 'Typed here', now, 'Tickets');
+    await letGo('Trip');
+    await writeFile(file('Trip'), `${TRIP}Written elsewhere`);
+    await workspace.retryUnwritten(now);
+    expect(made).not.toBe('');
+    expect(workspace.isLocked(made)).toBe(true);
+  });
+
   it('a note another program wrote meanwhile: its version becomes a note of its own, what was typed stays', async () => {
     const workspace = await open();
     const others: string[] = [];

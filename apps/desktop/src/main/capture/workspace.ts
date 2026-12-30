@@ -532,8 +532,8 @@ export class Workspace {
   }
 
   /** SYNC-01: locks another device changed. False: they aren't in the file here. */
-  async adoptLocks(changes: Readonly<Record<string, LockChange>>, now: Date): Promise<boolean> {
-    if (await this.locks.adopt(changes, now)) this.notify();
+  async adoptLocks(changes: Readonly<Record<string, LockChange>>): Promise<boolean> {
+    if (await this.locks.adopt(changes)) this.notify();
     // (While the file can't be read, every note is locked.)
     return this.locks.broken || this.locks.kept;
   }
@@ -3348,7 +3348,9 @@ export class Workspace {
        * D-190 Q20: Restore everything is the personal space's: files in `Spaces/` are never written
        * or deleted by it (a space's files may be shared, and old copies would go to other people).
        */
-      const personal = (file: string): boolean => !file.startsWith(`${SPACES_FOLDER}/`);
+      // (NOTE-11: which notes are locked stays as it is now: an old snapshot must not open them.)
+      const personal = (file: string): boolean =>
+        !file.startsWith(`${SPACES_FOLDER}/`) && file !== '.flint/locks.json';
       const apply = async (files: Readonly<Record<string, string>>, only: string | null) => {
         const current = await store.current();
         const wanted = only === null ? files : pick(files, only);
@@ -3434,7 +3436,7 @@ export class Workspace {
       taskLabel(titlePlain(task.line.title.trim()), getBody(task));
     const mode = documentMode(then) === 'note' ? 'note' : 'list';
     // (A space's notes are never locked.)
-    if (list ? this.lockedNote(list) : !path.includes('/') && this.lockedText(text))
+    if ((list && this.lockedNote(list)) || (!path.includes('/') && this.lockedText(text)))
       return { kind: 'note', name, lines: [], locked: true };
     if (!list) {
       return {
@@ -3745,7 +3747,15 @@ export class Workspace {
   }
 
   undoLast(now: Date): Promise<string | null> {
-    return this.serial(() => this.step(this.undoStack, this.redoStack, now));
+    return this.serial(async () => {
+      const tasks = this.lists.filter(({ entry }) => entry.mode !== 'note');
+      const done = await this.step(this.undoStack, this.redoStack, now);
+      // NOTE-11: a locked note that had been made a task list is one again: Redo would show its text
+      // without asking.
+      if (tasks.some((list) => this.lists.includes(list) && this.lockedNote(list)))
+        this.redoStack.length = 0;
+      return done;
+    });
   }
 
   /** Ctrl+Shift+Z / Ctrl+Y: redoes the newest undone change. */
@@ -4719,6 +4729,7 @@ export class Workspace {
       return;
     }
     const name = this.freeName(`${list.entry.name} (other version)`);
+    if (this.lockedNote(list)) await this.locks.set(id, true, new Date());
     const made = await this.createList(
       name,
       documentMode(other) === 'tasks' ? 'tasks' : 'note',
@@ -4742,7 +4753,13 @@ export class Workspace {
     const text = serializeDocument(
       rebase(new Map([[path, before]]), list.file.changes).get(path) ?? before,
     );
-    await this.typedCopy(list.entry.name, list.entry.mode, text, list.entry.space);
+    await this.typedCopy(
+      list.entry.name,
+      list.entry.mode,
+      text,
+      list.entry.space,
+      this.lockedNote(list),
+    );
   }
 
   /** "<name> (unsaved text)" with `text`, unless a list with that text is there already. */
@@ -4751,6 +4768,8 @@ export class Workspace {
     mode: string,
     text: string,
     space: string | undefined,
+    /** NOTE-11: the note it is of is locked: so is this. */
+    locked: boolean,
   ): Promise<void> {
     const base = `${name} (unsaved text)`;
     const bare = (each: string): string => plainText(each).replace(/ *\[id:: *[^\]]*\]/g, '');
@@ -4762,6 +4781,7 @@ export class Workspace {
     )
       return;
     const id = generateId(this.isTaken);
+    if (locked) await this.locks.set(id, true, new Date());
     const made = await this.createList(
       this.freeName(base),
       mode === 'note' ? 'note' : 'tasks',
@@ -4880,7 +4900,14 @@ export class Workspace {
           const here = space !== null && (list || this.folderOf(space) === dirname(entry.path));
           const mode = entry.mode === 'note' ? 'note' : 'tasks';
           try {
-            if (list) await this.typedCopy(entry.name, mode, entry.result, list.entry.space);
+            if (list)
+              await this.typedCopy(
+                entry.name,
+                mode,
+                entry.result,
+                list.entry.space,
+                this.lockedNote(list),
+              );
             else
               await this.createList(
                 this.freeName(entry.name),

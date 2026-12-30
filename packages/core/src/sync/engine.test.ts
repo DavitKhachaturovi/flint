@@ -7,6 +7,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { FakeDrive } from './fake-drive.js';
+import { LockMarks } from '../locks/index.js';
 import { SYNC_VERSION } from './compat.js';
 import { SyncEngine } from './engine.js';
 import { additions, edits, START, Typing, type Edit } from '../../test/outline-typing.js';
@@ -1255,6 +1256,28 @@ describe('SyncEngine (SYNC-01, D-161)', () => {
       const before = files();
       await inTurn(phone, pc, phone);
       expect([files(), inDrive(drive)]).toEqual([before, { aaaa: { locked: false, at: later } }]);
+    });
+
+    it('a clock that is ahead: taken once, and the lock can be taken off elsewhere', async () => {
+      const { drive, pc, phone } = pair();
+      const taken: string[] = [];
+      const marks = new LockMarks();
+      marks.take(null);
+      pc.lockFlags = () => Promise.resolve(marks.changes());
+      pc.applyLockFlags = (more) => {
+        for (const [id, change] of Object.entries(more))
+          if (marks.adopt(id, change)) taken.push(id);
+        return Promise.resolve(true);
+      };
+      pc.add('aaaa', 'Alpha', head('aaaa'));
+      await inTurn(pc, phone);
+      phone.locks['aaaa'] = { locked: true, at: '2026-03-10T23:00:00.000Z' };
+      await inTurn(phone, pc, pc, phone, pc);
+      expect([marks.isLocked('aaaa'), taken]).toEqual([true, ['aaaa']]);
+      marks.set('aaaa', false, new Date(at));
+      await inTurn(pc, phone, pc);
+      expect([marks.isLocked('aaaa'), phone.locks['aaaa']?.locked]).toEqual([false, false]);
+      expect(inDrive(drive)).toMatchObject({ aaaa: { locked: false } });
     });
 
     it('a device that doesn’t know locks keeps them in Drive', async () => {

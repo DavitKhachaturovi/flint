@@ -418,6 +418,11 @@ function Main(): ReactElement {
     locked: noteOnTop?.locked,
     say,
   });
+  // Closed, a picture of it isn't on screen either.
+  const lockClosed = noteOnTop?.locked === 'closed';
+  useEffect(() => {
+    if (lockClosed) setPicture(null);
+  }, [lockClosed]);
   /** Android's question, for what would show a closed note's text (NOTE-11). */
   const allowed = async (list: Named): Promise<boolean> => {
     if (workspace.list(list.id, now)?.locked !== 'closed') return true;
@@ -904,13 +909,7 @@ function Main(): ReactElement {
         onBack={leaveNote}
         onSync={openSync}
         onOpenFile={openFile}
-        onAttach={() => {
-          // The photos and files are another app: a locked note stays open for that (NOTE-11).
-          lock.away.current = true;
-          return new Promise<readonly string[]>((done) =>
-            setSheet({ kind: 'attach', done }),
-          ).finally(() => (lock.away.current = false));
-        }}
+        onAttach={() => new Promise((done) => setSheet({ kind: 'attach', done }))}
       />
       <UndoBar bottom={bottom} />
       {sheets.rows.map(({ item, on }) => (
@@ -966,6 +965,8 @@ function Main(): ReactElement {
               }
               onLock={lockList}
               allowed={allowed}
+              // The photos and files are another app: a locked note stays open for that (NOTE-11).
+              onAway={(away) => (lock.away.current = away)}
               onTaskGone={(key) =>
                 setStack((before) =>
                   before.filter((route) => !('key' in route) || route.key !== key),
@@ -1243,6 +1244,8 @@ function Sheets(props: {
   readonly onLock: (list: Named) => void;
   /** Whether a closed note's text may show now: Android asks. */
   readonly allowed: (list: Named) => Promise<boolean>;
+  /** Flint has sent the user to another app for a photo or file, or they are back. */
+  readonly onAway: (away: boolean) => void;
   /** A task was deleted or became a note: its own screens close. */
   readonly onTaskGone: (key: string) => void;
 }): ReactElement {
@@ -1792,11 +1795,15 @@ function Sheets(props: {
     case 'share':
       return <Share shared={sheet.shared} onClose={onClose} />;
     case 'attach': {
-      const add = (kind: 'gallery' | 'camera' | 'file') => () =>
-        void pickAttachments(kind).then(sheet.done, () => {
-          sheet.done([]);
-          say('That couldn’t be added');
-        });
+      const add = (kind: 'gallery' | 'camera' | 'file') => () => {
+        props.onAway(true);
+        void pickAttachments(kind)
+          .finally(() => props.onAway(false))
+          .then(sheet.done, () => {
+            sheet.done([]);
+            say('That couldn’t be added');
+          });
+      };
       return (
         <ChoiceSheet
           title="Add"

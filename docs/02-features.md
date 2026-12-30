@@ -536,13 +536,13 @@ Interaction details (keys, visuals, motion) live in [03](03-ux-and-design-langua
 ---
 - **D-200 (Davit):** a row written with fewer cells than the header is drawn with all of them, and the ones it hasn’t got work like any other: a click, Tab, the arrows and Shift+click reach them. A visit writes nothing; typing makes the cell (and the empty ones before it).
 
-### NOTE-11 — Locked notes (D-216; mockup 23; not built)
+### NOTE-11 — Locked notes (D-216; mockup 23; built 30 Dec 2026)
 Details are Proposed where D-216 doesn't settle them.
 - **Which:** notes and quick notes of your own (the personal space). Not task lists, groups or anything in a shared space.
 - **Locking:** **Lock** in the note's right-click menu and in Ctrl+K ("Lock this note"). The first time on a device Flint says what it is: "Only its title shows until you unlock it with Windows Hello. The file itself isn't encrypted: anyone who can open your Flint folder or your Drive can read it. Don't keep passwords in it." (Lock / Cancel). A note locked while it is open stays open until you leave it.
 - **What shows:** the title, with a padlock in place of the note's icon in the sidebar. An untitled quick note is called by its first line elsewhere; locked, it is called by when it was made ("Quick note · 14:05").
 - **Opening:** a click or Enter on it asks Windows Hello at once (face, fingerprint or PIN). Cancelled or refused, the page keeps the title, "This note is locked" and **Unlock**. Going through the sidebar with the arrow keys asks nothing. An unlocked note's header has a padlock: **Lock now**.
-- **Locking again:** as soon as you leave it: another place in Flint, the window closed or hidden, the PC locked or asleep. A note left open and untouched for 5 minutes locks too. What you wrote is saved first. Another app in front doesn't lock it on the PC.
+- **Locking again:** as soon as you leave it: another place in Flint, the window closed, hidden or minimized, the PC locked or asleep. A note left open and untouched for 5 minutes locks too. What you wrote is saved first. Another app in front doesn't lock it on the PC.
 - **Remove lock** (the same menu) asks first, as opening does.
 - **Its text shows nowhere else while it is locked:** search (Ctrl+K) finds it by its title only; Export as PDF and Convert ask first (converted, it is a task list and no longer locked); its copy is locked too; the Today, mini and context panel views never show it. Rename, Move to group and Delete work without asking, as they show nothing; in Trash and brought back it is still locked. Export Flint folder has the plain files, and says so when a note is locked.
 - **Mini mode:** the title and **Open in Flint**. What Ctrl+Alt+X takes meanwhile, and a capture that would go to today's quick note (CAP-12), goes into a new quick note.
@@ -1265,7 +1265,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - **How it looks (Proposed):** at rest each reminder has a row of its own, one under another, as in the mockup: four fit. An hour rail as on the PC would leave most of a card this small empty. While a reminder is held the card becomes that rail (a quarter hour is 14 px), so where the finger is means a time; the others show at their hours, those within an hour of each other as one with "+N". Let go, the rows close up again.
 - **Details (Proposed):** as on the PC (TODAY-03): done ones are struck through and stay put; an overdue one can be dragged to a later time, and one dropped before now slides back.
 
-### MOB-21 — Locked notes on the phone (NOTE-11, D-216; mockup 23; not built)
+### MOB-21 — Locked notes on the phone (NOTE-11, D-216; mockup 23; built 30 Dec 2026)
 - As NOTE-11, with the phone's fingerprint, face, PIN, pattern or password (Android's own sheet; a PIN always works in place of a fingerprint).
 - **Lock** and **Remove lock** in the note's ⋮ and in the menu holding it opens; in Edit mode not for several at once (later).
 - **On the Notes tab** a locked note's card is empty but for a padlock, with its name and day under it; in Compact the padlock is in its tile and there is no first line.

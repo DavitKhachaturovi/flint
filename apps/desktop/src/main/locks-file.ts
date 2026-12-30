@@ -64,11 +64,11 @@ export class LocksFile {
   }
 
   /** SYNC-01 (04 §7): another device's change, taken when it is the later one. */
-  async adopt(changes: Readonly<Record<string, LockChange>>, now: Date): Promise<boolean> {
+  async adopt(changes: Readonly<Record<string, LockChange>>): Promise<boolean> {
     if (!(await this.ready())) return false;
     let changed = false;
     for (const [id, change] of Object.entries(changes))
-      changed = this.marks.adopt(id, change, now) || changed;
+      changed = this.marks.adopt(id, change) || changed;
     if (changed) await this.save();
     return changed;
   }

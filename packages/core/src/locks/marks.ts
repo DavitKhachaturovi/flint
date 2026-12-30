@@ -61,12 +61,14 @@ export class LockMarks {
   }
 
   /** Another device's change, taken when it is the later one. False: nothing changed. */
-  adopt(id: string, change: LockChange, now: Date): boolean {
+  adopt(id: string, change: LockChange): boolean {
     const { locked, at } = change as { locked: unknown; at: unknown };
     const when = typeof at === 'string' ? Date.parse(at) : Number.NaN;
-    if (this.broken || typeof locked !== 'boolean' || Number.isNaN(when)) return false;
-    // (A time in the future counts as now.)
-    const time = new Date(Math.min(when, now.getTime())).toISOString();
+    if (this.broken || typeof locked !== 'boolean' || Number.isNaN(when) || when > LAST)
+      return false;
+    // Kept as it is, also from a clock that is ahead: were it changed here, the other device's would
+    // read as later for ever. A change made here is always later than what it replaces (`set`).
+    const time = new Date(when).toISOString();
     const mine = this.locked.get(id) ?? this.open.get(id);
     if (mine !== undefined && mine >= time) return false;
     this.put(id, locked, time);
@@ -86,6 +88,9 @@ export class LockMarks {
     (lock ? this.locked : this.open).set(id, at);
   }
 }
+
+/** Times after this aren't written with four digits, and wouldn't compare as text. */
+const LAST = Date.parse('9000-01-01T00:00:00Z');
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { prepareFlintFolder } from '../storage/flint-folder.js';
+import { SnapshotStore } from '../storage/snapshots.js';
 import { Workspace } from './workspace.js';
 
 /** NOTE-11 (D-216): what the workspace says of a locked note, in a throwaway folder. */
@@ -84,12 +85,34 @@ describe('locked notes in the workspace', () => {
     expect(workspace.isLocked(back?.listId ?? '')).toBe(true);
   });
 
+  it('an old snapshot neither opens it nor shows its text, whatever has its name now', async () => {
+    const workspace = await open();
+    const store = new SnapshotStore(folder, join(base, 'snapshots'));
+    const old = (await store.take(now))?.id ?? '';
+    await workspace.lockNote('party', true, now);
+    const diff = (): Promise<string> =>
+      workspace
+        .snapshotDiff(store, old, 'Birthday surprise.md')
+        .then((each) => JSON.stringify(each));
+    expect(await diff()).not.toContain('cake');
+    await workspace.renameList('party', 'Party', now);
+    expect(await diff()).not.toContain('cake');
+    await workspace.newList('Birthday surprise', 'note', now);
+    expect(await diff()).not.toContain('cake');
+    await workspace.restoreSnapshot(store, old, null, now);
+    expect(workspace.isLocked('party')).toBe(true);
+    expect((await open()).isLocked('party')).toBe(true);
+  });
+
   it('converted to a task list it isn’t locked; undone, it is again', async () => {
     const workspace = await open();
     await workspace.lockNote('party', true, now);
     await workspace.convertList('party', 'tasks', now);
     expect(workspace.isLocked('party')).toBe(false);
     await workspace.undoLast(now);
+    expect(workspace.isLocked('party')).toBe(true);
+    // Redo would show its text without asking.
+    expect(await workspace.redoLast(now)).toBeNull();
     expect(workspace.isLocked('party')).toBe(true);
   });
 
@@ -120,11 +143,11 @@ describe('locked notes in the workspace', () => {
   it('takes another device’s later change', async () => {
     const workspace = await open();
     const at = (hour: number): string => new Date(2026, 2, 10, hour).toISOString();
-    expect(await workspace.adoptLocks({ party: { locked: true, at: at(9) } }, now)).toBe(true);
+    expect(await workspace.adoptLocks({ party: { locked: true, at: at(9) } })).toBe(true);
     expect(workspace.isLocked('party')).toBe(true);
-    await workspace.adoptLocks({ party: { locked: false, at: at(8) } }, now);
+    await workspace.adoptLocks({ party: { locked: false, at: at(8) } });
     expect(workspace.isLocked('party')).toBe(true);
-    await workspace.adoptLocks({ party: { locked: false, at: at(10) } }, now);
+    await workspace.adoptLocks({ party: { locked: false, at: at(10) } });
     expect(workspace.isLocked('party')).toBe(false);
   });
 });

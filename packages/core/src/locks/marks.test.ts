@@ -29,7 +29,7 @@ describe('the locked notes’ file (NOTE-11, D-216)', () => {
       const marks = read(text);
       expect([text, marks.broken, marks.isLocked('any')]).toEqual([text, true, true]);
       expect(marks.set('any', true, now)).toBe(false);
-      expect(marks.adopt('any', { locked: true, at: now.toISOString() }, now)).toBe(false);
+      expect(marks.adopt('any', { locked: true, at: now.toISOString() })).toBe(false);
     }
     expect(new LockMarks().isLocked('any')).toBe(true);
   });
@@ -48,16 +48,22 @@ describe('the locked notes’ file (NOTE-11, D-216)', () => {
     marks.set('aaaa', true, now);
     const at = (time: Date | string, locked: unknown = false) =>
       ({ locked, at: typeof time === 'string' ? time : time.toISOString() }) as never;
-    expect(marks.adopt('aaaa', at(now), later)).toBe(false);
-    expect(marks.adopt('aaaa', at('never'), later)).toBe(false);
-    expect(marks.adopt('aaaa', at(later, 'no'), later)).toBe(false);
+    expect(marks.adopt('aaaa', at(now))).toBe(false);
+    expect(marks.adopt('aaaa', at('never'))).toBe(false);
+    expect(marks.adopt('aaaa', at(later, 'no'))).toBe(false);
     expect(marks.isLocked('aaaa')).toBe(true);
-    expect(marks.adopt('aaaa', at(later), later)).toBe(true);
+    expect(marks.adopt('aaaa', at(later))).toBe(true);
     expect(marks.isLocked('aaaa')).toBe(false);
-    // One from a clock that is ahead doesn't win for ever.
-    marks.adopt('aaaa', at('2036-01-01T00:00:00.000Z', true), later);
-    expect(marks.isLocked('aaaa')).toBe(false);
-    expect(marks.set('aaaa', true, now)).toBe(true);
-    expect(marks.changes()['aaaa']?.at).toBe('2026-03-10T11:00:00.001Z');
+  });
+
+  it('a clock that is ahead: its lock is kept as it says, once, and can be taken off here', () => {
+    const marks = read(null);
+    const ahead = { locked: true, at: '2036-01-01T00:00:00.000Z' };
+    expect([marks.adopt('aaaa', ahead), marks.adopt('aaaa', ahead)]).toEqual([true, false]);
+    expect(marks.changes()['aaaa']).toEqual(ahead);
+    expect(marks.set('aaaa', false, now)).toBe(true);
+    expect(marks.changes()['aaaa']).toEqual({ locked: false, at: '2036-01-01T00:00:00.001Z' });
+    expect(marks.adopt('aaaa', ahead)).toBe(false);
+    expect(marks.adopt('aaaa', { locked: true, at: '+012026-01-01T00:00:00.000Z' })).toBe(false);
   });
 });
