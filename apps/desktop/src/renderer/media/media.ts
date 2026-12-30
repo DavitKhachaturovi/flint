@@ -1,4 +1,4 @@
-import { lookAgain } from '@flint/core/sync';
+import { lookAgain, ON_ITS_WAY_MS } from '@flint/core/sync';
 import { announce } from '@flint/editor';
 import { mediaUrl } from '../../shared/body-markdown.js';
 
@@ -206,9 +206,6 @@ const FILE_ICON = icon(
   '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"></path><path d="M14 3v6h6"></path>',
 );
 const PLAY_ICON = icon('<path d="m8 5 11 7-11 7Z"></path>');
-
-/** How long a note's own file may be on its way (sync brings the text first) before Flint says so. */
-const ON_ITS_WAY_MS = 8000;
 
 /**
  * "File not found" (D-84), with the original path; replaces the media where it was. `patient`: the

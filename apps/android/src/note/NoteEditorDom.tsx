@@ -13,7 +13,7 @@ import { forceParsing, syntaxTree } from '@codemirror/language';
 import { EditorState, Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { setBuiltInLinksOff, setLinkPatterns, type LinkPattern } from '@flint/core/links';
-import { lookAgain } from '@flint/core/sync';
+import { lookAgain, ON_ITS_WAY_MS } from '@flint/core/sync';
 import {
   conflictView,
   countText,
@@ -227,12 +227,20 @@ function NoteEditorDom(props: {
           image.alt = alt || name;
           image.dataset['src'] = link;
           image.onerror = () => {
-            const note = document.createTextNode(`${name} · not found`);
+            // Sync brings a note's text first (D-222): an empty card while the file may only be on
+            // its way, the words after a while, and the picture by itself once it is there.
+            const note = document.createElement('span');
+            note.textContent = `${name} · not found`;
+            note.className = 'waiting';
             holder.replaceChildren(note);
             holder.classList.add('away');
-            // Sync brings a note's text first (D-222): shown by itself once its file is there.
+            const say = (): void => note.classList.remove('waiting');
+            setTimeout(say, ON_ITS_WAY_MS);
             void latest.current.isHere(link).then((here) => {
-              if (here) return;
+              if (here) {
+                say();
+                return;
+              }
               lookAgain({
                 exists: () => latest.current.isHere(link),
                 shown: () => note.isConnected,
@@ -608,7 +616,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   font-size: 14px; color: var(--fl-text-primary);
 }
 .fl-phone-media.away { background: none; color: var(--fl-text-muted); box-shadow: none; border: 1px dashed var(--fl-edge-chip); }
-@media (prefers-reduced-motion: no-preference) { .fl-phone-media.found img { animation: fl-phone-in 160ms ease; } }
+.fl-phone-media.away > .waiting { visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) { .fl-phone-media.away > :not(.waiting), .fl-phone-media.found img { animation: fl-phone-in 160ms ease; } }
 .fl-phone-media.video { position: relative; padding: 0; background: none; box-shadow: none; }
 .fl-phone-media.video::after {
   content: ''; position: absolute; left: 50%; top: 50%; margin: -22px 0 0 -14px;

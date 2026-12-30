@@ -202,17 +202,31 @@ export function FileView(props: {
     type === 'image' ? `${flintSystem.root}/${link}` : null,
   );
   const [ratio, setRatio] = useState(4 / 3);
-  const { missing, found, lost } = useLateFile(link);
+  const { missing, waiting, found, lost } = useLateFile(link);
   useEffect(() => {
     if (type !== 'video') return;
     flintSystem.firstFrame(decodeURIComponent(link)).then(setSource, lost);
   }, [found, link, lost, type]);
 
+  // Perhaps only on its way (D-222): the empty card, its words after a while.
+  if (missing && waiting && type !== 'away')
+    return (
+      <Text
+        accessibilityElementsHidden
+        importantForAccessibility="no"
+        style={[styles.away, styles.blank]}
+      >
+        {name} · not found
+      </Text>
+    );
   if (type === 'away' || missing)
     return (
-      <Text style={styles.away}>
+      <Animated.Text
+        {...(missing && { entering: FadeIn.duration(duration.state) })}
+        style={styles.away}
+      >
         {name} · {type === 'away' ? 'only on a PC' : 'not found'}
-      </Text>
+      </Animated.Text>
     );
   if (source === null)
     return (
@@ -365,6 +379,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.groundTile,
   },
   fileName: { flexShrink: 1, fontFamily: font.regular, fontSize: 14.5, color: color.textPrimary },
+  blank: { color: 'transparent' },
   away: {
     marginVertical: 4,
     padding: 12,

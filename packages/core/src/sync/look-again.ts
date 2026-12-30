@@ -8,6 +8,9 @@ declare const setTimeout: (run: () => void, ms: number) => unknown;
 
 export const LOOK_AGAIN_MS: readonly number[] = [1000, 2000, 4000, 8000, 15_000, 30_000];
 
+/** How long a note's own file may be on its way before Flint says that it isn't there. */
+export const ON_ITS_WAY_MS = 8000;
+
 export interface LookAgain {
   readonly exists: () => Promise<boolean>;
   /** Whether what waits for the file is still shown; once it isn't, nothing is asked any more. */
