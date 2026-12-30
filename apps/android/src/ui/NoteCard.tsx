@@ -1,15 +1,32 @@
 import { memo, useId, useMemo, type ReactElement } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { flintSystem } from '../../modules/flint-system';
 import { color, duration, font, radius, shadow } from '../theme';
 import { noteBlocks, type Block, type Span } from '../workspace/note-blocks';
 import { Icon } from './icons';
+import { useLateFile } from './look-again';
 import { Mark } from './parts';
 
 /** What fits on a card, and a little more. */
 const BLOCKS = 9;
+
+/** The picture a note starts with; its place stays free while its file is still to come. */
+function Top({ link }: { readonly link: string }): ReactElement {
+  const { missing, found, lost } = useLateFile(link);
+  if (missing) return <View style={styles.picture} />;
+  return (
+    <Animated.Image
+      source={{ uri: `${flintSystem.root}/${link}` }}
+      {...(found > 0 && { entering: FadeIn.duration(duration.state) })}
+      resizeMethod="resize"
+      resizeMode="cover"
+      onError={lost}
+      style={styles.picture}
+    />
+  );
+}
 
 /**
  * MOB-18, mockup 21: a note as a sheet of paper with the start of its text, small, and under it its
@@ -51,14 +68,7 @@ export const NoteCard = memo(function NoteCard(props: {
     >
       <View style={styles.paper}>
         <View style={styles.sheet}>
-          {top && (
-            <Image
-              source={{ uri: `${flintSystem.root}/${top.link}` }}
-              resizeMethod="resize"
-              resizeMode="cover"
-              style={styles.picture}
-            />
-          )}
+          {top && <Top link={top.link} />}
           {/* Under the mark while editing, unless a picture is there. */}
           <Animated.View
             layout={LinearTransition.duration(duration.base)}

@@ -31,6 +31,7 @@ import { flintSystem } from '../../modules/flint-system';
 import { SyncButton } from '../screens/Sync';
 import { color, duration, font, radius, shadow, size } from '../theme';
 import { Icon, type IconName } from '../ui/icons';
+import { isHere } from '../ui/look-again';
 import { NotesPreview } from '../ui/NotesPreview';
 import { Button, IconButton } from '../ui/parts';
 import NoteEditorDom, {
@@ -319,6 +320,7 @@ export function NoteScreen(props: {
       onOpenFile: (link: string): Promise<void> => Promise.resolve(latest.current.onOpenFile(link)),
       firstFrame: (link: string): Promise<string | null> =>
         flintSystem.firstFrame(decodeURIComponent(link)).catch(() => null),
+      isHere,
     }),
     [back, look, open],
   );

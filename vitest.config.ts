@@ -15,8 +15,6 @@ const TESTS = [
   'apps/desktop/src/renderer/panel/**/*.test.ts',
   // D-107: the main window's pure helpers (the greeting's part of the day).
   'apps/desktop/src/renderer/main-window/**/*.test.ts',
-  // D-222: when a missing attachment is looked for again (no DOM needed).
-  'apps/desktop/src/renderer/media/**/*.test.ts',
   // D-143: the highlighter's linear matchers (no DOM needed).
   'apps/desktop/src/renderer/highlight/**/*.test.ts',
   // D-185: flint.exe, the CLI and the MCP server (AGENT-02, AGENT-03).

@@ -4,6 +4,7 @@ export * from './diff.js';
 export * from './drive.js';
 export * from './engine.js';
 export * from './fake-drive.js';
+export * from './look-again.js';
 export * from './merge.js';
 export * from './move.js';
 export * from './state.js';

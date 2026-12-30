@@ -3,6 +3,9 @@
  * so the file is looked for again, soon at first and then every half a minute, as long as what
  * shows it is on screen.
  */
+/** What every platform Flint runs on has beside the language. */
+declare const setTimeout: (run: () => void, ms: number) => unknown;
+
 export const LOOK_AGAIN_MS: readonly number[] = [1000, 2000, 4000, 8000, 15_000, 30_000];
 
 export interface LookAgain {
@@ -13,7 +16,7 @@ export interface LookAgain {
 }
 
 export function lookAgain({ exists, shown, found }: LookAgain, look = 0): void {
-  const wait = LOOK_AGAIN_MS[Math.min(look, LOOK_AGAIN_MS.length - 1)];
+  const wait = LOOK_AGAIN_MS[look] ?? 30_000;
   setTimeout(() => {
     if (!shown()) return;
     const next = (there: boolean): void => {

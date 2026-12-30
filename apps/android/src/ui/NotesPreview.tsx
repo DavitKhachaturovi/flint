@@ -1,7 +1,6 @@
 import { traceLineKinds } from '@flint/core/shorthand';
 import { useEffect, useState, type ReactElement } from 'react';
 import {
-  Image,
   Linking,
   Pressable,
   ScrollView,
@@ -10,10 +9,12 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { flintSystem } from '../../modules/flint-system';
-import { color, font, radius } from '../theme';
+import { color, duration, font, radius } from '../theme';
 import { noteParts, type Block, type Part, type Span } from '../workspace/note-blocks';
 import { Icon } from './icons';
+import { useLateFile } from './look-again';
 
 /** A text as it reads (TASK-05): headings, lists, code, links and files; the editor has the rest. */
 export function NotesPreview(props: {
@@ -201,11 +202,11 @@ export function FileView(props: {
     type === 'image' ? `${flintSystem.root}/${link}` : null,
   );
   const [ratio, setRatio] = useState(4 / 3);
-  const [missing, setMissing] = useState(false);
+  const { missing, found, lost } = useLateFile(link);
   useEffect(() => {
     if (type !== 'video') return;
-    flintSystem.firstFrame(decodeURIComponent(link)).then(setSource, () => setMissing(true));
-  }, [link, type]);
+    flintSystem.firstFrame(decodeURIComponent(link)).then(setSource, lost);
+  }, [found, link, lost, type]);
 
   if (type === 'away' || missing)
     return (
@@ -236,8 +237,9 @@ export function FileView(props: {
       onPress={() => onOpen?.(link)}
       style={({ pressed }) => [styles.picture, { aspectRatio: ratio }, pressed && styles.pressed]}
     >
-      <Image
+      <Animated.Image
         source={{ uri: source }}
+        {...(found > 0 && { entering: FadeIn.duration(duration.state) })}
         // The original stays as it is; the phone draws a copy its own size.
         resizeMethod="resize"
         resizeMode="cover"
@@ -245,7 +247,7 @@ export function FileView(props: {
           const { width, height } = nativeEvent.source;
           if (width > 0 && height > 0) setRatio(Math.max(0.6, Math.min(3, width / height)));
         }}
-        onError={() => setMissing(true)}
+        onError={lost}
         style={StyleSheet.absoluteFill}
       />
       {type === 'video' && (

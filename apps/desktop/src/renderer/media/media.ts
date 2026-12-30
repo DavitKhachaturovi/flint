@@ -1,6 +1,6 @@
+import { lookAgain } from '@flint/core/sync';
 import { announce } from '@flint/editor';
 import { mediaUrl } from '../../shared/body-markdown.js';
-import { lookAgain } from './look-again.js';
 
 /**
  * Pictures, videos and other attachments in notes and task bodies (MEDIA-01, MEDIA-03, D-84), one

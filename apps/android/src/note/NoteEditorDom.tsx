@@ -13,6 +13,7 @@ import { forceParsing, syntaxTree } from '@codemirror/language';
 import { EditorState, Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { setBuiltInLinksOff, setLinkPatterns, type LinkPattern } from '@flint/core/links';
+import { lookAgain } from '@flint/core/sync';
 import {
   conflictView,
   countText,
@@ -174,6 +175,8 @@ function NoteEditorDom(props: {
   readonly onOpenFile: (link: string) => Promise<void>;
   /** A video's first frame, as a picture's address. */
   readonly firstFrame: (link: string) => Promise<string | null>;
+  /** Whether an attachment's file is on this phone. */
+  readonly isHere: (link: string) => Promise<boolean>;
   readonly dom?: DOMProps;
 }): ReactElement {
   const host = useRef<HTMLDivElement>(null);
@@ -224,8 +227,22 @@ function NoteEditorDom(props: {
           image.alt = alt || name;
           image.dataset['src'] = link;
           image.onerror = () => {
-            holder.replaceChildren(document.createTextNode(`${name} · not found`));
+            const note = document.createTextNode(`${name} · not found`);
+            holder.replaceChildren(note);
             holder.classList.add('away');
+            // Sync brings a note's text first (D-222): shown by itself once its file is there.
+            void latest.current.isHere(link).then((here) => {
+              if (here) return;
+              lookAgain({
+                exists: () => latest.current.isHere(link),
+                shown: () => note.isConnected,
+                found: () => {
+                  holder.classList.remove('away');
+                  holder.classList.add('found');
+                  holder.replaceChildren(picture(source));
+                },
+              });
+            });
           };
           return image;
         };
@@ -591,6 +608,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   font-size: 14px; color: var(--fl-text-primary);
 }
 .fl-phone-media.away { background: none; color: var(--fl-text-muted); box-shadow: none; border: 1px dashed var(--fl-edge-chip); }
+@media (prefers-reduced-motion: no-preference) { .fl-phone-media.found img { animation: fl-phone-in 160ms ease; } }
 .fl-phone-media.video { position: relative; padding: 0; background: none; box-shadow: none; }
 .fl-phone-media.video::after {
   content: ''; position: absolute; left: 50%; top: 50%; margin: -22px 0 0 -14px;
