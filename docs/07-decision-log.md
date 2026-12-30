@@ -2112,7 +2112,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **With it (REM-11):** Roll over has an arrow, a smaller time (9.5 px on the PC, 10 on the phone) and a highlight only as wide as its words.
 
 ### D-222 — Trying OneDrive with a work or school account (SYNC-01, SPACE-10)
-- **Date:** 30 Dec 2026 · **Status:** Being tried with Davit on a real work account; the results go into 06 §8. The audience is unchanged (D-190 Q17: personal accounts).
+- **Date:** 30 Dec 2026 · **Status:** Tried with Davit on a real work account; the results are in 06 §8. Your own lists work there, with Flint's own folder only (D-197 Q3). The audience is unchanged (D-190 Q17: personal accounts; a work account where its organisation allows Flint).
 - **Files couldn't be read back (fixed):** Graph sends an organisation's downloads to `<organisation>-my.sharepoint.com`, which Flint's own network guard refused, so sync stopped and said "Offline". That host is allowed now, for sync's own session and only while a Microsoft account is connected (05, Network); no other SharePoint site is.
 - **More of Microsoft's refusals count as "an administrator has to approve Flint":** AADSTS90093, 900941 and 900981 beside 90094 and 90095 (from Microsoft's documentation; not seen on a real account).
 - **A synced picture stayed "File not found" until its note was opened again (fixed; Google Drive too):** the text comes about two seconds before the picture, and Flint looked for the file only once. It looks again while it is on screen (MEDIA-01), in notes and in task bodies.
