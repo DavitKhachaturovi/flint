@@ -1431,7 +1431,7 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 27 | The space's files: `.flintspace` (MIME `application/vnd.flintnotes.space`, the shared copies and bookkeeping) and `.flintfiles` (the attachments), both written whole with the revision check | SPACE-* · Decided (decision 2, D-190 Q8) / Proposed format · S2 | 04 §9, 05 §5 |
 | 28 | Attachments in their own file (`.flintfiles`, by content hash, union merge), written only when they change, at most 100 MB; past that "only on ALEX-PC" | Q-23 · Decided (D-190 Q8) · R-S2, R-S3, S2 | 04 §9, 06 §8 |
 | 29 | Several accounts, `accounts\` in app data; Settings → Spaces, Accounts, Where your things are | SPACE-10 · Decided (decision 5) / Proposed · S3 | 02 §15, 04 §9 |
-| 30 | The phone: the Lists title as switcher, the Spaces sheet, the letter in Today's meta line, the App Link | SPACE-11 · Proposed · S4 | 02 §15, 09 §8 |
+| 30 | The phone: the Lists title as switcher, the Spaces sheet, the letter beside a list's name, accounts, what syncs on mobile data, moving a list | SPACE-11 · built 30 Dec 2026 (D-224), not released; the App Link and joining later | 02 §15, 09 §8 |
 | 31 | Motion: switching, the tile's pop, the move's flight, the fold of the people line, the letter's press and tooltip; off under reduce-motion | SPACE-02, SPACE-03, SPACE-07 · Decided (D-89) · S1 | 03 §5, 09 §8 |
 | 32 | Risk first: R-S1 the link in real e-mails, R-S2 the picker for the space's two files, R-S3 the files' size and lost updates, R-S4 OneDrive | SPACE-* · To do | 06 §8 |
 | 33 | Mockup 18 as the spec (concept 1's 21 states and their screenshots); concepts 2–4 kept for the record | SPACE-* · Decided (Davit) | 09 §10, D-189 |
