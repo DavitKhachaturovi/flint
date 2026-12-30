@@ -1,4 +1,5 @@
 /** Base64url without padding, for core, which has neither Node's Buffer nor the DOM's atob. */
+import { trimEndOf } from '../format/trim-end.js';
 import { decodeUtf8, encodeUtf8 } from '../sync/utf8.js';
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -17,7 +18,9 @@ export function toBase64url(text: string): string {
 
 /** The text; null when it isn't base64url (plain base64's `+`, `/` and `=` are taken too). */
 export function fromBase64url(encoded: string): string | null {
-  const plain = encoded.replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const plain = trimEndOf(encoded, (char) => char === '=')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
   if (plain.length % 4 === 1) return null;
   const bytes: number[] = [];
   let bits = 0;

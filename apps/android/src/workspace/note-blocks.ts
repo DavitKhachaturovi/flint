@@ -1,4 +1,9 @@
-import { activeLinkPatterns, findShortForms, linkTitle } from '@flint/core/links';
+import {
+  activeLinkPatterns,
+  findShortForms,
+  linkTitle,
+  withoutEndPunctuation,
+} from '@flint/core/links';
 import { titlePlain } from '@flint/core/markdown';
 
 /**
@@ -91,7 +96,7 @@ export function spansOf(text: string): Span[] {
     else if (label !== undefined && target !== undefined)
       spans.push({ text: titlePlain(label), href: target });
     else if (url !== undefined) {
-      const href = url.replace(/[.,;:!?]+$/, '');
+      const href = withoutEndPunctuation(url);
       spans.push({ text: linkTitle(href, activeLinkPatterns()), href });
       if (href.length < url.length) spans.push({ text: url.slice(href.length) });
     }

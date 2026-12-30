@@ -7,6 +7,7 @@
  * A placeholder in both the short form and the URL is the part that varies; one only in the URL is
  * fixed by the user's example (presets fill those from it). Only http(s) URLs.
  */
+import { trimEndOf } from '../format/trim-end.js';
 import { parseUrl, type ParsedUrl } from './url.js';
 
 export interface LinkPattern {
@@ -537,10 +538,16 @@ const builtIn = (presets: readonly LinkPreset[]): CompiledPattern[] =>
 let BUILT_IN = builtIn(LINK_PRESETS);
 
 const EVERY_PRESET = builtIn(LINK_PRESETS);
+
+/** A web address in a text, without the punctuation of the sentence it ends. */
+export function withoutEndPunctuation(url: string): string {
+  return trimEndOf(url, (char) => '.,;:!?'.includes(char));
+}
+
 /** APP-14, D-113: whether the text has an Azure DevOps, GitHub or Jira link (the links tip). */
 export function hasPresetLink(text: string): boolean {
   return [...text.matchAll(/https?:\/\/[^\s<>()]+/gi)].some(
-    (match) => shortFormOf(match[0].replace(/[.,;:!?]+$/, ''), EVERY_PRESET) !== null,
+    (match) => shortFormOf(withoutEndPunctuation(match[0]), EVERY_PRESET) !== null,
   );
 }
 
@@ -608,7 +615,7 @@ export function linkTitle(url: string, compiled: readonly CompiledPattern[]): st
 export function knownLinks(text: string): { readonly label: string; readonly href: string }[] {
   const links: { label: string; href: string }[] = [];
   for (const match of text.matchAll(/https?:\/\/[^\s<>()]+/gi)) {
-    const url = match[0].replace(/[.,;:!?]+$/, '');
+    const url = withoutEndPunctuation(match[0]);
     const label = shortFormOf(url, active) ?? shortFormOf(url, BUILT_IN);
     if (label) links.push({ label, href: url });
   }

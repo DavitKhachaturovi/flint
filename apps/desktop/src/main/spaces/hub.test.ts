@@ -688,10 +688,7 @@ describe('ending (SPACE-08, D-190 Q13, Q14; S3c)', () => {
     expect((await sam.hub.details())[0]?.ended).toBeDefined();
     // Both change it meanwhile.
     const alexFile = join(alex.spaceFolder(space), 'Packing.md');
-    await writeFile(
-      alexFile,
-      task('Passport', 'pa01').replace('\n', '\n') + '- [ ] Charger [id:: ch01]\n',
-    );
+    await writeFile(alexFile, `${task('Passport', 'pa01')}- [ ] Charger [id:: ch01]\n`);
     await alex.workspace.syncWritten(alexFile);
     await alex.sync();
     const samFile = join(sam.spaceFolder(space), 'Packing.md');

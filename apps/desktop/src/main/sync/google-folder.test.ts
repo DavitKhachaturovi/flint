@@ -235,6 +235,22 @@ describe('the folder two PCs make in the same moment', () => {
       expect(await cloud.run(pc.spacesFolder('Flint spaces'))).toBe('id-01');
   });
 
+  it('a name with a quote or a backslash stays one name in the search', async () => {
+    const cloud = new Cloud();
+    const queries: string[] = [];
+    const drive = new GoogleDrive({
+      token: () => Promise.resolve('token'),
+      pace: new RequestPace({ now: () => cloud.now, wait: cloud.sleep }),
+      wait: cloud.sleep,
+      fetch: (url) => {
+        queries.push(new URL(url).searchParams.get('q') ?? '');
+        return Promise.resolve(new Response(JSON.stringify({ files: [{ id: 'id-01' }] })));
+      },
+    });
+    expect(await cloud.run(drive.spacesFolder("Sam's \\ notes\\"))).toBe('id-01');
+    expect(queries[0]).toMatch(/ and name = 'Sam\\'s \\\\ notes\\\\'$/);
+  });
+
   describe('two that were there before', () => {
     const DAY = 86_400_000;
     interface Says {

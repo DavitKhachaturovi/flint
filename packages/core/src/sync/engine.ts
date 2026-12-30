@@ -252,17 +252,25 @@ export interface EngineOptions {
   readonly random?: () => number;
 }
 
-const ATTACHMENT_LINK = /\]\(<?(?:\.\/)?attachments\/([^)\s>]+)>?\)/g;
-const LINKED_FILE = /\]\(<?(file:\/\/\/[^)\s>]+)>?\)/g;
+// The end of the link is optional here and asked for in `linkTargets`: where one start finds no end,
+// no later start in the same run of characters can, so the run is read once (not once per start).
+const ATTACHMENT_LINK = /\]\(<?(?:\.\/)?attachments\/([^)\s>]+)(>?\))?/g;
+const LINKED_FILE = /\]\(<?(file:\/\/\/[^)\s>]+)(>?\))?/g;
+
+function linkTargets(text: string, link: RegExp): string[] {
+  return [...text.matchAll(link)]
+    .filter((match) => match[2] !== undefined)
+    .map((match) => match[1] ?? '');
+}
 
 /** Attachment names a text links to (relative `attachments/…` links). */
 export function attachmentNames(text: string): string[] {
   const names = new Set<string>();
-  for (const match of text.matchAll(ATTACHMENT_LINK)) {
+  for (const target of linkTargets(text, ATTACHMENT_LINK)) {
     try {
-      names.add(decodeURIComponent(match[1] ?? ''));
+      names.add(decodeURIComponent(target));
     } catch {
-      names.add(match[1] ?? '');
+      names.add(target);
     }
   }
   return [...names].filter((name) => name !== '' && !name.includes('/') && !name.includes('\\'));
@@ -270,7 +278,7 @@ export function attachmentNames(text: string): string[] {
 
 /** `file:///` targets a text links to (linked large files, MEDIA-03). */
 export function linkedTargets(text: string): string[] {
-  return [...new Set([...text.matchAll(LINKED_FILE)].map((match) => match[1] ?? ''))];
+  return [...new Set(linkTargets(text, LINKED_FILE))];
 }
 
 /** A list's file in Drive's trash, as this PC last knew it. */

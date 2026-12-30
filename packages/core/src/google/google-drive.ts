@@ -379,7 +379,7 @@ export class GoogleDrive implements Drive {
   /** Flint's folders of that name in this account, told by their mark, the oldest first. */
   private async folders(mark: FolderMark, name: string): Promise<ApiFile[]> {
     const params = new URLSearchParams({
-      q: `mimeType = '${FOLDER_TYPE}' and trashed = false and appProperties has { key='${mark}' and value='1' } and name = '${name.replace(/'/g, "\\'")}'`,
+      q: `mimeType = '${FOLDER_TYPE}' and trashed = false and appProperties has { key='${mark}' and value='1' } and name = '${name.replace(/[\\']/g, '\\$&')}'`,
       fields: `files(${FILE_FIELDS})`,
       spaces: 'drive',
     });

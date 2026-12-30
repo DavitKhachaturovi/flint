@@ -355,7 +355,7 @@ test('S3a: an account added in Settings → Sync & accounts; New space With peop
   ).toBeVisible();
   await sheet.locator('.space-way', { hasText: 'Gmail' }).click();
   await expect(main.locator('.toast', { hasText: 'Opened in Gmail' })).toBeVisible();
-  expect((await opened()).some((url) => url.includes('mail.google.com'))).toBe(true);
+  expect((await opened()).some((url) => url.startsWith('https://mail.google.com/'))).toBe(true);
   await expect(switcherName()).toHaveText('Trip crew');
 });
 

@@ -1,3 +1,4 @@
+import { trimEndOf } from '../format/trim-end.js';
 import type { LineRange } from './protocol.js';
 
 /**
@@ -84,9 +85,14 @@ export function outline(text: string): OutlineEntry[] {
       return;
     }
     if (fence !== null) return;
-    const heading = /^\s{0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$/.exec(line);
+    const heading = /^\s{0,3}(#{1,6})[ \t]+(?![ \t])(.*)$/.exec(line);
     if (heading?.[1])
-      entries.push({ line: index + 1, level: heading[1].length, text: heading[2] ?? '' });
+      entries.push({
+        line: index + 1,
+        level: heading[1].length,
+        // Without its closing marks (`## Plan ##`).
+        text: trimEndOf(heading[2] ?? '', (char) => ' \t#'.includes(char)),
+      });
   });
   return entries;
 }
