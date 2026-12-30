@@ -156,6 +156,27 @@ export function useReorder(
   };
 }
 
+/** Holding opens the menu, while the finger is still down; without one it does nothing. */
+export function useHold(onMenu: (() => void) | undefined): GestureType {
+  const latest = useRef(onMenu);
+  latest.current = onMenu;
+  const canHold = onMenu !== undefined;
+  const held = useCallback((): void => {
+    tick();
+    latest.current?.();
+  }, []);
+  return useMemo(
+    () =>
+      Gesture.LongPress()
+        .enabled(canHold)
+        .minDuration(HOLD_MS)
+        .onStart(() => {
+          scheduleOnRN(held);
+        }),
+    [canHold, held],
+  );
+}
+
 /** `hold` opens the row's menu; `drag` is for its handle, while it can be moved. */
 export interface RowGestures {
   readonly hold: GestureType;
@@ -179,23 +200,7 @@ export function ReorderRow(props: {
   const { keys, heights, active, from, to, top, copied, landed } = shared;
   const ref = useAnimatedRef<View>();
 
-  const latest = useRef(onMenu);
-  latest.current = onMenu;
-  const canHold = onMenu !== undefined;
-  const held = useCallback((): void => {
-    tick();
-    latest.current?.();
-  }, []);
-  const hold = useMemo(
-    () =>
-      Gesture.LongPress()
-        .enabled(canHold)
-        .minDuration(HOLD_MS)
-        .onStart(() => {
-          scheduleOnRN(held);
-        }),
-    [canHold, held],
-  );
+  const hold = useHold(onMenu);
   const drag = useMemo(
     () =>
       Gesture.Pan()

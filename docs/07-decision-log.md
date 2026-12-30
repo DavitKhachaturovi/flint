@@ -2071,6 +2071,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Settings and Trash (Davit's idea, then recommended):** a fifth tab named Settings, with Trash at its foot. The first recommendation was a ⋮ on every tab. *Known:* five tabs are the most Android's guidelines advise, so a later feature gets no tab of its own. *Not selected:* a gear in each header, a tab named More, search in Settings.
 - **The timeline (recommended, accepted):** in the next reminder's card, opened by a tap, at one size and scrolling inside (Davit). *Not selected:* a Tasks / Timeline switch, a strip at the top.
 - **Changing a time there (Davit):** hold, then drag, as in Google Calendar. The recommendation was the edit mode's handles, to keep holding the same everywhere; Davit's reason holds: the fault was one action doing two things, and here it does one.
+- **After Davit tried 1.1.0 (30 Dec 2026):** dragging into and out of groups worked but looked odd: a copy handed over to the real row, and cards jumped by their gaps on landing. Lists and Notes now place every row and card themselves (`workspace/lists-lines.ts`, `ui/listDrag.tsx`), so the drag shows the result before it is dropped.
 
 ### D-218 — The phone's movements, choices and places (MOB-01, MOB-02, MOB-05 to MOB-07, MOB-18)
 - **Date:** 30 Dec 2026 · **Status:** Decided (Davit, from trying 1.0.0 on the phone), for Flint for Android 1.1.0; details Proposed in 02 and 03 §8.

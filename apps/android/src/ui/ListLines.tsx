@@ -1,20 +1,27 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useMemo, useRef, useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { GestureDetector } from 'react-native-gesture-handler';
-import Animated, { FadeIn, FadeOut, useAnimatedReaction } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
+import { GestureDetector, type GestureType } from 'react-native-gesture-handler';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { appState, saveAppState } from '../app-state';
 import { tick, useFlint } from '../flint';
 import { color, duration, font, radius } from '../theme';
-import { dropPlace, groupUnder, linesOf } from '../workspace/lists-lines';
+import {
+  dropsOf,
+  layoutOf,
+  linesOf,
+  placeAt,
+  traveller,
+  type Line,
+} from '../workspace/lists-lines';
 import { shownName } from '../workspace/names';
 import { dayLabel, noteLine, onlyKind } from '../workspace/notes-view';
 import type { ListsSort, ListSummary } from '../workspace/views';
 import { Handle } from './EditBar';
 import { Icon } from './icons';
 import { Label, Mark } from './parts';
-import { Reveal, Rows } from './presence';
-import { ReorderCopy, ReorderRow, useReorder, type RowGestures } from './reorder';
+import { PlacedArea, PlacedCard, PlacedRow, useListDrag } from './listDrag';
+import { Reveal, Rows, usePresence } from './presence';
+import { useHold } from './reorder';
 
 export type GroupSummary = { readonly id: string; readonly name: string };
 
@@ -46,42 +53,66 @@ export function ListLines(props: {
     setFolded(next);
     saveAppState({ folded: next });
   };
-  const onDrop = useCallback(
-    (key: string, to: number): Promise<unknown> =>
-      act((flint) => {
-        const all = flint.listsView();
-        const at = // Only the edit mode drags, and it shows every group.
-          linesOf(onlyKind(all, kind, true), appState().folded ?? []);
-        return at.findIndex(({ id }) => id === key) === to
-          ? Promise.resolve(null)
-          : flint.placeList(key, dropPlace(all, at, key, to));
-      }),
-    [act, kind],
-  );
-  const reorder = useReorder(
-    lines.map(({ id }) => id),
-    onDrop,
-  );
-  const copy = lines.find(({ id }) => id === reorder.lifted);
-  /** The group that what is dragged would go into: it lights up (D-80). */
-  const [into, setInto] = useState<string | null>(null);
-  const { active, to: place } = reorder.shared;
-  const over = (key: string, to: number): void => {
-    const next = groupUnder(workspace.listsView(), lines, key, to);
-    if (next !== into && next !== null) tick();
-    setInto(next);
-  };
-  useAnimatedReaction(
-    () => (active.value === '' ? null : { key: active.value, to: place.value }),
-    (now, before) => {
-      if (now && (now.key !== before?.key || now.to !== before.to))
-        scheduleOnRN(over, now.key, now.to);
+  const sizes = SIZES[kind];
+  const drag = useListDrag({
+    // Only the edit mode drags, and it shows every group.
+    drops: (key) => {
+      const drops = dropsOf(workspace.listsView(), kind, folded, key, sizes);
+      const own = orderOf(lines);
+      return {
+        drops,
+        at: Math.max(
+          0,
+          drops.findIndex((drop) => orderOf(drop.lines) === own),
+        ),
+      };
     },
-  );
-  const { lifted } = reorder;
-  useEffect(() => {
-    if (lifted === null) setInto(null);
-  }, [lifted]);
+    onDrop: (key, slot) =>
+      act((flint) => {
+        const to = placeAt(flint.listsView(), key, slot);
+        return to ? flint.placeList(key, to) : Promise.resolve(null);
+      }),
+  });
+  // Over a place, the others lie as they will once it is dropped there.
+  const shown = drag.drop?.lines ?? lines;
+  const { rows: places, cards: surfaces, height } = layoutOf(shown, sizes);
+  const placed = shown.flatMap((line, index) => {
+    const place = places[index];
+    return place ? [{ id: line.id, line, place }] : [];
+  });
+  const dragged = drag.key === null ? undefined : lines.find(({ id }) => id === drag.key);
+  // Over a folded group it has no line of its own, and still follows the finger.
+  if (dragged && drag.drop?.folded)
+    placed.push({
+      id: dragged.id,
+      line: dragged,
+      place: { id: dragged.id, top: drag.drop.top, height: sizes.row },
+    });
+  // Drawn in the order the lists have, also while one is dragged: only their places change, and the
+  // finger keeps the row it holds.
+  const order = new Map(lines.map(({ id }, index) => [id, index]));
+  placed.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+  // One that went elsewhere by itself (Undo, Move to the top) rises over those it passes.
+  const ids = shown.map(({ id }) => id);
+  const travels = useRef<{
+    readonly ids: readonly string[];
+    readonly key: string | null;
+    readonly turn: number;
+  }>({
+    ids,
+    key: null,
+    turn: 0,
+  });
+  if (travels.current.ids.join('\n') !== ids.join('\n')) {
+    const key = drag.key === null ? traveller(travels.current.ids, ids) : null;
+    const { turn } = travels.current;
+    travels.current = { ids, key, turn: key === null ? turn : turn + 1 };
+  }
+  const { key: travelling, turn } = travels.current;
+  const rows = usePresence(placed);
+  const cards = usePresence(surfaces);
+  const late = rows.rows.some(({ on }) => !on);
+  const into = drag.drop?.into ?? null;
   const select = (id: string): void => {
     tick();
     const next = new Set(selected);
@@ -90,7 +121,8 @@ export function ListLines(props: {
   };
 
   const connected = syncView.mode !== null && syncView.phase !== 'moved';
-  const row = (list: ListSummary, gestures?: RowGestures, copied = false): ReactElement => {
+  /** `handle`: the one it is dragged by, while it can be. */
+  const row = (list: ListSummary, quick: boolean, handle?: GestureType): ReactElement => {
     const marked = selected?.has(list.id) ?? false;
     // MOB-01: what syncs carries no mark; what doesn't says so while the rest does.
     const words =
@@ -102,7 +134,7 @@ export function ListLines(props: {
             ? null
             : 'on this phone';
     const name = list.quick ? shownName(list.name, now) : list.name;
-    const content = (
+    return (
       <Pressable
         accessibilityRole={editing ? 'checkbox' : 'button'}
         accessibilityLabel={list.mode === 'note' ? `${name}, note` : `${name}, ${list.open} open`}
@@ -114,7 +146,7 @@ export function ListLines(props: {
             })}
         onPress={() => (editing ? select(list.id) : props.onOpen(list))}
         // A quick note doesn't move, so it has no gestures of its own.
-        {...(!gestures && !editing && { onLongPress: () => props.onMenu(list, null) })}
+        {...(quick && !editing && { onLongPress: () => props.onMenu(list, null) })}
         style={({ pressed }) => [
           styles.item,
           kind === 'note' && styles.itemNote,
@@ -146,24 +178,16 @@ export function ListLines(props: {
         ) : (
           list.open > 0 && <Text style={styles.count}>{list.open}</Text>
         )}
-        {(gestures?.drag !== undefined || copied) && (
-          <Handle {...(gestures?.drag && { drag: gestures.drag })} />
-        )}
+        {handle && <Handle drag={handle} />}
       </Pressable>
-    );
-    if (!gestures) return content;
-    return (
-      <GestureDetector gesture={gestures.hold}>
-        <View collapsable={false}>{content}</View>
-      </GestureDetector>
     );
   };
 
   return (
-    <View ref={reorder.areaRef} collapsable={false} style={styles.grow}>
+    <View ref={drag.areaRef} collapsable={false} style={styles.grow}>
       <Animated.ScrollView
-        ref={reorder.scrollRef}
-        scrollEnabled={reorder.lifted === null}
+        ref={drag.scrollRef}
+        scrollEnabled={drag.key === null}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
@@ -174,100 +198,98 @@ export function ListLines(props: {
               <View style={styles.quickHead}>
                 <Label>Quick notes</Label>
               </View>
-              <Rows items={view.quick}>{({ item }) => row(item)}</Rows>
+              <Rows items={view.quick}>{({ item }) => row(item, true)}</Rows>
             </View>
           </View>
         </Reveal>
-        <Rows items={lines} still={reorder.lifted !== null}>
-          {({ item: line }, index, all) => {
-            // A group that folds keeps its edges until its rows are gone.
-            const [before, after] = [all[index - 1], all[index + 1]];
-            const first = line.first && (before === undefined || before.on || before.item.last);
-            const last = line.last && (after === undefined || after.on || after.item.first);
-            return (
-              <ReorderRow
-                reorder={reorder}
-                id={line.id}
-                movable={editing && line.kind === 'list' && sort === 'manual'}
-                above={line.first ? GAP + CARD_EDGE : 0}
-                onMenu={
-                  editing
-                    ? undefined
-                    : () =>
-                        line.kind === 'list'
-                          ? props.onMenu(line.list, line.group)
-                          : props.onGroupMenu(line)
-                }
+        <View style={styles.gap}>
+          <PlacedArea height={height} late={late}>
+            {cards.rows.map(({ item, on, fresh }) => (
+              <PlacedCard
+                key={item.id}
+                place={item}
+                lit={into !== null && item.id === into}
+                late={late}
+                on={on}
+                fresh={fresh}
+                onGone={() => cards.gone(item.id)}
+              />
+            ))}
+            {rows.rows.map(({ item: { id, line, place }, on, fresh }) => (
+              <PlacedRow
+                key={id}
+                drag={drag}
+                place={place}
+                rise={id === travelling ? turn : 0}
+                late={late}
+                on={on}
+                fresh={fresh}
+                onGone={() => rows.gone(id)}
               >
-                {(gestures) => (
-                  <View style={line.first && styles.gap}>
-                    <View
-                      style={[
-                        styles.card,
-                        first && styles.cardFirst,
-                        last && styles.cardLast,
-                        into !== null &&
-                          into === (line.kind === 'group' ? line.id : line.group) &&
-                          styles.cardInto,
-                      ]}
-                    >
-                      {line.kind === 'list' ? (
-                        row(line.list, gestures)
-                      ) : (
-                        <GestureDetector gesture={gestures.hold}>
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={`${line.name}, group, ${line.count} ${kind === 'note' ? 'notes' : 'lists'}`}
-                            accessibilityState={{ expanded: !line.closed }}
-                            {...(!editing && {
-                              accessibilityActions: [{ name: 'longpress', label: 'More' }],
-                              onAccessibilityAction: () => props.onGroupMenu(line),
-                            })}
-                            onPress={() => fold(line.id)}
-                            style={({ pressed }) => [
-                              styles.groupHead,
-                              pressed && styles.itemPressed,
-                            ]}
+                {(handle) =>
+                  line.kind === 'list' ? (
+                    <Holds onMenu={editing ? undefined : () => props.onMenu(line.list, line.group)}>
+                      {row(line.list, false, editing && sort === 'manual' ? handle : undefined)}
+                    </Holds>
+                  ) : (
+                    <Holds onMenu={editing ? undefined : () => props.onGroupMenu(line)}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`${line.name}, group, ${line.count} ${kind === 'note' ? 'notes' : 'lists'}`}
+                        accessibilityState={{ expanded: !line.closed }}
+                        {...(!editing && {
+                          accessibilityActions: [{ name: 'longpress', label: 'More' }],
+                          onAccessibilityAction: () => props.onGroupMenu(line),
+                        })}
+                        onPress={() => fold(line.id)}
+                        style={({ pressed }) => [styles.groupHead, pressed && styles.itemPressed]}
+                      >
+                        <View style={!line.closed && styles.turned}>
+                          <Icon name="chevron" size={12} color={color.textMuted} weight={2.6} />
+                        </View>
+                        <View style={styles.grow}>
+                          <Label>{line.name}</Label>
+                        </View>
+                        {into === line.id ? (
+                          <Animated.Text
+                            entering={FadeIn.duration(duration.fast)}
+                            style={styles.dropHere}
                           >
-                            <View style={!line.closed && styles.turned}>
-                              <Icon name="chevron" size={12} color={color.textMuted} weight={2.6} />
-                            </View>
-                            <View style={styles.grow}>
-                              <Label>{line.name}</Label>
-                            </View>
-                            {into === line.id ? (
-                              <Animated.Text
-                                entering={FadeIn.duration(duration.fast)}
-                                exiting={FadeOut.duration(duration.fast)}
-                                style={styles.dropHere}
-                              >
-                                Drop to add
-                              </Animated.Text>
-                            ) : line.count === 0 && line.others > 0 ? (
-                              <Text style={styles.where}>
-                                {kind === 'note' ? 'Only lists so far' : 'Only notes so far'}
-                              </Text>
-                            ) : (
-                              line.closed && <Text style={styles.count}>{line.count}</Text>
-                            )}
-                          </Pressable>
-                        </GestureDetector>
-                      )}
-                    </View>
-                  </View>
-                )}
-              </ReorderRow>
-            );
-          }}
-        </Rows>
+                            Drop to add
+                          </Animated.Text>
+                        ) : line.count === 0 && line.others > 0 ? (
+                          <Text style={styles.where}>
+                            {kind === 'note' ? 'Only lists so far' : 'Only notes so far'}
+                          </Text>
+                        ) : (
+                          line.closed && <Text style={styles.count}>{line.count}</Text>
+                        )}
+                      </Pressable>
+                    </Holds>
+                  )
+                }
+              </PlacedRow>
+            ))}
+          </PlacedArea>
+        </View>
         <Reveal on={lines.length === 0 && view.quick.length === 0}>
           <Text style={styles.empty}>{props.empty}</Text>
         </Reveal>
       </Animated.ScrollView>
-      <ReorderCopy reorder={reorder}>
-        {copy?.kind === 'list' && row(copy.list, undefined, true)}
-      </ReorderCopy>
     </View>
+  );
+}
+
+/** Holding a row opens its menu (MOB-19). */
+function Holds(props: {
+  readonly onMenu: (() => void) | undefined;
+  readonly children: ReactElement;
+}): ReactElement {
+  const hold = useHold(props.onMenu);
+  return (
+    <GestureDetector gesture={hold}>
+      <View collapsable={false}>{props.children}</View>
+    </GestureDetector>
   );
 }
 
@@ -286,10 +308,17 @@ function FirstLine(props: { readonly list: ListSummary }): ReactElement {
   );
 }
 
-/** Above every card: a group that folds closes its rows, never the room before the next one. */
+/** Between two cards. */
 const GAP = 10;
-/** A card's border and the room inside it, before its first row. */
-const CARD_EDGE = 5;
+/** A row, a group's name, a card's border with the room inside it, and the gap between cards. */
+const SIZES = {
+  tasks: { row: 52, head: 40, edge: 5, gap: GAP },
+  note: { row: 58, head: 40, edge: 5, gap: GAP },
+} as const;
+
+/** What is where, to compare: the same lists in the same groups. */
+const orderOf = (lines: readonly Line[]): string =>
+  lines.map((line) => `${line.kind === 'list' ? (line.group ?? '') : ''}/${line.id}`).join(' ');
 
 const styles = StyleSheet.create({
   grow: { flex: 1 },
@@ -317,12 +346,11 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: radius.card,
     borderBottomRightRadius: radius.card,
   },
-  cardInto: { borderColor: color.textHighlight, backgroundColor: color.groundTile },
   groupHead: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    minHeight: 40,
+    height: 40,
     paddingHorizontal: 12,
     borderRadius: radius.row,
   },
