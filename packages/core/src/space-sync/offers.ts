@@ -19,7 +19,7 @@ export interface SpaceOffer {
 
 /**
  * What one of your `.flintmine` files offers (D-190 Q23, D-195): its space, when its files are still
- * there. `removed`: taken off this device before; null then, unless the space is yours alone.
+ * there. `removed`: taken off this device before; null then, unless you made the space.
  */
 export async function spaceOffer(
   store: SpaceStore,
@@ -54,8 +54,8 @@ export async function spaceOffer(
     ? await owned
     : members.some((member) => member.owner && member.address.toLowerCase() === address);
   const own = mineToo && members.every((member) => member.owner);
-  // One you left stays away; your own, removed from this device, can be added again.
-  if (removed && !own) return null;
+  // One you left stays away; one you made, removed from this device only, can be added again.
+  if (removed && !mineToo) return null;
   return {
     own,
     removed,

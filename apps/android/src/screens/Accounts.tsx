@@ -3,7 +3,7 @@ import type { SpaceProvider } from '@flint/core/spaces';
 import { useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFlint } from '../flint';
-import { driveOf, spaceState, withPeople } from '../spaces/words';
+import { driveOf, leaveLabel, spaceLetter, spaceState, withPeople } from '../spaces/words';
 import { DRIVE_NAMES } from '../sync/service';
 import { COMPANY, join } from '../sync/words';
 import { color, font, radius, size } from '../theme';
@@ -144,12 +144,16 @@ export function SpaceSheet(props: {
   readonly onClose: () => void;
   /** Lists, on this space. */
   readonly onShow: () => void;
+  readonly onLeave: () => void;
 }): ReactElement | null {
-  const { accounts, spaces, showSpace, now, mobile, mobileView } = useFlint();
+  const { accounts, spaces, showSpace, now, mobile, mobileView, say } = useFlint();
+  /** Remove was tapped beside them once; a second tap does it. */
+  const [sure, setSure] = useState<string | null>(null);
   const { busy, run } = useSignIn();
   const space = spaces.view.find(({ id }) => id === props.id);
   if (!space) return null;
-  const { account, status, people } = space;
+  const { account, status, people, members, ended } = space;
+  const own = account === null ? null : readAccountKey(account).address;
   const signIn = status?.problem === 'Sign in again' && account !== null;
   return (
     <Sheet label={space.name} onClose={props.onClose}>
@@ -173,6 +177,48 @@ export function SpaceSheet(props: {
             : sentence(status?.problem ?? spaceState(space, now.getTime()))
         }
       />
+      {ended !== null && (
+        <Fact icon="folder" text="Nothing in it was deleted. Your copy stays here." />
+      )}
+      {people.length > 0 && ended === null && (
+        <View>
+          {members.map((member) => (
+            <View key={member.address} style={styles.person}>
+              <View style={styles.initial}>
+                <Text style={styles.initialText}>{spaceLetter(member.name)}</Text>
+              </View>
+              <View style={styles.grow}>
+                <Text numberOfLines={1} style={styles.name}>
+                  {member.address === own ? 'You' : member.name}
+                </Text>
+                <Text numberOfLines={1} style={styles.small}>
+                  {member.address}
+                  {member.owner ? ' · made it' : ''}
+                </Text>
+              </View>
+              {member.address !== own && !member.owner && space.owned && (
+                <Button
+                  size="small"
+                  label={sure === member.address ? 'Remove?' : 'Remove'}
+                  hint={`Remove ${member.name} from ${space.name}`}
+                  disabled={busy}
+                  onPress={() => {
+                    if (sure !== member.address) {
+                      setSure(member.address);
+                      return;
+                    }
+                    run(async () => {
+                      await mobile.once(() => spaces.removePerson(space.id, member.address));
+                      setSure(null);
+                      say(`${member.name} can’t open ${space.name} any more, and keeps a copy`);
+                    });
+                  }}
+                />
+              )}
+            </View>
+          ))}
+        </View>
+      )}
       <Fact icon="bell" text="Your pins and reminders in it stay yours." />
       {signIn && (
         <Button
@@ -196,19 +242,23 @@ export function SpaceSheet(props: {
           props.onShow();
         }}
       />
+      <Button label={leaveLabel(space)} onPress={props.onLeave} />
       {account !== null && status !== null && !signIn && (
         <Button
           label={mobileView.waits ? 'Sync once now' : 'Sync now'}
           onPress={() => void mobile.once(() => spaces.sync.request(space.id))}
         />
       )}
-      {account !== null && status === null && !accounts.forSpaces().includes(account) && (
-        <Button
-          label={`Sync the spaces of ${readAccountKey(account).address}`}
-          disabled={busy}
-          onPress={() => run(() => accounts.turnOn(account))}
-        />
-      )}
+      {account !== null &&
+        status === null &&
+        ended === null &&
+        !accounts.forSpaces().includes(account) && (
+          <Button
+            label={`Sync the spaces of ${readAccountKey(account).address}`}
+            disabled={busy}
+            onPress={() => run(() => accounts.turnOn(account))}
+          />
+        )}
     </Sheet>
   );
 }
@@ -229,6 +279,16 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     color: color.textMuted,
   },
+  person: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52 },
+  initial: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: color.groundTile,
+  },
+  initialText: { fontFamily: font.semibold, fontSize: 13, color: color.textHighlight },
   hint: { fontFamily: font.regular, fontSize: 13, lineHeight: 19, color: color.textMuted },
   fact: { flexDirection: 'row', gap: 12, paddingVertical: 2 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 4 },

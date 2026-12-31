@@ -1,5 +1,5 @@
 import { inOrganisation, unpackRef } from '@flint/core/microsoft';
-import type { InvitedSpace } from '@flint/core/space-sync';
+import { readAccountKey, type InvitedSpace } from '@flint/core/space-sync';
 import type { JoinRequest } from '@flint/core/spaces';
 import Constants from 'expo-constants';
 import { useEffect, useState, useSyncExternalStore, type ReactElement } from 'react';
@@ -158,7 +158,10 @@ function Invite(props: {
           </>
         )}
         {step.kind === 'question' && (
-          <Button primary label="Join" onPress={() => void invite.join()} />
+          <>
+            <Button primary label="Join" onPress={() => void invite.join()} />
+            <Button label="Use another account…" onPress={() => void invite.page()} />
+          </>
         )}
         {step.kind === 'failed' && (
           <Button primary label="Try again" onPress={() => void invite.start()} />
@@ -220,6 +223,10 @@ function Body(props: { readonly step: JoinStep; readonly request: JoinRequest })
     case 'question':
       return (
         <>
+          <Fact icon="cloud">
+            You join with <Text style={styles.strong}>{readAccountKey(step.account).address}</Text>.
+            {owns(step) ? ' This account made the space.' : ''}
+          </Fact>
           <Fact icon="folder">
             {holds(step.inside)}.
             {step.inside.filesSize > 1_000
@@ -261,6 +268,13 @@ function Body(props: { readonly step: JoinStep; readonly request: JoinRequest })
       return <Fact icon="cloudAlert">{step.problem}</Fact>;
   }
 }
+
+const owns = ({ account, inside }: Extract<JoinStep, { kind: 'question' }>): boolean =>
+  inside.members.some(
+    (member) =>
+      member.owner &&
+      member.address.toLowerCase() === readAccountKey(account).address.toLowerCase(),
+  );
 
 /** Microsoft keeps personal OneDrives and organisations' apart (D-222). */
 function kindOf(request: JoinRequest): string {

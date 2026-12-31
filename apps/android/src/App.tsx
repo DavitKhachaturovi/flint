@@ -74,6 +74,7 @@ import {
 import { Today } from './screens/Today';
 import { AccountSheet, SpaceSheet } from './screens/Accounts';
 import { JoinSheet } from './screens/Join';
+import { LeaveSheet } from './screens/Leave';
 import { MoveQuestion, MoveToSpaceSheet, SpacesSheet, useDeleteText } from './screens/Spaces';
 import { Trash } from './screens/Trash';
 import { color, duration, font } from './theme';
@@ -151,6 +152,7 @@ type SheetState =
   /** Null: another one (SPACE-10). */
   | { readonly kind: 'account'; readonly key: string | null }
   | { readonly kind: 'space'; readonly id: string }
+  | { readonly kind: 'leaveSpace'; readonly id: string }
   /** What syncs on mobile data (D-224 Q3). */
   | { readonly kind: 'mobileData' }
   | { readonly kind: 'connect' }
@@ -1916,7 +1918,16 @@ function Sheets(props: {
     case 'account':
       return <AccountSheet account={sheet.key} onClose={onClose} />;
     case 'space':
-      return <SpaceSheet id={sheet.id} onClose={onClose} onShow={props.onLists} />;
+      return (
+        <SpaceSheet
+          id={sheet.id}
+          onClose={onClose}
+          onShow={props.onLists}
+          onLeave={() => onSheet({ kind: 'leaveSpace', id: sheet.id })}
+        />
+      );
+    case 'leaveSpace':
+      return <LeaveSheet id={sheet.id} onClose={onClose} />;
     case 'connect':
       return <ConnectSheet onClose={onClose} />;
     case 'switchPlace':

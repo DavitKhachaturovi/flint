@@ -1418,3 +1418,187 @@ describe('a list moved between spaces, on your other devices (D-224 Q5)', () => 
     expect(at(pc, 'Home')).toContain('Tea');
   });
 });
+
+describe('leaving a space (SPACE-08, D-227)', () => {
+  const PICTURE = new Uint8Array([1, 2, 3, 4]);
+  /** Home with Sam in it, on Alex's PC and phone and on Sam's phone; a picture in a list. */
+  const shared = async () => {
+    const world = await home([SAM]);
+    const phone = await world.linked('PHONE', ALEX);
+    const sam = await world.linked('SAM', SAM);
+    await phone.flint.writeAttachment('unused.png', PICTURE);
+    phone.kept.flint.bytes.set('Spaces/Home/attachments/tiles.png', PICTURE);
+    const all = async (...devices: Device[]): Promise<void> => {
+      for (let round = 0; round < 3; round++) for (const device of devices) await device.run();
+    };
+    await all(world.pc, phone, sam);
+    return { ...world, phone, sam, all };
+  };
+  const mine = (device: Device): string[] =>
+    [...device.kept.flint.texts.keys()].filter((path) => /^[^/]+\.md$/.test(path)).sort();
+  const inTrash = async (device: Device): Promise<string[]> =>
+    (await device.flint.trash()).map(({ title }) => title);
+
+  it('takes it off this phone, into its Trash, and nobody else loses a thing', async () => {
+    const { pc, phone, sam, all } = await shared();
+    await sam.spaces.leave('s-home1', 'remove');
+    expect(sam.spaces.view).toEqual([]);
+    expect(sam.text()).toBeUndefined();
+    expect([...sam.kept.flint.texts.keys()].filter((path) => path.startsWith('Spaces/'))).toEqual(
+      [],
+    );
+    expect(await inTrash(sam)).toEqual(['Groceries']);
+    await all(pc, phone, sam);
+    for (const device of [pc, phone]) expect(device.text()).toContain('Milk');
+    // It doesn't come back by itself, and can be restored into your own lists.
+    expect(sam.spaces.view).toEqual([]);
+    const [item] = await sam.flint.trash();
+    await sam.flint.restore(item?.file ?? '', NOW);
+    expect(mine(sam)).toEqual(['Groceries.md', 'Inbox.md']);
+  });
+
+  it('or keeps its lists as your own, beside one of the same name, with their pictures', async () => {
+    const { phone, sam, pc, all } = await shared();
+    await sam.flint.newList('Groceries', 'tasks', NOW);
+    sam.kept.flint.bytes.set('Spaces/Home/attachments/tiles.png', PICTURE);
+    const list_ = sam.flint.listInfos().find((each) => each.space);
+    sam.kept.flint.set(
+      'Spaces/Home/Tiles.md',
+      list('til1', 'The ones we liked: ![](attachments/tiles.png)\n', 'note'),
+    );
+    const again = await Device.open('SAM', (await home()).cloud, SAM, sam.kept);
+    expect(list_).toBeDefined();
+    await again.spaces.leave('s-home1', 'personal', true);
+    expect(mine(again)).toEqual(['Groceries 2.md', 'Groceries.md', 'Inbox.md', 'Tiles.md']);
+    expect(again.kept.flint.bytes.get('attachments/tiles.png')).toEqual(PICTURE);
+    await all(pc, phone);
+    for (const device of [pc, phone]) expect(device.text()).toContain('Milk');
+  });
+
+  it('ends for everyone when its creator leaves, who keep their copies', async () => {
+    const { phone, sam, pc, all, space } = await shared();
+    await phone.spaces.leave('s-home1', 'remove');
+    await all(pc, sam);
+    for (const device of [pc, sam]) {
+      expect(device.text()).toContain('Milk');
+      expect(device.spaces.view).toMatchObject([{ id: 's-home1', status: null }]);
+      expect(device.spaces.view[0]?.ended).not.toBeNull();
+    }
+    expect(sam.spaces.view[0]?.ended?.by).toBe('Alex');
+    expect(space).toBeDefined();
+    // One that ended goes without asking anyone.
+    sam.left = 0;
+    await sam.spaces.leave('s-home1', 'personal');
+    expect(mine(sam)).toEqual(['Groceries.md', 'Inbox.md']);
+  });
+
+  it('one of yours alone goes from this phone only, and is offered again', async () => {
+    const { pc, linked } = await home();
+    const phone = await linked('PHONE', ALEX);
+    await phone.run();
+    await pc.run();
+    await phone.spaces.leave('s-home1', 'here');
+    await phone.spaces.findMore();
+    expect(phone.spaces.view).toEqual([]);
+    expect(phone.spaces.offers).toMatchObject([{ space: 's-home1', removed: true, own: true }]);
+    await pc.run();
+    expect(pc.text()).toContain('Milk');
+    expect(pc.spaces.view[0]?.ended).toBeNull();
+    const [offer] = phone.spaces.offers;
+    if (offer) await phone.spaces.add(offer);
+    expect(phone.text()).toContain('Milk');
+  });
+
+  it('one you made and shared goes from this phone only too, and goes on for the others', async () => {
+    const { pc, phone, sam, all } = await shared();
+    await phone.spaces.leave('s-home1', 'here');
+    expect(await inTrash(phone)).toEqual(['Groceries']);
+    await sam.flint.capture('Bread', 'gro1', NOW);
+    await all(sam, pc);
+    expect(pc.text()).toContain('Bread');
+    for (const device of [pc, sam]) expect(device.spaces.view[0]?.ended).toBeNull();
+    await phone.spaces.findMore();
+    expect(phone.spaces.view).toEqual([]);
+    const [offer] = phone.spaces.offers;
+    expect(offer).toMatchObject({ space: 's-home1', removed: true, own: false });
+    if (offer) await phone.spaces.add(offer);
+    expect(phone.text()).toContain('Bread');
+  });
+
+  it('says first when the last changes can’t go up, and goes on when asked again', async () => {
+    const { sam, phone, pc, all } = await shared();
+    await sam.flint.capture('Bread', 'gro1', NOW);
+    sam.left = 0;
+    await expect(sam.spaces.leave('s-home1', 'remove')).rejects.toThrow(/go on anyway/);
+    expect(sam.text()).toContain('Bread');
+    await sam.spaces.leave('s-home1', 'remove', true);
+    expect(sam.text()).toBeUndefined();
+    await all(pc, phone);
+    expect(pc.text()).toContain('Milk');
+  });
+
+  it('sends the last changes up before it goes', async () => {
+    const { sam, phone, pc, all } = await shared();
+    await sam.flint.capture('Bread', 'gro1', NOW);
+    await sam.spaces.leave('s-home1', 'remove');
+    await all(pc, phone);
+    expect(pc.text()).toContain('Bread');
+  });
+
+  it('takes someone out, who keeps a copy', async () => {
+    const { sam, phone, pc, all } = await shared();
+    // (Who is in it is heard again a little later.)
+    clock.ahead = 60_000;
+    await phone.spaces.removePerson('s-home1', SAM);
+    await all(pc, phone, sam);
+    expect(phone.spaces.view[0]?.people).toEqual([]);
+    expect(sam.spaces.view[0]?.ended).not.toBeNull();
+    expect(sam.text()).toContain('Milk');
+  });
+
+  it.each(['personal', 'remove', 'here'] as const)(
+    'stopped anywhere, deletes nothing for anyone, and loses nothing here (%s)',
+    async (keep) => {
+      let finished = false;
+      for (let stop = 0; !finished; stop++) {
+        const { cloud, sam, phone, pc, all } = await shared();
+        await sam.flint.capture('Bread', 'gro1', NOW);
+        await all(sam, pc, phone);
+        const kept: Kept = {
+          flint: new MemoryFiles(Object.fromEntries(sam.kept.flint.texts)),
+          sync: new MemoryFiles(Object.fromEntries(sam.kept.sync.texts)),
+        };
+        for (const files of ['flint', 'sync'] as const)
+          for (const [path, content] of sam.kept[files].bytes) kept[files].bytes.set(path, content);
+        const leaving = await Device.open('SAM', cloud, SAM, kept);
+        // From now on this many changes on the phone, then it is off.
+        let left = stop;
+        const restore: (() => void)[] = [];
+        for (const files of [kept.flint, kept.sync])
+          for (const key of ['write', 'writeBytes', 'rename', 'remove'] as const) {
+            const real = files[key].bind(files) as (...args: unknown[]) => Promise<void>;
+            Object.assign(files, {
+              [key]: (...args: unknown[]) =>
+                left-- > 0 ? real(...args) : Promise.reject(new Error('off')),
+            });
+            restore.push(() => void Object.assign(files, { [key]: real }));
+          }
+        finished = await leaving.spaces.leave('s-home1', keep).then(
+          () => left >= 0,
+          () => false,
+        );
+        for (const back of restore) back();
+        const again = await Device.open('SAM', cloud, SAM, kept);
+        await all(again, pc, phone, again, pc, phone);
+        for (const device of [pc, phone]) {
+          expect(device.text(), `${keep} ${stop}`).toContain('Milk');
+          expect(device.text(), `${keep} ${stop}`).toContain('Bread');
+        }
+        const here = [...kept.flint.texts].filter(([, text]) => text.includes('Bread'));
+        expect(here.length, `${keep} ${stop}`).toBeGreaterThan(0);
+      }
+      expect(finished).toBe(true);
+    },
+    60_000,
+  );
+});

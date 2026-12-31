@@ -7,6 +7,7 @@ import {
   SpaceStoreError,
   withMembers,
   type SpaceDevice,
+  type SpaceMember,
   type SpaceStore,
   type ZipCodec,
 } from '@flint/core/spaces';
@@ -25,7 +26,7 @@ import {
 } from '@flint/core/space-sync';
 import { conflictTime } from '@flint/core/sync';
 import { readText, type FlintFiles } from '../workspace/files';
-import type { Workspace } from '../workspace/workspace';
+import { NotYet, type Workspace } from '../workspace/workspace';
 import type { Joined } from './join';
 import { phoneAttachments, PhoneSpace } from './phone-space';
 import { linkedSpaces, PhoneSpaceData } from './space-data';
@@ -38,7 +39,29 @@ export interface SpaceView {
   readonly account: string | null;
   /** The others in it, by name; empty for one of yours alone. */
   readonly people: readonly string[];
+  /** Everyone in it with their addresses, whoever holds its files first. */
+  readonly members: readonly SpaceMember[];
+  /** Its files are in this account's drive: leaving it ends it for everyone (D-190 Q13). */
+  readonly owned: boolean;
+  /** It ended, or you were taken out: when, and who held its files (SPACE-08). */
+  readonly ended: { readonly at: string; readonly by: string | null } | null;
   readonly status: SpaceStatus | null;
+}
+
+/**
+ * What leaving does with the copy here: its lists into your own, or into your Trash. `here`: one you
+ * made goes from this phone only, and goes on for everyone else (D-195, D-227).
+ */
+export type LeaveKeep = 'personal' | 'remove' | 'here';
+
+/** Leaving would lose what the others don't have yet; asked again, it goes anyway. */
+export class NotSynced extends Error {
+  constructor(name: string) {
+    super(
+      `What you changed last in ${name} may not have gone up yet: it couldn’t sync just now. Tap again to go on anyway.`,
+    );
+    this.name = 'NotSynced';
+  }
 }
 
 export interface PhoneSpacesOptions {
@@ -81,7 +104,7 @@ export class PhoneSpaces {
   private links = new Map<string, SpaceLink>();
   /** Every space with a link, also one whose folder isn't there or couldn't be read. */
   private known: ReadonlySet<string> = new Set();
-  private people = new Map<string, readonly string[]>();
+  private people = new Map<string, readonly SpaceMember[]>();
   /** How much of each space's pictures file has come, while it is loaded (Get now). */
   shares: ReadonlyMap<string, number> = new Map();
   offers: readonly SpaceOffer[] = [];
@@ -205,21 +228,34 @@ export class PhoneSpaces {
       const link = this.links.get(id);
       if (!link) continue;
       const text = await new PhoneSpaceData(files, id).readMeta('people.json');
-      const others = [...currentPeople(readSpacePeople(text ?? undefined))]
-        .filter(([address]) => address !== link.account.toLowerCase())
-        .map(([, { name }]) => name);
+      const members = [...currentPeople(readSpacePeople(text ?? undefined))].map(
+        ([address, { name, owner }]) => ({ address, name, owner }),
+      );
       this.people.set(
         id,
-        others.sort((a, b) => a.localeCompare(b)),
+        members.sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name)),
       );
     }
     this.view = spaces.map(({ id, name }) => {
       const link = this.links.get(id);
+      const members = (link && this.people.get(id)) ?? [];
+      const own = link?.account.toLowerCase();
+      const holder = members.find(({ owner }) => owner);
+      const ended = link?.extra?.['ended'];
       return {
         id,
         name,
         account: link ? accountKey(link.provider, link.account) : null,
-        people: this.people.get(id) ?? [],
+        people: members
+          .filter(({ address }) => address !== own)
+          .map((member) => member.name)
+          .sort((a, b) => a.localeCompare(b)),
+        members,
+        owned: holder ? holder.address === own : link?.extra?.['owned'] === true,
+        ended:
+          typeof ended === 'string'
+            ? { at: ended, by: holder && holder.address !== own ? holder.name : null }
+            : null,
         status: statuses.get(id) ?? null,
       };
     });
@@ -321,6 +357,93 @@ export class PhoneSpaces {
       people,
       already,
     };
+  }
+
+  /**
+   * SPACE-08: leaving a space, or removing one that is only here. Its creator ends it for everyone
+   * (its files to the provider's trash, D-190 Q13), but for `here`. The link goes before anything of
+   * the space does: a round would else read what is taken away as deleted by you, for everyone.
+   * `anyway`: also when the last changes can't go up now (`NotSynced`).
+   */
+  async leave(space: string, keep: LeaveKeep, anyway = false): Promise<void> {
+    const { workspace, files } = this.options;
+    const name = workspace.spaces().find(({ id }) => id === space)?.name;
+    if (name === undefined) return;
+    const data = new PhoneSpaceData(files, space);
+    const link = await data.readLink();
+    const syncs = link !== null && link.extra?.['ended'] === undefined;
+    const ends = syncs && keep !== 'here' && (await this.holds(link, data));
+    // Pictures that still wait at the provider can't come any more once it is left.
+    if (keep === 'personal')
+      for (const { id } of workspace
+        .listInfos()
+        .filter((list) => workspace.spaceOf(list.id) === space)) {
+        const late = workspace.filesLate(space);
+        if (late !== null && (await workspace.missingFiles(id)).length > 0) throw new NotYet(late);
+      }
+    if (syncs && !ends && !anyway && !(await this.sync.upToDate(space))) throw new NotSynced(name);
+    await this.inTurn(async () => {
+      if (ends) await this.end(link);
+      await this.markLeft(space, true);
+      await data.removeLink();
+      // One under way ends first; it may have written the link again.
+      await this.sync.forget(space);
+      await data.removeLink();
+      try {
+        await workspace.removeSpace(space, keep === 'personal', new Date(this.now()));
+      } catch (error) {
+        // It goes on as before, when all of it is still there. Never when its lists were moving:
+        // those that had left already would read as deleted, for everyone.
+        const whole = keep !== 'personal' && workspace.spaces().some(({ id }) => id === space);
+        if (link !== null && !ends && whole) {
+          await data.writeLink(link);
+          await this.markLeft(space, false);
+        }
+        await this.sync.reload();
+        await this.look();
+        throw error;
+      }
+      // Joined again later, it starts afresh.
+      await data.reset();
+      await this.sync.reload();
+    });
+    await this.look();
+    if (keep === 'here') void this.findMore();
+  }
+
+  /** Whether this account holds the space's files, as the provider says; else as was heard last. */
+  private async holds(link: SpaceLink, data: PhoneSpaceData): Promise<boolean> {
+    const account = link.account.toLowerCase();
+    const store = this.options.storeFor(accountKey(link.provider, link.account));
+    const members = await store?.members(link.fileId).catch(() => null);
+    const said = members?.find(({ owner }) => owner)?.address.toLowerCase();
+    if (said !== undefined) return said === account;
+    const people = readSpacePeople((await data.readMeta('people.json')) ?? undefined);
+    const owner = [...people].find(([, person]) => person.owner)?.[0];
+    return owner !== undefined ? owner === account : link.extra?.['owned'] === true;
+  }
+
+  /** Its files to the provider's trash, and your own file for it, so that nothing offers it again. */
+  private async end({ provider, account, fileId, filesId, mineId }: SpaceLink): Promise<void> {
+    const store = this.options.storeFor(accountKey(provider, account));
+    if (!store) throw new SpaceStoreError('auth');
+    await store.trash([fileId, ...(filesId === undefined ? [] : [filesId])]);
+    if (mineId !== undefined)
+      await store.trash([mineId]).catch((error: unknown) => {
+        this.options.log?.(`spaces: your own file for one that ended stayed: ${String(error)}`);
+      });
+  }
+
+  /** Someone's access taken away; their copy stays with them (SPACE-05). */
+  async removePerson(space: string, address: string): Promise<void> {
+    const link = await new PhoneSpaceData(this.options.files, space).readLink();
+    const store = link && this.options.storeFor(accountKey(link.provider, link.account));
+    if (!link || !store) throw new SpaceStoreError('auth');
+    const { fileId, filesId } = link;
+    await store.unshare([fileId, ...(filesId === undefined ? [] : [filesId])], address);
+    this.sync.askPeopleSoon(space);
+    await this.sync.request(space);
+    await this.look();
   }
 
   private inTurn<T>(work: () => Promise<T>): Promise<T> {

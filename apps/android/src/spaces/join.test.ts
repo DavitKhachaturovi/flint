@@ -266,6 +266,23 @@ describe('joining', () => {
     expect(sam.opened()).toBe(0);
   });
 
+  it('can be done with another account than the one that opens it already', async () => {
+    const { cloud, request } = await home();
+    const both = await phone(cloud, { connected: [ALEX] });
+    const invite = both.invite(request);
+    await invite.start();
+    expect(invite.step).toMatchObject({ kind: 'question', account: ALEX });
+    // Closed: the same question again.
+    both.pages.push(() => null);
+    await invite.page();
+    expect(invite.step).toMatchObject({ kind: 'question', account: ALEX });
+    both.pages.push(() => SAM);
+    await invite.page();
+    expect(invite.step).toMatchObject({ kind: 'done', people: ['Alex'] });
+    await both.settle();
+    expect(both.spaces.view).toMatchObject([{ account: SAM, owned: false }]);
+  });
+
   it('makes nothing for an account that wasn’t invited, nor when the page is closed', async () => {
     const { cloud, request } = await home();
     const nino = await phone(cloud);

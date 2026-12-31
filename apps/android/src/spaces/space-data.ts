@@ -66,6 +66,10 @@ export class PhoneSpaceData implements SpaceSyncData {
     );
   }
 
+  removeLink(): Promise<void> {
+    return this.files.remove(`${this.folder}/state.json`);
+  }
+
   read(): Promise<Uint8Array | null> {
     return this.files.readBytes(`${this.folder}/base.flintspace`);
   }

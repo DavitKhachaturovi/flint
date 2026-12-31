@@ -2707,6 +2707,80 @@ export class Workspace {
     }, 'sync');
   }
 
+  /**
+   * SPACE-08, D-227: a space goes from this phone, one that no longer syncs. Its lists and notes come
+   * into your own (`keep`), or go to your Trash for 30 days: a phone's folders can't be opened, so
+   * nothing may be left where only Flint could find it. What was in the space's Trash goes along.
+   * Everything is copied or moved first; only then does its folder go, its `space.json` before all
+   * else, so that no stop on the way leaves a space that has lost lists. Not undoable.
+   */
+  removeSpace(id: string, keep: boolean, now: Date): Promise<void> {
+    return this.run(async () => {
+      const space = this.space(id);
+      if (space.own) throw new Error('Personal stays');
+      const unread = await this.unreadIn(id);
+      if (unread !== null)
+        throw new NameProblem(`${unread} can’t be read now, so nothing was changed`);
+      const order = this.arranged(space).flatMap((item) =>
+        item.kind === 'group' ? item.lists : [item.id],
+      );
+      const lists = [...this.inSpace(space)].sort(
+        (a, b) => order.indexOf(this.idOf(a)) - order.indexOf(this.idOf(b)),
+      );
+      if (keep) for (const list of lists) await this.takeHome(list, now);
+      else
+        for (const list of lists)
+          await this.intoOwnTrash(space, list.name, serializeDocument(list.file.document), now);
+      for (const { file, at } of await this.trashFiles(space)) {
+        const text = await readText(space.files, `${TRASH}/${file}`);
+        const name = TRASH_NAME.exec(file)?.[7];
+        if (text !== null && name !== undefined) await this.intoOwnTrash(space, name, text, at);
+      }
+      await space.files.remove(SPACE_FILE);
+      this.lastUndo = null;
+      this.all = this.all.filter((each) => each !== space);
+      this.lists = this.lists.filter((list) => list.space !== space);
+      // (What is left is no space any more, whatever stops this.)
+      await this.clear(space.files, '').catch(() => undefined);
+    });
+  }
+
+  /** One of its lists into your own, under a name that is free there, with IDs of its own if need be. */
+  private async takeHome(list: Loaded, now: Date): Promise<void> {
+    let name = list.name;
+    for (let count = 2; this.nameProblem(name) !== null; count++) name = `${list.name} ${count}`;
+    if (name !== list.name) await this.moveFile(list, name);
+    const known = this.holds(PERSONAL_SPACE, this.sharedId(list));
+    await this.intoSpace(list, this.personal, now, { fresh: () => Promise.resolve(known) });
+  }
+
+  /** A text of a space into your own Trash, with its pictures. */
+  private async intoOwnTrash(space: Space, name: string, text: string, at: Date): Promise<void> {
+    let kept = text;
+    for (const [old, other] of await this.carry(text, space, this.personal, [], true))
+      for (const form of new Set([old, encodeURIComponent(old), encodeURI(old)]))
+        kept = kept.replaceAll(`attachments/${form}`, () => `attachments/${other}`);
+    for (let second = 0; ; second++) {
+      const file = `${TRASH}/${stamp(new Date(at.getTime() + second * 1000))}-${name}.md`;
+      const there = await this.files.read(file);
+      // (Put there by a try before that was stopped.)
+      if (there.kind === 'text' && there.text === kept) return;
+      if (there.kind !== 'missing') continue;
+      await this.files.write(file, kept);
+      this.personal.trashCount++;
+      this.remember(kept);
+      return;
+    }
+  }
+
+  private async clear(files: FlintFiles, folder: string): Promise<void> {
+    for (const { name, directory } of await files.list(folder)) {
+      const path = folder === '' ? name : `${folder}/${name}`;
+      if (directory) await this.clear(files, path);
+      else await files.remove(path);
+    }
+  }
+
   /** A list in a space's folder that isn't loaded here; null: all are. Fails when it can't be read. */
   async unreadIn(spaceId: string): Promise<string | null> {
     const space = this.space(spaceId);

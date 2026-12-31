@@ -48,7 +48,7 @@ export type JoinStep =
   | { readonly kind: 'checking' }
   /** The provider's page comes next: what it shows, and what to do there. */
   | { readonly kind: 'ask' }
-  /** An account here can open it: what is in it, and the question. */
+  /** An account can open it: which, what is in the space, and the question. */
   | { readonly kind: 'question'; readonly account: string; readonly inside: InvitedSpace }
   /** Google's page was left with only one of the two files picked. */
   | { readonly kind: 'one-file'; readonly account: string }

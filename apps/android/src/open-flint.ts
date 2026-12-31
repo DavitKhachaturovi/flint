@@ -18,7 +18,7 @@ import { Accounts } from './spaces/accounts';
 import { SpaceJoin } from './spaces/join';
 import { SpaceMoves } from './spaces/moves';
 import { PhoneSpaceData } from './spaces/space-data';
-import { PhoneSpaces } from './spaces/spaces';
+import { PhoneSpaces, type LeaveKeep } from './spaces/spaces';
 import { googleDrive, pickSpaceFiles, signInToGoogle } from './sync/google';
 import { microsoft } from './sync/microsoft';
 import { MobileData, type MobileChoice } from './sync/mobile-data';
@@ -38,6 +38,8 @@ export interface OpenFlint {
   readonly moves: SpaceMoves;
   /** An invite, from its link to the space on this phone (SPACE-06). */
   readonly joining: (request: JoinRequest) => SpaceJoin;
+  /** Leaves a space, once its last changes went up, also on mobile data (SPACE-08). */
+  readonly leaveSpace: (space: string, keep: LeaveKeep, anyway: boolean) => Promise<void>;
   /** What syncs on mobile data (D-224 Q3). */
   readonly mobile: MobileData;
   /** Asks Android again: with no screen, nothing may have said that it changed. */
@@ -247,6 +249,7 @@ async function open(): Promise<OpenFlint> {
           return joined;
         },
       }),
+    leaveSpace: (space, keep, anyway) => mobile.once(() => spaces.leave(space, keep, anyway)),
     mobile,
     chooseMobile: (choice) => goOn(mobile.choose(choice)),
     started,
