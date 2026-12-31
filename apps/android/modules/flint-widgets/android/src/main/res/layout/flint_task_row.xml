@@ -8,11 +8,13 @@
     android:gravity="center_vertical"
     android:minHeight="54dp"
     android:orientation="horizontal"
-    android:paddingEnd="14dp">
-    <FrameLayout android:layout_width="54dp" android:layout_height="54dp">
-      <ImageView android:id="@+id/flint_high" android:layout_width="4dp" android:layout_height="28dp" android:layout_gravity="center_vertical" android:layout_marginStart="5dp" android:background="@color/flint_highlight" android:contentDescription="High priority" android:visibility="gone" />
-      <ImageView android:id="@+id/flint_medium" android:layout_width="3dp" android:layout_height="28dp" android:layout_gravity="center_vertical" android:layout_marginStart="5dp" android:background="@color/flint_accent" android:contentDescription="Medium priority" android:visibility="gone" />
-      <ImageView android:id="@+id/flint_low" android:layout_width="2dp" android:layout_height="28dp" android:layout_gravity="center_vertical" android:layout_marginStart="5dp" android:background="@color/flint_low" android:contentDescription="Low priority" android:visibility="gone" />
+    android:paddingTop="6dp"
+    android:paddingEnd="14dp"
+    android:paddingBottom="6dp">
+    <FrameLayout android:layout_width="54dp" android:layout_height="48dp">
+      <ImageView android:id="@+id/flint_high" android:layout_width="4dp" android:layout_height="28dp" android:layout_gravity="center_vertical" android:layout_marginStart="5dp" android:background="@drawable/flint_stripe_high" android:contentDescription="High priority" android:visibility="gone" />
+      <ImageView android:id="@+id/flint_medium" android:layout_width="3dp" android:layout_height="28dp" android:layout_gravity="center_vertical" android:layout_marginStart="5dp" android:background="@drawable/flint_stripe_medium" android:contentDescription="Medium priority" android:visibility="gone" />
+      <ImageView android:id="@+id/flint_low" android:layout_width="2dp" android:layout_height="28dp" android:layout_gravity="center_vertical" android:layout_marginStart="5dp" android:background="@drawable/flint_stripe_low" android:contentDescription="Low priority" android:visibility="gone" />
       <CheckBox
         android:id="@+id/flint_check"
         android:layout_width="48dp"
@@ -28,7 +30,7 @@
         android:paddingEnd="0dp" />
     </FrameLayout>
     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-      <TextView android:id="@+id/flint_name" style="@style/FlintRowText" />
+      <TextView android:id="@+id/flint_name" style="@style/FlintRowText" android:maxLines="2" />
       <LinearLayout
         android:id="@+id/flint_meta"
         android:layout_width="match_parent"

@@ -12,7 +12,9 @@ import android.os.Bundle
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
+import android.text.style.TypefaceSpan
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
@@ -142,7 +144,8 @@ object Widgets {
     if (more != "") {
       text.append("  $more")
       val muted = ForegroundColorSpan(context.getColor(R.color.flint_muted))
-      text.setSpan(muted, name.length, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      for (span in listOf(muted, TypefaceSpan("sans-serif"), RelativeSizeSpan(0.88f)))
+        text.setSpan(span, name.length, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
     setTextViewText(R.id.flint_title, text)
   }

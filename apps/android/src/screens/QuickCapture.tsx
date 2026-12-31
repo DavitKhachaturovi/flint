@@ -170,5 +170,5 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: color.accent,
   },
-  button: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 16 },
+  button: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 16 },
 });
