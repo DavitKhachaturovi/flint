@@ -242,7 +242,6 @@ export function SpaceSheet(props: {
           props.onShow();
         }}
       />
-      <Button label={leaveLabel(space)} onPress={props.onLeave} />
       {account !== null && status !== null && !signIn && (
         <Button
           label={mobileView.waits ? 'Sync once now' : 'Sync now'}
@@ -259,6 +258,7 @@ export function SpaceSheet(props: {
             onPress={() => run(() => accounts.turnOn(account))}
           />
         )}
+      <Button label={leaveLabel(space)} onPress={props.onLeave} />
     </Sheet>
   );
 }

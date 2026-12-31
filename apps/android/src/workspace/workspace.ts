@@ -2757,7 +2757,7 @@ export class Workspace {
   /** A text of a space into your own Trash, with its pictures. */
   private async intoOwnTrash(space: Space, name: string, text: string, at: Date): Promise<void> {
     let kept = text;
-    for (const [old, other] of await this.carry(text, space, this.personal, [], true))
+    for (const [old, other] of await this.carry(text, space, this.personal, [], true, true))
       for (const form of new Set([old, encodeURIComponent(old), encodeURI(old)]))
         kept = kept.replaceAll(`attachments/${form}`, () => `attachments/${other}`);
     for (let second = 0; ; second++) {
@@ -2812,6 +2812,8 @@ export class Workspace {
     to: Space,
     copied: string[] = [],
     rename = false,
+    /** One that isn't here yet is left out: the text goes where it can never come. */
+    without = false,
   ): Promise<ReadonlyMap<string, string>> {
     const renamed = new Map<string, string>();
     if (from === to) return renamed;
@@ -2820,7 +2822,8 @@ export class Workspace {
       if (path === null) continue;
       const size = await from.files.size(path);
       if (size === null) {
-        const late = (await to.files.size(path)) === null ? this.filesLate(from.id) : null;
+        const late =
+          !without && (await to.files.size(path)) === null ? this.filesLate(from.id) : null;
         if (late !== null) throw new NotYet(late);
         continue;
       }

@@ -1537,6 +1537,20 @@ describe('leaving a space (SPACE-08, D-227)', () => {
     expect(pc.text()).toContain('Milk');
   });
 
+  it('goes also while a picture waits for Wi-Fi; to keep its lists, that has to come first', async () => {
+    const { sam } = await shared();
+    const late = '- [ ] Tiles ![](attachments/late.png)';
+    await sam.flint.capture(late, 'gro1', NOW);
+    await sam.run();
+    sam.flint.filesLate = () => 'Its pictures wait for Wi-Fi.';
+    await expect(sam.spaces.leave('s-home1', 'personal')).rejects.toThrow('wait for Wi-Fi');
+    expect(sam.text()).toContain('Milk');
+    expect(sam.spaces.view[0]?.status).not.toBeNull();
+    await sam.spaces.leave('s-home1', 'remove');
+    expect(await inTrash(sam)).toEqual(['Groceries']);
+    expect(sam.spaces.view).toEqual([]);
+  });
+
   it('sends the last changes up before it goes', async () => {
     const { sam, phone, pc, all } = await shared();
     await sam.flint.capture('Bread', 'gro1', NOW);
