@@ -31,9 +31,6 @@ import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
-import androidx.core.content.pm.ShortcutInfoCompat
-import androidx.core.content.pm.ShortcutManagerCompat
-import androidx.core.graphics.drawable.IconCompat
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
@@ -45,7 +42,7 @@ import java.util.UUID
 
 /**
  * What Flint asks of Android around its lists: photos and files into `attachments/` and out to other
- * apps (MOB-09), what other apps share to Flint (MOB-03), the New task shortcut (MOB-02), Export
+ * apps (MOB-09), what other apps share to Flint (MOB-03), what the home screen opens (MOB-22), Export
  * (MOB-12) and the bundled fonts (D-60).
  */
 class FlintSystemModule : Module() {
@@ -54,7 +51,8 @@ class FlintSystemModule : Module() {
     const val CAMERA = 4102
     const val EXPORT = 4103
     const val CONTACT = 4104
-    const val NEW_TASK = "app.flintnotes.NEW_TASK"
+    /** From the home screen (`modules/flint-widgets`, Links.kt). */
+    const val OPEN = "app.flintnotes.OPEN"
   }
 
   private var picking: Pair<Promise, String>? = null
@@ -63,7 +61,7 @@ class FlintSystemModule : Module() {
   private var contact: Promise? = null
   private var unlocking: CancellationSignal? = null
 
-  /** Started by another app's share or the shortcut, until JavaScript takes it. */
+  /** Started by another app's share or the home screen, until JavaScript takes it. */
   private var launch: Map<String, Any?>? = null
 
   private var watching: ConnectivityManager.NetworkCallback? = null
@@ -107,7 +105,7 @@ class FlintSystemModule : Module() {
   private val root: File
     get() = File(context.filesDir, "Flint")
 
-  // ── Shares and the shortcut ──
+  // ── Shares and the home screen ──
 
   private fun remember(intent: Intent?) {
     if (intent == null || intent.getBooleanExtra("flintTaken", false)) return
@@ -122,7 +120,7 @@ class FlintSystemModule : Module() {
             ?: emptyList()
         // An invite link (SPACE-06): this app's own address, or flintnotes.app/join.
         Intent.ACTION_VIEW -> emptyList()
-        NEW_TASK -> emptyList()
+        OPEN -> emptyList()
         else -> return
       }
     intent.putExtra("flintTaken", true)
@@ -132,7 +130,12 @@ class FlintSystemModule : Module() {
       return
     }
     launch =
-      if (intent.action == NEW_TASK) mapOf("kind" to "new-task")
+      if (intent.action == OPEN)
+        mapOf(
+          "kind" to "open",
+          "what" to (intent.getStringExtra("what") ?: ""),
+          "id" to (intent.getStringExtra("id") ?: ""),
+        )
       else
         mapOf(
           "kind" to "share",
@@ -297,26 +300,11 @@ class FlintSystemModule : Module() {
     OnCreate {
       runCatching { watchNetwork() }
       runCatching { Fonts.register(context) }
-      runCatching {
-        ShortcutManagerCompat.setDynamicShortcuts(
-          context,
-          listOf(
-            ShortcutInfoCompat.Builder(context, "new-task")
-              .setShortLabel("New task")
-              .setIcon(IconCompat.createWithResource(context, R.drawable.flint_new_task))
-              .setIntent(
-                (context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent())
-                  .setAction(NEW_TASK),
-              )
-              .build(),
-          ),
-        )
-      }
     }
 
     OnNewIntent { remember(it) }
 
-    /** What Flint was opened for, once: a share, or the New task shortcut. */
+    /** What Flint was opened for, once: a share, an invite, or something on the home screen. */
     Function("takeLaunch") {
       remember(appContext.currentActivity?.intent)
       launch.also { launch = null }

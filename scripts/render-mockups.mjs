@@ -110,6 +110,14 @@ const SCREENS = {
       'movedwait',
     ],
   },
+  // MOB-22, MOB-23: home screen widgets and quick capture on the phone, one picture per part of the page.
+  26: {
+    file: '26-android-widgets',
+    width: 1372,
+    height: 900,
+    selector: '.page',
+    states: ['widgets', 'picks', 'button'],
+  },
 };
 
 const args = process.argv.slice(2);

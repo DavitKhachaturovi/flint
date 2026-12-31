@@ -23,6 +23,7 @@ import { syncInBackground } from './sync/background';
 import type { MobileChoice, MobileData, MobileView } from './sync/mobile-data';
 import { pausedText } from './sync/words';
 import type { SyncService, SyncView } from './sync/service';
+import { onTaken, showNow, showSoon, takeFromHomeScreen } from './widgets';
 import { NameProblem, NotYet, type Done, type Workspace } from './workspace/workspace';
 
 /** The undo bar's text (MOB-10): what was done, or that it couldn't be. */
@@ -178,20 +179,33 @@ function Running({
   const syncing = (syncView.email !== null && syncView.mode !== null) || forSpaces > 0;
   useEffect(() => void syncInBackground(syncing), [syncing]);
 
-  // Coming back to Flint: what was done from notifications, then the alarms.
+  /** What was written on the home screen and can't be saved is said once, not every minute. */
+  const unsaved = useRef(false);
+  // Coming back to Flint: what was done from notifications and the home screen, then the alarms.
   useEffect(() => {
     const wake = (): void => {
       setNow(new Date());
       applyReminderActions(workspace)
         .then(() => syncReminders(workspace, sync.view.email, new Date()))
         .catch(() => say('A reminder couldn’t be updated', false));
+      const taken = takeFromHomeScreen(workspace).then((left) => {
+        if (left > 0 && !unsaved.current)
+          say('Something from the home screen couldn’t be saved yet. Flint keeps it.', false);
+        unsaved.current = left > 0;
+        // (The day, or what is overdue, may be another than when they were drawn.)
+        showNow(workspace);
+      });
+      taken.catch((error: unknown) => console.log(`home screen: ${String(error)}`));
     };
     wake();
     const unsubscribe = workspace.subscribe(() => {
       setVersion(workspace.version);
       setNow(new Date());
       syncReminders(workspace, sync.view.email, new Date());
+      showSoon(workspace);
     });
+    // Undo would take back what came from the home screen, not what its bar says.
+    const taken = onTaken(() => setNotice((shown) => (shown?.undo ? null : shown)));
     const state = AppState.addEventListener('change', (next) => {
       if (next === 'active') wake();
     });
@@ -210,6 +224,7 @@ function Running({
     minute();
     return () => {
       unsubscribe();
+      taken();
       state.remove();
       focus.remove();
       clearTimeout(timer);

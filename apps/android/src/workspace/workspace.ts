@@ -610,6 +610,11 @@ export class Workspace {
     return generateId(this.isTaken);
   }
 
+  /** An ID for a task that is saved later: known before, it can't be saved twice (`outbox.ts`). */
+  freshId(): string {
+    return this.newId();
+  }
+
   // ── What the screens show ──
 
   list(id: string, now: Date): ListView | null {
@@ -1510,7 +1515,7 @@ export class Workspace {
   /**
    * Saves a capture into the list it was opened from, or the one its `##` names. `links`: what was
    * added to it, `attachments/…`, and what else goes into its notes as it is (a shared text).
-   * `pinned`: added on Today (MOB-14, TODAY-01).
+   * `pinned`: added on Today (MOB-14, TODAY-01). `given`: the ID it gets, from `freshId` (MOB-23).
    */
   capture(
     text: string,
@@ -1520,6 +1525,7 @@ export class Workspace {
     notes = '',
     pinned = false,
     picked: string | null = null,
+    given: string | null = null,
   ): Promise<Done | null> {
     return this.run(async () => {
       const parsed = this.parse(text, now, picked);
@@ -1537,7 +1543,7 @@ export class Workspace {
         list = this.find(target.list.id);
       else list = this.find(listId);
       await this.carry(body, this.personal, list.space);
-      const id = this.newId();
+      const id = given ?? this.newId();
       const op = addTask(list.file.document, list.file.path, {
         id,
         title: parsed.title,
@@ -1555,6 +1561,31 @@ export class Workspace {
           await undo(later);
           await this.dropEmpty(list);
         };
+      return done;
+    });
+  }
+
+  /**
+   * A capture as it was typed, in the Inbox: nothing in it is shorthand. For one that would otherwise
+   * be lost: only shorthand, or for a list that can't be written (MOB-23).
+   */
+  captureAsIs(text: string, now: Date, pinned: boolean, id: string): Promise<Done | null> {
+    return this.run(async () => {
+      const [title = '', ...rest] = text.trim().split(/\r?\n/);
+      const body = rest.join('\n').trim();
+      const list = this.find(INBOX);
+      await this.carry(body, this.personal, list.space);
+      const op = addTask(list.file.document, list.file.path, {
+        id,
+        title: title.trim(),
+        ...(body === '' ? {} : { body }),
+        priority: null,
+        reminder: null,
+        pinned,
+      });
+      const done = await this.change(list, op, `Added to ${this.nameOf(list)}`, id, now);
+      list.space.meta.touch([id], now, true);
+      if (pinned) this.today.pinnedNow(id, now);
       return done;
     });
   }

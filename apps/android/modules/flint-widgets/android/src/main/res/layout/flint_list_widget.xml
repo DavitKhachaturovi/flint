@@ -1,0 +1,84 @@
+<!-- Today, one list, the day's reminders: a header, and rows that scroll (docs/09 §12). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@android:id/background"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/flint_widget_ground"
+  android:clipToOutline="true"
+  android:orientation="vertical"
+  android:theme="@android:style/Theme.DeviceDefault">
+  <LinearLayout
+    android:id="@+id/flint_head"
+    android:layout_width="match_parent"
+    android:layout_height="54dp"
+    android:background="@drawable/flint_press"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="18dp"
+    android:paddingEnd="4dp">
+    <TextView android:id="@+id/flint_letter" style="@style/FlintLetter" android:layout_marginEnd="9dp" android:visibility="gone" />
+    <TextView
+      android:id="@+id/flint_title"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:textColor="@color/flint_highlight"
+      android:textSize="16sp"
+      android:textFontWeight="500" />
+    <FrameLayout
+      android:id="@+id/flint_add"
+      android:layout_width="48dp"
+      android:layout_height="48dp"
+      android:contentDescription="Write a new task">
+      <ImageView
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_gravity="center"
+        android:background="@drawable/flint_add"
+        android:importantForAccessibility="no"
+        android:scaleType="center"
+        android:src="@drawable/flint_plus" />
+    </FrameLayout>
+  </LinearLayout>
+  <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+    <ListView
+      android:id="@+id/flint_rows"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:clipToPadding="false"
+      android:divider="@null"
+      android:dividerHeight="0dp"
+      android:listSelector="@android:color/transparent"
+      android:paddingBottom="8dp"
+      android:scrollbars="none" />
+    <LinearLayout
+      android:id="@+id/flint_message"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:gravity="center"
+      android:orientation="vertical"
+      android:paddingStart="18dp"
+      android:paddingEnd="18dp"
+      android:paddingBottom="14dp"
+      android:visibility="gone">
+      <TextView
+        android:id="@+id/flint_message_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:textColor="@color/flint_highlight"
+        android:textFontWeight="500"
+        android:textSize="15sp" />
+      <TextView
+        android:id="@+id/flint_message_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:gravity="center"
+        android:textColor="@color/flint_secondary"
+        android:textSize="13.5sp" />
+    </LinearLayout>
+  </FrameLayout>
+</LinearLayout>

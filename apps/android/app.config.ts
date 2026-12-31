@@ -6,10 +6,12 @@
 import type { ExpoConfig } from 'expo/config';
 import {
   AndroidConfig,
+  withAndroidManifest,
   withAndroidStyles,
   withAppBuildGradle,
   withProjectBuildGradle,
   withGradleProperties,
+  withMainActivity,
   type ConfigPlugin,
 } from 'expo/config-plugins';
 import pkg from './package.json';
@@ -91,6 +93,52 @@ const withDarkTheme: ConfigPlugin = (config) =>
     const theme = mod.modResults.resources.style?.find(({ $ }) => $.name === parent.name);
     if (!theme) throw new Error('styles.xml has no AppTheme');
     theme.$.parent = 'Theme.AppCompat.NoActionBar';
+    return mod;
+  });
+
+/**
+ * MOB-23: with “Flint quick note” in the app list there are two ways in; Android, asked for the app
+ * itself (a notification, a widget, the Play Store's Open), takes the one that says it is INFO.
+ */
+const withMainEntry: ConfigPlugin = (config) =>
+  withAndroidManifest(config, (mod) => {
+    const main = AndroidConfig.Manifest.getMainActivityOrThrow(mod.modResults);
+    const entry = main['intent-filter']?.find((filter) =>
+      filter.category?.some(({ $ }) => $['android:name'] === 'android.intent.category.LAUNCHER'),
+    );
+    if (!entry?.category) throw new Error('AndroidManifest.xml has no main entry');
+    const name = 'android.intent.category.INFO';
+    if (!entry.category.some(({ $ }) => $['android:name'] === name))
+      entry.category.push({ $: { 'android:name': name } });
+    return mod;
+  });
+
+/**
+ * What Flint was opened for (a share, a notification, a widget) is in its intent. React Native drops
+ * one that comes while it starts, and Android gives a Flint it had stopped the very first one again:
+ * so the last one is kept, and one from before the stop counts as dealt with (D-230).
+ */
+const withOwnIntent: ConfigPlugin = (config) =>
+  withMainActivity(config, (mod) => {
+    const { contents } = mod.modResults;
+    const create = '    super.onCreate(null)\n  }\n';
+    if (contents.includes('flintTaken')) return mod;
+    if (!contents.includes(create)) throw new Error('MainActivity has no onCreate');
+    const code = [
+      '    if (savedInstanceState != null) {',
+      '      intent.putExtra("flintTaken", true)',
+      '      intent.removeExtra("flintReminder")',
+      '    }',
+      '    super.onCreate(null)',
+      '  }',
+      '',
+      '  override fun onNewIntent(intent: android.content.Intent) {',
+      '    setIntent(intent)',
+      '    super.onNewIntent(intent)',
+      '  }',
+      '',
+    ].join('\n');
+    mod.modResults.contents = contents.replace(create, () => code);
     return mod;
   });
 
@@ -188,4 +236,6 @@ const config: ExpoConfig = {
   },
 };
 
-export default withReleaseKey(withDarkTheme(withAndroid12(withNewestCmake(config))));
+export default withReleaseKey(
+  withOwnIntent(withMainEntry(withDarkTheme(withAndroid12(withNewestCmake(config))))),
+);

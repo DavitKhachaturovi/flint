@@ -1143,7 +1143,7 @@ Cross-cutting visual and input behaviour from daily use (31 Oct 2026, D-52 to D-
 
 A **companion** app: capture, Today, lists and notes, reminders and sync on the phone. Without sync it is a small Flint of its own. Look and wording: `design/mockups/14-android.html` (twelve screens). Android first; iPhone later from the same code. Its own version line from **1.0.0** (D-165). Details here are Proposed unless D-165 records them as Davit's.
 
-**Not on the phone:** mini mode, Give to Claude (TASK-18), global hotkeys and capture-selection, the context panel, the right-click and slash menus, the Ctrl+K palette (MOB-11 finds, it doesn't run commands: the phone's exception to D-106), a home-screen widget. **D-213:** also Focus (§14), snapshots (DATA-04), Source mode (NOTE-09), Export as PDF (DATA-05), tips and the walkthrough (APP-10, APP-13, APP-14), and hiding a list from agents (AGENT-06: done on the PC).
+**Not on the phone:** mini mode, Give to Claude (TASK-18), global hotkeys and capture-selection, the context panel, the right-click and slash menus, the Ctrl+K palette (MOB-11 finds, it doesn't run commands: the phone's exception to D-106). (Home screen widgets came with MOB-22.) **D-213:** also Focus (§14), snapshots (DATA-04), Source mode (NOTE-09), Export as PDF (DATA-05), tips and the walkthrough (APP-10, APP-13, APP-14), and hiding a list from agents (AGENT-06: done on the PC).
 
 ### MOB-01 — Navigation: Today · Inbox · Lists (D-165 Q7)
 - **D-189:** the Lists screen's title is the space switcher, with the Spaces sheet (SPACE-11).
@@ -1268,6 +1268,21 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 - **When there is no next one** the card still opens the day: "No more reminders today". The card of later reminders (MOB-14) went into the timeline.
 - **How it looks (Proposed):** at rest each reminder has a row of its own, one under another, as in the mockup: four fit. An hour rail as on the PC would leave most of a card this small empty. While a reminder is held the card becomes that rail (a quarter hour is 14 px), so where the finger is means a time; the others show at their hours, those within an hour of each other as one with "+N". Let go, the rows close up again.
 - **Details (Proposed):** as on the PC (TODAY-03): done ones are struck through and stay put; an overdue one can be dragged to a later time, and one dropped before now slides back.
+
+### MOB-22 — Home screen widgets (D-230; mockup 26, five of twelve chosen by Davit, 1 Jan 2027)
+- **Today, the list** (4 × 3): what is pinned, from all spaces, with "5 left"; tick a task off, tap it to open it, + writes one that is pinned. It scrolls; made smaller it shows fewer rows.
+- **One list** (2 × 3): a task list chosen when the widget is added, and again by holding it; several can be placed. Tick off, + adds to that list. Its list deleted or left: "Choose a list".
+- **The day's reminders** (4 × 2): what rang today, a line for now, what is still to come. Also of tasks that aren't pinned.
+- **Write bar** (4 × 1) and **New task** (1 × 1): open the small window (MOB-23); the bar's camera and note buttons start with a photo or a quick note.
+- **Ticking:** the row is ticked at once and stays about 5 seconds, so that a wrong tap can be tapped off again; then Flint saves it, also when it is closed, and the row leaves.
+- **What shows:** titles of tasks and names of task lists, never a note's text (D-216); a shared space's lists have its letter (SPACE-03). With "Hide the task's text" (REM-10) only how many are left. Before Flint was opened once: "Open Flint once". A task without an ID in its file can be opened in its list, not ticked.
+- **Look:** Flint's dark surfaces on any wallpaper, in the phone's own font: Android doesn't reliably let an app bring its own into a widget.
+
+### MOB-23 — Quick capture from anywhere on the phone (D-230; mockup 26)
+- **The small window:** a field with the keyboard up, Task or Note, and the save button, over whatever is on screen. `!h`, `##list` and `@15:00` work as in the app (without chips); Enter saves a task and is a new line in a note. Nothing but shorthand is kept as it was typed. A note goes to today's latest quick note, as in CAP-12. Closed without saving, the text is there again next time, for a day.
+- **Ways to it:** the write bar and New task (MOB-22), holding Flint's icon (**New task**, **Quick note**), a **Quick Settings tile**, and **"Flint quick note"**, a second entry among the phone's apps that its side button, gesture or lock screen corner can be set to open. The second icon shows only once it is switched on.
+- **Settings → Quick capture** has each way with what to do for it. A phone's button can only be changed by its owner, in the phone's own settings: Flint shows the steps.
+- **On the lock screen:** "Write without unlocking" (on; a switch): only an empty field. No list's name, no draft from before, nothing that was written. A tile asks to unlock first (Android's rule since Android 14).
 
 ### MOB-21 — Locked notes on the phone (NOTE-11, D-216; mockup 23; built 30 Dec 2026)
 - As NOTE-11, with the phone's fingerprint, face, PIN, pattern or password (Android's own sheet; a PIN always works in place of a fingerprint).

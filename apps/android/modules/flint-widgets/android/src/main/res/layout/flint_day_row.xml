@@ -1,0 +1,15 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/flint_row"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:background="@drawable/flint_press"
+  android:gravity="center_vertical"
+  android:minHeight="40dp"
+  android:orientation="horizontal"
+  android:paddingStart="20dp"
+  android:paddingEnd="18dp">
+  <TextView android:id="@+id/flint_time" android:layout_width="46dp" android:layout_height="wrap_content" android:maxLines="1" android:textColor="@color/flint_muted" android:textSize="13.5sp" />
+  <ImageView android:id="@+id/flint_dot" android:layout_width="7dp" android:layout_height="7dp" android:layout_marginEnd="12dp" android:importantForAccessibility="no" android:src="@drawable/flint_dot_on" />
+  <TextView android:id="@+id/flint_letter" style="@style/FlintLetter" android:visibility="gone" />
+  <TextView android:id="@+id/flint_name" style="@style/FlintRowText" android:layout_width="0dp" android:layout_weight="1" android:textSize="14.5sp" />
+</LinearLayout>

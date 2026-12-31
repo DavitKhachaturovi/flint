@@ -30,6 +30,8 @@ export function Capture(props: {
   readonly listId: string;
   /** From Today: what is added is pinned there (MOB-14, TODAY-01). */
   readonly pinned: boolean;
+  /** The camera first: from the write bar on the home screen (MOB-22). */
+  readonly photo: boolean;
   readonly onClose: () => void;
 }): ReactElement {
   const { workspace, now, act, say } = useFlint();
@@ -149,6 +151,11 @@ export function Capture(props: {
       () => say('That couldn’t be added'),
     );
   };
+  const { photo } = props;
+  useEffect(() => {
+    if (photo) attach('camera');
+    // Once, as it opens.
+  }, [photo]);
   const toggle = (tool: Tool): void => setOpen(open === tool ? null : tool);
   /** A picker's choice, as the shorthand typing would give (CAP-11). */
   const choose = (kind: TokenKind, token: string | null): void => {

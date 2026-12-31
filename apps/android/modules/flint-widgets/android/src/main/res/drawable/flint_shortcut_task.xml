@@ -1,0 +1,5 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24">
+  <path android:fillColor="@color/flint_tile" android:pathData="M12,1a11,11 0 1,0 0.010,0Z" />
+  <path android:strokeColor="@color/flint_primary" android:strokeWidth="1.5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,7.500v9M7.500,12h9" />
+</vector>

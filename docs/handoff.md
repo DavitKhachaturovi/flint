@@ -2,6 +2,10 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
+## 0e. Home screen widgets and quick capture on the phone: built, not released (1 Jan 2027)
+
+D-230 (MOB-22, MOB-23, mockup 26), for the phone version after 1.5.0. Tried on the emulator (Android 17): all five widgets, ticking with Flint stopped, a tick taken back, tasks opened after Android had stopped Flint, writing over the lock screen with the switch on and off, the tile, hidden texts, midnight. **Not tried:** a Samsung (does its side button's list show "Flint quick note", and what does it do on a locked phone), a tick on two devices with a real account. **At its release:** the version, its What's new, and the website (`site/` says nothing of widgets yet, as it publishes from `next`).
+
 ## 0d. 1.16.0 and Flint for Android 1.5.0: released (1 Jan 2027)
 
 Both from one commit (`bc6e24f`, tags `v1.16.0` and `android-v1.5.0`; the published files were checked). Spaces made, shared, joined, renamed and left on the phone (D-227, D-228, D-229), and a space that ended kept as your own on both. Tried by Davit with real Google and Microsoft accounts, except renaming and the small fixes of D-229. Next: home-screen widgets and a button for a quick note (their own session), then Google Play (D-226).
