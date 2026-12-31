@@ -11,6 +11,7 @@ import {
   withAppBuildGradle,
   withProjectBuildGradle,
   withGradleProperties,
+  withMainActivity,
   type ConfigPlugin,
 } from 'expo/config-plugins';
 import pkg from './package.json';
@@ -113,6 +114,35 @@ const withMainEntry: ConfigPlugin = (config) =>
   });
 
 /**
+ * What Flint was opened for (a share, a notification, a widget) is in its intent. React Native drops
+ * one that comes while it starts, and Android gives a Flint it had stopped the very first one again:
+ * so the last one is kept, and one from before the stop counts as dealt with (D-230).
+ */
+const withOwnIntent: ConfigPlugin = (config) =>
+  withMainActivity(config, (mod) => {
+    const { contents } = mod.modResults;
+    const create = '    super.onCreate(null)\n  }\n';
+    if (contents.includes('flintTaken')) return mod;
+    if (!contents.includes(create)) throw new Error('MainActivity has no onCreate');
+    const code = [
+      '    if (savedInstanceState != null) {',
+      '      intent.putExtra("flintTaken", true)',
+      '      intent.removeExtra("flintReminder")',
+      '    }',
+      '    super.onCreate(null)',
+      '  }',
+      '',
+      '  override fun onNewIntent(intent: android.content.Intent) {',
+      '    setIntent(intent)',
+      '    super.onNewIntent(intent)',
+      '  }',
+      '',
+    ].join('\n');
+    mod.modResults.contents = contents.replace(create, () => code);
+    return mod;
+  });
+
+/**
  * The released app is signed with Flint's own key, given to the build by the release workflow
  * (docs/05 §8): `FLINT_KEYSTORE` (its file), `FLINT_KEYSTORE_PASSWORD`, `FLINT_KEY_ALIAS`,
  * `FLINT_KEY_PASSWORD`. Without it the build stops: React Native's debug key is public, and an app
@@ -206,4 +236,6 @@ const config: ExpoConfig = {
   },
 };
 
-export default withReleaseKey(withMainEntry(withDarkTheme(withAndroid12(withNewestCmake(config)))));
+export default withReleaseKey(
+  withOwnIntent(withMainEntry(withDarkTheme(withAndroid12(withNewestCmake(config))))),
+);
