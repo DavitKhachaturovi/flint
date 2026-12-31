@@ -31,6 +31,7 @@ import {
   uncompleteTask,
   type Op,
   type Priority,
+  type FlintDocument,
   type TaskNode,
 } from '@flint/core';
 import { titlePlain } from '@flint/core/markdown';
@@ -494,8 +495,28 @@ export class Workspace {
   private prefixOf(list: Loaded): string {
     const id = list.file.document.frontmatter?.id;
     // (A file that calls itself Inbox in a space is another list, not a copy of yours.)
-    if (!id || id === INBOX || this.idOf(list) === id) return '';
+    if (!id || id === INBOX || (this.idOf(list) === id && !this.sharesTasks(list))) return '';
     return `${list.space.path(list.name)}${IN_LIST}`;
+  }
+
+  private readonly keysOf = new WeakMap<FlintDocument, ReadonlySet<string>>();
+
+  /** A list of a space with a task that is in your own lists too: moved home, and back there again. */
+  private sharesTasks(list: Loaded): boolean {
+    if (list.space.own) return false;
+    const keys = ({ file }: Loaded): ReadonlySet<string> => {
+      const known = this.keysOf.get(file.document);
+      if (known) return known;
+      const all = new Set([...allTasks(file.document)].map(({ task }) => task.key));
+      this.keysOf.set(file.document, all);
+      return all;
+    };
+    const its = [...keys(list)];
+    return this.lists.some((own) => {
+      if (!own.space.own) return false;
+      const there = keys(own);
+      return there.size > 0 && its.some((key) => there.has(key));
+    });
   }
 
   /** The list a task is in, and its ID there. */
@@ -2734,8 +2755,12 @@ export class Workspace {
       );
       if (keep) for (const list of lists) await this.takeHome(list, now);
       else
-        for (const list of lists)
-          await this.intoOwnTrash(space, list.name, serializeDocument(list.file.document), now);
+        for (const list of lists) {
+          // As it is on the phone, not as it was read once.
+          const read = await this.files.read(list.file.path);
+          if (read.kind !== 'text') throw new NameProblem(`${list.name} can’t be read now`);
+          await this.intoOwnTrash(space, list.name, read.text, now);
+        }
       for (const { file, at } of await this.trashFiles(space)) {
         const text = await readText(space.files, `${TRASH}/${file}`);
         const name = TRASH_NAME.exec(file)?.[7];
@@ -2999,7 +3024,20 @@ export class Workspace {
       for (let count = 1; this.nameProblem(free, undefined, space.id) !== null; count++)
         free = `${name} (restored${count > 1 ? ` ${count}` : ''})`;
       const back = space.path(`${free}.md`);
-      await this.files.rename(path, back);
+      // One with its ID is there again (it came back with the space): this one gets its own.
+      const document = parseDocument(text);
+      const id = document.frontmatter?.id;
+      const doubled = typeof id === 'string' && this.holds(space.id, id);
+      if (doubled) {
+        const made = new Set<string>();
+        const fresh = (): string => {
+          const next = generateId((taken) => made.has(taken) || this.isTaken(taken));
+          made.add(next);
+          return next;
+        };
+        await this.files.write(back, duplicateDocument(document, fresh(), fresh));
+        await this.files.remove(path);
+      } else await this.files.rename(path, back);
       const list = {
         space,
         name: free,
@@ -3009,7 +3047,10 @@ export class Workspace {
       this.lists.push(list);
       space.trashCount--;
       this.lastUndo = async () => {
-        await this.files.rename(list.file.path, path);
+        if (doubled) {
+          await this.files.write(path, text);
+          await this.files.remove(list.file.path);
+        } else await this.files.rename(list.file.path, path);
         this.lists = this.lists.filter((each) => each !== list);
         space.trashCount++;
       };

@@ -2,10 +2,12 @@ import { generateId } from '@flint/core/format';
 import {
   cleanSpaceName,
   currentPeople,
+  freeSpaceName,
   listIdOf,
   readSpaceArchive,
   readSpacePeople,
   rejoinBase,
+  rejoinState,
   sharedHash,
   SpaceStoreError,
   withMembers,
@@ -320,18 +322,15 @@ export class PhoneSpaces {
       lists.set(name, text);
     }
     await data.write(rejoinBase(base, lists, this.options.codec));
+    const state = rejoinState(await data.readState());
+    if (state !== null) await data.writeState(state);
   }
 
-  /** A name no other space here has, nor your own lists: else with a number. */
   private free(name: string): string {
-    const taken = new Set(
-      ['Personal', ...this.options.workspace.spaces().map((space) => space.name)].map((each) =>
-        each.trim().toLowerCase(),
-      ),
+    return freeSpaceName(
+      name,
+      this.options.workspace.spaces().map((space) => space.name),
     );
-    let free = name;
-    for (let count = 2; taken.has(free.trim().toLowerCase()); count++) free = `${name} ${count}`;
-    return free;
   }
 
   /** What an invited space holds, looked at with one account; nothing is made here (SPACE-06). */
@@ -374,14 +373,14 @@ export class PhoneSpaces {
         )
           throw new Error('That link mixes up two spaces. Ask for a new invite.');
       const data = new PhoneSpaceData(this.options.files, id);
-      const here = this.options.workspace.spaces().some((space) => space.id === id);
+      const here = this.options.workspace.spaces().find((space) => space.id === id);
       const old = here ? await data.readLink() : null;
       if (old && old.extra?.['ended'] === undefined) return true;
       if (old?.fileId !== files.spaceFile) await data.reset();
       else await this.rebase(id, data);
       await this.markLeft(id, false);
-      const shown = here ? null : this.free(name);
-      if (shown !== null) await this.options.workspace.addSpace({ id, name: shown, extra: {} });
+      const shown = here?.name ?? this.free(name);
+      if (!here) await this.options.workspace.addSpace({ id, name: shown, extra: {} });
       if (members.length > 0) {
         const known = await data.readMeta('people.json');
         await data.writeMeta(
@@ -397,10 +396,7 @@ export class PhoneSpaces {
         fileId: files.spaceFile,
         filesId: files.filesFile,
         // (Its name here is another one: this phone's only.)
-        extra: {
-          ...(shown !== null && shown !== name && { sharedName: name }),
-          ...(old?.extra?.['sharedName'] !== undefined && { sharedName: old.extra['sharedName'] }),
-        },
+        extra: shown === name ? {} : { sharedName: name },
       });
       this.offers = this.offers.filter(({ space }) => space !== id);
       await this.sync.reload();

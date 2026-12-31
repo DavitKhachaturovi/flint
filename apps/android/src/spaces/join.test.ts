@@ -1,9 +1,11 @@
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { joinAppLink, joinPageLink, type JoinRequest } from '@flint/core/spaces';
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   FakeSpaceStore,
   FILES_MIME_TYPE,
+  PERSONAL_SPACE,
   readSpaceArchive,
   sha256,
   SPACE_MIME_TYPE,
@@ -554,7 +556,8 @@ describe('joining again after being taken out (D-227, its review)', () => {
   /** Sam joined Home and was taken out of it; his copy is still here. */
   const takenOut = async () => {
     const { cloud, request } = await home();
-    const alex = await phone(cloud, { who: ALEX, connected: [ALEX] });
+    const made = await phone(cloud, { who: ALEX, connected: [ALEX] });
+    const alex = Object.assign(made, { cloud, request });
     const own = alex.invite(request);
     await own.start();
     await own.join();
@@ -633,6 +636,45 @@ describe('joining again after being taken out (D-227, its review)', () => {
     expect(await inTrash(alex)).toEqual([]);
   });
 
+  it('brings back what was only deleted in notes and bodies, and merges what was changed', async () => {
+    const { alex, sam, all, again } = await takenOut();
+    const note = (text: string) => list('ide1', text, 'note');
+    alex.kept.flint.set('Spaces/Home/Ideas.md', note('One\n\nTwo\n\nThree\n\n- [ ] Box\n'));
+    const alexNow = await phone(alex.cloud, { who: ALEX, connected: [ALEX], kept: alex.kept });
+    expect(alexNow.workspace.spaces()).toHaveLength(2);
+    await alexNow.settle();
+    // (Sam is in again and out again, with that text in his base.)
+    const first = await again();
+    await first.join();
+    for (const device of [sam, alexNow, sam]) {
+      device.spaces.sync.accountGap(device.who);
+      await device.settle();
+    }
+    expect(sam.kept.flint.texts.get('Spaces/Home/Ideas.md')).toContain('Three');
+    await alexNow.spaces.removePerson('s-home1', SAM);
+    sam.spaces.sync.accountGap(SAM);
+    await sam.settle();
+    sam.kept.flint.set('Spaces/Home/Ideas.md', note('One\n\nTwo, but better\n'));
+    const samNow = await phone(alex.cloud, { connected: [SAM], kept: sam.kept });
+    await alexNow.spaces.invite('s-home1', [SAM], true);
+    const invite = samNow.invite(alex.request);
+    await invite.start();
+    await invite.join();
+    await invite.join();
+    expect(invite.step.kind).toBe('done');
+    for (const device of [samNow, alexNow, samNow, alexNow]) {
+      device.spaces.sync.accountGap(device.who);
+      await device.settle();
+    }
+    for (const device of [alexNow, samNow]) {
+      const text = device.kept.flint.texts.get('Spaces/Home/Ideas.md') ?? '';
+      // (Changed right where lines were deleted: both versions are there, to choose from.)
+      for (const line of ['One', 'Two, but better', 'Three', '- [ ] Box'])
+        expect(text.split(line)).toHaveLength(2);
+    }
+    expect(all).toBeDefined();
+  });
+
   it('asks as well when Google’s page was the answer, whatever the link calls the space', async () => {
     const { sam, cloud } = await takenOut();
     // Someone who knows the ID makes files of their own with it.
@@ -671,6 +713,145 @@ describe('joining again after being taken out (D-227, its review)', () => {
     const { content } = await nino.read(space.id);
     expect(readSpaceArchive(content, codec).lists.size).toBe(0);
   });
+
+  it('ticks the task that was tapped, when a list was moved home and came back too', async () => {
+    const { sam, all, again } = await takenOut();
+    await sam.workspace.moveToSpace('gro1', PERSONAL_SPACE, NOW);
+    const invite = await again();
+    await invite.join();
+    await all();
+    const other = await sam.workspace.newList('Later', 'tasks', NOW, 's-home1');
+    const inSpace = sam.workspace
+      .listInfos()
+      .find(({ name, space }) => name === 'Groceries' && space !== undefined);
+    const rows = (id: string) =>
+      (sam.workspace.list(id, NOW)?.items ?? []).flatMap((item) =>
+        item.kind === 'task' ? [item.task] : [],
+      );
+    const [milk] = rows(inSpace?.id ?? '');
+    await sam.workspace.moveTasks([milk?.key ?? ''], other.listId, NOW);
+    const [moved] = rows(other.listId);
+    expect(moved?.key).toContain('mi01');
+    await sam.workspace.setDone(moved?.key ?? '', true, NOW);
+    expect(sam.kept.flint.texts.get('Spaces/Home/Later.md')).toContain('- [x] Milk');
+    expect(sam.kept.flint.texts.get('Groceries.md')).toContain('- [ ] Milk');
+  });
+});
+
+describe('joining again, whatever was done meanwhile (random)', () => {
+  const NINO = 'nino@example.com';
+  const RUNS = Number(process.env['FLINT_FUZZ_RUNS'] ?? 40);
+  type Phone = Awaited<ReturnType<typeof phone>>;
+  const texts = (device: Phone): string =>
+    [...device.kept.flint.texts]
+      .filter(([path]) => /^Spaces\/Home\/[^/]+\.md$/.test(path))
+      .map(([, text]) => text)
+      .join('\n');
+
+  it(
+    'deletes nothing for the others, and loses and doubles no line',
+    async () => {
+      const step = fc.record({
+        who: fc.constantFrom('sam', 'sam', 'sam', 'alex', 'nino'),
+        what: fc.constantFrom('add', 'tick', 'move', 'delete', 'deleteList', 'list', 'home', 'cut'),
+        pick: fc.nat({ max: 40 }),
+      });
+      await fc.assert(
+        fc.asyncProperty(
+          fc.array(step, { maxLength: 6 }),
+          fc.array(step, { maxLength: 10 }),
+          async (before, away) => {
+            const { cloud, request } = await home();
+            cloud.person(NINO, 'Nino');
+            await cloud.as(ALEX).share([request.spaceFile, request.filesFile], NINO);
+            const people = new Map<string, Phone>();
+            for (const [name, who] of [
+              ['alex', ALEX],
+              ['nino', NINO],
+              ['sam', SAM],
+            ] as const) {
+              const device = await phone(cloud, { who, connected: [who] });
+              const invite = device.invite(request);
+              await invite.start();
+              await invite.join();
+              await device.settle();
+              people.set(name, device);
+            }
+            const all = async (): Promise<void> => {
+              for (let round = 0; round < 3; round++)
+                for (const device of people.values()) {
+                  device.spaces.sync.accountGap(device.who);
+                  await device.settle();
+                }
+            };
+            let count = 0;
+            const act = async ({ who, what, pick }: (typeof away)[number]): Promise<void> => {
+              // Only Sam deletes, in his own copy: whatever is gone for the others was a loss.
+              const device = people.get(who);
+              if (!device || (who !== 'sam' && !['add', 'list', 'tick'].includes(what))) return;
+              const flint = device.workspace;
+              const lists = flint
+                .listInfos()
+                .filter((each) => each.space?.id === 's-home1' && each.mode === 'tasks');
+              const chosen = lists[pick % Math.max(1, lists.length)];
+              const rows = lists.flatMap(({ id }) =>
+                (flint.list(id, NOW)?.items ?? []).flatMap((item) =>
+                  item.kind === 'task' ? [item.task.key] : [],
+                ),
+              );
+              const key = rows[pick % Math.max(1, rows.length)];
+              const word = `w${++count}`;
+              if (what === 'add' && chosen) await flint.capture(word, chosen.id, NOW);
+              else if (what === 'list') await flint.newList(word, 'tasks', NOW, 's-home1');
+              else if (what === 'tick' && key) await flint.setDone(key, true, NOW);
+              else if (what === 'move' && key && chosen)
+                await flint.moveTasks([key], chosen.id, NOW);
+              else if (what === 'delete' && key) await flint.deleteTask(key, NOW);
+              else if (what === 'deleteList' && chosen) await flint.deleteList(chosen.id, NOW);
+              else if (what === 'home' && chosen)
+                await flint.moveToSpace(chosen.id, PERSONAL_SPACE, NOW).catch(() => null);
+            };
+            for (const each of before)
+              if (each.what === 'add' || each.what === 'list') await act(each);
+            await all();
+            // The last round of Sam's may be cut off after it sent, before it was over.
+            const sam = people.get('sam');
+            const alex = people.get('alex');
+            if (!sam || !alex) return;
+            if (away.some(({ what }) => what === 'cut')) {
+              await act({ who: 'sam', what: 'add', pick: 1 });
+              const write = sam.kept.sync.writeBytes.bind(sam.kept.sync);
+              sam.kept.sync.writeBytes = () => Promise.reject(new Error('off'));
+              await sam.settle();
+              sam.kept.sync.writeBytes = write;
+            }
+            await alex.spaces.removePerson('s-home1', SAM);
+            await all();
+            for (const each of away) await act(each);
+            await all();
+            const others = texts(alex);
+            await alex.spaces.invite('s-home1', [SAM], true);
+            const invite = sam.invite(request);
+            await invite.start();
+            await invite.join();
+            if (invite.step.kind === 'copy') await invite.join();
+            expect(invite.step.kind).toBe('done');
+            await all();
+            const words = (text: string): string[] => text.match(/\b(?:w\d+|Milk|Tiles)\b/g) ?? [];
+            for (const device of people.values()) {
+              const now = words(texts(device));
+              for (const word of words(others)) expect(now).toContain(word);
+              expect(now.length).toBe(new Set(now).size);
+            }
+            for (const name of ['alex', 'nino'])
+              expect(await people.get(name)?.workspace.trash()).toEqual([]);
+          },
+        ),
+        { numRuns: RUNS },
+      );
+    },
+    Math.max(60_000, RUNS * 1_000),
+  );
 });
 
 describe('a space beside others (D-227, its review)', () => {
@@ -686,6 +867,68 @@ describe('a space beside others (D-227, its review)', () => {
     const { content } = await cloud.as(ALEX).read(request.spaceFile);
     expect(readSpaceArchive(content, codec).meta.get('space.json')).toContain('"Personal"');
     expect((await sam.spaces.invite('s-home1', [ALEX], true)).request.name).toBe('Personal');
+  });
+
+  it('follows a rename by someone else, and never undoes it', async () => {
+    const { cloud, request } = await home();
+    const sam = await phone(cloud, { connected: [SAM] });
+    for (const name of ['Home', 'House']) await sam.spaces.create(name, null);
+    const invite = sam.invite(request);
+    await invite.start();
+    await invite.join();
+    await sam.settle();
+    const named = (): string | undefined =>
+      sam.spaces.view.find(({ id }) => id === 's-home1')?.name;
+    const shared = async (): Promise<string | undefined> => {
+      const { content } = await cloud.as(ALEX).read(request.spaceFile);
+      return /"name": "([^"]*)"/.exec(
+        readSpaceArchive(content, codec).meta.get('space.json') ?? '',
+      )?.[1];
+    };
+    expect([named(), await shared()]).toEqual(['Home 2', 'Home']);
+    for (const [name, here] of [
+      ['House', 'House 2'],
+      ['Cottage', 'Cottage'],
+    ]) {
+      const { ref, content } = await cloud.as(ALEX).read(request.spaceFile);
+      const { lists, meta } = readSpaceArchive(content, codec);
+      const file = JSON.stringify({ flint: 1, id: 's-home1', name });
+      const next = writeSpaceArchive(
+        { lists, meta: new Map([...meta, ['space.json', file]]) },
+        codec,
+      );
+      await cloud.as(ALEX).write(request.spaceFile, next, ref.revision);
+      for (let round = 0; round < 3; round++) {
+        await sam.workspace.capture(`x${name}${round}`, 'gro1', NOW);
+        sam.spaces.sync.accountGap(SAM);
+        await sam.settle();
+      }
+      expect([named(), await shared()]).toEqual([here, name]);
+    }
+  });
+
+  it('stays in the app when its long name gets a number, and keeps its name for the others', async () => {
+    const long = 'n'.repeat(60);
+    const { cloud, request } = await home(long);
+    const sam = await phone(cloud, { connected: [SAM] });
+    await sam.spaces.create(long, null);
+    // Stopped before it is linked, and tried again.
+    const write = sam.kept.sync.write.bind(sam.kept.sync);
+    sam.kept.sync.write = () => Promise.reject(new Error('off'));
+    const cut = sam.invite(request);
+    await cut.start();
+    await cut.join();
+    sam.kept.sync.write = write;
+    const again = await phone(cloud, { connected: [SAM], kept: sam.kept });
+    const invite = again.invite(request);
+    await invite.start();
+    await invite.join();
+    expect(invite.step.kind).toBe('done');
+    await again.settle();
+    const later = await phone(cloud, { connected: [SAM], kept: sam.kept });
+    expect(later.workspace.spaces().map(({ name }) => name)).toContain(`${'n'.repeat(58)} 2`);
+    const { content } = await cloud.as(ALEX).read(request.spaceFile);
+    expect(readSpaceArchive(content, codec).meta.get('space.json')).toContain(`"${long}"`);
   });
 
   it('is refused when its link names the files of another space here', async () => {

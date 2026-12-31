@@ -65,6 +65,8 @@ export interface SpaceStatus {
 export interface SpaceSyncData extends SpaceBase, MineState, FilesState {
   readMeta(name: SpaceMetaName): Promise<string | null>;
   writeMeta(name: SpaceMetaName, text: string): Promise<void>;
+  /** The link as it is now: the space may have been renamed since the round began. */
+  readLink?(): Promise<SpaceLink | null>;
   writeLink(link: SpaceLink): Promise<void>;
   /** D-224 Q5: lists taken out of the space on this device, and where they went: still to be sent. */
   readMovedHere?(): Promise<ReadonlyMap<string, MovedTo>>;
@@ -549,6 +551,7 @@ export class SpaceSyncService {
       }
       runner.fullNext = false;
       const syncMine = async (): ReturnType<typeof mineRound> => {
+        runner.link = (await data.readLink?.()) ?? runner.link;
         const mineFile = await store.mine(space, `${name}.flintmine`, runner.link.mineId);
         if (mineFile.id !== runner.link.mineId) {
           // Another file than the last one applied (the first round, or two made at once): your

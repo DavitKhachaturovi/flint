@@ -25,6 +25,7 @@ import {
   withUnshared,
   copyMayGo,
   followMoves,
+  freeSpaceName,
   PERSONAL_SPACE,
   type MineEntry,
   type MineFile,
@@ -52,6 +53,7 @@ export interface SpaceMetaStore {
   writeMeta(name: SpaceMetaName, text: string): Promise<void>;
   /** D-195: its name for everyone, when it has another here ("Home 2": its own was taken). */
   readSharedName?(): Promise<string | null>;
+  writeSharedName?(name: string | null): Promise<void>;
   /** D-190 Q15: lists moved out here, waiting for the next round (`SpaceData`'s). */
   readUnsharing?(): Promise<Map<string, number>>;
   writeUnsharing?(unsharing: ReadonlyMap<string, number>): Promise<void>;
@@ -515,10 +517,20 @@ export class FolderSpace implements LocalSpace {
     );
     const theirs = readSpaceFile(text);
     if (!here) throw new SpaceFolderError('gone', `${basename(path)} can't be read`);
-    const shared = (await this.options.meta.readSharedName?.()) ?? null;
+    const known = (await this.options.meta.readSharedName?.()) ?? here.name;
     const came = theirs && theirs.id === here.id ? theirs : here;
-    // Its name of its own here stays, until a member really renames the space.
-    const next = shared !== null && came.name === shared ? { ...came, name: here.name } : came;
+    // Its name of its own here stays, until a member really renames the space: then it gets the new
+    // one, with a number where that is taken here, and everyone else's stays what they chose.
+    let shown = here.name;
+    if (came.name !== known) {
+      const { space } = this.options;
+      shown = freeSpaceName(
+        came.name,
+        this.workspace.spaces().flatMap((each) => (each.id === space ? [] : [each.name])),
+      );
+      await this.options.meta.writeSharedName?.(shown === came.name ? null : came.name);
+    }
+    const next = { ...came, name: shown };
     const written = writeSpaceFile(next);
     await this.workspace.spaceRun(async () => {
       await writeFileAtomic(path, written, { tempDirectory: join(this.folder(), '.flint', 'tmp') });

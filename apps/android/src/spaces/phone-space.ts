@@ -1,6 +1,7 @@
 import {
   copyMayGo,
   followMoves,
+  freeSpaceName,
   isSafeAttachmentName,
   listIdOf,
   PERSONAL_SPACE,
@@ -305,11 +306,16 @@ export class PhoneSpace implements LocalSpace {
     if (!mine) throw new SpaceFolderError('gone', "the space's file can't be read");
     const theirs = readSpaceFile(text);
     const came = theirs?.id === mine.id ? theirs : mine;
-    const shared = await this.options.data.readSharedName();
-    await workspace.writeSpaceFile(
-      space,
-      shared !== null && came.name === shared ? { ...came, name: mine.name } : came,
+    // Its name of its own here stays, until a member really renames the space: then it gets the new
+    // one, with a number where that is taken here, and everyone else's stays what they chose.
+    const known = (await this.options.data.readSharedName()) ?? mine.name;
+    if (came.name === known) return workspace.writeSpaceFile(space, { ...came, name: mine.name });
+    const shown = freeSpaceName(
+      came.name,
+      workspace.spaces().flatMap((each) => (each.id === space ? [] : [each.name])),
     );
+    await this.options.data.writeSharedName(shown === came.name ? null : came.name);
+    await workspace.writeSpaceFile(space, { ...came, name: shown });
   }
 }
 

@@ -21,6 +21,7 @@ import {
   readSpacePeople,
   readSpaceRemoved,
   rejoinBase,
+  rejoinState,
   withMembers,
   SpaceArchiveError,
   type JoinRequest,
@@ -735,10 +736,18 @@ export class SpaceHub {
       // the old base (it would read what the new host lacks as deleted: the S3 review).
       if (old?.fileId !== request.spaceFile) await this.data(id).reset();
       else {
-        const base = await this.data(id).read();
-        const lists = await this.folderSpace(id).lists();
-        // (What went from this copy meanwhile was never deleted for the others.)
-        if (base) await this.data(id).write(rejoinBase(base, lists, this.options.codec));
+        const data = this.data(id);
+        const base = await data.read();
+        try {
+          // (What went from this copy meanwhile was never deleted for the others.)
+          const lists = await this.folderSpace(id).lists();
+          if (base) await data.write(rejoinBase(base, lists, this.options.codec));
+          const state = rejoinState(await data.readState());
+          if (state !== null) await data.writeState(state);
+        } catch (error) {
+          this.options.log(`spaces: joining ${id} again failed: ${String(error)}`);
+          return { ok: false, problem: `A file in ${here.name} couldn’t be read. Try again` };
+        }
       }
       await this.markLeft(id, false);
       await this.data(id).writeLink({

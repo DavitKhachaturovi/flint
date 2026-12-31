@@ -239,6 +239,18 @@ export class SpaceData implements SpaceBase, SpaceMetaStore, MineState, FilesSta
     return sharedName(await this.readLink());
   }
 
+  /** Its name for everyone; null: the one it has here. */
+  async writeSharedName(name: string | null): Promise<void> {
+    const link = await this.readLink();
+    if (!link || sharedName(link) === name) return;
+    const { sharedName: _before, ...extra } = link.extra ?? {};
+    void _before;
+    await this.writeLink({
+      ...link,
+      extra: { ...extra, ...(name !== null && { sharedName: name }) },
+    });
+  }
+
   /** D-224 Q5: lists taken out of the space on this PC, and where they went: still to be sent. */
   async readMovedHere(): Promise<ReadonlyMap<string, MovedTo>> {
     try {

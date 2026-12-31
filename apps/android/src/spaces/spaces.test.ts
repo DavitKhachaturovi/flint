@@ -1581,6 +1581,30 @@ describe('leaving a space (SPACE-08, D-227)', () => {
     }
   });
 
+  it('puts a list into the Trash as it is on the phone, also when it couldn’t be read at the start', async () => {
+    const { sam, cloud } = await shared();
+    sam.kept.flint.notText.add('Spaces/Home/Groceries.md');
+    const later = await Device.open('SAM', cloud, SAM, sam.kept);
+    sam.kept.flint.notText.clear();
+    await later.spaces.leave('s-home1', 'remove', true);
+    const [item] = await later.flint.trash();
+    await later.flint.restore(item?.file ?? '', NOW);
+    expect(later.kept.flint.texts.get('Groceries.md')).toContain('Milk');
+  });
+
+  it('a list that came back can be restored from the Trash beside it, as one of its own', async () => {
+    const { phone, pc, all } = await shared();
+    const text = phone.text() ?? '';
+    phone.kept.flint.set('Spaces/Home/.flint/trash/2026-03-10-100000-Groceries.md', text);
+    const [item] = await phone.flint.trash();
+    await phone.flint.restore(item?.file ?? '', NOW);
+    await all(phone, pc);
+    expect(phone.spaces.view[0]?.status?.phase).toBe('synced');
+    expect(pc.names()).toEqual(expect.arrayContaining(['Groceries', 'Groceries (restored)']));
+    await phone.flint.undo(NOW);
+    expect(await inTrash(phone)).toEqual(['Groceries']);
+  });
+
   it('waits for a round that went on after its account was removed', async () => {
     const { sam, pc, phone, all, cloud } = await shared();
     const names = ['One', 'Two', 'Three'];

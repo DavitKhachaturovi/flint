@@ -119,6 +119,18 @@ export class PhoneSpaceData implements SpaceSyncData {
     return sharedName(await this.readLink());
   }
 
+  /** Its name for everyone; null: the one it has here. */
+  async writeSharedName(name: string | null): Promise<void> {
+    const link = await this.readLink();
+    if (!link || sharedName(link) === name) return;
+    const { sharedName: _before, ...extra } = link.extra ?? {};
+    void _before;
+    await this.writeLink({
+      ...link,
+      extra: { ...extra, ...(name !== null && { sharedName: name }) },
+    });
+  }
+
   async readDetached(): Promise<ReadonlyMap<string, Detached>> {
     const out = new Map<string, Detached>();
     try {

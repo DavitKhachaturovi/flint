@@ -18,6 +18,7 @@ export {
   SPACE_ID,
   SPACE_NAME_MAX,
   cleanSpaceName,
+  freeSpaceName,
   readSpaceFile,
   writeSpaceFile,
   type SpaceFile,
@@ -53,7 +54,7 @@ export {
   type MineFile,
   type MineRead,
 } from './mine-file.js';
-export { rejoinBase } from './rejoin.js';
+export { rejoinBase, rejoinState } from './rejoin.js';
 export {
   copyMayGo,
   followMoves,

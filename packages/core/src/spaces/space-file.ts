@@ -36,6 +36,22 @@ export function cleanSpaceName(raw: string): string | null {
   return name;
 }
 
+/**
+ * A name for a space on this device that none of `others` has, nor your own lists: else with a
+ * number, and short enough with it to be a space's name.
+ */
+export function freeSpaceName(name: string, others: Iterable<string>): string {
+  const key = (each: string): string => each.trim().toLowerCase();
+  const taken = new Set(['personal', ...[...others].map(key)]);
+  let free = name;
+  for (let count = 2; taken.has(key(free)); count++) {
+    const end = ` ${count}`;
+    const start = [...name].slice(0, SPACE_NAME_MAX - end.length).join('');
+    free = `${start.trimEnd()}${end}`;
+  }
+  return free;
+}
+
 /** Reads `space.json`; `null` when it is missing, not JSON, or has no valid `id` and `name`. */
 export function readSpaceFile(text: string | null): SpaceFile | null {
   if (text === null) return null;

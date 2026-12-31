@@ -513,6 +513,26 @@ describe('your own spaces coming by themselves never cost a list (D-195, its rev
     const named = (at: Pc) => at.workspace.spaces().find((each) => each.id === space)?.name;
     expect([named(desk), named(laptop), named(tablet)]).toEqual(['Home', 'Home', 'Home 2']);
     expect(await text(tablet, space, 'Groceries.md')).toContain('Ten eggs');
+    // Renamed by someone else (as a phone of a later version could): followed, never undone.
+    const [link] = await linkedSpaces(desk.userData);
+    const file = join(desk.spaceFolder(space), '.flint', 'space.json');
+    const now = await readFile(file, 'utf8');
+    await writeFile(file, now.replace('"Home"', '"House"'));
+    expect(link).toBeDefined();
+    for (let round = 0; round < 3; round++)
+      for (const each of [desk, tablet, laptop]) {
+        await put(
+          each,
+          space,
+          `Round ${round}.md`,
+          EGGS.replace('gro1', `rou${round}`).replace('eg01', `eg1${round}`),
+        );
+        await each.sync();
+      }
+    expect(await readFile(file, 'utf8')).toContain('"House"');
+    expect(
+      await readFile(join(tablet.spaceFolder(space), '.flint', 'space.json'), 'utf8'),
+    ).toContain('"House"');
     // A device that comes later gets its own name too.
     const phone = await pc('NAME-PHONE', 'alex@example.com', cloud);
     expect(await phone.hub.bringOwn()).toEqual([{ space, name: 'Home' }]);
@@ -571,8 +591,8 @@ describe('joining (SPACE-06, S3b)', () => {
 });
 
 describe('ending (SPACE-08, D-190 Q13, Q14; S3c)', () => {
-  const task = (title: string, id: string) =>
-    `---\nflint: 1\nid: pac1\nmode: tasks\n---\n- [ ] ${title} [id:: ${id}]\n`;
+  const task = (title: string, id: string, list = 'pac1') =>
+    `---\nflint: 1\nid: ${list}\nmode: tasks\n---\n- [ ] ${title} [id:: ${id}]\n`;
 
   async function shared() {
     const cloud = new FakeSpaceStore();
@@ -679,6 +699,31 @@ describe('ending (SPACE-08, D-190 Q13, Q14; S3c)', () => {
     expect(folder).not.toBe('');
     await alex.sync();
     expect((await alex.hub.details())[0]?.kind).toBe('people');
+  });
+
+  it('removed, then invited again: what went from Sam’s copy meanwhile was not deleted for Alex', async () => {
+    const { alex, sam, space, request } = await shared();
+    const second = join(alex.spaceFolder(space), 'Hotels.md');
+    await writeFile(second, task('Book', 'bo01', 'hot1'));
+    await alex.workspace.syncWritten(second);
+    await alex.sync();
+    await sam.sync();
+    expect(await alex.hub.removePerson(space, 'sam@example.com')).toEqual({ ok: true });
+    await sam.sync();
+    expect((await sam.workspace.moveToSpace('hot1', 'personal', new Date())).ok).toBe(true);
+    const samFile = join(sam.spaceFolder(space), 'Packing.md');
+    await writeFile(samFile, task('Snacks', 'sn01'));
+    await sam.workspace.syncWritten(samFile);
+    await alex.hub.invite(space, ['sam@example.com'], '');
+    expect(await sam.hub.join({ ...request, account: 'sam@example.com' })).toMatchObject({
+      ok: true,
+    });
+    for (const each of [sam, alex, sam]) await each.sync();
+    for (const each of [alex, sam]) {
+      const packing = await readFile(join(each.spaceFolder(space), 'Packing.md'), 'utf8');
+      for (const title of ['Passport', 'Snacks']) expect(packing.split(title)).toHaveLength(2);
+      expect(await readFile(join(each.spaceFolder(space), 'Hotels.md'), 'utf8')).toContain('Book');
+    }
   });
 
   it('removed, then invited again: joining merges with Sam’s own copy, nothing doubled or lost', async () => {
