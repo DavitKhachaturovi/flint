@@ -119,6 +119,11 @@ export class Accounts {
     }
   }
 
+  /** One that has just signed in for its spaces: here from now on (SPACE-06). */
+  async keep(provider: SpaceProvider, address: string): Promise<string> {
+    return this.take(accountKey(provider, address));
+  }
+
   private async take(key: string): Promise<string> {
     if (!(await this.options.opens(key)))
       throw new Error('That account didn’t let Flint open its spaces.');

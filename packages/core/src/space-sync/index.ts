@@ -4,6 +4,7 @@ export * from './change-feed.js';
 export * from './delivered.js';
 export * from './folder-error.js';
 export * from './google-store.js';
+export * from './join.js';
 export * from './link.js';
 export * from './offers.js';
 export * from './onedrive-feed.js';

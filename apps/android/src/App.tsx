@@ -73,6 +73,7 @@ import {
 } from './screens/Sync';
 import { Today } from './screens/Today';
 import { AccountSheet, SpaceSheet } from './screens/Accounts';
+import { JoinSheet } from './screens/Join';
 import { MoveQuestion, MoveToSpaceSheet, SpacesSheet, useDeleteText } from './screens/Spaces';
 import { Trash } from './screens/Trash';
 import { color, duration, font } from './theme';
@@ -145,6 +146,8 @@ type SheetState =
   | { readonly kind: 'sync' }
   /** The switcher on Lists and Notes (SPACE-11). */
   | { readonly kind: 'spaces' }
+  /** An invite link that opened Flint, or (null) one to paste (SPACE-06). */
+  | { readonly kind: 'join'; readonly link: string | null }
   /** Null: another one (SPACE-10). */
   | { readonly kind: 'account'; readonly key: string | null }
   | { readonly kind: 'space'; readonly id: string }
@@ -291,6 +294,7 @@ function Main(): ReactElement {
       // Another app's share (MOB-03), or the New task shortcut (MOB-02): over whatever is open.
       const launch = flintSystem.takeLaunch();
       if (launch?.kind === 'new-task') setSheet({ kind: 'capture', listId: INBOX });
+      else if (launch?.kind === 'join') setSheet({ kind: 'join', link: launch.link });
       else if (launch) setSheet({ kind: 'share', shared: launch });
       const opened = takeOpenedReminder();
       const task = opened && workspace.task(opened.id, new Date());
@@ -1893,7 +1897,21 @@ function Sheets(props: {
       return <MobileSheet onClose={onClose} />;
     case 'spaces':
       return (
-        <SpacesSheet onClose={onClose} onAccount={(key) => onSheet({ kind: 'account', key })} />
+        <SpacesSheet
+          onClose={onClose}
+          onAccount={(key) => onSheet({ kind: 'account', key })}
+          onJoin={() => onSheet({ kind: 'join', link: null })}
+        />
+      );
+    case 'join':
+      return (
+        // (Another link while one is open starts afresh.)
+        <JoinSheet
+          key={sheet.link ?? ''}
+          link={sheet.link}
+          onClose={onClose}
+          onShow={props.onLists}
+        />
       );
     case 'account':
       return <AccountSheet account={sheet.key} onClose={onClose} />;

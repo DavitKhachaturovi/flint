@@ -145,12 +145,36 @@ const config: ExpoConfig = {
       'android.permission.WRITE_EXTERNAL_STORAGE',
       'android.permission.SYSTEM_ALERT_WINDOW',
     ],
-    // MOB-03: a target in Android's share sheet for text, links and any file.
-    intentFilters: ['SEND', 'SEND_MULTIPLE'].map((action) => ({
-      action,
-      category: ['DEFAULT'],
-      data: [{ mimeType: '*/*' }],
-    })),
+    intentFilters: [
+      // MOB-03: a target in Android's share sheet for text, links and any file.
+      ...['SEND', 'SEND_MULTIPLE'].map((action) => ({
+        action,
+        category: ['DEFAULT'],
+        data: [{ mimeType: '*/*' }],
+      })),
+      // SPACE-06 (D-227): what flintnotes.app/join opens, as on the PC.
+      {
+        action: 'VIEW',
+        category: ['DEFAULT', 'BROWSABLE'],
+        data: [{ scheme: release ? 'flint' : 'flint-dev', host: 'join' }],
+      },
+      // The invite link itself opens the released app straight away: Android asks
+      // flintnotes.app/.well-known/assetlinks.json whether it may.
+      ...(release
+        ? [
+            {
+              action: 'VIEW',
+              autoVerify: true,
+              category: ['DEFAULT', 'BROWSABLE'],
+              data: ['/join', '/join/'].map((path) => ({
+                scheme: 'https',
+                host: 'flintnotes.app',
+                path,
+              })),
+            },
+          ]
+        : []),
+    ],
     adaptiveIcon: {
       backgroundImage: './assets/icon-background.png',
       foregroundImage: './assets/icon-foreground.png',
@@ -158,6 +182,8 @@ const config: ExpoConfig = {
   },
   extra: {
     driveFolder: release ? 'Flint' : 'Flint (development)',
+    /** The address invite links open this app with (SPACE-06). */
+    scheme: release ? 'flint' : 'flint-dev',
     ...(testDrive !== undefined && { testDrive }),
   },
 };

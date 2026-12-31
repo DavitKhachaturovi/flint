@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.flintnotes",
+      "sha256_cert_fingerprints": [
+        "63:0E:0C:21:84:EB:90:EC:39:30:34:36:5C:4B:FC:AE:1B:B7:71:15:D8:E6:C1:88:79:A6:20:6D:4D:9F:CE:61"
+      ]
+    }
+  }
+]

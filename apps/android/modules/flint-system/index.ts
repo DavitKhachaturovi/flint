@@ -19,6 +19,8 @@ export interface AddedFile extends OfferedFile {
 
 export type Launch =
   | { readonly kind: 'new-task' }
+  /** An invite link was tapped; not checked yet (SPACE-06). */
+  | { readonly kind: 'join'; readonly link: string }
   | {
       readonly kind: 'share';
       readonly text: string;

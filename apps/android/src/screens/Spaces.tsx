@@ -227,6 +227,8 @@ export function SpacesSheet(props: {
   readonly onClose: () => void;
   /** An account in Settings, or null for another one. */
   readonly onAccount: (key: string | null) => void;
+  /** Join with a link that came some other way (SPACE-06). */
+  readonly onJoin: () => void;
 }): ReactElement {
   const { spaces, space, showSpace, say, syncView, accounts } = useFlint();
   // Microsoft's spaces are off until they are turned on, as it then opens all its files (Q2).
@@ -318,6 +320,16 @@ export function SpacesSheet(props: {
             <Button label="Add an account…" onPress={() => props.onAccount(null)} />
           </View>
         )}
+        <Pressable
+          accessibilityRole="button"
+          onPress={props.onJoin}
+          style={({ pressed }) => [styles.act, pressed && styles.pressed]}
+        >
+          <View style={styles.actIcon}>
+            <Icon name="link" size={20} color={color.textSecondary} />
+          </View>
+          <Text style={styles.name}>Join with a link</Text>
+        </Pressable>
       </ScrollView>
     </Sheet>
   );
@@ -363,6 +375,16 @@ const styles = StyleSheet.create({
     color: color.textSecondary,
   },
   turnOn: { marginTop: 12, marginHorizontal: 6 },
+  act: {
+    marginTop: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    minHeight: 54,
+    paddingHorizontal: 12,
+    borderRadius: radius.bar,
+  },
+  actIcon: { width: 44, alignItems: 'center' },
   cap: {
     marginTop: 16,
     marginBottom: 4,

@@ -19,7 +19,6 @@ import {
   sharedHash,
   wholeHash,
   readSpaceFile,
-  readSpaceGroups,
   currentPeople,
   readSpacePeople,
   readSpaceRemoved,
@@ -37,7 +36,7 @@ import {
 } from '@flint/core/spaces';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { conflictTime, isTaskList } from '@flint/core/sync';
+import { conflictTime } from '@flint/core/sync';
 import { writeFileAtomic } from '../storage/atomic.js';
 import type { Workspace } from '../capture/workspace.js';
 import { FolderSpace, SpaceAttachments } from './local-space.js';
@@ -48,11 +47,18 @@ import {
   unsharingTurn,
   type SpaceLink,
 } from './space-data.js';
-import { delivered, spaceOffer, type SpaceOffer } from '@flint/core/space-sync';
+import {
+  delivered,
+  lookAtInvited,
+  NotASpace,
+  OneFileOnly,
+  refusalOf,
+  spaceOffer,
+  type SpaceOffer,
+} from '@flint/core/space-sync';
 
 export type { SpaceOffer };
 import { SpaceSyncService, type SpaceStatus, type SpaceTimers } from './service.js';
-import { GraphError } from '../sync/onedrive.js';
 import { PROVIDER_NAMES, accountKey, readAccountKey } from './accounts.js';
 
 const keyOf = (link: Pick<SpaceLink, 'provider' | 'account'>): string =>
@@ -189,12 +195,6 @@ const problemText = (error: unknown, account: string): string => {
 /** "Alex’s", or "The owner’s" when their name isn't known. */
 const possessive = (name: string | undefined): string =>
   name === undefined || name === '' ? 'The owner’s' : `${name}’s`;
-
-/** OneDrive's answers to an account that can never open the file. */
-const refusedAccount = (error: unknown): boolean =>
-  error instanceof SpaceStoreError &&
-  error.cause instanceof GraphError &&
-  (error.cause.status === 400 || error.cause.status === 403);
 
 export class SpaceHub {
   private readonly options: SpaceHubOptions;
@@ -703,40 +703,14 @@ export class SpaceHub {
     const store = this.storeOf(request.account);
     if (!store) return { ok: false, reason: 'signed-out', problem: 'Connect an account first' };
     try {
-      const read = await store.read(request.spaceFile);
-      const archive = readSpaceArchive(read.content, this.options.codec);
-      const file = readSpaceFile(archive.meta.get('space.json') ?? null);
-      if (!file) return { ok: false, reason: 'other', problem: 'That isn’t a Flint space' };
-      const files = await store.info(request.filesFile);
-      const members = await store.members(request.spaceFile).catch(() => []);
-      const own = readAccountKey(request.account).address;
-      const lists = [...archive.lists.values()].filter(isTaskList).length;
-      return {
-        ok: true,
-        name: file.name,
-        by: members.find((member) => member.owner)?.name ?? null,
-        with: members
-          .filter((member) => !member.owner && member.address.toLowerCase() !== own)
-          .map((member) => member.name),
-        lists,
-        notes: archive.lists.size - lists,
-        groups: readSpaceGroups(archive.meta.get('groups.json')).length,
-        size: read.ref.size + files.size,
-      };
+      const inside = await lookAtInvited(store, request.account, request, this.options.codec);
+      return { ok: true, ...inside };
     } catch (error) {
-      const problem = error instanceof SpaceStoreError ? error.problem : null;
       this.options.log(`spaces: looking at an invited space: ${String(error)}`);
+      if (error instanceof NotASpace) return { ok: false, reason: 'other', problem: error.message };
       return {
         ok: false,
-        // A work account asking for a file in a personal OneDrive gets 400, not 404 (found in
-        // Davit's test, 23 Dec 2026); 403: shared, but not with this account. Only here: a space
-        // that syncs is never taken for gone because of either.
-        reason:
-          problem === 'gone' || refusedAccount(error)
-            ? 'no-access'
-            : problem === 'auth'
-              ? 'signed-out'
-              : 'other',
+        reason: error instanceof OneFileOnly ? 'no-access' : refusalOf(error),
         problem:
           error instanceof SpaceArchiveError
             ? 'The space’s file couldn’t be read safely'

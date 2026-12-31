@@ -5,15 +5,19 @@ import {
   readSpacePeople,
   sharedHash,
   SpaceStoreError,
+  withMembers,
   type SpaceDevice,
   type SpaceStore,
   type ZipCodec,
 } from '@flint/core/spaces';
 import {
   accountKey,
+  lookAtInvited,
   readAccountKey,
   spaceOffer,
   SpaceSyncService,
+  type InvitedFiles,
+  type InvitedSpace,
   type SpaceLink,
   type SpaceOffer,
   type SpaceStatus,
@@ -22,6 +26,7 @@ import {
 import { conflictTime } from '@flint/core/sync';
 import { readText, type FlintFiles } from '../workspace/files';
 import type { Workspace } from '../workspace/workspace';
+import type { Joined } from './join';
 import { phoneAttachments, PhoneSpace } from './phone-space';
 import { linkedSpaces, PhoneSpaceData } from './space-data';
 
@@ -249,6 +254,73 @@ export class PhoneSpaces {
     } catch {
       return new Set();
     }
+  }
+
+  private async markLeft(space: string, gone: boolean): Promise<void> {
+    const before = await this.left();
+    if (before.has(space) === gone) return;
+    const left = gone ? [...before, space] : [...before].filter((id) => id !== space);
+    await this.options.files.write(LEFT, JSON.stringify({ left }, null, 2));
+  }
+
+  /** What an invited space holds, looked at with one account; nothing is made here (SPACE-06). */
+  readonly lookAt = async (account: string, files: InvitedFiles): Promise<InvitedSpace> => {
+    const store = this.options.storeFor(account);
+    if (!store) throw new SpaceStoreError('auth');
+    return lookAtInvited(store, account, files, this.options.codec);
+  };
+
+  /**
+   * SPACE-06: an invited space, made here under its own ID and synced down in the background. One
+   * that ended here is linked again: with the files it had it merges with its copy as before; with
+   * new ones (someone shared it again) it is a first meeting, never its old base, which would read
+   * what the new files lack as deleted.
+   */
+  async join(account: string, files: InvitedFiles, inside: InvitedSpace): Promise<Joined> {
+    const { id, name, members } = inside;
+    const { provider, address } = readAccountKey(account);
+    const people = members
+      .filter((member) => member.address.toLowerCase() !== address)
+      .map((member) => member.name);
+    const already = await this.inTurn(async () => {
+      if (this.unread(id)) throw new Error(`${name} is on this phone, but can’t be read now.`);
+      const data = new PhoneSpaceData(this.options.files, id);
+      const here = this.options.workspace.spaces().some((space) => space.id === id);
+      const old = here ? await data.readLink() : null;
+      if (old && old.extra?.['ended'] === undefined) return true;
+      if (old?.fileId !== files.spaceFile) await data.reset();
+      await this.markLeft(id, false);
+      if (!here) await this.options.workspace.addSpace({ id, name, extra: {} });
+      if (members.length > 0) {
+        const known = await data.readMeta('people.json');
+        await data.writeMeta(
+          'people.json',
+          withMembers(known ?? undefined, members, new Date(this.now())),
+        );
+      }
+      // The link last: stopped in between, nothing syncs, and joining again goes on from here.
+      await data.writeLink({
+        space: id,
+        provider,
+        account: address,
+        fileId: files.spaceFile,
+        filesId: files.filesFile,
+      });
+      this.offers = this.offers.filter(({ space }) => space !== id);
+      await this.sync.reload();
+      return false;
+    });
+    if (!already) {
+      this.sync.askPeopleSoon(id);
+      void this.sync.request(id);
+    }
+    await this.look();
+    return {
+      space: id,
+      name: this.view.find((space) => space.id === id)?.name ?? name,
+      people,
+      already,
+    };
   }
 
   private inTurn<T>(work: () => Promise<T>): Promise<T> {

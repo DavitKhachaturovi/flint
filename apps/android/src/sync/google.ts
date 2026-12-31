@@ -2,7 +2,12 @@ import { GoogleDrive, md5, RequestPace, type HttpFetch } from '@flint/core/googl
 import { DriveError } from '@flint/core/sync';
 import Constants from 'expo-constants';
 import { fetch } from 'expo/fetch';
-import { authorizeDrive, chooseAccount, clearToken } from '../../modules/flint-google-auth';
+import {
+  authorizeDrive,
+  chooseAccount,
+  clearToken,
+  pickFiles,
+} from '../../modules/flint-google-auth';
 
 /** The hosts sync may reach (APP-09, docs/05 §5): Google's Drive, and nothing else. */
 const HOST = 'https://www.googleapis.com/';
@@ -85,4 +90,27 @@ export async function signInToGoogle(current: string | null): Promise<string | n
     throw error;
   }
   throw new Error('Google didn’t let Flint use Drive. Connect again and allow it.');
+}
+
+/**
+ * SPACE-06: Google's page with a space's two files, for an account chosen on this phone: with
+ * `drive.file`, only picking them there lets Flint open files that someone shared. The account's
+ * address, or null when either was closed. Whether both were picked shows when they are opened.
+ */
+export async function pickSpaceFiles(files: readonly string[]): Promise<string | null> {
+  if (TEST !== null) return 'alex@example.com';
+  const email = await chooseAccount(null);
+  if (email === null) return null;
+  try {
+    const { accessToken } = await pickFiles(email, files);
+    // (The one from before may not know of the files yet.)
+    if (accessToken) await clearToken(accessToken);
+    return email;
+  } catch (error) {
+    const { code } = error as { code?: string };
+    if (code === 'CANCELLED') return null;
+    if (code === 'GOOGLE_7')
+      throw new Error('No connection to Google. Try again when you’re online.', { cause: error });
+    throw error;
+  }
 }

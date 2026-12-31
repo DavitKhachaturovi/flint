@@ -117,10 +117,17 @@ class FlintSystemModule : Module() {
         Intent.ACTION_SEND_MULTIPLE ->
           IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             ?: emptyList()
+        // An invite link (SPACE-06): this app's own address, or flintnotes.app/join.
+        Intent.ACTION_VIEW -> emptyList()
         NEW_TASK -> emptyList()
         else -> return
       }
     intent.putExtra("flintTaken", true)
+    if (intent.action == Intent.ACTION_VIEW) {
+      val link = intent.dataString ?: return
+      launch = mapOf("kind" to "join", "link" to link.take(2000))
+      return
+    }
     launch =
       if (intent.action == NEW_TASK) mapOf("kind" to "new-task")
       else

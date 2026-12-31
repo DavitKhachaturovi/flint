@@ -11,6 +11,7 @@ export interface GoogleToken {
 interface FlintGoogleAuth {
   chooseAccount(current: string | null): Promise<string | null>;
   authorize(email: string, scopes: readonly string[], interactive: boolean): Promise<GoogleToken>;
+  pickFiles(email: string, scope: string, files: readonly string[]): Promise<GoogleToken>;
   clearToken(token: string): Promise<void>;
 }
 
@@ -27,6 +28,11 @@ export function chooseAccount(current: string | null): Promise<string | null> {
 /** An access token for that account's Drive; `interactive`: Google's consent may show. */
 export function authorizeDrive(email: string, interactive: boolean): Promise<GoogleToken> {
   return native.authorize(email, [DRIVE_SCOPE], interactive);
+}
+
+/** Google's page with just these files, for the user to pick them (SPACE-06). */
+export function pickFiles(email: string, files: readonly string[]): Promise<GoogleToken> {
+  return native.pickFiles(email, DRIVE_SCOPE, files);
 }
 
 export function clearToken(token: string): Promise<void> {

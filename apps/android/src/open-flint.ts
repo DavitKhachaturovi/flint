@@ -10,15 +10,16 @@ import {
   readAccountKey,
   type FeedSource,
 } from '@flint/core/space-sync';
-import { PERSONAL_SPACE, type SpaceStore } from '@flint/core/spaces';
+import { PERSONAL_SPACE, type JoinRequest, type SpaceStore } from '@flint/core/spaces';
 import { phoneCodec, phoneFiles, phoneHash, syncFiles } from '../modules/flint-files';
 import { flintSystem } from '../modules/flint-system';
 import { appState, saveAppState } from './app-state';
 import { Accounts } from './spaces/accounts';
+import { SpaceJoin } from './spaces/join';
 import { SpaceMoves } from './spaces/moves';
 import { PhoneSpaceData } from './spaces/space-data';
 import { PhoneSpaces } from './spaces/spaces';
-import { googleDrive, signInToGoogle } from './sync/google';
+import { googleDrive, pickSpaceFiles, signInToGoogle } from './sync/google';
 import { microsoft } from './sync/microsoft';
 import { MobileData, type MobileChoice } from './sync/mobile-data';
 import { SyncService } from './sync/service';
@@ -35,6 +36,8 @@ export interface OpenFlint {
   readonly spaces: PhoneSpaces;
   /** Lists and notes from one space into another (SPACE-07). */
   readonly moves: SpaceMoves;
+  /** An invite, from its link to the space on this phone (SPACE-06). */
+  readonly joining: (request: JoinRequest) => SpaceJoin;
   /** What syncs on mobile data (D-224 Q3). */
   readonly mobile: MobileData;
   /** Asks Android again: with no screen, nothing may have said that it changed. */
@@ -227,6 +230,23 @@ async function open(): Promise<OpenFlint> {
     accounts,
     spaces,
     moves: new SpaceMoves({ workspace, files: syncFiles, sync, spaces }),
+    joining: (invite) =>
+      new SpaceJoin(invite, {
+        accounts: (provider) =>
+          accounts.forSpaces().filter((key) => readAccountKey(key).provider === provider),
+        look: spaces.lookAt,
+        page: async ({ provider, spaceFile, filesFile }) => {
+          if (provider === 'microsoft') return accounts.add(provider);
+          const address = await pickSpaceFiles([spaceFile, filesFile]);
+          return address === null ? null : accounts.keep(provider, address);
+        },
+        join: async (account, files, inside) => {
+          const joined = await spaces.join(account, files, inside);
+          // (Asked for: its lists come now, also where nothing else syncs on mobile data.)
+          if (!joined.already) void mobile.once(() => spaces.sync.request(joined.space));
+          return joined;
+        },
+      }),
     mobile,
     chooseMobile: (choice) => goOn(mobile.choose(choice)),
     started,

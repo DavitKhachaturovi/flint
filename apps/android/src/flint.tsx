@@ -42,6 +42,8 @@ interface Flint {
   readonly accounts: Accounts;
   readonly spaces: PhoneSpaces;
   readonly moves: SpaceMoves;
+  /** An invite, from its link to the space on this phone (SPACE-06). */
+  readonly joining: OpenFlint['joining'];
   /** What syncs on mobile data (D-224 Q3). */
   readonly mobile: MobileData;
   readonly mobileView: MobileView;
@@ -108,6 +110,7 @@ function Running({
   accounts,
   spaces,
   moves,
+  joining,
   mobile,
   chooseMobile,
   setFront,
@@ -222,6 +225,7 @@ function Running({
       accounts,
       spaces,
       moves,
+      joining,
       mobile,
       mobileView,
       chooseMobile,
@@ -259,6 +263,7 @@ function Running({
     accounts,
     spaces,
     moves,
+    joining,
     mobile,
     mobileView,
     chooseMobile,

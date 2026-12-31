@@ -2180,7 +2180,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 
 ### D-227 — Joining, making, sharing and leaving spaces on the phone (SPACE-05, SPACE-06, SPACE-08, SPACE-11): the grill
 
-- **Date:** 31 Dec 2026 · **Status:** Q1 and Q2 decided by Davit; details Proposed, drawn in mockup 25 (to be approved). The PC's rules carry over; only what differs on a phone was asked.
+- **Date:** 31 Dec 2026 · **Status:** Q1 and Q2 decided by Davit; details Proposed, drawn in mockup 25 (approved by Davit 31 Dec 2026). The PC's rules carry over; only what differs on a phone was asked.
 - **Q1, how much at once (recommended, accepted):** joining, making, inviting and leaving in **one version**; **joining is built first and tried on Davit's phone** before the rest, as Google's step is the one uncertain part. *Not selected:* a release with joining alone: someone who joins on the phone also needs a way to leave there.
 - **Google's step on Android (from its documentation and the library, not tried yet):** `AuthorizationRequest` with `PICKER_OAUTH_TRIGGER`, `PICKER_FILE_IDS` and `PICKER_ALLOW_MULTIPLE`, prompt `CONSENT | SELECT_ACCOUNT`, `drive.file` only; all of them are in play-services-auth 22.0.0, which the app has.
 - **Q2, a space only on this phone (Davit; recommended was to leave it out):** offered, to stay as on the PC, with a note before it is made: "If you uninstall Flint or lose this phone, this space is gone: there is no other copy. You can turn on sync for it later."

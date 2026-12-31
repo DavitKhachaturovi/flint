@@ -15,7 +15,7 @@ import { SpaceLetter } from '../ui/SpaceLetter';
 /** Accounts and spaces in Settings (SPACE-10, SPACE-11, D-224). */
 
 /** OneDrive has no permission for shared spaces alone, so it is said before Microsoft asks. */
-const ALL_FILES =
+export const ALL_FILES =
   'Microsoft will ask to let Flint open all your OneDrive files: it has no smaller permission for shared spaces. Flint opens only its spaces.';
 
 /** Signs in, or turns an account's spaces on; what went wrong is said. */

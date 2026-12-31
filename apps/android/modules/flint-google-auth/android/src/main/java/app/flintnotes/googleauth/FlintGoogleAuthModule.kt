@@ -3,7 +3,9 @@ package app.flintnotes.googleauth
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.app.Activity
+import android.content.Context
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.AuthorizationRequest.ResourceParameter
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.auth.api.identity.Identity
@@ -65,31 +67,30 @@ class FlintGoogleAuthModule : Module() {
         .setRequestedScopes(scopes.map { Scope(it) })
         .setAccount(Account(email, GOOGLE))
         .build()
-      Identity.getAuthorizationClient(context)
-        .authorize(request)
-        .addOnSuccessListener { result ->
-          if (!result.hasResolution()) {
-            promise.resolve(tokenOf(result))
-            return@addOnSuccessListener
-          }
-          val intent = result.pendingIntent
-          if (!interactive || intent == null || activity == null) {
-            promise.reject("NEEDS_CONSENT", "Google needs you to allow access again", null)
-            return@addOnSuccessListener
-          }
-          if (pending != null) {
-            promise.reject("BUSY", "A sign-in is already open", null)
-            return@addOnSuccessListener
-          }
-          pending = promise
-          try {
-            activity.startIntentSenderForResult(intent.intentSender, REQUEST_CODE, null, 0, 0, 0, null)
-          } catch (error: Exception) {
-            pending = null
-            promise.reject("CONSENT_FAILED", error.message, error)
-          }
-        }
-        .addOnFailureListener { error -> promise.reject(codeOf(error), error.message, error) }
+      ask(context, activity.takeIf { interactive }, request, promise)
+    }
+
+    /**
+     * SPACE-06 (D-227): Google's own page with exactly these files, for the user to pick: only that
+     * lets Flint open files shared with them, with the same drive.file scope. What was picked is
+     * found out by opening the files, not from the answer.
+     */
+    AsyncFunction("pickFiles") { email: String, scope: String, files: List<String>, promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        promise.reject("NO_ACTIVITY", "Flint isn't in the foreground", null)
+        return@AsyncFunction
+      }
+      val request = AuthorizationRequest.builder()
+        .setRequestedScopes(listOf(Scope(scope)))
+        .setAccount(Account(email, GOOGLE))
+        .setOptOutIncludingGrantedScopes(true)
+        .setPrompt(AuthorizationRequest.Prompt.CONSENT)
+        .addResourceParameter(ResourceParameter.PICKER_OAUTH_TRIGGER, "true")
+        .addResourceParameter(ResourceParameter.PICKER_ALLOW_MULTIPLE, "true")
+        .addResourceParameter(ResourceParameter.PICKER_FILE_IDS, files.joinToString(","))
+        .build()
+      ask(activity, activity, request, promise)
     }
 
     /** Forgets a token Google Play services cached (Drive said 401): the next authorize gets a new one. */
@@ -126,6 +127,35 @@ class FlintGoogleAuthModule : Module() {
         promise.reject(codeOf(error), error.message, error)
       }
     }
+  }
+
+  /** `activity`: Google's page may open over it; null: only without one. */
+  private fun ask(context: Context, activity: Activity?, request: AuthorizationRequest, promise: Promise) {
+    Identity.getAuthorizationClient(context)
+      .authorize(request)
+      .addOnSuccessListener { result ->
+        if (!result.hasResolution()) {
+          promise.resolve(tokenOf(result))
+          return@addOnSuccessListener
+        }
+        val intent = result.pendingIntent
+        if (intent == null || activity == null) {
+          promise.reject("NEEDS_CONSENT", "Google needs you to allow access again", null)
+          return@addOnSuccessListener
+        }
+        if (pending != null) {
+          promise.reject("BUSY", "A sign-in is already open", null)
+          return@addOnSuccessListener
+        }
+        pending = promise
+        try {
+          activity.startIntentSenderForResult(intent.intentSender, REQUEST_CODE, null, 0, 0, 0, null)
+        } catch (error: Exception) {
+          pending = null
+          promise.reject("CONSENT_FAILED", error.message, error)
+        }
+      }
+      .addOnFailureListener { error -> promise.reject(codeOf(error), error.message, error) }
   }
 
   private fun tokenOf(result: AuthorizationResult): Map<String, Any?> =
