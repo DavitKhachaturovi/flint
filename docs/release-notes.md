@@ -2,6 +2,18 @@
 
 Detailed notes for every build handed out (D-64). Newest first. The app's What's new card shows the shorter, plain-language [`whats-new.md`](whats-new.md) instead (D-117).
 
+## 1.16.0 (1 Jan 2027)
+
+Spaces that can be renamed and kept, and what joining, making and leaving spaces on the phone (Flint for Android 1.5.0) needed from the shared parts.
+
+- **Rename a space (SPACE-08; D-229):** Space settings and Ctrl+K; the name syncs in `space.json`, the folder and the provider's files keep theirs.
+- **Keep as my own space (SPACE-06, SPACE-08; D-228):** the copy of a space that ended, or that you leave, becomes a local space with an ID of its own.
+- **The invite link's field (SPACE-06; D-228)** takes a link from the clipboard only when it wasn't used yet.
+- **Joining again (SPACE-06; D-227 and its two reviews):** a copy that was removed is merged line by line against what the space had, so nothing deleted only in it is deleted for the others; a renamed space with a number here ("Home 2") follows the new name instead of undoing it; a failed Share again keeps who was in it.
+- **Faults fixed (docs/06 §0):** a letter typed again after another device wrote the same text (`saved-text.ts`); a list's name of 198 to 200 characters in a space.
+- **Security updates (D-30)** in the build tools, and faster patterns for very long lines (code scanning).
+- **Flint for Android 1.5.0 (SPACE-11; D-227, D-228, D-229):** joining by an invite link (Android App Link), making, sharing, renaming and leaving spaces, removing an account, conflicts counted in a space's row, leftover attachments of spaces cleaned up. Making, inviting, joining and leaving tried by Davit with real Google and Microsoft accounts. **Not tried by Davit:** renaming, and the small fixes of D-229.
+
 ## 1.15.0 (31 Dec 2026)
 
 Spaces on the phone (Flint for Android 1.4.0), what happens to the old copy of a moved list, and updates that don't wait for each other.

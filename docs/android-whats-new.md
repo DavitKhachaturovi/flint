@@ -2,6 +2,16 @@
 
 The text of each phone release on GitHub (D-165), which Settings → About → What's new opens. The phone has its own version numbers and its own tags, `android-v<version>`. Newest first, 2–5 highlights in plain language, as in [`whats-new.md`](whats-new.md); written with every version bump of `apps/android/package.json`.
 
+## 1.5.0 (1 Jan 2027)
+
+- **Make a space on your phone:** tap the title in **Lists** or **Notes**, then **New space**: for all your devices, with other people, or only on this phone.
+- **Invite people:** type their addresses or pick them from your contacts, then send the link with WhatsApp, Gmail or any other app.
+- **Join from a link:** tap an invite and Flint opens. It asks first, and you choose the account.
+- **Rename, leave or keep a space:** tap the line under its name. If someone stops sharing a space with you, you can keep your copy as a space of your own.
+- **Remove an account** in Settings → **Accounts**. The spaces already on your phone stay there.
+
+Update Flint on your PC too, to 1.16.0, and ask the people in your shared spaces to do the same.
+
 ## 1.4.0 (31 Dec 2026)
 
 - **Your spaces are here:** tap the title at the top of **Lists** or **Notes** to switch between them. Your own appear by themselves; ones shared with other people wait there for you to add them. Today, reminders and search cover them all.

@@ -1,9 +1,9 @@
 import { type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
-import { color, duration, font, radius, shadow, size } from '../theme';
+import { color, font, radius, shadow, size } from '../theme';
 import { EditBar } from './EditBar';
 import { Icon } from './icons';
+import { Come } from './presence';
 import { SpaceLetter } from './SpaceLetter';
 
 /** The top of Lists and Notes (MOB-01, MOB-18): the name, its buttons, the search field. */
@@ -32,17 +32,14 @@ export function PageTop(props: {
               onPress={props.space.onPress}
               style={({ pressed }) => [styles.space, pressed && styles.dim]}
             >
-              {/* The space changes in place: its letter and name take over from the last one's. */}
-              <Animated.View
-                key={props.space.name ?? ''}
-                entering={FadeIn.duration(duration.base)}
-                style={styles.spaceName}
-              >
+              {/* The space changes in place: its letter and name take over from the last one's. (Not
+                  with Reanimated's `entering`: when the tab changed too, it never came.) */}
+              <Come key={props.space.name ?? ''} on fresh way="swap" style={styles.spaceName}>
                 <SpaceLetter name={props.space.name} size="title" />
                 <Text numberOfLines={1} style={[styles.title, styles.shrink]}>
                   {props.space.name ?? 'Personal'}
                 </Text>
-              </Animated.View>
+              </Come>
               <Icon name="down" size={17} color={color.textMuted} weight={2.4} />
             </Pressable>
           ) : (
