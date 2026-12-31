@@ -1,6 +1,6 @@
 import { fromDate, describeTime, parseTime, toDate, type LocalDateTime } from '@flint/core/time';
 import { useRef, useState, type ComponentRef, type ComponentProps, type ReactElement } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { appState } from '../app-state';
 import { useFlint } from '../flint';
 import { color, font, radius } from '../theme';
@@ -8,7 +8,7 @@ import { Button, Chip, PriorityMark, type Priority } from '../ui/parts';
 import type { IconName } from '../ui/icons';
 import { ChoiceRow } from '../ui/ChoiceRow';
 import { NameField } from '../ui/NameField';
-import { Sheet, SheetRow } from '../ui/Sheet';
+import { Sheet, SheetRow, SheetScroll } from '../ui/Sheet';
 import { SpaceLetter } from '../ui/SpaceLetter';
 import { TimeWheels } from '../ui/Wheels';
 import { moveTargets } from '../workspace/recent-lists';
@@ -80,7 +80,7 @@ export function MoveSheet(props: {
         onChangeText={setTyped}
         style={[styles.field, styles.find]}
       />
-      <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
+      <SheetScroll style={styles.scroll} keyboardShouldPersistTaps="handled">
         {lists.map(({ id, name: text, space }) => (
           <SheetRow
             key={id}
@@ -100,7 +100,7 @@ export function MoveSheet(props: {
           />
         )}
         {problem !== null && lists.length === 0 && <Text style={styles.problem}>{problem}</Text>}
-      </ScrollView>
+      </SheetScroll>
     </Sheet>
   );
 }
@@ -264,7 +264,7 @@ export function ChoiceSheet(props: {
       <Text numberOfLines={2} style={styles.title}>
         {props.title}
       </Text>
-      <ScrollView style={styles.scroll}>
+      <SheetScroll style={styles.scroll}>
         {props.choices.map(({ label, onPress, ...look }) => (
           <SheetRow
             key={label}
@@ -277,7 +277,7 @@ export function ChoiceSheet(props: {
             }}
           />
         ))}
-      </ScrollView>
+      </SheetScroll>
     </Sheet>
   );
 }

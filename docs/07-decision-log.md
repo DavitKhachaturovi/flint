@@ -2212,3 +2212,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **On the phone:** an account just added is the one chosen, as on the PC; a space's row counts its open conflicts; its leftover attachments are cleaned up.
 - **Quick notes made while a space is shown** stay in Personal (SPACE-01) and stay in the + menu, which says so; after writing one, "Your quick note is in Personal" with Show. **Not chosen:** quick notes in spaces (they would be shared with everyone in it, for something jotted down), and taking the entry away.
 - **Faults fixed (docs/06 §0):** the letter that wasn't saved, the blank line after Undo on the phone, a list's name of 198 to 200 characters in a space. **An older Flint still stops syncing a space with such a name** until it is updated.
+
+### D-231 — On the phone, what scrolls in a sheet keeps its swipes (MOB-01)
+
+- **Date:** 1 Jan 2027 · **Status:** Decided (Davit: the space menu closed instead of scrolling back up). Fix. A list longer than its place in a sheet, and the time wheels, only scroll; the sheet is pulled down by its bar and what is around the list. A menu short enough to show whole can still be pulled anywhere.
