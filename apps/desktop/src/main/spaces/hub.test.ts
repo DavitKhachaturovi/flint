@@ -701,6 +701,39 @@ describe('ending (SPACE-08, D-190 Q13, Q14; S3c)', () => {
     expect((await alex.hub.details())[0]?.kind).toBe('people');
   });
 
+  it('kept as a space of your own (D-228): on this PC only, and never the shared one again', async () => {
+    const { alex, sam, space, request } = await shared();
+    expect(await alex.hub.removePerson(space, 'sam@example.com')).toEqual({ ok: true });
+    await sam.sync();
+    const kept = await sam.hub.leave(space, 'space');
+    const own = kept.ok ? (kept.space ?? '') : '';
+    expect(own).toMatch(/^s-/);
+    expect(own).not.toBe(space);
+    expect(await sam.hub.details()).toMatchObject([
+      { id: own, name: 'Trip crew', kind: 'local', account: null, people: [] },
+    ]);
+    expect((await sam.hub.details())[0]?.ended).toBeUndefined();
+    const file = join(sam.spaceFolder(own), 'Packing.md');
+    await writeFile(file, `${task('Passport', 'pa01')}- [ ] Private [id:: pr01]\n`);
+    await sam.workspace.syncWritten(file);
+    // Invited again: the shared one comes beside it, and nothing private goes there.
+    await alex.hub.invite(space, ['sam@example.com'], '');
+    expect(await sam.hub.join({ ...request, account: 'sam@example.com' })).toMatchObject({
+      ok: true,
+      name: 'Trip crew 2',
+    });
+    for (const each of [sam, alex, sam]) await each.sync();
+    expect(await readFile(join(alex.spaceFolder(space), 'Packing.md'), 'utf8')).not.toContain(
+      'Private',
+    );
+    expect(await readFile(file, 'utf8')).toContain('Private');
+    // Synced to Sam's own devices later, and shared, as any space of his.
+    expect(await sam.hub.syncSpace(own, 'sam@example.com')).toEqual({ ok: true });
+    await sam.sync();
+    const details = (await sam.hub.details()).find((each) => each.id === own);
+    expect(details).toMatchObject({ kind: 'devices', owned: true, account: 'sam@example.com' });
+  });
+
   it('removed, then invited again: what went from Sam’s copy meanwhile was not deleted for Alex', async () => {
     const { alex, sam, space, request } = await shared();
     const second = join(alex.spaceFolder(space), 'Hotels.md');

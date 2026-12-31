@@ -150,7 +150,7 @@ async function phone(
     },
     join: (account, files, inside) => spaces.join(account, files, inside),
     copy: (space) => spaces.ownCopy(space),
-    drop: (space) => spaces.leave(space, 'remove'),
+    drop: async (space) => void (await spaces.leave(space, 'remove')),
   };
   return {
     kept,

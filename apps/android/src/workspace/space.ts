@@ -55,7 +55,8 @@ export class Arrivals {
  * folder in `Spaces/` with a `space.json`. Its lists, groups, times and Trash are its own.
  */
 export class Space {
-  readonly id: string;
+  /** Another one when it becomes a space of your own (`renewSpace`). */
+  id: string;
   name: string;
   /** In the Flint folder; empty for your own lists. */
   readonly folder: string;

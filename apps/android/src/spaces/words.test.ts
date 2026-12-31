@@ -52,15 +52,15 @@ describe('leaving in words (SPACE-08, D-227)', () => {
   it('of someone else’s space, touches only this phone', () => {
     const view = space({ members: [{ name: 'Sam', address: 'sam@example.com', owner: true }] });
     expect(leaveLabel(view)).toBe('Leave Home…');
-    expect(keeps(view)).toEqual(['personal', 'remove']);
+    expect(keeps(view)).toEqual(['space', 'personal', 'remove']);
     expect(all(view)).toContain('Sam keeps it as it is; its files stay in Sam’s Google Drive.');
     expect(all(view)).not.toMatch(/for everyone/);
   });
 
   it('of one you made, offers this phone only first, and says who loses it otherwise', () => {
     const view = space({ owned: true, people: ['Nino', 'Sam'] });
-    expect(keeps(view)).toEqual(['here', 'personal', 'remove']);
-    expect(leaveWords(view).choices[2]).toMatchObject({ action: 'End Home for everyone' });
+    expect(keeps(view)).toEqual(['here', 'space', 'personal', 'remove']);
+    expect(leaveWords(view).choices[3]).toMatchObject({ action: 'End Home for everyone' });
     expect(all(view)).toContain('Nino, Sam and your other devices keep copies');
     expect(all(space({ owned: true, people: [] }))).not.toMatch(/for everyone/);
   });
@@ -71,7 +71,11 @@ describe('leaving in words (SPACE-08, D-227)', () => {
       space({ ended: { at: '2026-03-10T09:00:00.000Z', by: 'Sam' }, status: null }),
     ]) {
       expect(leaveLabel(view)).toBe('Remove Home…');
-      expect(keeps(view)).toEqual(['personal', 'remove']);
+      expect(keeps(view)).toEqual([
+        ...(view.account === null ? [] : ['space']),
+        'personal',
+        'remove',
+      ]);
     }
   });
 });

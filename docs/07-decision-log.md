@@ -2197,3 +2197,10 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Leaving a space you made (changes mockup 25, screen 11; Proposed):** **Only from this phone** comes first, also when others are in it: it goes on for everyone, and is offered here again. Ending it for everyone stays, named as that. The PC has "this PC only" for a space of yours alone; for a shared one too: later (Proposed).
 - **How it leaves:** the last changes go up first (else it says so, and goes on when tapped again); then the space's link goes, before any of its lists do: a round would read them as deleted by you, for everyone. Tested with a stop after every single file change.
 - **Leaving (Proposed):** the PC's choices and words, for this phone only; your other devices keep the space. **Different from the PC:** Remove from this phone puts the lists and notes into Trash for 30 days: the PC's folder in `.flint\trash`, restored by hand, can't be reached on a phone.
+
+### D-228 — A space you can keep, and a used invite link isn't filled in again (SPACE-06, SPACE-08)
+
+- **Date:** 1 Jan 2027 · **Status:** Decided (Davit, from trying D-227); details Proposed. PC and phone.
+- **Keep as my own space:** when someone stops sharing a space with you, and in Leave, its copy can stay a space of yours, only on this device: before, it was Personal, sharing it again, or Trash. **So a space can change its kind in every direction:** only here → your devices (Sync…, Turn on sync) → with people (invite) → your devices (remove them) → only here (Leave, keep it; its files at the provider go to the trash there).
+- **It gets a new ID:** the shared space under the old one can be joined again beside it, and nothing you add to your own reaches the others. Its lists, tasks, pins and reminders stay as they are; the lists keep their IDs. Your other devices keep their own copies of the ended one.
+- **Join with an invite link** fills in what is on the clipboard only for an invite that wasn't opened since Flint started and whose space isn't here already; it is selected, so that pasting replaces it.

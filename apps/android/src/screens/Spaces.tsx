@@ -349,7 +349,7 @@ export function SpacesSheet(props: {
  * and it stays as it is until this is answered.
  */
 export function EndedNotice(props: {
-  readonly onLeave: (id: string, keep: 'personal' | 'remove') => void;
+  readonly onLeave: (id: string, keep: 'space' | 'personal' | 'remove') => void;
   readonly onHost: (id: string) => void;
 }): ReactElement {
   const { spaces, space: id } = useFlint();
@@ -367,6 +367,11 @@ export function EndedNotice(props: {
           <Text style={styles.endedText}>
             Your copy stays on this phone as it was, and no longer syncs. Nothing in it was deleted.
           </Text>
+          <Button
+            primary
+            label="Keep it as my own space"
+            onPress={() => props.onLeave(id, 'space')}
+          />
           <Button
             label="Move its lists to Personal"
             onPress={() => props.onLeave(id, 'personal')}

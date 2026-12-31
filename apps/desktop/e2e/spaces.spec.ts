@@ -436,7 +436,7 @@ test('S3b: Join with an invite link from Ctrl+K: a bad link is refused; Sam’s 
   await expect(main.locator('.space-body .nav', { hasText: 'Reading' })).toBeVisible();
 });
 
-test('S3c: Sam ends Book club: it stays here, not syncing, with the notice; Move its lists to Personal (SPACE-08, D-190 Q14)', async () => {
+test('S3c: Sam ends Book club: it stays here, not syncing, with the notice; kept as a space of your own, then its lists to Personal (SPACE-08, D-190 Q14, D-228)', async () => {
   await app.evaluate(async () => {
     await (globalThis as unknown as { __flintE2E: SpaceHooks }).__flintE2E.endSpace?.('Book club');
   });
@@ -454,7 +454,18 @@ test('S3c: Sam ends Book club: it stays here, not syncing, with the notice; Move
   await expect(main.locator('.sync-line')).toHaveText('Not syncing · no longer shared with you');
   // Nothing was deleted: the task is still here.
   await expect(main.locator('.tasks .row .title', { hasText: 'Finish chapter 3' })).toBeVisible();
-  await notice.locator('button', { hasText: 'Move its lists to Personal' }).click();
+  // D-228: kept, it is a space of your own, the same one on screen, and nothing asks any more.
+  await notice.locator('button', { hasText: 'Keep as my own space' }).click();
+  await expect(
+    main.locator('.toast', { hasText: 'Book club is a space of your own now' }),
+  ).toBeVisible();
+  await expect(main.locator('.space-ended')).toHaveCount(0);
+  await expect(switcherName()).toHaveText('Book club');
+  await expect(main.locator('.space-body .nav', { hasText: 'Reading' })).toBeVisible();
+  await typeInPalette(main, 'Remove “Book club”');
+  await main.locator('.palette-item', { hasText: 'Remove “Book club”' }).first().click();
+  const remove = main.locator('.space-dialog', { hasText: 'Your copy on this PC' });
+  await remove.locator('.space-leave-choice', { hasText: 'Move its lists to Personal' }).click();
   await expect(
     main.locator('.toast', { hasText: 'Book club’s lists are in Personal' }),
   ).toBeVisible();

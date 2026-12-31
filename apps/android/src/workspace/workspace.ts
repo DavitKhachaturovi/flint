@@ -2775,6 +2775,25 @@ export class Workspace {
     }).finally(() => void this.leaving.delete(id));
   }
 
+  /**
+   * SPACE-08 (D-228): a space that no longer syncs becomes one of your own, only on this phone: the
+   * same folder under a new ID, so that nothing it was shared as ever reaches it again. The new ID.
+   */
+  renewSpace(id: string): Promise<string> {
+    return this.run(async () => {
+      const space = this.space(id);
+      if (space.own) throw new Error('Personal stays');
+      const next = `s-${generateId(() => false)}${generateId(() => false)}`;
+      await space.files.write(
+        SPACE_FILE,
+        writeSpaceFile({ id: next, name: space.name, extra: {} }),
+      );
+      space.id = next;
+      this.lastUndo = null;
+      return next;
+    });
+  }
+
   /** Spaces that are going from this phone: no round may read them any more. */
   readonly leaving = new Set<string>();
 

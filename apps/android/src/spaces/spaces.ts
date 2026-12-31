@@ -59,10 +59,11 @@ export interface SpaceView {
 }
 
 /**
- * What leaving does with the copy here: its lists into your own, or into your Trash. `here`: one you
+ * What leaving does with the copy here: it stays, as a space of your own on this phone (D-228), its
+ * lists go into your own ones, or into your Trash. `here`: one you
  * made goes from this phone only, and goes on for everyone else (D-195, D-227).
  */
-export type LeaveKeep = 'personal' | 'remove' | 'here';
+export type LeaveKeep = 'space' | 'personal' | 'remove' | 'here';
 
 /** Whom a space was shared with, and what its invite link says. */
 export type SharedSpace = Shared & { readonly request: JoinRequest };
@@ -427,10 +428,10 @@ export class PhoneSpaces {
     anyway = false,
     /** What the question said: that it ends for everyone (`owned`). */
     asked?: boolean,
-  ): Promise<void> {
+  ): Promise<string | null> {
     const { workspace, files } = this.options;
     const name = workspace.spaces().find(({ id }) => id === space)?.name;
-    if (name === undefined) return;
+    if (name === undefined) return null;
     const data = new PhoneSpaceData(files, space);
     const link = await data.readLink();
     const syncs = link !== null && link.extra?.['ended'] === undefined;
@@ -445,7 +446,7 @@ export class PhoneSpaces {
       );
     }
     // Pictures that still wait at the provider can't come any more once it is left.
-    if (keep === 'personal')
+    if (keep === 'personal' || keep === 'space')
       for (const { id } of workspace
         .listInfos()
         .filter((list) => workspace.spaceOf(list.id) === space)) {
@@ -453,7 +454,8 @@ export class PhoneSpaces {
         if (late !== null && (await workspace.missingFiles(id)).length > 0) throw new NotYet(late);
       }
     if (syncs && !ends && !anyway && !(await this.sync.upToDate(space))) throw new NotSynced(name);
-    await this.inTurn(async () => {
+    const kept = await this.inTurn(async () => {
+      let own: string | null = null;
       if (ends) await this.end(link);
       await this.markLeft(space, true);
       await data.removeLink();
@@ -461,7 +463,8 @@ export class PhoneSpaces {
       await this.sync.forget(space);
       await data.removeLink();
       try {
-        await workspace.removeSpace(space, keep === 'personal', new Date(this.now()));
+        if (keep === 'space') own = await workspace.renewSpace(space);
+        else await workspace.removeSpace(space, keep === 'personal', new Date(this.now()));
       } catch (error) {
         // It goes on as before, when all of it is still there. Never when its lists were moving:
         // those that had left already would read as deleted, for everyone.
@@ -477,9 +480,11 @@ export class PhoneSpaces {
       // Joined again later, it starts afresh.
       await data.reset();
       await this.sync.reload();
+      return own;
     });
     await this.look();
     if (keep === 'here') void this.findMore();
+    return kept;
   }
 
   /**

@@ -681,18 +681,23 @@ export function App(): ReactElement {
   /** SPACE-08 (D-190 Q13): Leave (or Remove): your copy's lists to Personal, or out of this PC. */
   const leaveTo = async (
     left: SpaceView,
-    keep: 'personal' | 'remove' | 'here' | 'here-anyway',
+    keep: 'space' | 'personal' | 'remove' | 'here' | 'here-anyway',
   ): Promise<string | null> => {
     const outcome = await window.flintMain.spaceLeave(left.id, keep);
     if (!outcome) return 'Flint could not leave the space';
     if (!outcome.ok) return outcome.problem;
+    const shown = spaceRef.current === left.id;
     await refreshRef.current();
+    // (The same space for you, under an ID of its own.)
+    if (outcome.space !== undefined && shown) await switchSpaceRef.current(outcome.space);
     showToast(
-      keep === 'personal'
-        ? `${left.name}’s lists are in Personal`
-        : keep === 'here' || keep === 'here-anyway'
-          ? `Removed ${left.name} from this PC`
-          : `Removed ${left.name}`,
+      keep === 'space'
+        ? `${left.name} is a space of your own now, only on this PC`
+        : keep === 'personal'
+          ? `${left.name}’s lists are in Personal`
+          : keep === 'here' || keep === 'here-anyway'
+            ? `Removed ${left.name} from this PC`
+            : `Removed ${left.name}`,
       false,
     );
     return null;
@@ -7508,6 +7513,11 @@ export function App(): ReactElement {
                       return ended ? (
                         <EndedNotice
                           space={ended}
+                          onKeep={() =>
+                            void leaveTo(ended, 'space').then(
+                              (problem) => problem && showToast(problem, false),
+                            )
+                          }
                           onShareAgain={() => void shareAgain(ended)}
                           onPersonal={() =>
                             void leaveTo(ended, 'personal').then(

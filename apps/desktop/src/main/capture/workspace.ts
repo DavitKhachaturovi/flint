@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { SPACE_ID } from '@flint/core/spaces';
+import { SPACE_ID, writeSpaceFile } from '@flint/core/spaces';
 import { existsSync, statSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
@@ -202,6 +202,7 @@ import { discoverLists, INBOX_ID, type ListEntry } from '../storage/flint-folder
 import {
   createSpaceFolder,
   discoverSpaces,
+  spaceFilePath,
   SPACES_FOLDER,
   type SpaceFolder,
 } from '../storage/spaces.js';
@@ -668,6 +669,38 @@ export class Workspace {
    * folder (`.flint/trash/<stamp>-space <name>`), kept as it was and never expired, so nothing in
    * it is lost (restorable by hand; Proposed); the space leaves the sidebar.
    */
+  /**
+   * SPACE-08 (D-228): a space that no longer syncs becomes one of your own, on this PC only: the same
+   * folder under a new ID, so that nothing it was shared as ever reaches it again.
+   */
+  renewSpace(
+    id: string,
+    now: Date,
+  ): Promise<{ ok: true; space: string } | { ok: false; problem: string }> {
+    return this.serial(async () => {
+      const state = this.others.get(id);
+      if (!state) return { ok: false, problem: 'That space isn’t on this PC' };
+      for (const list of this.lists.filter((each) => each.entry.space === id)) {
+        const waiting = await this.unwrittenProblem(list, now);
+        if (waiting) return { ok: false, problem: waiting };
+      }
+      const next = `s-${generateId(() => false)}${generateId(() => false)}`;
+      await this.meta.dropSpace(id);
+      try {
+        await writeFileAtomic(
+          spaceFilePath(state.folder),
+          writeSpaceFile({ id: next, name: state.name, extra: {} }),
+          { tempDirectory: tempDirectoryFor(join(state.folder, 'space.md')) },
+        );
+      } catch (error) {
+        await this.meta.addSpace(id, state.folder);
+        throw error;
+      }
+      await this.refreshSpaces();
+      return { ok: true, space: next };
+    });
+  }
+
   removeSpace(id: string, now: Date): Promise<{ ok: true } | { ok: false; problem: string }> {
     return this.serial(async () => {
       const state = this.others.get(id);

@@ -106,8 +106,8 @@ export interface SpaceDetails {
 /** A look for your other devices' spaces that takes longer than this is logged (s). */
 const SLOW_LOOK_S = 5;
 
-/** What Leave does with your copy; `here`: from this PC only (`-anyway`: also unsynced, D-195). */
-export type LeaveKeep = 'personal' | 'remove' | 'here' | 'here-anyway';
+/** What Leave does with your copy; `space`: it stays, as a space of your own here (D-228); `here`: from this PC only (`-anyway`: also unsynced, D-195). */
+export type LeaveKeep = 'space' | 'personal' | 'remove' | 'here' | 'here-anyway';
 
 export type InviteOutcome =
   | {
@@ -859,7 +859,7 @@ export class SpaceHub {
   async leave(
     space: string,
     keep: LeaveKeep,
-  ): Promise<{ ok: true } | { ok: false; problem: string }> {
+  ): Promise<{ ok: true; space?: string } | { ok: false; problem: string }> {
     const data = this.data(space);
     const link = await data.readLink();
     // What was changed here a moment ago goes up first, as this copy is about to go.
@@ -921,9 +921,11 @@ export class SpaceHub {
     await this.service.reload();
     const outcome = here
       ? ({ ok: true } as const)
-      : keep === 'personal'
-        ? await this.toPersonal(space)
-        : await this.options.workspace().removeSpace(space, new Date(this.now()));
+      : keep === 'space'
+        ? await this.options.workspace().renewSpace(space, new Date(this.now()))
+        : keep === 'personal'
+          ? await this.toPersonal(space)
+          : await this.options.workspace().removeSpace(space, new Date(this.now()));
     this.options.onChange();
     return outcome;
   }

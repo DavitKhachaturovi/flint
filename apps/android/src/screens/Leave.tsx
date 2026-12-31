@@ -18,7 +18,7 @@ export function LeaveSheet(props: {
   readonly keep?: LeaveKeep | undefined;
   readonly onClose: () => void;
 }): ReactElement | null {
-  const { spaces, leaveSpace, say } = useFlint();
+  const { spaces, leaveSpace, say, space: shownSpace, showSpace } = useFlint();
   // (As it was when it was asked: it is gone from the list before the sheet is.)
   const [space] = useState(() => spaces.view.find(({ id }) => id === props.id));
   const words = space && leaveWords(space);
@@ -33,11 +33,14 @@ export function LeaveSheet(props: {
     setBusy(true);
     leaveSpace(space.id, keep, anyway, space.owned)
       .then(
-        () => {
+        (own) => {
+          if (own !== null && shownSpace === space.id) showSpace(own);
           say(
-            keep === 'personal'
-              ? `The lists of ${space.name} are in Personal now`
-              : `${space.name} is off this phone. Its lists are in Trash`,
+            keep === 'space'
+              ? `${space.name} is a space of your own now, only on this phone`
+              : keep === 'personal'
+                ? `The lists of ${space.name} are in Personal now`
+                : `${space.name} is off this phone. Its lists are in Trash`,
           );
           props.onClose();
         },

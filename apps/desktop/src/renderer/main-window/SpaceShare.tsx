@@ -1286,7 +1286,10 @@ export function JoinLinkDialog(props: {
   useEffect(() => {
     field.current?.focus();
     void window.flintMain.spaceClipboardLink().then((copied) => {
-      if (copied) setLink((now) => now || copied);
+      if (!copied) return;
+      setLink((now) => now || copied);
+      // (Pasting another one replaces it.)
+      requestAnimationFrame(() => field.current?.select());
     });
   }, []);
   return (
@@ -1392,7 +1395,7 @@ function leaveAsk(space: SpaceView): { readonly title: string; readonly text: st
 export function LeaveDialog(props: {
   readonly space: SpaceView;
   readonly onLeave: (
-    keep: 'personal' | 'remove' | 'here' | 'here-anyway',
+    keep: 'space' | 'personal' | 'remove' | 'here' | 'here-anyway',
   ) => Promise<string | null>;
   readonly onClose: () => void;
 }): ReactElement {
@@ -1402,12 +1405,12 @@ export function LeaveDialog(props: {
   const own = space.kind !== 'local' && space.owned !== false && othersIn(space).length === 0;
   const { short, trash } = providerOf(space);
   const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'personal' | 'remove' | 'here' | null>(null);
+  const [busy, setBusy] = useState<'space' | 'personal' | 'remove' | 'here' | null>(null);
   const [warned, setWarned] = useState(false);
   return (
     <SyncDialog label={ask.title} className="space-dialog" onClose={props.onClose}>
       {(close) => {
-        const leave = async (keep: 'personal' | 'remove' | 'here'): Promise<void> => {
+        const leave = async (keep: 'space' | 'personal' | 'remove' | 'here'): Promise<void> => {
           if (busy) return;
           setBusy(keep);
           // Told that it isn't synced, and chosen again: then as it is.
@@ -1439,6 +1442,21 @@ export function LeaveDialog(props: {
                   <span className="space-leave-note">
                     Your other devices keep it, and it goes on syncing there. You can add it again
                     in Settings → Spaces.
+                  </span>
+                </button>
+              )}
+              {(space.kind !== 'local' || space.ended) && (
+                <button
+                  type="button"
+                  className="space-leave-choice"
+                  disabled={busy !== null}
+                  onClick={() => void leave('space')}
+                >
+                  <span className="space-leave-name">Keep it as my own space</span>
+                  <span className="space-leave-note">
+                    Only on this PC, with all its lists and notes. You can sync it to your other
+                    devices or share it later.
+                    {own && ` It ends on your other devices; they keep their copies.`}
                   </span>
                 </button>
               )}
@@ -1619,6 +1637,8 @@ export function SpaceSettingsDialog(props: {
  */
 export function EndedNotice(props: {
   readonly space: SpaceView;
+  /** A space of your own, on this PC only (D-228). */
+  readonly onKeep: () => void;
   readonly onShareAgain: () => void;
   readonly onPersonal: () => void;
   readonly onRemove: () => void;
@@ -1637,14 +1657,17 @@ export function EndedNotice(props: {
         <span className="space-ended-title">{title}</span>
         <span className="space-ended-text">
           On {dayOf(space.ended.at)}. Your copy stays on this PC as it was and no longer syncs;
-          nothing in it was deleted. Until you choose, it stays here as its own space, on this PC
-          only.{' '}
+          nothing in it was deleted. Keep it as a space of your own, and sync it to your other
+          devices whenever you like.{' '}
           {others.length > 0
             ? `Share it again from your ${providerOf(space).drive} and ${names(others)} are filled in: each who joins merges with their own copy, nothing doubles.`
             : `Share it again from your ${providerOf(space).drive} to sync it again.`}
         </span>
         <div className="space-ended-actions">
-          <button type="button" className="primary-button" onClick={props.onShareAgain}>
+          <button type="button" className="primary-button" onClick={props.onKeep}>
+            Keep as my own space
+          </button>
+          <button type="button" className="secondary-button" onClick={props.onShareAgain}>
             Share again from my {providerOf(space).drive}
           </button>
           <button type="button" className="secondary-button" onClick={props.onPersonal}>

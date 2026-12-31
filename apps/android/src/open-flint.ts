@@ -59,7 +59,7 @@ export interface OpenFlint {
     keep: LeaveKeep,
     anyway: boolean,
     owned: boolean,
-  ) => Promise<void>;
+  ) => Promise<string | null>;
   /** What syncs on mobile data (D-224 Q3). */
   readonly mobile: MobileData;
   /** Asks Android again: with no screen, nothing may have said that it changed. */
@@ -260,7 +260,7 @@ async function open(): Promise<OpenFlint> {
           accounts.forSpaces().filter((key) => readAccountKey(key).provider === provider),
         look: spaces.lookAt,
         copy: (space) => spaces.ownCopy(space),
-        drop: (space) => spaces.leave(space, 'remove'),
+        drop: async (space) => void (await spaces.leave(space, 'remove')),
         page: async ({ provider, spaceFile, filesFile }) => {
           if (provider === 'microsoft') return accounts.add(provider);
           const address = await pickSpaceFiles([spaceFile, filesFile]);

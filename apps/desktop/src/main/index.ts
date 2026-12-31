@@ -1701,7 +1701,7 @@ async function start(): Promise<void> {
   // S3c (SPACE-08, D-190 Q13, Q14): Leave or remove a space, Remove from space, Share again.
   ipcMain.handle(Channels.mainSpaceLeave, async (event, space: unknown, keep: unknown) => {
     if (!owns(event.sender) || !spaceHub || typeof space !== 'string') return null;
-    const how = (['personal', 'remove', 'here', 'here-anyway'] as const).find(
+    const how = (['space', 'personal', 'remove', 'here', 'here-anyway'] as const).find(
       (each) => each === keep,
     );
     if (how === undefined) return null;
@@ -4415,8 +4415,11 @@ async function start(): Promise<void> {
   /** The Joining window's answer to a step with buttons (OneDrive). */
   let joinAnswer: ((answer: OneDriveJoinAnswer) => void) | null = null;
   /** Join on OneDrive (S5): the flow is `onedrive-join.ts`; here are its windows and accounts. */
+  /** The invites that were opened since Flint started, by the space's file. */
+  const usedInvites = new Set<string>();
   const startOneDriveJoin = (request: MicrosoftJoin): void => {
     if (!spaceHub || joining) return;
+    usedInvites.add(request.spaceFile);
     retryJoin = () => startOneDriveJoin(request);
     const hub = spaceHub;
     showMain();
@@ -4486,6 +4489,7 @@ async function start(): Promise<void> {
    */
   const startJoin = (request: GoogleJoin): void => {
     if (!spaceHub || joining) return;
+    usedInvites.add(request.spaceFile);
     retryJoin = () => startJoin(request);
     const hub = spaceHub;
     showMain();
@@ -4563,7 +4567,11 @@ async function start(): Promise<void> {
   ipcMain.handle(Channels.mainSpaceClipboardLink, async (event) => {
     if (!owns(event.sender) || syncHooks) return null;
     const text = (await clipboard.readText()).trim();
-    return parseJoinPageLink(text) ? text : null;
+    const request = parseJoinPageLink(text);
+    // One that was used is no new invite, though it is still copied.
+    if (!request || usedInvites.has(request.spaceFile)) return null;
+    const known = await linkedSpaces(app.getPath('userData'));
+    return known.some((link) => link.fileId === request.spaceFile) ? null : text;
   });
   const handleSpacesLaunch = (argv: readonly string[]): boolean => {
     if (!protocol) return false;

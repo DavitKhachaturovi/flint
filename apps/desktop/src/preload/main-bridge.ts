@@ -595,10 +595,10 @@ export const main = {
   /** SPACE-08 (D-190 Q13): Leave a space (or remove an On this PC one): its lists to Personal, or Trash. */
   spaceLeave(
     space: string,
-    keep: 'personal' | 'remove' | 'here' | 'here-anyway',
-  ): Promise<{ ok: true } | { ok: false; problem: string } | null> {
+    keep: 'space' | 'personal' | 'remove' | 'here' | 'here-anyway',
+  ): Promise<{ ok: true; space?: string } | { ok: false; problem: string } | null> {
     return invoke(Channels.mainSpaceLeave, space, keep) as Promise<
-      { ok: true } | { ok: false; problem: string } | null
+      { ok: true; space?: string } | { ok: false; problem: string } | null
     >;
   },
   /** SPACE-05: Remove from space: that person's access taken away. */

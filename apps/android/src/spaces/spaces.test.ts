@@ -1432,8 +1432,11 @@ describe('leaving a space (SPACE-08, D-227)', () => {
       for (let round = 0; round < 3; round++) for (const device of devices) await device.run();
     };
     await all(world.pc, phone, sam);
+    clouds.set(sam, world.cloud);
     return { ...world, phone, sam, all };
   };
+  const clouds = new WeakMap<Device, FakeSpaceStore>();
+  const cloudOf = (device: Device): FakeSpaceStore => clouds.get(device) ?? new FakeSpaceStore();
   const mine = (device: Device): string[] =>
     [...device.kept.flint.texts.keys()].filter((path) => /^[^/]+\.md$/.test(path)).sort();
   const inTrash = async (device: Device): Promise<string[]> =>
@@ -1581,6 +1584,31 @@ describe('leaving a space (SPACE-08, D-227)', () => {
     }
   });
 
+  it('stays as a space of your own, only here, and syncs or is shared again when you like', async () => {
+    const { phone, sam, pc, all } = await shared();
+    await phone.spaces.removePerson('s-home1', SAM);
+    await all(pc, phone, sam);
+    const own = await sam.spaces.leave('s-home1', 'space');
+    expect(own).toMatch(/^s-/);
+    expect(sam.spaces.view).toMatchObject([
+      { id: own, name: 'Home', account: null, ended: null, status: null, people: [] },
+    ]);
+    expect(sam.text()).toContain('Milk');
+    // Also after a restart, and nobody hears of what is added now.
+    await sam.flint.capture('Private', 'gro1', NOW);
+    const later = await Device.open('SAM', cloudOf(sam), SAM, sam.kept);
+    expect(later.spaces.view).toMatchObject([{ id: own, account: null }]);
+    await all(pc, phone, later);
+    expect(pc.text()).not.toContain('Private');
+    // Its type changes: on all your devices, and only here again.
+    await later.spaces.syncWith(own ?? '', SAM);
+    await all(later);
+    expect(later.spaces.view).toMatchObject([{ id: own, account: SAM, owned: true }]);
+    const again = await later.spaces.leave(own ?? '', 'space');
+    expect(later.spaces.view).toMatchObject([{ id: again, account: null, ended: null }]);
+    expect(later.text()).toContain('Private');
+  });
+
   it('puts a list into the Trash as it is on the phone, also when it couldn’t be read at the start', async () => {
     const { sam, cloud } = await shared();
     sam.kept.flint.notText.add('Spaces/Home/Groceries.md');
@@ -1674,7 +1702,7 @@ describe('leaving a space (SPACE-08, D-227)', () => {
     expect(sam.text()).toContain('Milk');
   });
 
-  it.each(['personal', 'remove', 'here'] as const)(
+  it.each(['space', 'personal', 'remove', 'here'] as const)(
     'stopped anywhere, deletes nothing for anyone, and loses nothing here (%s)',
     async (keep) => {
       let finished = false;

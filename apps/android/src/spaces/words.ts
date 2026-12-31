@@ -78,8 +78,12 @@ export function leaveWords(space: SpaceView): LeaveWords {
   const holder = space.members.find((member) => member.owner)?.name;
   const mine = 'Its lists and notes move to Personal.';
   const bin = 'Its lists and notes go to Trash here, for 30 days.';
+  const own = 'Only on this phone, with all its lists and notes. You can sync or share it later.';
   const both = (action: string): LeaveWords['choices'] => [
-    { keep: 'personal', name: 'Keep my copy', detail: mine, action },
+    ...(account === null
+      ? []
+      : [{ keep: 'space', name: 'Keep it as my own space', detail: own, action } as const]),
+    { keep: 'personal', name: 'Move its lists to Personal', detail: mine, action },
     { keep: 'remove', name: 'Remove it from this phone', detail: bin, action },
   ];
   if (onlyHere(space))
@@ -117,6 +121,12 @@ export function leaveWords(space: SpaceView): LeaveWords {
           name: 'Only from this phone',
           detail: `It goes on everywhere else, and you can add it here again. ${bin}`,
           action: 'Remove it from this phone',
+        },
+        {
+          keep: 'space',
+          name: alone ? 'End it, and keep it only here' : 'End it for everyone, and keep it',
+          detail: `It stays as a space of your own, only on this phone. Its files go to ${trash}. ${copies}`,
+          action: end,
         },
         {
           keep: 'personal',
