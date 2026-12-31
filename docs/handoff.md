@@ -2,9 +2,9 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0c. 1.15.0 and Flint for Android 1.4.0: prepared (31 Dec 2026)
+## 0c. 1.15.0 and Flint for Android 1.4.0: released (31 Dec 2026)
 
-Both from one commit: spaces on the phone, moved lists that take their old copies along (D-224), and updates that don't wait for each other (D-225). Tried by Davit on their phone and a test copy on the PC. Next on the phone: joining from a link, then making, sharing and leaving a space; the Play Store.
+Both from one commit (`928cc50`, tags `v1.15.0` and `android-v1.4.0`; the published files were checked): spaces on the phone, moved lists that take their old copies along (D-224), and updates that don't wait for each other (D-225). Tried by Davit on their phone and a test copy on the PC. **Not tried with real people:** two of them changing one list of a space at once. The website finds the phone's releases by "Flint-Android", which only their own text has. **Next on the phone:** joining from a link, then making, sharing and leaving a space; the Play Store. **For the next version:** the editor's unsaved letter (06 §0), the security updates of 31 Dec (D-30).
 
 ## 0b. 1.14.0 and Flint for Android 1.3.0: released (30 Dec 2026)
 
