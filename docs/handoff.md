@@ -2,9 +2,9 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0d. 1.16.0 and Flint for Android 1.5.0: prepared (1 Jan 2027)
+## 0d. 1.16.0 and Flint for Android 1.5.0: released (1 Jan 2027)
 
-Spaces made, shared, joined, renamed and left on the phone (D-227, D-228, D-229), and a space that ended kept as your own on both. Tried by Davit with real Google and Microsoft accounts, except renaming and the small fixes of D-229. Next: home-screen widgets and a button for a quick note (their own session), then Google Play (D-226).
+Both from one commit (`bc6e24f`, tags `v1.16.0` and `android-v1.5.0`; the published files were checked). Spaces made, shared, joined, renamed and left on the phone (D-227, D-228, D-229), and a space that ended kept as your own on both. Tried by Davit with real Google and Microsoft accounts, except renaming and the small fixes of D-229. Next: home-screen widgets and a button for a quick note (their own session), then Google Play (D-226).
 
 ## 0c. 1.15.0 and Flint for Android 1.4.0: released (31 Dec 2026)
 
