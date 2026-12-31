@@ -2,6 +2,16 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
+## 1.16.0 (1 Jan 2027)
+
+- **Rename a space:** in Space settings, or press Ctrl+K and type "rename". Everyone in it sees the new name.
+- **Keep a space that ended:** if someone stops sharing a space with you, **Keep as my own space** makes your copy a space of yours, on this PC. You can sync it to your devices or invite people to it later. **Leave** offers the same.
+- **Invites from your phone:** with Flint for Android 1.5.0 you can make, share and join spaces on the phone too.
+- **Join with an invite link** no longer fills in a link you already used.
+- **Safer shared spaces:** joining a space again after you were removed can't delete anything for the others any more, and a very long list name no longer stops the space's sync. A letter you delete and type again is always saved.
+
+Please ask the people in your shared spaces to update too.
+
 ## 1.15.0 (31 Dec 2026)
 
 - **Spaces on your phone:** Flint for Android 1.4.0 shows your spaces too, your own and the ones shared with you. Make, share and join them here on the PC.
