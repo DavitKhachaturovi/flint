@@ -1,0 +1,84 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- MOB-22, MOB-23 (docs/05 §8): the home screen's widgets, and the small window to write in. -->
+  <application>
+    <receiver android:name=".TodayWidget" android:exported="false" android:label="Today">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/flint_widget_today" />
+    </receiver>
+    <receiver android:name=".ListWidget" android:exported="false" android:label="One list">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/flint_widget_list" />
+    </receiver>
+    <receiver android:name=".DayWidget" android:exported="false" android:label="The day’s reminders">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/flint_widget_day" />
+    </receiver>
+    <receiver android:name=".WriteWidget" android:exported="false" android:label="Write bar">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/flint_widget_write" />
+    </receiver>
+    <receiver android:name=".ButtonWidget" android:exported="false" android:label="New task">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/flint_widget_button" />
+    </receiver>
+    <!-- A new day, a reminder's time passed, or the clock was changed: the widgets are drawn again. -->
+    <receiver android:name=".ClockReceiver" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.TIME_SET" />
+        <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
+
+    <!-- A tap in a scrolling widget: Android gives all its rows one intent, so this sorts them. -->
+    <activity
+      android:name=".TapActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:noHistory="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.NoDisplay" />
+    <activity
+      android:name=".ChooseListActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:label="Which list?"
+      android:taskAffinity=""
+      android:theme="@style/FlintChoose">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
+    </activity>
+
+    <activity
+      android:name=".QuickActivity"
+      android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|smallestScreenSize"
+      android:excludeFromRecents="true"
+      android:exported="false"
+      android:label="Flint quick note"
+      android:launchMode="singleInstance"
+      android:taskAffinity="app.flintnotes.quick"
+      android:theme="@style/FlintQuick"
+      android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+    <!-- MOB-23: what a phone's button can be set to open. Off until it is wanted (Settings → Quick
+         capture), so that nobody gets a second icon unasked. -->
+    <activity-alias
+      android:name=".QuickNote"
+      android:enabled="false"
+      android:exported="true"
+      android:icon="@drawable/flint_quick_icon"
+      android:label="Flint quick note"
+      android:targetActivity=".QuickActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity-alias>
+    <service
+      android:name=".QuickTile"
+      android:exported="true"
+      android:icon="@drawable/flint_mark"
+      android:label="Flint quick note"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+    </service>
+  </application>
+</manifest>

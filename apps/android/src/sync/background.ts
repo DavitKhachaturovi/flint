@@ -2,6 +2,7 @@ import { BackgroundTaskResult, registerTaskAsync, unregisterTaskAsync } from 'ex
 import { defineTask, isTaskRegisteredAsync } from 'expo-task-manager';
 import { openFlint } from '../open-flint';
 import { applyReminderActions, syncReminders } from '../reminders';
+import { showNow, takeWithNoScreen } from '../widgets';
 
 /** Android's shortest, and only as it allows (MOB-13); it waits for a network by itself. */
 const EVERY_MINUTES = 15;
@@ -13,10 +14,12 @@ defineTask(TASK, async () => {
     const { workspace, sync, spaces, started, lookAtNetwork } = await openFlint();
     lookAtNetwork();
     await applyReminderActions(workspace);
+    await takeWithNoScreen(workspace);
     await started;
     await Promise.all([sync.request(), spaces.sync.requestAll()]);
     // What another device changed: its reminders ring here too, a done one's no longer.
     syncReminders(workspace, sync.view.email, new Date());
+    showNow(workspace);
     return BackgroundTaskResult.Success;
   } catch {
     return BackgroundTaskResult.Failed;

@@ -6,6 +6,7 @@
 import type { ExpoConfig } from 'expo/config';
 import {
   AndroidConfig,
+  withAndroidManifest,
   withAndroidStyles,
   withAppBuildGradle,
   withProjectBuildGradle,
@@ -91,6 +92,23 @@ const withDarkTheme: ConfigPlugin = (config) =>
     const theme = mod.modResults.resources.style?.find(({ $ }) => $.name === parent.name);
     if (!theme) throw new Error('styles.xml has no AppTheme');
     theme.$.parent = 'Theme.AppCompat.NoActionBar';
+    return mod;
+  });
+
+/**
+ * MOB-23: with “Flint quick note” in the app list there are two ways in; Android, asked for the app
+ * itself (a notification, a widget, the Play Store's Open), takes the one that says it is INFO.
+ */
+const withMainEntry: ConfigPlugin = (config) =>
+  withAndroidManifest(config, (mod) => {
+    const main = AndroidConfig.Manifest.getMainActivityOrThrow(mod.modResults);
+    const entry = main['intent-filter']?.find((filter) =>
+      filter.category?.some(({ $ }) => $['android:name'] === 'android.intent.category.LAUNCHER'),
+    );
+    if (!entry?.category) throw new Error('AndroidManifest.xml has no main entry');
+    const name = 'android.intent.category.INFO';
+    if (!entry.category.some(({ $ }) => $['android:name'] === name))
+      entry.category.push({ $: { 'android:name': name } });
     return mod;
   });
 
@@ -188,4 +206,4 @@ const config: ExpoConfig = {
   },
 };
 
-export default withReleaseKey(withDarkTheme(withAndroid12(withNewestCmake(config))));
+export default withReleaseKey(withMainEntry(withDarkTheme(withAndroid12(withNewestCmake(config)))));

@@ -54,6 +54,7 @@ import { Capture } from './screens/Capture';
 import { Lists } from './screens/Lists';
 import { Notes } from './screens/Notes';
 import { FirstUse } from './screens/FirstUse';
+import { QuickButton, QuickCapture } from './screens/QuickCapture';
 import { Search } from './screens/Search';
 import { LinkPatterns, saveSnooze, Settings, SNOOZES } from './screens/Settings';
 import { Share } from './screens/Share';
@@ -113,6 +114,7 @@ type Route =
   | { readonly kind: 'task' | 'body'; readonly key: string }
   /** `before`: who was in it before it ended, filled in (Share again). */
   | { readonly kind: 'invite'; readonly id: string; readonly before?: readonly string[] }
+  | { readonly kind: 'quick' | 'quickButton' }
   | { readonly kind: 'trash' | 'search' | 'links' | 'chooseSync' | 'triage' | 'newSpace' };
 type Named = Pick<ListSummary, 'id' | 'name' | 'mode'>;
 interface TempSort {
@@ -121,7 +123,13 @@ interface TempSort {
 }
 type SheetState =
   /** `pinned`: from Today (MOB-14). */
-  | { readonly kind: 'capture'; readonly listId: string; readonly pinned?: boolean }
+  | {
+      readonly kind: 'capture';
+      readonly listId: string;
+      readonly pinned?: boolean;
+      /** It starts with the camera (MOB-22). */
+      readonly photo?: boolean;
+    }
   | { readonly kind: Picker; readonly task: TaskRow }
   /** For all the selected tasks (MOB-17). */
   | {
@@ -306,12 +314,29 @@ function Main(): ReactElement {
     [say],
   );
 
+  /** A tap on a widget (MOB-22): what it shows, over nothing else. */
+  const fromHomeScreen = useCallback(
+    (what: Extract<Launch, { kind: 'open' }>['what'], id: string): void => {
+      if (what === 'photo') {
+        setSheet({ kind: 'capture', listId: INBOX, photo: true });
+        return;
+      }
+      setSelected(null);
+      setSheet(null);
+      const task = what === 'task' ? workspace.task(id, new Date()) : null;
+      const list = what === 'list' && id !== INBOX && workspace.list(id, new Date());
+      setStack(task ? [{ kind: 'task', key: task.key }] : list ? [{ kind: 'list', id }] : []);
+      if (!task && !list) setTab(what === 'list' ? 'inbox' : 'today');
+    },
+    [workspace],
+  );
+
   // Tapping a reminder's notification opens its task; Later… its times too (REM-04, MOB-08).
   useEffect(() => {
     const look = (): void => {
-      // Another app's share (MOB-03), or the New task shortcut (MOB-02): over whatever is open.
+      // Another app's share (MOB-03), or a widget (MOB-22): over whatever is open.
       const launch = flintSystem.takeLaunch();
-      if (launch?.kind === 'new-task') setSheet({ kind: 'capture', listId: INBOX });
+      if (launch?.kind === 'open') fromHomeScreen(launch.what, launch.id);
       else if (launch?.kind === 'join') setSheet({ kind: 'join', link: launch.link });
       else if (launch) setSheet({ kind: 'share', shared: launch });
       const opened = takeOpenedReminder();
@@ -325,7 +350,7 @@ function Main(): ReactElement {
       if (next === 'active') look();
     });
     return () => state.remove();
-  }, [workspace]);
+  }, [fromHomeScreen, workspace]);
 
   // Just connected: what should sync? (D-161); asked again in Settings until it is answered.
   const { phase } = syncView;
@@ -819,6 +844,10 @@ function Main(): ReactElement {
             }}
           />
         );
+      case 'quick':
+        return <QuickCapture onBack={pop} onButton={() => push({ kind: 'quickButton' })} />;
+      case 'quickButton':
+        return <QuickButton onBack={pop} />;
       case 'links':
         return (
           <LinkPatterns
@@ -941,6 +970,7 @@ function Main(): ReactElement {
                 links={links}
                 snooze={snooze}
                 onLinks={() => push({ kind: 'links' })}
+                onQuick={() => push({ kind: 'quick' })}
                 onSnooze={() => setSheet({ kind: 'snooze' })}
                 onAccount={(key) => setSheet({ kind: 'account', key })}
                 onSpace={(id) => setSheet({ kind: 'space', id })}
@@ -1406,7 +1436,14 @@ function Sheets(props: {
   const { sheet, onSheet, onClose } = props;
   switch (sheet.kind) {
     case 'capture':
-      return <Capture listId={sheet.listId} pinned={sheet.pinned ?? false} onClose={onClose} />;
+      return (
+        <Capture
+          listId={sheet.listId}
+          pinned={sheet.pinned ?? false}
+          photo={sheet.photo ?? false}
+          onClose={onClose}
+        />
+      );
     case 'priority':
       return (
         <PrioritySheet

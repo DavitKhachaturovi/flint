@@ -1,0 +1,62 @@
+<!-- docs/design/tokens.css, under its names: widgets are drawn by Android, not by Flint's code. -->
+<resources>
+  <color name="flint_card">#151619</color>
+  <color name="flint_float">#1B1D20</color>
+  <color name="flint_tile">#1F2124</color>
+  <color name="flint_well">#0E0F11</color>
+  <color name="flint_window">#0D0E10</color>
+  <color name="flint_edge_float">#2A2C30</color>
+  <color name="flint_edge_divider">#1C1E21</color>
+  <color name="flint_checkbox_border">#4A4D52</color>
+  <color name="flint_highlight">#FFFFFF</color>
+  <color name="flint_primary">#ECEDEE</color>
+  <color name="flint_body">#E3E4E6</color>
+  <color name="flint_secondary">#A4A7AB</color>
+  <color name="flint_muted">#8E9196</color>
+  <color name="flint_faint">#75787D</color>
+  <color name="flint_accent">#9AA0AB</color>
+  <color name="flint_low">#55585D</color>
+  <color name="flint_strong_bg">#ECEDEE</color>
+  <color name="flint_strong_fg">#0E0F11</color>
+  <color name="flint_scrim">#8C050607</color>
+
+  <string name="flint_today_about">What you pinned for today. Tick it off right here.</string>
+  <string name="flint_list_about">A list you choose. Tick off, or add to it.</string>
+  <string name="flint_day_about">What rang today, and what is still to come.</string>
+  <string name="flint_write_about">Tap it and write: a task, a note or a photo.</string>
+  <string name="flint_button_about">One tap and you write.</string>
+
+  <style name="FlintQuick" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+    <item name="android:windowIsTranslucent">true</item>
+    <item name="android:windowBackground">@android:color/transparent</item>
+    <item name="android:windowContentOverlay">@null</item>
+    <item name="android:windowAnimationStyle">@null</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+    <item name="android:colorAccent">@color/flint_accent</item>
+    <item name="android:forceDarkAllowed">false</item>
+  </style>
+  <style name="FlintChoose" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+    <item name="android:windowBackground">@color/flint_window</item>
+    <item name="android:forceDarkAllowed">false</item>
+  </style>
+  <style name="FlintRowText">
+    <item name="android:layout_width">match_parent</item>
+    <item name="android:layout_height">wrap_content</item>
+    <item name="android:ellipsize">end</item>
+    <item name="android:maxLines">1</item>
+    <item name="android:textColor">@color/flint_body</item>
+    <item name="android:textSize">15sp</item>
+  </style>
+  <style name="FlintLetter">
+    <item name="android:layout_width">16dp</item>
+    <item name="android:layout_height">16dp</item>
+    <item name="android:layout_marginEnd">6dp</item>
+    <item name="android:background">@drawable/flint_letter</item>
+    <item name="android:gravity">center</item>
+    <item name="android:includeFontPadding">false</item>
+    <item name="android:textColor">@color/flint_highlight</item>
+    <item name="android:textSize">9.5dp</item>
+    <item name="android:textStyle">bold</item>
+  </style>
+</resources>

@@ -1,0 +1,4 @@
+<selector xmlns:android="http://schemas.android.com/apk/res/android" android:enterFadeDuration="150" android:exitFadeDuration="150">
+  <item android:state_checked="true" android:drawable="@drawable/flint_check_on" />
+  <item android:drawable="@drawable/flint_check_off" />
+</selector>

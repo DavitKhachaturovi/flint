@@ -1,0 +1,174 @@
+import { useState, type ReactElement, type ReactNode } from 'react';
+import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { quickCapture } from '../../modules/flint-widgets';
+import { useFlint } from '../flint';
+import { color, font } from '../theme';
+import { Button, IconButton, Switch } from '../ui/parts';
+import { Card, pageStyles, Row } from './Settings';
+
+function Page(props: {
+  readonly title: string;
+  readonly lead: string;
+  readonly onBack: () => void;
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <ScrollView contentContainerStyle={pageStyles.page} showsVerticalScrollIndicator={false}>
+      <View style={pageStyles.header}>
+        <IconButton icon="back" label="Back" size={22} onPress={props.onBack} />
+      </View>
+      <Text accessibilityRole="header" style={pageStyles.title}>
+        {props.title}
+      </Text>
+      <Text style={pageStyles.lead}>{props.lead}</Text>
+      {props.children}
+    </ScrollView>
+  );
+}
+
+/** MOB-23 (mockup 26): every way to the small window to write in, each with what to do for it. */
+export function QuickCapture(props: {
+  readonly onButton: () => void;
+  readonly onBack: () => void;
+}): ReactElement {
+  const { say } = useFlint();
+  const [locked, setLocked] = useState(quickCapture.mayWriteLocked);
+  const addTile = (): void =>
+    void quickCapture.addTile().then(
+      (asked) => {
+        if (!asked)
+          say('Swipe down twice from the top, tap the pencil, and drag “Flint quick note” in');
+      },
+      () => say('The tile couldn’t be added'),
+    );
+  const addBar = (): void => {
+    if (!quickCapture.addBar())
+      say('Hold an empty place on the home screen, tap Widgets, and choose Flint');
+  };
+  return (
+    <Page
+      title="Quick capture"
+      lead="A small window to write a task or a note in, over whatever you are doing."
+      onBack={props.onBack}
+    >
+      <Card label="Ways to open it">
+        <Row
+          first
+          icon="phone"
+          title={quickCapture.samsung ? 'Side button' : 'A button or gesture'}
+          detail={
+            quickCapture.samsung
+              ? 'Press twice. Three steps in Samsung’s settings, shown here.'
+              : 'If your phone lets you choose what one opens.'
+          }
+          onPress={props.onButton}
+        />
+        <Row
+          icon="tile"
+          title="Quick Settings tile"
+          detail="Swipe down from the top, tap Flint. A locked phone asks to be unlocked first."
+        >
+          <Button size="small" label="Add" onPress={addTile} />
+        </Row>
+        <Row icon="plus" title="Home screen" detail="The write bar, or hold Flint’s icon.">
+          <Button size="small" label="Add" onPress={addBar} />
+        </Row>
+      </Card>
+      <Card label="On the lock screen">
+        <Row
+          first
+          icon="lock"
+          title="Write without unlocking"
+          detail="Only an empty field. Your lists stay closed until you unlock."
+        >
+          <Switch
+            label="Write without unlocking"
+            on={locked}
+            onChange={(on) => {
+              setLocked(on);
+              quickCapture.setMayWriteLocked(on);
+            }}
+          />
+        </Row>
+      </Card>
+    </Page>
+  );
+}
+
+const STEPS = quickCapture.samsung
+  ? [
+      'In your phone’s settings, open Advanced features, then Side button, then Double press.',
+      'Choose Apps, and in its list “Flint quick note”. On some phones it is called Open app.',
+    ]
+  : [
+      'Look in your phone’s settings for its button or gesture: on a Pixel it is Gestures, Quick Tap.',
+      'Have it open an app, and choose “Flint quick note”.',
+    ];
+
+/** What Flint can't do itself: no app may change what a phone's button opens. */
+export function QuickButton(props: { readonly onBack: () => void }): ReactElement {
+  const { say } = useFlint();
+  const [listed, setListed] = useState(quickCapture.isListed);
+  return (
+    <Page
+      title={quickCapture.samsung ? 'Side button' : 'A button or gesture'}
+      lead="Only you can change what your phone’s button opens, once, in the phone’s own settings."
+      onBack={props.onBack}
+    >
+      <Card label="Three steps">
+        <Row
+          first
+          mark={<Text style={styles.step}>1</Text>}
+          title="Show “Flint quick note” as an app"
+          detail="A second icon beside Flint’s, for the button to open."
+        >
+          <Switch
+            label="Show “Flint quick note” as an app"
+            on={listed}
+            onChange={(on) => {
+              setListed(on);
+              quickCapture.setListed(on);
+            }}
+          />
+        </Row>
+        {STEPS.map((step, index) => (
+          <Row key={step} mark={<Text style={styles.step}>{index + 2}</Text>} title={step} />
+        ))}
+        <View style={styles.button}>
+          <Button
+            label="Open the phone’s settings"
+            primary
+            disabled={!listed}
+            onPress={() => {
+              if (Platform.OS === 'android')
+                Linking.sendIntent('android.settings.SETTINGS').catch(() =>
+                  say('The phone’s settings couldn’t be opened'),
+                );
+            }}
+          />
+        </View>
+      </Card>
+      {quickCapture.samsung && (
+        <Card label="Also on the lock screen">
+          <Row
+            first
+            icon="lock"
+            title="One of its two corner icons"
+            detail="Hold the lock screen, tap a corner’s icon, and choose “Flint quick note”."
+          />
+        </Card>
+      )}
+    </Page>
+  );
+}
+
+const styles = StyleSheet.create({
+  step: {
+    width: 20,
+    textAlign: 'center',
+    fontFamily: font.mono,
+    fontSize: 14,
+    color: color.accent,
+  },
+  button: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 16 },
+});

@@ -1,6 +1,6 @@
 /**
  * What Flint asks of Android around its lists (docs/05 §8): photos and files (MOB-09), shares and
- * the New task shortcut (MOB-02, MOB-03), Export (MOB-12). Fonts are registered as it starts (D-60).
+ * what the home screen opens (MOB-03, MOB-22), Export (MOB-12). Fonts are registered as it starts (D-60).
  */
 import { requireNativeModule } from 'expo';
 
@@ -18,7 +18,12 @@ export interface AddedFile extends OfferedFile {
 }
 
 export type Launch =
-  | { readonly kind: 'new-task' }
+  /** A widget: Today, a list or a task by its ID, or the camera for a new task (MOB-22). */
+  | {
+      readonly kind: 'open';
+      readonly what: 'today' | 'list' | 'task' | 'photo';
+      readonly id: string;
+    }
   /** An invite link was tapped; not checked yet (SPACE-06). */
   | { readonly kind: 'join'; readonly link: string }
   | {

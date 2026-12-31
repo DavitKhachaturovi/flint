@@ -54,6 +54,7 @@ const LINES = {
   camera: ['M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z'],
   file: ['M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z', 'M14 3v6h6'],
   phone: ['M11 18h2'],
+  tile: ['M16.5 13.5v6M13.5 16.5h6'],
   cloud: ['M7 18.5a4.5 4.5 0 0 1-.5-8.97A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 10Z'],
   cloudOk: [
     'M7 18.5a4.5 4.5 0 0 1-.5-8.97A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 10Z',
@@ -144,6 +145,11 @@ export function Icon(props: {
       {name === 'checklist' && <Rect x={4} y={4} width={16} height={16} rx={4} />}
       {name === 'subtasks' &&
         [4, 13.5].map((y) => <Rect key={y} x={3} y={y} width={6.5} height={6.5} rx={1.8} />)}
+      {name === 'tile' &&
+        (['4 4', '13 4', '4 13'] as const).map((at) => {
+          const [x, y] = at.split(' ');
+          return <Rect key={at} x={x} y={y} width={7} height={7} rx={2} />;
+        })}
       {name === 'phone' && <Rect x={6} y={2} width={12} height={20} rx={3} />}
       {name === 'camera' && <Circle cx={12} cy={13} r={3.4} />}
       {name === 'bullets' &&

@@ -31,8 +31,9 @@ import { flintSystem } from '../../modules/flint-system';
 import { appState, saveAppState } from '../app-state';
 import { useFlint } from '../flint';
 import { syncReminders } from '../reminders';
+import { showNow } from '../widgets';
 import { color, duration, font, radius, shadow, size } from '../theme';
-import { Icon } from '../ui/icons';
+import { Icon, type IconName } from '../ui/icons';
 import { Reveal, Rows } from '../ui/presence';
 import { Button, IconButton, Label, Switch } from '../ui/parts';
 import { mobileChoice, SyncCard } from './Sync';
@@ -45,8 +46,11 @@ import type { LinkSettings } from '../note/NoteEditorDom';
 const VERSION = Constants.expoConfig?.version ?? '';
 const SITE = 'https://flintnotes.app';
 
-function Row(props: {
+export function Row(props: {
   readonly title: string;
+  readonly icon?: IconName;
+  /** In the icon's place. */
+  readonly mark?: ReactNode;
   readonly detail?: string;
   readonly first?: boolean;
   readonly onPress?: () => void;
@@ -56,6 +60,8 @@ function Row(props: {
 }): ReactElement {
   const content = (
     <>
+      {props.icon && <Icon name={props.icon} size={20} color={color.textSecondary} />}
+      {props.mark}
       <View style={styles.words}>
         <Text style={styles.body}>{props.title}</Text>
         {props.detail !== undefined && <Text style={styles.small}>{props.detail}</Text>}
@@ -81,7 +87,10 @@ function Row(props: {
   );
 }
 
-function Card(props: { readonly label: string; readonly children: ReactNode }): ReactElement {
+export function Card(props: {
+  readonly label: string;
+  readonly children: ReactNode;
+}): ReactElement {
   return (
     <>
       <View style={styles.label}>
@@ -173,6 +182,7 @@ export function Settings(props: {
   readonly onSpace: (id: string) => void;
   readonly onMobile: () => void;
   readonly onLinks: () => void;
+  readonly onQuick: () => void;
   readonly links: LinkSettings;
   readonly snooze: number;
 }): ReactElement {
@@ -264,7 +274,10 @@ export function Settings(props: {
         <Row first title="Snooze for" bare onPress={props.onSnooze}>
           <Text style={[styles.value, styles.mono]}>{props.snooze} min</Text>
         </Row>
-        <Row title="Hide the task’s text" detail="A notification says only “Flint reminder”">
+        <Row
+          title="Hide the task’s text"
+          detail="A notification says only “Flint reminder”, a widget only how many tasks are left"
+        >
           <Switch
             label="Hide the task’s text"
             on={hidden}
@@ -272,6 +285,7 @@ export function Settings(props: {
               setHidden(on);
               saveAppState({ hideReminderText: on });
               syncReminders(workspace, syncView.email, new Date());
+              showNow(workspace);
             }}
           />
         </Row>
@@ -312,7 +326,13 @@ export function Settings(props: {
       </Card>
 
       <Card label="Writing">
-        <Row first title="Link patterns" onPress={props.onLinks}>
+        <Row
+          first
+          title="Quick capture"
+          detail="From a button, the home screen or the lock screen"
+          onPress={props.onQuick}
+        />
+        <Row title="Link patterns" onPress={props.onLinks}>
           <Text style={styles.value}>{props.links.patterns.length}</Text>
         </Row>
       </Card>
@@ -518,7 +538,8 @@ export function LinkPatterns(props: {
   );
 }
 
-const styles = StyleSheet.create({
+/** A page's own parts, for the pages that open from here. */
+export const pageStyles = StyleSheet.create({
   page: { paddingBottom: 90 },
   header: { flexDirection: 'row', paddingHorizontal: 4, paddingTop: 10 },
   title: {
@@ -538,6 +559,10 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     color: color.textMuted,
   },
+});
+
+const styles = StyleSheet.create({
+  ...pageStyles,
   label: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 8 },
   sync: { marginHorizontal: 16 },
   card: {

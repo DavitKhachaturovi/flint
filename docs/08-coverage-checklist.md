@@ -1501,3 +1501,14 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 2 | The ready update stays installable while a newer one downloads, and after a failed download | APP-06 · Built | 05 §5, D-225, `kept-installer.test.ts` |
 | 3 | The automatic checks go on while an update is ready; one "Update ready" toast a session | APP-06 · Built (Proposed) | 02, D-225, `updates.test.ts` |
 | 4 | Motion: the status line fades when what it says changes (not on every percent), Check for updates dims | UI-10 · Built | D-89, `motion.spec.ts` |
+
+## After Android 1.5.0: the home screen (D-230)
+
+| # | Item | ID · status | Where |
+|---|---|---|---|
+| 1 | Five widgets: Today, one list, the day's reminders, the write bar, New task | MOB-22 · Built | 02, 09 §12, D-230, mockup 26, `outbox.test.ts` |
+| 2 | What is ticked or written there is saved once, by Flint, also after it was stopped | MOB-22, MOB-23 · Built | 05 §8, D-230, `outbox.test.ts` |
+| 3 | Never a note's text; nothing of the tasks when their text is hidden | MOB-22, NOTE-11, REM-10 · Built | 02, D-216, `outbox.test.ts` |
+| 4 | The small window, from the icon, the tile, the widgets and a phone's button | MOB-23 · Built | 02, 05 §8, D-230 |
+| 5 | On the lock screen only an empty field; a switch turns it off | MOB-23 · Built | 02, D-230 |
+| 6 | Settings → Quick capture, with the steps for the side button | MOB-23 · Built | 02, D-230 |
