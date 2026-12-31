@@ -1707,6 +1707,11 @@ async function start(): Promise<void> {
     if (how === undefined) return null;
     return spaceWork(() => spaceHub?.leave(space, how));
   });
+  ipcMain.handle(Channels.mainSpaceRename, async (event, space: unknown, name: unknown) => {
+    if (!owns(event.sender) || !spaceHub || typeof space !== 'string') return null;
+    if (typeof name !== 'string' || name.length > 200) return null;
+    return spaceWork(() => spaceHub?.rename(space, name));
+  });
   ipcMain.handle(
     Channels.mainSpaceRemovePerson,
     async (event, space: unknown, address: unknown) => {

@@ -160,11 +160,13 @@ type SheetState =
   /** An invite link that opened Flint, or (null) one to paste (SPACE-06). */
   | { readonly kind: 'join'; readonly link: string | null }
   /** Null: another one (SPACE-10). */
-  | { readonly kind: 'account'; readonly key: string | null }
+  /** `host`: a space that is waiting for it (`hostSpace`). */
+  | { readonly kind: 'account'; readonly key: string | null; readonly host?: string }
   | { readonly kind: 'space'; readonly id: string }
   | { readonly kind: 'leaveSpace'; readonly id: string; readonly keep?: LeaveKeep }
   /** An account for a space that is only here (SPACE-05, SPACE-08). */
-  | { readonly kind: 'hostSpace'; readonly id: string }
+  | { readonly kind: 'hostSpace'; readonly id: string; readonly account?: string }
+  | { readonly kind: 'renameSpace'; readonly id: string }
   /** People were invited: the link goes out next. */
   | { readonly kind: 'sendInvite'; readonly invited: Invited }
   /** What syncs on mobile data (D-224 Q3). */
@@ -210,7 +212,7 @@ function Problem(props: { readonly message: string }): ReactElement {
 }
 
 function Main(): ReactElement {
-  const { workspace, sync, syncView, now, act, say, space } = useFlint();
+  const { workspace, sync, syncView, now, act, say, space, showSpace } = useFlint();
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<Tab>(() => appState().tab ?? 'today');
   const [stack, setStack] = useState<readonly Route[]>([]);
@@ -622,9 +624,24 @@ function Main(): ReactElement {
   // Another note, or none: find's bar was the last one's.
   const sessionId = session?.id;
   useEffect(() => setFinding(false), [sessionId]);
+  /** A quick note written while a space is on screen: it is in your own notes, not there. */
+  const quickAway = useRef<string | null>(null);
   const leaveNote = (): void => {
     pop();
-    if (top?.kind === 'note') void workspace.dropEmptyQuick(noteIds.current.get(top.id) ?? top.id);
+    if (top?.kind !== 'note') return;
+    const id = noteIds.current.get(top.id) ?? top.id;
+    const away = quickAway.current === top.id;
+    quickAway.current = null;
+    void workspace.dropEmptyQuick(id).then(() => {
+      if (!away || !workspace.has(id)) return;
+      say('Your quick note is in Personal', {
+        label: 'Show',
+        run: () => {
+          showSpace(PERSONAL_SPACE);
+          choose('notes');
+        },
+      });
+    });
   };
   const captureInto = top?.kind === 'list' ? top.id : INBOX;
   const canCapture = top === undefined || top.kind === 'list';
@@ -643,10 +660,14 @@ function Main(): ReactElement {
   });
   const openSync = (): void => setSheet({ kind: 'sync' });
   const listsSync = (): void => (syncView.phase === 'disconnected' ? openSettings() : openSync());
+  /** Lists or Notes show a space, not your own. */
+  const inSpace = space !== PERSONAL_SPACE && (tab === 'lists' || tab === 'notes');
   /** + on Notes: a quick note straight away, the cursor in it (MOB-18, NOTE-08). */
   const writeNote = (): void =>
     void act((flint, at) => flint.newQuickNote(at), { quiet: true }).then((done) => {
-      if (done) openList({ id: done.listId, mode: 'note' });
+      if (!done) return;
+      if (inSpace) quickAway.current = done.listId;
+      openList({ id: done.listId, mode: 'note' });
     });
   const make = (kind: Making): void => {
     setAdding(false);
@@ -977,7 +998,13 @@ function Main(): ReactElement {
         />
       </Come>
       <Lifted bottom={addBottom} over={bottom + UNDO_HEIGHT + 18}>
-        <AddMenu on={adding} foot={ADD_SIZE + 14} onMake={make} onClose={closeAdding} />
+        <AddMenu
+          on={adding}
+          inSpace={inSpace}
+          foot={ADD_SIZE + 14}
+          onMake={make}
+          onClose={closeAdding}
+        />
       </Lifted>
       <Lifted bottom={addBottom} over={bottom + UNDO_HEIGHT + 18}>
         <Come on={canCapture && !selecting} way="pop">
@@ -1355,7 +1382,7 @@ function Sheets(props: {
   /** A task was deleted or became a note: its own screens close. */
   readonly onTaskGone: (key: string) => void;
 }): ReactElement {
-  const { act, workspace, now, say, sync, syncView, space, moves } = useFlint();
+  const { act, workspace, now, say, sync, syncView, space, spaces, moves } = useFlint();
   /** One list, note or group on or off (SYNC-01); nothing while Drive isn't connected. */
   const deleteText = useDeleteText();
   const syncChoice = (
@@ -1971,7 +1998,21 @@ function Sheets(props: {
         />
       );
     case 'account':
-      return <AccountSheet account={sheet.key} onClose={onClose} />;
+      return (
+        <AccountSheet
+          account={sheet.key}
+          onClose={
+            sheet.host === undefined
+              ? onClose
+              : () => onSheet({ kind: 'hostSpace', id: sheet.host ?? '' })
+          }
+          onAdded={
+            sheet.host === undefined
+              ? undefined
+              : (account) => onSheet({ kind: 'hostSpace', id: sheet.host ?? '', account })
+          }
+        />
+      );
     case 'space':
       return (
         <SpaceSheet
@@ -1984,6 +2025,27 @@ function Sheets(props: {
             props.onRoute({ kind: 'invite', id: sheet.id });
           }}
           onHost={() => onSheet({ kind: 'hostSpace', id: sheet.id })}
+          onRename={() => onSheet({ kind: 'renameSpace', id: sheet.id })}
+        />
+      );
+    case 'renameSpace':
+      return (
+        <NameSheet
+          title="Rename the space"
+          onClose={onClose}
+          field={{
+            icon: 'folder',
+            name: spaces.view.find(({ id }) => id === sheet.id)?.name ?? '',
+            placeholder: 'Space name',
+            action: 'Rename',
+            problem: (name) => spaces.nameProblem(name, sheet.id),
+            onDone: (name) => {
+              onClose();
+              spaces.rename(sheet.id, name).catch((error: unknown) => {
+                say(error instanceof Error ? error.message : 'It couldn’t be renamed');
+              });
+            },
+          }}
         />
       );
     case 'leaveSpace':
@@ -1993,7 +2055,8 @@ function Sheets(props: {
         <HostSheet
           id={sheet.id}
           onClose={onClose}
-          onAccount={() => onSheet({ kind: 'account', key: null })}
+          account={sheet.account}
+          onAccount={() => onSheet({ kind: 'account', key: null, host: sheet.id })}
           onAgain={(before) => props.onRoute({ kind: 'invite', id: sheet.id, before })}
         />
       );

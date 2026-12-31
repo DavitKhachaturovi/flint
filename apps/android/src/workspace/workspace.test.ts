@@ -371,6 +371,18 @@ describe('several tasks at once (TASK-07, MOB-17)', () => {
   const openList = (more: Record<string, string> = {}): ReturnType<typeof open> =>
     open({ 'Unicorn.md': LIST, ...more });
 
+  it('undo puts a list’s only open task back as it was, its blank lines too (docs/06 §0)', async () => {
+    const only = `${head('onl1')}Some words.\n\n- [ ] The one [id:: on11]\n\n## Completed\n- [x] Old [completion:: 2026-03-09T10:00] [id:: on12]\n`;
+    const { flint, text } = await open({ 'Only.md': only });
+    await flint.deleteTask('on11', NOW);
+    expect(text('Only.md')).not.toContain('The one');
+    await flint.undo(NOW);
+    expect(text('Only.md')).toBe(only);
+    await flint.setDone('on11', true, NOW);
+    await flint.undo(NOW);
+    expect(text('Only.md')).toBe(only);
+  });
+
   it('moves them together, in their order, subtasks with them; one undo', async () => {
     const { flint, text } = await openList({
       'Infra.md': `${head('inf1')}- [ ] Old one [id:: ii11]\n`,
@@ -810,6 +822,20 @@ describe('what is added, shared and looked for (MOB-03, MOB-09, MOB-11)', () => 
     expect(flint.search('bounces').tasks).toMatchObject([{ id: 'aa11' }]);
     expect(flint.search('UNI').lists).toMatchObject([{ id: 'uni1' }]);
     expect(flint.search('  ')).toMatchObject({ lists: [], tasks: [], notes: [] });
+  });
+
+  it('cleans up a space’s attachments too, by what that space mentions (D-229)', async () => {
+    const space = (file: string): string => `Spaces/Home/${file}`;
+    const { files, flint } = await open({
+      [space('.flint/space.json')]: '{"flint":1,"id":"s-home1","name":"Home"}',
+      [space('Plan.md')]: `${head('pln2', 'note')}![](attachments/tiles.png)\n`,
+      [space('attachments/tiles.png')]: 'x',
+      [space('attachments/old.png')]: 'x',
+      // Named only in your own note: that is another folder's.
+      'Mine.md': `${head('min1', 'note')}![](attachments/old.png)\n`,
+    });
+    expect(await flint.cleanAttachments(NOW, [])).toEqual(['old.png']);
+    expect(files.texts.has(space('attachments/tiles.png'))).toBe(true);
   });
 
   it('deletes only attachments nothing mentions, over a day old (MEDIA-04)', async () => {

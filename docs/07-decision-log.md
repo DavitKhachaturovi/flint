@@ -2204,3 +2204,11 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Keep as my own space:** when someone stops sharing a space with you, and in Leave, its copy can stay a space of yours, only on this device: before, it was Personal, sharing it again, or Trash. **So a space can change its kind in every direction:** only here → your devices (Sync…, Turn on sync) → with people (invite) → your devices (remove them) → only here (Leave, keep it; its files at the provider go to the trash there).
 - **It gets a new ID:** the shared space under the old one can be joined again beside it, and nothing you add to your own reaches the others. Its lists, tasks, pins and reminders stay as they are; the lists keep their IDs. Your other devices keep their own copies of the ended one.
 - **Join with an invite link** fills in what is on the clipboard only for an invite that wasn't opened since Flint started and whose space isn't here already; it is selected, so that pasting replaces it.
+
+### D-229 — Small fixes around spaces, before 1.16.0 and Android 1.5.0 (SPACE-08, SPACE-11, MEDIA-04, NOTE-08)
+
+- **Date:** 1 Jan 2027 · **Status:** Decided (Davit's list, from trying D-227 and D-228); details Proposed. PC and phone.
+- **A space can be renamed,** in both apps, by anyone in it: the name was already part of what syncs (`space.json`), only nothing changed it.
+- **On the phone:** an account just added is the one chosen, as on the PC; a space's row counts its open conflicts; its leftover attachments are cleaned up.
+- **Quick notes made while a space is shown** stay in Personal (SPACE-01) and stay in the + menu, which says so; after writing one, "Your quick note is in Personal" with Show. **Not chosen:** quick notes in spaces (they would be shared with everyone in it, for something jotted down), and taking the entry away.
+- **Faults fixed (docs/06 §0):** the letter that wasn't saved, the blank line after Undo on the phone, a list's name of 198 to 200 characters in a space. **An older Flint still stops syncing a space with such a name** until it is updated.

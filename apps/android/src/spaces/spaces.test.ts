@@ -290,6 +290,44 @@ describe('spaces on the phone (SPACE-11, D-224)', () => {
     ]);
   });
 
+  it('gives a space a new name for everyone, from any device (D-229)', async () => {
+    const { cloud, pc, linked } = await home([SAM]);
+    const phone = await linked('PHONE', ALEX);
+    const sam = await linked('SAM', SAM);
+    await settle(pc, phone, sam);
+    expect(phone.spaces.nameProblem('Home', 's-home1')).toBeNull();
+    expect(phone.spaces.nameProblem('personal', 's-home1')).not.toBeNull();
+    await expect(phone.spaces.rename('s-home1', '  ')).rejects.toThrow();
+    await phone.spaces.rename('s-home1', 'Flat');
+    await settle(phone, pc, sam);
+    const names = (): (string | undefined)[] =>
+      [phone, pc, sam].map((device) => device.spaces.view[0]?.name);
+    expect(names()).toEqual(['Flat', 'Flat', 'Flat']);
+    // Somebody else renames it back, and a new device sees that name.
+    await sam.spaces.rename('s-home1', 'House');
+    await settle(sam, phone, pc);
+    expect(names()).toEqual(['House', 'House', 'House']);
+    expect(phone.names()).toEqual(['Groceries']);
+    const tablet = await Device.open('TABLET', cloud);
+    expect(tablet.spaces.offers.map(({ name }) => name)).toEqual(['House']);
+  });
+
+  it('counts the conflicts in a space (D-229)', async () => {
+    const { pc } = await home();
+    expect(pc.spaces.view[0]?.conflicts).toBe(0);
+    pc.kept.flint.set(
+      'Spaces/Home/Plan.md',
+      list(
+        'pln1',
+        'Walls\n\n> [!conflict] Also changed on ALEX-PC, 10 Mar 12:00 (the line above is PHONE’s)\n> White\n',
+        'note',
+      ),
+    );
+    const again = await Device.open('PC', (await home()).cloud, ALEX, pc.kept);
+    expect(again.spaces.view[0]?.conflicts).toBe(1);
+    expect([...again.spaces.conflicts]).toEqual(['pln1']);
+  });
+
   it('leaves a list alone while it is typed in, and takes both changes after', async () => {
     const { cloud, pc } = await home();
     const phone = await Device.open('PHONE', cloud);

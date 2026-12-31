@@ -601,6 +601,15 @@ export const main = {
       { ok: true; space?: string } | { ok: false; problem: string } | null
     >;
   },
+  /** D-229: a space's new name, for everyone in it. */
+  spaceRename(
+    space: string,
+    name: string,
+  ): Promise<{ ok: true } | { ok: false; problem: string } | null> {
+    return invoke(Channels.mainSpaceRename, space, name) as Promise<
+      { ok: true } | { ok: false; problem: string } | null
+    >;
+  },
   /** SPACE-05: Remove from space: that person's access taken away. */
   spaceRemovePerson(
     space: string,

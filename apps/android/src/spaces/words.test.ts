@@ -10,6 +10,7 @@ const space = (change: Partial<SpaceView> = {}): SpaceView => ({
   members: [],
   owned: false,
   ended: null,
+  conflicts: 0,
   status: { space: 'home', phase: 'synced', problem: null, lastSync: 1_000 },
   ...change,
 });

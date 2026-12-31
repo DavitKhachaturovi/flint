@@ -34,6 +34,13 @@ const archiveWith = (...names: string[]): Uint8Array =>
   );
 
 describe('.flintspace (D-190 Q8, Q11)', () => {
+  it('takes a list whose name is as long as any may be (200), and none longer', () => {
+    const long = 'a'.repeat(200);
+    expect(readSpaceArchive(archiveWith(`${long}.md`), codec).lists.has(long)).toBe(true);
+    expect(problem(archiveWith(`${long}a.md`))).toBe('bad-name');
+    expect(problem(archiveWith('GROCER~1.md'))).toBe('bad-name');
+  });
+
   it('writes and reads back: bookkeeping and lists', () => {
     const archive: SpaceArchive = {
       lists: new Map([

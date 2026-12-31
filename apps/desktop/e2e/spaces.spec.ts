@@ -462,12 +462,25 @@ test('S3c: Sam ends Book club: it stays here, not syncing, with the notice; kept
   await expect(main.locator('.space-ended')).toHaveCount(0);
   await expect(switcherName()).toHaveText('Book club');
   await expect(main.locator('.space-body .nav', { hasText: 'Reading' })).toBeVisible();
-  await typeInPalette(main, 'Remove “Book club”');
-  await main.locator('.palette-item', { hasText: 'Remove “Book club”' }).first().click();
+  // D-229: renamed from Ctrl+K, in Space settings.
+  await typeInPalette(main, 'Rename “Book club”');
+  await main.locator('.palette-item', { hasText: 'Rename “Book club”' }).first().click();
+  const name = main.locator('#space-rename');
+  await expect(name).toHaveValue('Book club');
+  await name.fill('Personal');
+  await name.press('Enter');
+  await expect(main.locator('.space-problem')).toHaveText('A space with that name exists');
+  await name.fill('Old books');
+  await name.press('Enter');
+  await expect(main.locator('.toast', { hasText: 'Renamed to Old books' })).toBeVisible();
+  await expect(name).toHaveCount(0);
+  await expect(switcherName()).toHaveText('Old books');
+  await typeInPalette(main, 'Remove “Old books”');
+  await main.locator('.palette-item', { hasText: 'Remove “Old books”' }).first().click();
   const remove = main.locator('.space-dialog', { hasText: 'Your copy on this PC' });
   await remove.locator('.space-leave-choice', { hasText: 'Move its lists to Personal' }).click();
   await expect(
-    main.locator('.toast', { hasText: 'Book club’s lists are in Personal' }),
+    main.locator('.toast', { hasText: 'Old books’s lists are in Personal' }),
   ).toBeVisible();
   await expect(switcherName()).toHaveText('Personal');
   await expect(main.locator('.space-body .nav', { hasText: 'Reading' })).toBeVisible();

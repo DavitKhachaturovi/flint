@@ -136,6 +136,21 @@ describe('what was typed and what the file has (D-200)', () => {
     );
   });
 
+  it('a letter typed again after another device wrote the very text without it is saved', () => {
+    const ledger = new SavedText('Hello', { now: () => 0 });
+    ledger.typed('Helloa');
+    ledger.save();
+    ledger.saved('Helloa', true);
+    // The other device's "Hello" comes while it is just what is typed here too.
+    ledger.typed('Hello');
+    expect(ledger.judge('Hello', calm)).toBe('same');
+    ledger.typed('Helloa');
+    expect(ledger.unsaved).toBe(true);
+    expect(ledger.save()).toBe('Hello');
+    ledger.saved('Helloa', true);
+    expect(ledger.unsaved).toBe(false);
+  });
+
   it('a letter taken back as its save returns stays taken back', () => {
     const d = desk('Hello abc');
     d.type('Hello abcd');

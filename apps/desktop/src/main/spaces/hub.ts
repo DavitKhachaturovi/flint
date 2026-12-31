@@ -943,6 +943,20 @@ export class SpaceHub {
     return workspace.removeSpace(space, now);
   }
 
+  /** A new name, for everyone in it (D-229). */
+  async rename(
+    space: string,
+    name: string,
+  ): Promise<{ ok: true } | { ok: false; problem: string }> {
+    const renamed = await this.options.workspace().renameSpace(space, name);
+    if (!renamed.ok) return renamed;
+    // (Had it another name here, that one is over; after the file, or its number would go to all.)
+    await this.data(space).writeSharedName(null);
+    this.options.onChange();
+    void this.service.request(space);
+    return { ok: true };
+  }
+
   /** Remove from space (SPACE-05): that person's access taken away; their copy stays with them. */
   async removePerson(
     space: string,

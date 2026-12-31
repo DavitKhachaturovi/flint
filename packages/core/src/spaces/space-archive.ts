@@ -7,7 +7,7 @@
  * (no folders, no `..`, no absolute paths, nothing starting with a dot, no two names Windows would
  * see as one); text in UTF-8; `space.json` present. A file failing any check isn't applied at all.
  */
-import { isSafeFileName, nameTaken } from './untrusted-names.js';
+import { isSafeListFile, nameTaken } from './untrusted-names.js';
 import { encodeUtf8 } from '../sync/utf8.js';
 import { readZip, strictUtf8, writeZip, ZipError, type ZipCodec, type ZipProblem } from './zip.js';
 
@@ -56,8 +56,7 @@ function listName(entry: string): string | null {
   if (!entry.endsWith('.md')) return null;
   const name = entry.slice(0, -3);
   // The file's name and the list's (no trailing space or dot before `.md` either).
-  if (!isSafeFileName(entry) || !isSafeFileName(name) || name.startsWith(MOVING_PREFIX))
-    return null;
+  if (!isSafeListFile(name) || name.startsWith(MOVING_PREFIX)) return null;
   return name;
 }
 

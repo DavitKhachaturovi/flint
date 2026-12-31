@@ -43,7 +43,7 @@ export function ListLines(props: {
   readonly selected: ReadonlySet<string> | null;
   readonly onSelect: (ids: ReadonlySet<string>) => void;
 }): ReactElement {
-  const { workspace, act, now, syncView, space } = useFlint();
+  const { workspace, act, now, syncView, spaces, space } = useFlint();
   const { kind, sort, selected } = props;
   const editing = selected !== null;
   const [folded, setFolded] = useState<readonly string[]>(() => appState().folded ?? []);
@@ -177,7 +177,7 @@ export function ListLines(props: {
           {kind === 'note' && !list.locked && <FirstLine list={list} />}
         </View>
         {words !== null && <Text style={styles.where}>{words}</Text>}
-        {syncView.conflicts[list.id] !== undefined && (
+        {(syncView.conflicts[list.id] !== undefined || spaces.conflicts.has(list.id)) && (
           <Icon name="cloudAlert" size={18} color={color.textHighlight} />
         )}
         {kind === 'note' ? (

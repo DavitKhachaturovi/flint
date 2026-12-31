@@ -1513,6 +1513,8 @@ export function LeaveDialog(props: {
  */
 export function SpaceSettingsDialog(props: {
   readonly space: SpaceView;
+  /** D-229: a new name, for everyone in it; what is wrong with it, or null. */
+  readonly onRename: (name: string) => Promise<string | null>;
   readonly onRemovePerson: (address: string) => Promise<string | null>;
   /** D-190 Q12, Q26: Agents can change "<space>". */
   readonly onAgents: (canChange: boolean) => void;
@@ -1522,6 +1524,15 @@ export function SpaceSettingsDialog(props: {
   const { space } = props;
   const [asking, setAsking] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [name, setName] = useState(space.name);
+  const renamed = name.trim() !== '' && name.trim() !== space.name;
+  const rename = (close: () => void): void => {
+    if (renamed)
+      void props.onRename(name).then((wrong) => {
+        if (wrong === null) close();
+        else setProblem(wrong);
+      });
+  };
   const sharing = space.kind === 'people' && !space.ended;
   const where =
     space.kind === 'local'
@@ -1539,6 +1550,32 @@ export function SpaceSettingsDialog(props: {
               <span className="space-dialog-title">{space.name}</span>
               <span className="space-dialog-sub">{where}</span>
             </div>
+          </div>
+          <label className="space-section-label" htmlFor="space-rename">
+            Name
+          </label>
+          <div className="space-rename">
+            <input
+              id="space-rename"
+              className="space-field"
+              value={name}
+              maxLength={60}
+              onChange={(event) => {
+                setName(event.target.value);
+                setProblem(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') rename(close);
+              }}
+            />
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={!renamed}
+              onClick={() => rename(close)}
+            >
+              Rename
+            </button>
           </div>
           {sharing && (
             <>

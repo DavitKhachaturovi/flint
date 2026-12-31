@@ -74,6 +74,7 @@ export const Channels = {
   mainSpaceClipboardLink: 'main:space-clipboard-link',
   /** S3c (SPACE-08, D-190 Q13, Q14): Leave (your copy to Personal or Trash), Remove, Share again. */
   mainSpaceLeave: 'main:space-leave',
+  mainSpaceRename: 'main:space-rename',
   mainSpaceRemovePerson: 'main:space-remove-person',
   mainSpaceShareAgain: 'main:space-share-again',
   /** D-190 Q12 (S3c): Space settings' "Agents can change <space>". */

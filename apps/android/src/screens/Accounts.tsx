@@ -52,6 +52,8 @@ const Fact = (props: { readonly icon: IconName; readonly text: string }): ReactE
 export function AccountSheet(props: {
   readonly account: string | null;
   readonly onClose: () => void;
+  /** Another one was added; else the sheet only closes. */
+  readonly onAdded?: ((key: string) => void) | undefined;
 }): ReactElement {
   const { accounts, spaces } = useFlint();
   const { onClose } = props;
@@ -64,7 +66,16 @@ export function AccountSheet(props: {
       <Pressable
         accessibilityRole="button"
         disabled={busy}
-        onPress={() => run(() => accounts.add(provider), onClose)}
+        onPress={() => {
+          let added: string | null = null;
+          run(
+            async () => void (added = await accounts.add(provider)),
+            () => {
+              if (added !== null && props.onAdded) props.onAdded(added);
+              else onClose();
+            },
+          );
+        }}
         style={({ pressed }) => [styles.choice, (pressed || busy) && styles.pressed]}
       >
         <Icon name="cloud" size={20} color={color.textHeadingSoft} />
@@ -178,6 +189,7 @@ export function SpaceSheet(props: {
   readonly onShow: () => void;
   readonly onLeave: () => void;
   readonly onInvite: () => void;
+  readonly onRename: () => void;
   /** Starts to sync, or is shared again (`HostSheet`). */
   readonly onHost: () => void;
 }): ReactElement | null {
@@ -303,6 +315,7 @@ export function SpaceSheet(props: {
             onPress={() => run(() => accounts.turnOn(account))}
           />
         )}
+      <Button label="Rename…" onPress={props.onRename} />
       <Button label={leaveLabel(space)} onPress={props.onLeave} />
     </Sheet>
   );

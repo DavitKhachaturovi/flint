@@ -1,6 +1,6 @@
 import { readAccountKey } from '@flint/core/space-sync';
 import { inviteEmail, SpaceStoreError } from '@flint/core/spaces';
-import { useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import {
   KeyboardAvoidingView,
   Pressable,
@@ -25,6 +25,7 @@ import { Icon, type IconName } from '../ui/icons';
 import { Button, IconButton, Label } from '../ui/parts';
 import { Come, Reveal } from '../ui/presence';
 import { Sheet } from '../ui/Sheet';
+import { ALL_FILES } from './Accounts';
 
 /** Making a space, and inviting people to one (SPACE-05, SPACE-11, D-227; mockup 25). */
 
@@ -199,20 +200,44 @@ function Where(props: {
   readonly onChange: (account: string) => void;
   readonly onAdd: () => void;
 }): ReactElement {
-  const { accounts } = useFlint();
+  const { accounts, say } = useFlint();
+  const { onChange } = props;
+  const [busy, setBusy] = useState(false);
+  const all = accounts.forSpaces();
+  // One that was just added is the one that is meant.
+  const known = useRef(all);
+  useEffect(() => {
+    const added = all.find((key) => !known.current.includes(key));
+    known.current = all;
+    if (added !== undefined) onChange(added);
+  }, [all, onChange]);
+  const choose = (key: string, on: boolean): void => {
+    tick();
+    if (on) onChange(key);
+    else if (!busy) {
+      setBusy(true);
+      accounts
+        .turnOn(key)
+        .then(
+          (done) => {
+            if (done) onChange(key);
+          },
+          (error: unknown) => say(said(error, key)),
+        )
+        .finally(() => setBusy(false));
+    }
+  };
   return (
     <View>
       <Label>Where</Label>
       <View style={styles.wheres}>
-        {accounts.forSpaces().map((key) => (
+        {accounts.list().map(({ key, spaces: on }) => (
           <Pressable
             key={key}
             accessibilityRole="radio"
             accessibilityState={{ checked: key === props.account }}
-            onPress={() => {
-              tick();
-              props.onChange(key);
-            }}
+            disabled={busy}
+            onPress={() => choose(key, on)}
             style={({ pressed }) => [
               styles.kind,
               key === props.account && styles.kindOn,
@@ -221,11 +246,17 @@ function Where(props: {
           >
             <View style={styles.grow}>
               <Text style={styles.name}>{driveOf(key)}</Text>
-              <Text style={styles.small}>{readAccountKey(key).address}</Text>
+              <Text style={styles.small}>
+                {readAccountKey(key).address}
+                {on ? '' : ' · its spaces are off here, a tap turns them on'}
+              </Text>
             </View>
             {key === props.account && <Icon name="check" size={18} color={color.textHighlight} />}
           </Pressable>
         ))}
+        {accounts.list().some(({ key, spaces: on }) => !on && key.startsWith('microsoft:')) && (
+          <Text style={styles.note}>{ALL_FILES}</Text>
+        )}
         <Button label="Add an account…" onPress={props.onAdd} />
       </View>
     </View>
@@ -484,6 +515,8 @@ export function InvitePage(props: {
  */
 export function HostSheet(props: {
   readonly id: string;
+  /** Just added for it. */
+  readonly account?: string | undefined;
   readonly onClose: () => void;
   readonly onAccount: () => void;
   /** It ended before: those who were in it, to invite again. */
@@ -492,7 +525,7 @@ export function HostSheet(props: {
   const { accounts, spaces, mobile, say } = useFlint();
   const [space] = useState(() => spaces.view.find(({ id }) => id === props.id));
   const all = accounts.forSpaces();
-  const [chosen, setChosen] = useState<string | null>(space?.account ?? null);
+  const [chosen, setChosen] = useState<string | null>(props.account ?? space?.account ?? null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (!space) return null;

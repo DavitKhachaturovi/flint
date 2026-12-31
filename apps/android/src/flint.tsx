@@ -62,8 +62,8 @@ interface Flint {
     change: (flint: Workspace, now: Date) => Promise<Done | null>,
     options?: { readonly quiet?: boolean },
   ) => Promise<Done | null>;
-  /** Says something in the undo bar's place. */
-  readonly say: (text: string) => void;
+  /** Says something in the undo bar's place; `way`: what can be done about it. */
+  readonly say: (text: string, way?: Notice['way']) => void;
   readonly undo: () => void;
   readonly dismiss: () => void;
 }
@@ -258,7 +258,18 @@ function Running({
           return null;
         }
       },
-      say: (text) => say(text, false),
+      say: (text, way) =>
+        say(
+          text,
+          false,
+          way && {
+            label: way.label,
+            run: () => {
+              setNotice(null);
+              way.run();
+            },
+          },
+        ),
       undo: () => {
         setNotice(null);
         workspace.undo(new Date()).catch(() => say('That couldn’t be undone', false));

@@ -1,4 +1,5 @@
 import {
+  allTasks,
   applyOp,
   documentMode,
   isNewerFormat,
@@ -71,7 +72,12 @@ export class ListFile {
       // Read back as the file will be: a checkbox line typed in a task's notes is a subtask there
       // (docs/04 §3), and gets its ID now.
       const written = parseDocument(serializeDocument(prepared.document), { keySeed: this.path });
-      document = prepareForSave(written, context).document;
+      // Else it stays as it is: what undoes this change knows its blocks, the blank lines too.
+      const tasks = (one: FlintDocument): number => [...allTasks(one)].length;
+      document =
+        tasks(written) === tasks(prepared.document)
+          ? prepared.document
+          : prepareForSave(written, context).document;
     }
     const text = serializeDocument(document);
     if (read.kind !== 'text' || text !== read.text) await files.write(this.path, text);

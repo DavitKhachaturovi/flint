@@ -74,9 +74,20 @@ const extension = (name: string): string => {
 
 /** Whether a name from someone else's Flint is safe to write as a file in a space's folder. */
 export function isSafeFileName(name: string): boolean {
+  return isValidListName(name) && isPlainName(name);
+}
+
+/**
+ * The same for a list's file: its name may be as long as any list's, and `.md` comes on top (a name
+ * of 198 to 200 characters stopped the whole space until 1 Jan 2027).
+ */
+export function isSafeListFile(name: string): boolean {
+  return isSafeFileName(name) && isPlainName(`${name}.md`);
+}
+
+function isPlainName(name: string): boolean {
   const stem = base(name);
   return (
-    isValidListName(name) &&
     !name.startsWith('.') &&
     name.trim() === name &&
     !(stem.length <= 8 && /~\d/.test(stem)) &&

@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { SPACE_ID, writeSpaceFile } from '@flint/core/spaces';
+import { cleanSpaceName, readSpaceFile, SPACE_ID, writeSpaceFile } from '@flint/core/spaces';
 import { existsSync, statSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
@@ -669,6 +669,32 @@ export class Workspace {
    * folder (`.flint/trash/<stamp>-space <name>`), kept as it was and never expired, so nothing in
    * it is lost (restorable by hand; Proposed); the space leaves the sidebar.
    */
+  /** A space's new name (D-229); its folder keeps its own. */
+  renameSpace(id: string, rawName: string): Promise<{ ok: true } | { ok: false; problem: string }> {
+    return this.serial(async () => {
+      const state = this.others.get(id);
+      if (!state) return { ok: false, problem: 'That space isn’t on this PC' };
+      const name = cleanSpaceName(rawName);
+      if (rawName.trim() === '') return { ok: false, problem: 'A space needs a name' };
+      if (name === null) return { ok: false, problem: 'That name can’t be used for a space' };
+      const same = (other: string): boolean => other.toLowerCase() === name.toLowerCase();
+      if (
+        same('Personal') ||
+        [...this.others.values()].some((each) => each !== state && same(each.name))
+      )
+        return { ok: false, problem: 'A space with that name exists' };
+      const path = spaceFilePath(state.folder);
+      const read = await readListFile(path);
+      const file = readSpaceFile(read.kind === 'text' ? read.text : null);
+      if (!file) return { ok: false, problem: 'The space’s file can’t be read now. Try again' };
+      await writeFileAtomic(path, writeSpaceFile({ ...file, name }), {
+        tempDirectory: tempDirectoryFor(join(state.folder, 'space.md')),
+      });
+      await this.refreshSpaces();
+      return { ok: true };
+    });
+  }
+
   /**
    * SPACE-08 (D-228): a space that no longer syncs becomes one of your own, on this PC only: the same
    * folder under a new ID, so that nothing it was shared as ever reaches it again.

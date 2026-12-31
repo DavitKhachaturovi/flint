@@ -57,6 +57,7 @@ import { readText, type FileEntry, type FlintFiles } from './files';
 import { ListFile } from './list-file';
 import {
   conflictTime,
+  countConflicts,
   mergeText,
   type LocalGroup,
   type LocalItem,
@@ -2317,24 +2318,33 @@ export class Workspace {
   /**
    * MEDIA-04: attachments nothing mentions any more are deleted: no list, note, archive or Trash
    * file has their name, and `kept` (a draft's) doesn't either. Only ones over a day old, when Flint
-   * starts, so no undo can want them back. A space's own go with its sync, never here.
+   * starts, so no undo can want them back. A space's own are gone at its provider once no list there links them; this is the copy here.
    */
   async cleanAttachments(now: Date, kept: readonly string[]): Promise<string[]> {
-    const files = (await this.files.list('attachments')).filter(({ directory }) => !directory);
-    if (files.length === 0) return [];
-    const texts = this.lists.map(({ file }) => serializeDocument(file.document));
+    const removed: string[] = [];
+    for (const space of this.all) removed.push(...(await this.cleanSpace(space, now, kept)));
+    return removed;
+  }
+
+  private async cleanSpace(space: Space, now: Date, kept: readonly string[]): Promise<string[]> {
+    const { files } = space;
+    const there = (await files.list('attachments')).filter(({ directory }) => !directory);
+    if (there.length === 0) return [];
+    const lists = this.inSpace(space);
     // A file Flint couldn't read may mention any of them.
-    if (this.lists.some(({ file }) => file.readOnly !== null)) return [];
+    if (lists.some(({ file }) => file.readOnly !== null)) return [];
+    if (!space.own && (await this.unreadIn(space.id).catch(() => '')) !== null) return [];
+    const texts = lists.map(({ file }) => serializeDocument(file.document));
     for (const folder of [TRASH, '.flint/archive'])
-      for (const { name, directory } of await this.files.list(folder)) {
+      for (const { name, directory } of await files.list(folder)) {
         if (directory) continue;
-        const text = await readText(this.files, `${folder}/${name}`);
+        const text = await readText(files, `${folder}/${name}`);
         if (text === null) return [];
         texts.push(text);
       }
     const all = [...texts, ...kept].join('\n');
     const removed: string[] = [];
-    for (const { name, modified } of files) {
+    for (const { name, modified } of there) {
       if (
         all.includes(name) ||
         all.includes(encodeURIComponent(name)) ||
@@ -2342,10 +2352,22 @@ export class Workspace {
       )
         continue;
       if (now.getTime() - modified < 86_400_000) continue;
-      await this.files.remove(`attachments/${name}`);
+      await files.remove(`attachments/${name}`);
       removed.push(name);
     }
     return removed;
+  }
+
+  /** Conflicts in the spaces' lists and notes that nobody settled yet, by list. */
+  spaceConflicts(): ReadonlyMap<string, { readonly space: string; readonly count: number }> {
+    const found = new Map<string, { readonly space: string; readonly count: number }>();
+    for (const list of this.lists) {
+      if (list.space.own) continue;
+      const text = serializeDocument(list.file.document);
+      const count = countConflicts(text.replace(/^[ \t]+(?=>[ \t]?\[!conflict\])/gim, ''));
+      if (count > 0) found.set(this.idOf(list), { space: list.space.id, count });
+    }
+    return found;
   }
 
   /**

@@ -37,16 +37,21 @@ export function spaceState({ account, status, ended }: SpaceView, now: number): 
 export const spaceLine = (space: SpaceView, now: number): string =>
   `${withPeople(space.people)} · ${spaceState(space, now)}`;
 
+const conflictsOf = ({ conflicts }: SpaceView): string =>
+  conflicts === 1 ? '1 conflict' : `${conflicts} conflicts`;
+
 /** In the switcher: who is in it, and where it is, or that something is wrong. */
 export const switcherLine = (space: SpaceView): string =>
   `${withPeople(space.people)} · ${
     space.status?.phase === 'attention'
       ? 'needs attention'
-      : space.ended !== null
-        ? 'no longer syncs'
-        : space.account === null
-          ? 'only on this phone'
-          : driveOf(space.account)
+      : space.conflicts > 0
+        ? conflictsOf(space)
+        : space.ended !== null
+          ? 'no longer syncs'
+          : space.account === null
+            ? 'only on this phone'
+            : driveOf(space.account)
   }`;
 
 /** Whether it is only here now: never synced, or ended. */

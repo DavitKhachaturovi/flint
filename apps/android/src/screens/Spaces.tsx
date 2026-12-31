@@ -277,7 +277,7 @@ export function SpacesSheet(props: {
               title={each.name}
               detail={switcherLine(each)}
               on={each.id === space}
-              alert={each.status?.phase === 'attention'}
+              alert={each.status?.phase === 'attention' || each.conflicts > 0}
               onPress={choose(each.id)}
             />
           )}

@@ -5,6 +5,7 @@ import {
   freeSpaceName,
   listIdOf,
   readSpaceArchive,
+  readSpaceFile,
   readSpacePeople,
   rejoinBase,
   rejoinState,
@@ -56,6 +57,8 @@ export interface SpaceView {
   /** It ended, or you were taken out: when, and who held its files (SPACE-08). */
   readonly ended: { readonly at: string; readonly by: string | null } | null;
   readonly status: SpaceStatus | null;
+  /** Changes on two devices in it that nobody settled yet. */
+  readonly conflicts: number;
 }
 
 /**
@@ -123,6 +126,8 @@ export class PhoneSpaces {
   shares: ReadonlyMap<string, number> = new Map();
   offers: readonly SpaceOffer[] = [];
   view: readonly SpaceView[] = [];
+  /** The lists and notes of spaces with an open conflict. */
+  conflicts: ReadonlySet<string> = new Set();
 
   constructor(options: PhoneSpacesOptions) {
     this.options = options;
@@ -250,6 +255,8 @@ export class PhoneSpaces {
         members.sort((a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name)),
       );
     }
+    const open = workspace.spaceConflicts();
+    this.conflicts = new Set(open.keys());
     this.view = spaces.map(({ id, name }) => {
       const link = this.links.get(id);
       const members = (link && this.people.get(id)) ?? [];
@@ -271,6 +278,9 @@ export class PhoneSpaces {
             ? { at: ended, by: holder && holder.address !== own ? holder.name : null }
             : null,
         status: statuses.get(id) ?? null,
+        conflicts: [...open.values()]
+          .filter(({ space }) => space === id)
+          .reduce((sum, { count }) => sum + count, 0),
       };
     });
     for (const listener of this.listeners) listener();
@@ -510,13 +520,28 @@ export class PhoneSpaces {
     return id;
   }
 
-  /** Why a name can't be a space's; null: it can. */
-  nameProblem(rawName: string): string | null {
+  /** A new name, for everyone in it (D-229). */
+  async rename(space: string, rawName: string): Promise<void> {
+    const problem = this.nameProblem(rawName, space);
+    const name = cleanSpaceName(rawName);
+    if (problem !== null || name === null) throw new NameProblem(problem ?? 'It needs a name');
+    const { workspace, files } = this.options;
+    const file = readSpaceFile(await workspace.spaceFile(space));
+    if (!file) throw new Error('That space can’t be read now');
+    await workspace.writeSpaceFile(space, { ...file, name });
+    // (Had it another name here, that one is over; after the file, or its number would go to all.)
+    await new PhoneSpaceData(files, space).writeSharedName(null);
+    await this.look();
+    void this.sync.request(space);
+  }
+
+  /** Why a name can't be a space's (`own`: this one's); null: it can. */
+  nameProblem(rawName: string, own?: string): string | null {
     const name = cleanSpaceName(rawName);
     if (rawName.trim() === '') return 'It needs a name';
     if (name === null) return 'That name can’t be used';
     const same = (other: string): boolean => other.toLowerCase() === name.toLowerCase();
-    return same('Personal') || this.view.some((space) => same(space.name))
+    return same('Personal') || this.view.some((space) => space.id !== own && same(space.name))
       ? 'A space with that name exists'
       : null;
   }

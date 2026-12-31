@@ -5749,6 +5749,12 @@ export function App(): ReactElement {
                 keywords: `space people remove ${here.name}`,
                 run: () => setSpaceSettings(here.id),
               },
+              {
+                id: 'space:rename',
+                label: `Rename “${here.name}”…`,
+                keywords: 'space name rename',
+                run: () => setSpaceSettings(here.id),
+              },
               // D-190 Q12 (D-106): Space settings' agents switch.
               ...(here.agents
                 ? [
@@ -8213,6 +8219,14 @@ export function App(): ReactElement {
             return shown ? (
               <SpaceSettingsDialog
                 space={shown}
+                onRename={async (name) => {
+                  const outcome = await window.flintMain.spaceRename(shown.id, name);
+                  if (!outcome) return 'Flint could not rename the space';
+                  if (!outcome.ok) return outcome.problem;
+                  await refreshRef.current();
+                  showToast(`Renamed to ${name.trim()}`, false);
+                  return null;
+                }}
                 onClose={() => setSpaceSettings(null)}
                 onAgents={(canChange) => {
                   void window.flintMain

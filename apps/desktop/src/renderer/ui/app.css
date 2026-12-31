@@ -10458,6 +10458,21 @@ body[data-tour-step='5'] .main .row .pin-hover {
   line-height: 1.6;
   color: var(--fl-text-secondary);
 }
+.space-rename {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.space-rename .space-field {
+  flex: 1;
+  min-width: 0;
+}
+.space-rename .secondary-button {
+  transition: opacity var(--fl-dur-fast) ease;
+}
+.space-rename .secondary-button:disabled {
+  opacity: 0.45;
+}
 .space-ended-actions {
   display: flex;
   flex-wrap: wrap;

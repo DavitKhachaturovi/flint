@@ -144,7 +144,7 @@ function Cards(props: {
   readonly onOpen: (list: ListSummary) => void;
   readonly onMenu: (list: ListSummary, group: string | null) => void;
 }): ReactElement {
-  const { workspace, now, syncView, space } = useFlint();
+  const { workspace, now, syncView, spaces, space } = useFlint();
   const { sort, selected } = props;
   const view = workspace.listsView('manual', space);
   const groups = noteGroups(view);
@@ -209,7 +209,10 @@ function Cards(props: {
                 note={note}
                 day={dayLabel(note.list, sort, now)}
                 where={whereOf(note.list.id)}
-                conflict={syncView.conflicts[note.list.id] !== undefined}
+                conflict={
+                  syncView.conflicts[note.list.id] !== undefined ||
+                  spaces.conflicts.has(note.list.id)
+                }
                 selected={selected?.has(note.list.id)}
                 onOpen={
                   selected

@@ -43,6 +43,11 @@ export class SavedText {
   private readonly same: (a: string, b: string) => boolean;
   private readonly now: () => number;
   private readonly trims: boolean;
+  /**
+   * A text from outside that equals what is typed, but not what this editor last sent: the file may
+   * have it now, so what is typed next has to be saved, also when it is what was sent before.
+   */
+  private came: string | null = null;
   /** Typed in since the keyboard came, or since a text from outside went in. */
   private touched = false;
   /** The text the window that had the note handed over: what it is now, whatever was saved when. */
@@ -67,7 +72,7 @@ export class SavedText {
 
   /** Whether something typed isn't in the file, nor on its way there. */
   get unsaved(): boolean {
-    return !this.same(this.value, this.file);
+    return this.came !== null || !this.same(this.value, this.file);
   }
 
   private key(text: string): string {
@@ -93,7 +98,9 @@ export class SavedText {
 
   /** The editor's text is being saved; the text the file had before. */
   save(): string {
-    const before = this.file;
+    // (What the change is made from: that text, when only it is known to differ.)
+    const before = this.came !== null && this.same(this.value, this.file) ? this.came : this.file;
+    this.came = null;
     this.file = this.value;
     this.saving++;
     this.echoed = false;
@@ -123,6 +130,7 @@ export class SavedText {
     this.value = text;
     this.file = text;
     this.written = text;
+    this.came = null;
     this.had.add(this.key(text));
     // Handed over, it is only on its way to the file: as one just sent (D-201).
     this.before = this.saving;
@@ -145,6 +153,7 @@ export class SavedText {
       // The last save's echo, unless the file had that very text before (an older echo then looks
       // the same). Nothing else is learnt about the file from it.
       if (this.saving === 0 && !this.again && this.same(text, this.written)) this.echoed = true;
+      if (this.saving === 0 && !this.same(text, this.file)) this.came = text;
       return 'same';
     }
     if (state.locked || text === this.handed) return 'take';

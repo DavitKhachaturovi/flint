@@ -19,6 +19,8 @@ export function AddMenu(props: {
   readonly on: boolean;
   /** Room for the button under it. */
   readonly foot: number;
+  /** A space is on screen: what goes to your own lists all the same says so. */
+  readonly inSpace: boolean;
   readonly onMake: (kind: Making) => void;
   readonly onClose: () => void;
 }): ReactElement {
@@ -47,6 +49,7 @@ export function AddMenu(props: {
           >
             <Icon name={icon} size={20} color={color.textPrimary} />
             <Text style={styles.text}>{text}</Text>
+            {props.inSpace && kind === 'quick' && <Text style={styles.where}>in Personal</Text>}
           </Pressable>
         ))}
       </View>
@@ -68,4 +71,5 @@ const styles = StyleSheet.create({
   },
   pressed: { backgroundColor: color.groundAction },
   text: { fontFamily: font.regular, fontSize: 16, color: color.textHighlight },
+  where: { fontFamily: font.regular, fontSize: 13, color: color.textMuted },
 });

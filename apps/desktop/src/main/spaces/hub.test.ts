@@ -125,6 +125,43 @@ describe('making spaces (S3a, D-190 Q14)', () => {
     expect(details?.people.map((person) => person.name)).toEqual(['Alex', 'Sam']);
   });
 
+  it('a new name goes to everyone in the space; its folder stays (D-229)', async () => {
+    const cloud = new FakeSpaceStore();
+    cloud.person('alex@example.com', 'Alex');
+    cloud.person('sam@example.com', 'Sam');
+    const alex = await pc('ALEX-PC', 'alex@example.com', cloud);
+    const made = await alex.hub.createSpace({
+      name: 'Trip crew',
+      kind: 'people',
+      account: 'alex@example.com',
+      people: ['sam@example.com'],
+    });
+    if (!made.ok) throw new Error(made.problem);
+    await alex.hub.createSpace({ name: 'Notes', kind: 'local' });
+    await alex.sync();
+    const [link] = await linkedSpaces(alex.userData);
+    const sam = await pc('SAM-PC', 'sam@example.com', cloud);
+    await sam.hub.join({
+      spaceFile: link?.fileId ?? '',
+      filesFile: link?.filesId ?? '',
+      account: 'sam@example.com',
+    });
+    const folder = alex.spaceFolder(made.space);
+    for (const name of ['', 'notes', 'Personal', 'x'.repeat(61)])
+      expect(await alex.hub.rename(made.space, name)).toMatchObject({ ok: false });
+    expect(await alex.hub.rename(made.space, 'Lisbon')).toEqual({ ok: true });
+    expect(alex.spaceFolder(made.space)).toBe(folder);
+    const named = async (one: typeof alex): Promise<string[]> =>
+      (await one.hub.details()).filter(({ id }) => id === made.space).map(({ name }) => name);
+    await alex.sync();
+    await sam.sync();
+    expect([await named(alex), await named(sam)]).toEqual([['Lisbon'], ['Lisbon']]);
+    expect(await sam.hub.rename(made.space, 'Lisbon 2027')).toEqual({ ok: true });
+    await sam.sync();
+    await alex.sync();
+    expect([await named(alex), await named(sam)]).toEqual([['Lisbon 2027'], ['Lisbon 2027']]);
+  });
+
   it('a OneDrive space is never looked for with a Google account of the same address, also by an older Flint', async () => {
     const cloud = new FakeSpaceStore();
     const alex = await pc('ALEX-PC', 'microsoft:alex@example.com', cloud);
