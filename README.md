@@ -35,7 +35,7 @@ I built Flint for myself. I wanted one app that does both a real task list (like
 
 Download the latest `Flint-Setup-x.y.z.exe` from [Releases](https://github.com/DavitKhachaturovi/flint/releases) (Windows 11 x64; Windows 10 should work but isn't tested). It installs for you only, with no admin rights. The installer isn't code-signed yet, so Windows SmartScreen will warn you: choose **More info → Run anyway**. Flint updates itself from GitHub Releases afterwards (you can turn that off in Settings → About).
 
-**Android 12 or newer:** open [Flint for Android](https://github.com/DavitKhachaturovi/flint/releases?q=%22Flint+for+Android%22&expanded=true) on your phone, download `Flint-Android-x.y.z.apk` and open it. Android asks once whether your browser may install apps. It isn't in the Play Store yet, so new versions are installed the same way, over the old one; Settings → About says when there is one.
+**Android 12 or newer:** open [Flint for Android](https://github.com/DavitKhachaturovi/flint/releases?q=%22Flint-Android%22&expanded=true) on your phone, download `Flint-Android-x.y.z.apk` and open it. Android asks once whether your browser may install apps. It isn't in the Play Store yet, so new versions are installed the same way, over the old one; Settings → About says when there is one.
 
 ## Privacy
 
