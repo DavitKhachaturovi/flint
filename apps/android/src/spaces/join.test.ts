@@ -740,7 +740,8 @@ describe('joining again after being taken out (D-227, its review)', () => {
 
 describe('joining again, whatever was done meanwhile (random)', () => {
   const NINO = 'nino@example.com';
-  const RUNS = Number(process.env['FLINT_FUZZ_RUNS'] ?? 40);
+  // (Each run is three phones syncing many times: a tenth of what quick ones get.)
+  const RUNS = Math.ceil(Number(process.env['FLINT_FUZZ_RUNS'] ?? 400) / 10);
   type Phone = Awaited<ReturnType<typeof phone>>;
   const texts = (device: Phone): string =>
     [...device.kept.flint.texts]
@@ -841,7 +842,16 @@ describe('joining again, whatever was done meanwhile (random)', () => {
             for (const device of people.values()) {
               const now = words(texts(device));
               for (const word of words(others)) expect(now).toContain(word);
-              expect(now.length).toBe(new Set(now).size);
+              // Twice only as two versions of one task: done in a list that nobody else had, and open
+              // in its old one, which went from the copy. What was meant can't be known then.
+              const lines = texts(device)
+                .split('\n')
+                .filter((line) => line.startsWith('- ['));
+              expect(new Set(lines).size).toBe(lines.length);
+              for (const word of new Set(now))
+                expect(now.filter((each) => each === word).length).toBeLessThanOrEqual(
+                  lines.some((line) => line.startsWith('- [x]') && line.includes(word)) ? 2 : 1,
+                );
             }
             for (const name of ['alex', 'nino'])
               expect(await people.get(name)?.workspace.trash()).toEqual([]);

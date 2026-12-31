@@ -349,12 +349,28 @@ export function SpacesSheet(props: {
  * and it stays as it is until this is answered.
  */
 export function EndedNotice(props: {
-  readonly onLeave: (id: string, keep: 'space' | 'personal' | 'remove') => void;
+  readonly onLeave: (id: string, keep: 'personal' | 'remove') => void;
   readonly onHost: (id: string) => void;
 }): ReactElement {
-  const { spaces, space: id } = useFlint();
+  const { spaces, space: id, leaveSpace, showSpace, say } = useFlint();
+  const [busy, setBusy] = useState(false);
   const space = spaces.view.find((each) => each.id === id);
   const ended = space?.ended ?? null;
+  // Nothing goes and nobody is touched: done without a question.
+  const keep = (): void => {
+    if (busy || !space) return;
+    setBusy(true);
+    leaveSpace(id, 'space', false, space.owned)
+      .then(
+        (own) => {
+          if (own !== null) showSpace(own);
+          say(`${space.name} is a space of your own now, only on this phone`);
+        },
+        (error: unknown) =>
+          say(error instanceof Error ? error.message : 'That didn’t work. Try again.'),
+      )
+      .finally(() => setBusy(false));
+  };
   return (
     <Reveal on={ended !== null}>
       {space && ended && (
@@ -367,11 +383,7 @@ export function EndedNotice(props: {
           <Text style={styles.endedText}>
             Your copy stays on this phone as it was, and no longer syncs. Nothing in it was deleted.
           </Text>
-          <Button
-            primary
-            label="Keep it as my own space"
-            onPress={() => props.onLeave(id, 'space')}
-          />
+          <Button primary label="Keep it as my own space" disabled={busy} onPress={keep} />
           <Button
             label="Move its lists to Personal"
             onPress={() => props.onLeave(id, 'personal')}

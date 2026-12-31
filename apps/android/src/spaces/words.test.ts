@@ -71,6 +71,10 @@ describe('leaving in words (SPACE-08, D-227)', () => {
       space({ ended: { at: '2026-03-10T09:00:00.000Z', by: 'Sam' }, status: null }),
     ]) {
       expect(leaveLabel(view)).toBe('Remove Home…');
+      // Keeping it is never called removing it.
+      expect(leaveWords(view).choices.find(({ keep }) => keep === 'space')?.action).toBe(
+        view.account === null ? undefined : 'Keep Home',
+      );
       expect(keeps(view)).toEqual([
         ...(view.account === null ? [] : ['space']),
         'personal',

@@ -82,13 +82,23 @@ export function leaveWords(space: SpaceView): LeaveWords {
   const both = (action: string): LeaveWords['choices'] => [
     ...(account === null
       ? []
-      : [{ keep: 'space', name: 'Keep it as my own space', detail: own, action } as const]),
+      : [
+          {
+            keep: 'space',
+            name: 'Keep it as my own space',
+            detail: own,
+            action: onlyHere(space) ? `Keep ${name}` : action,
+          } as const,
+        ]),
     { keep: 'personal', name: 'Move its lists to Personal', detail: mine, action },
     { keep: 'remove', name: 'Remove it from this phone', detail: bin, action },
   ];
   if (onlyHere(space))
     return {
-      title: `Remove “${name}” from this phone?`,
+      title:
+        space.ended === null
+          ? `Remove “${name}” from this phone?`
+          : `What about your copy of “${name}”?`,
       facts: [
         {
           icon: 'folder',
