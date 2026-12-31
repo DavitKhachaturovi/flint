@@ -1,5 +1,5 @@
 import { PERSONAL_SPACE } from '@flint/core/spaces';
-import { useMemo, useState, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { appState, saveAppState } from '../app-state';
 import { tick, useFlint } from '../flint';
@@ -38,6 +38,8 @@ export function Notes(props: {
   readonly onSync: () => void;
   /** The switcher (SPACE-11). */
   readonly onSpaces: () => void;
+  /** The space shown ended: what happens to it (SPACE-08). */
+  readonly notice: ReactNode;
   readonly onSpace: (id: string) => void;
   readonly onOpen: (list: ListSummary) => void;
   readonly onMenu: (list: ListSummary, group: string | null) => void;
@@ -65,7 +67,12 @@ export function Notes(props: {
       <PageTop
         title="Notes"
         space={{ name, onPress: props.onSpaces }}
-        under={<SpaceLine onPress={props.onSpace} />}
+        under={
+          <>
+            <SpaceLine onPress={props.onSpace} />
+            {props.notice}
+          </>
+        }
         onSearch={props.onSearch}
         editing={
           selected && {

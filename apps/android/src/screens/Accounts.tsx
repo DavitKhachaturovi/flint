@@ -53,9 +53,11 @@ export function AccountSheet(props: {
   readonly account: string | null;
   readonly onClose: () => void;
 }): ReactElement {
-  const { accounts, spaces, workspace } = useFlint();
+  const { accounts, spaces } = useFlint();
   const { onClose } = props;
   const { busy, run } = useSignIn();
+  /** Remove was tapped once: what it means is said, and a second tap does it. */
+  const [asked, setAsked] = useState(false);
   const account = accounts.list().find(({ key }) => key === props.account);
   if (props.account === null) {
     const place = (provider: SpaceProvider, detail: string): ReactElement => (
@@ -97,37 +99,67 @@ export function AccountSheet(props: {
           {account?.lists ? `${driveOf(props.account)} · your own lists` : driveOf(props.account)}
         </Text>
       </View>
-      <View style={styles.row}>
-        <View style={styles.grow}>
-          <Text style={styles.name}>Its spaces on this phone</Text>
-          <Text style={styles.small}>
-            {on
-              ? theirs.length === 0
-                ? 'None yet'
-                : join(theirs.map(({ name }) => name))
-              : 'Off: they don’t sync here. What is on this phone stays.'}
-          </Text>
+      {account?.lists ? (
+        <View style={styles.row}>
+          <View style={styles.grow}>
+            <Text style={styles.name}>Its spaces on this phone</Text>
+            <Text style={styles.small}>
+              {on
+                ? theirs.length === 0
+                  ? 'None yet'
+                  : join(theirs.map(({ name }) => name))
+                : 'Off: they don’t sync here. What is on this phone stays.'}
+            </Text>
+          </View>
+          <Switch
+            label="Its spaces on this phone"
+            on={on}
+            onChange={(next) => {
+              const { account: key } = props;
+              if (key !== null) run(() => (next ? accounts.turnOn(key) : accounts.turnOff(key)));
+            }}
+          />
         </View>
-        <Switch
-          label="Its spaces on this phone"
-          on={on}
-          onChange={(next) => {
-            const { account: key } = props;
-            if (key !== null)
-              run(
-                () => (next ? accounts.turnOn(key) : accounts.turnOff(key)),
-                // (An account that is only here for its spaces is gone from the list then.)
-                next || account?.lists ? undefined : onClose,
-              );
-          }}
+      ) : (
+        <Fact
+          icon="folder"
+          text={
+            theirs.length === 0
+              ? 'None of its spaces is on this phone.'
+              : `Its spaces here: ${join(theirs.map(({ name }) => name))}.`
+          }
         />
-      </View>
+      )}
       {!on && provider === 'microsoft' && <Text style={styles.hint}>{ALL_FILES}</Text>}
       {on && spaces.offers.some((offer) => offer.account === props.account) && (
         <Fact icon="folder" text={`More to add: ${join(namesOf(spaces.offers, props.account))}.`} />
       )}
-      {account?.lists && workspace.spaces().length > 0 && (
-        <Text style={styles.hint}>Your own lists have their settings under Sync.</Text>
+      {account?.lists && (
+        <Text style={styles.hint}>
+          Your own lists sync with this account. To remove it, disconnect them under Sync.
+        </Text>
+      )}
+      {account !== undefined && !account.lists && (
+        <>
+          {asked && (
+            <Fact
+              icon="cloud"
+              text={
+                theirs.length === 0
+                  ? 'Flint forgets this account on this phone.'
+                  : `${join(theirs.map(({ name }) => name))} ${theirs.length === 1 ? 'stays' : 'stay'} on this phone and ${theirs.length === 1 ? 'stops' : 'stop'} syncing here until you add the account again.`
+              }
+            />
+          )}
+          <Button
+            label={asked ? 'Remove it from this phone' : 'Remove account…'}
+            disabled={busy}
+            onPress={() => {
+              if (!asked) setAsked(true);
+              else run(() => accounts.turnOff(account.key), onClose);
+            }}
+          />
+        </>
       )}
     </Sheet>
   );
@@ -145,6 +177,9 @@ export function SpaceSheet(props: {
   /** Lists, on this space. */
   readonly onShow: () => void;
   readonly onLeave: () => void;
+  readonly onInvite: () => void;
+  /** Starts to sync, or is shared again (`HostSheet`). */
+  readonly onHost: () => void;
 }): ReactElement | null {
   const { accounts, spaces, showSpace, now, mobile, mobileView, say } = useFlint();
   /** Remove was tapped beside them once; a second tap does it. */
@@ -232,6 +267,16 @@ export function SpaceSheet(props: {
                 await spaces.sync.request(space.id);
             })
           }
+        />
+      )}
+      {account !== null && ended === null && !signIn && status !== null && (
+        <Button primary label="Invite people…" onPress={props.onInvite} />
+      )}
+      {(account === null || ended !== null) && (
+        <Button
+          primary
+          label={ended === null ? 'Turn on sync…' : 'Share it again…'}
+          onPress={props.onHost}
         />
       )}
       <Button

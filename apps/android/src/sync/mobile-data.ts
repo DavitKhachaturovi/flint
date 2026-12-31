@@ -83,10 +83,10 @@ export class MobileData {
   mayCarry = (): boolean => !this.view.filesWait;
 
   /** Sync once now: lists and notes, although the choice says nothing. */
-  async once(work: () => Promise<unknown>): Promise<void> {
+  async once<T>(work: () => Promise<T>): Promise<T> {
     this.asked++;
     try {
-      await work();
+      return await work();
     } finally {
       this.asked--;
     }

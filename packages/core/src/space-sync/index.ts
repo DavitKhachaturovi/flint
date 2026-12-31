@@ -10,3 +10,4 @@ export * from './offers.js';
 export * from './onedrive-feed.js';
 export * from './onedrive-store.js';
 export * from './service.js';
+export * from './share.js';

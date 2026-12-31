@@ -431,3 +431,115 @@ describe('joining', () => {
     expect(sam.folder()).toEqual([]);
   });
 });
+
+describe('making a space and inviting (SPACE-05, D-227)', () => {
+  const people = () => {
+    const cloud = new FakeSpaceStore();
+    cloud.person(ALEX, 'Alex');
+    cloud.person(SAM, 'Sam');
+    return cloud;
+  };
+
+  it('goes from one phone to another, and both change the same list', async () => {
+    const cloud = people();
+    const alex = await phone(cloud, { who: ALEX, connected: [ALEX] });
+    const id = await alex.spaces.create('  Trip   crew ', ALEX);
+    await alex.workspace.newList('Packing', 'tasks', NOW, id);
+    await alex.settle();
+    const { shared, request } = await alex.spaces.invite(id, [SAM], true);
+    expect(shared).toEqual([SAM]);
+    const read = readInvite(`Come along!\n${joinPageLink(request)}`, 'flint-dev');
+    expect(read).toEqual({ ok: true, request });
+    expect(request.name).toBe('Trip crew');
+
+    const sam = await phone(cloud, { connected: [SAM] });
+    const invite = sam.invite(request);
+    await invite.start();
+    await invite.join();
+    await sam.settle();
+    const packing = sam.workspace.listInfos().find(({ name }) => name === 'Packing');
+    await sam.workspace.capture('Tent', packing?.id ?? '', NOW);
+    for (const device of [sam, alex, sam]) {
+      device.spaces.sync.accountGap(device.who);
+      await device.settle();
+    }
+    expect(alex.kept.flint.texts.get('Spaces/Trip crew/Packing.md')).toContain('Tent');
+    expect(alex.spaces.view).toMatchObject([{ owned: true }]);
+    expect(sam.spaces.view).toMatchObject([{ owned: false, people: ['Alex'] }]);
+  });
+
+  it('says whom it couldn’t be shared with, and shares with the others', async () => {
+    const cloud = people();
+    cloud.noAccount.add('nobody@example.com');
+    const alex = await phone(cloud, { who: ALEX, connected: [ALEX] });
+    const id = await alex.spaces.create('Home', ALEX);
+    expect(await alex.spaces.invite(id, ['nobody@example.com', SAM], true)).toMatchObject({
+      shared: [SAM],
+      noAccount: ['nobody@example.com'],
+    });
+  });
+
+  it('is not made at all when its files can’t be, and refuses a name that is taken', async () => {
+    const cloud = people();
+    const alex = await phone(cloud, { who: ALEX, connected: [ALEX] });
+    cloud.offline = true;
+    await expect(alex.spaces.create('Home', ALEX)).rejects.toThrow('offline');
+    expect(alex.workspace.spaces()).toHaveLength(1);
+    expect(alex.folder()).toEqual([]);
+    cloud.offline = false;
+    await alex.spaces.create('Home', ALEX);
+    for (const name of ['home', ' HOME ', 'personal', '', 'x'.repeat(61)])
+      await expect(alex.spaces.create(name, ALEX)).rejects.toThrow();
+    expect(alex.spaces.view).toHaveLength(1);
+  });
+
+  it('only on this phone, reaches nobody until its sync is turned on', async () => {
+    const cloud = people();
+    const alex = await phone(cloud, { who: ALEX, connected: [ALEX] });
+    const id = await alex.spaces.create('Workshop', null);
+    await alex.workspace.newList('Tools', 'tasks', NOW, id);
+    await alex.settle();
+    expect(alex.spaces.view).toMatchObject([{ account: null, status: null, ended: null }]);
+    expect(await cloud.as(ALEX).mines()).toEqual([]);
+    await expect(alex.spaces.invite(id, [SAM], true)).rejects.toThrow(/sync/);
+    expect(await alex.spaces.syncWith(id, ALEX)).toEqual([]);
+    await alex.settle();
+    expect(alex.spaces.view).toMatchObject([{ account: ALEX, status: { phase: 'synced' } }]);
+    // Your other phone gets it by itself.
+    const other = await phone(cloud, { who: ALEX, connected: [ALEX] });
+    await other.settle();
+    expect(other.kept.flint.texts.has('Spaces/Workshop/Tools.md')).toBe(true);
+  });
+
+  it('that ended is shared again by someone else, and nothing doubles', async () => {
+    const { cloud, request } = await home();
+    const sam = await phone(cloud, { connected: [SAM] });
+    const first = sam.invite(request);
+    await first.start();
+    await first.join();
+    await sam.settle();
+    await cloud.as(ALEX).trash([request.spaceFile, request.filesFile]);
+    sam.spaces.sync.accountGap(SAM);
+    await sam.settle();
+    expect(sam.spaces.view[0]?.ended?.by).toBe('Alex');
+    // Offline it stays as it is, and can be tried again.
+    cloud.offline = true;
+    await expect(sam.spaces.syncWith('s-home1', SAM)).rejects.toThrow('offline');
+    expect(sam.spaces.view[0]?.ended?.by).toBe('Alex');
+    cloud.offline = false;
+    expect(await sam.spaces.syncWith('s-home1', SAM)).toEqual([ALEX]);
+    await sam.settle();
+    expect(sam.spaces.view).toMatchObject([{ owned: true, ended: null, account: SAM }]);
+    const { request: again } = await sam.spaces.invite('s-home1', [ALEX], true);
+    const alex = await phone(cloud, { who: ALEX, connected: [ALEX] });
+    const invite = alex.invite(again);
+    await invite.start();
+    await invite.join();
+    await alex.settle();
+    for (const device of [sam, alex]) {
+      const text = device.kept.flint.texts.get('Spaces/Home/Groceries.md') ?? '';
+      expect(text.match(/Milk/g)).toHaveLength(1);
+      expect(device.folder().filter((path) => path.endsWith('.md'))).toHaveLength(2);
+    }
+  });
+});

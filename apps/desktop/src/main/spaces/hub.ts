@@ -7,8 +7,6 @@
  * their sync (`SpaceSyncService`). Nothing here deletes anything.
  */
 import {
-  FILES_MIME_TYPE,
-  SPACE_MIME_TYPE,
   SpaceStoreError,
   gmailComposeUrl,
   inviteEmail,
@@ -24,9 +22,6 @@ import {
   readSpaceRemoved,
   withMembers,
   SpaceArchiveError,
-  writeFilesArchive,
-  writeSpaceArchive,
-  writeSpaceFile,
   type JoinRequest,
   type SpaceProvider,
   type InviteEmail,
@@ -50,10 +45,13 @@ import {
 import {
   delivered,
   lookAtInvited,
+  makeSpaceFiles,
   NotASpace,
   OneFileOnly,
   refusalOf,
+  shareSpaceWith,
   spaceOffer,
+  type Shared,
   type SpaceOffer,
 } from '@flint/core/space-sync';
 
@@ -515,27 +513,11 @@ export class SpaceHub {
     store: SpaceStore,
   ): Promise<{ ok: true } | { ok: false; problem: string }> {
     try {
-      const files = await store.create(
-        `${name}.flintfiles`,
-        FILES_MIME_TYPE,
-        writeFilesArchive({ index: new Map(), data: new Map() }, this.options.codec),
-      );
-      const text = await store.create(
-        `${name}.flintspace`,
-        SPACE_MIME_TYPE,
-        writeSpaceArchive(
-          {
-            lists: new Map(),
-            meta: new Map([['space.json', writeSpaceFile({ id: space, name, extra: {} })]]),
-          },
-          this.options.codec,
-        ),
-      );
+      const files = await makeSpaceFiles(store, { id: space, name }, this.options.codec);
       const link: SpaceLink = {
         space,
         ...linkedTo(account),
-        fileId: text.id,
-        filesId: files.id,
+        ...files,
         extra: { owned: true },
       };
       await this.data(space).writeLink(link);
@@ -567,27 +549,9 @@ export class SpaceHub {
         ok: false,
         problem: `Sign in to ${PROVIDER_NAMES[readAccountKey(keyOf(link)).provider].account} again`,
       };
-    const shared: string[] = [];
-    const noAccount: string[] = [];
-    const outside: string[] = [];
+    let answer: Shared;
     try {
-      for (const address of addresses) {
-        try {
-          await store.share([link.fileId], address);
-        } catch (error) {
-          if (error instanceof SpaceStoreError && error.problem === 'no-account') {
-            noAccount.push(address);
-            continue;
-          }
-          if (error instanceof SpaceStoreError && error.problem === 'outside') {
-            outside.push(address);
-            continue;
-          }
-          throw error;
-        }
-        if (link.filesId !== undefined) await store.share([link.filesId], address);
-        shared.push(address);
-      }
+      answer = await shareSpaceWith(store, link, addresses);
     } catch (error) {
       this.options.log(`spaces: inviting to ${space} failed: ${String(error)}`);
       return { ok: false, problem: problemText(error, keyOf(link)) };
@@ -606,12 +570,10 @@ export class SpaceHub {
     this.options.onChange();
     return {
       ok: true,
-      shared,
-      noAccount,
-      outside,
+      ...answer,
       email,
       link: joinPageLink(request),
-      gmail: gmailComposeUrl(shared, email),
+      gmail: gmailComposeUrl(answer.shared, email),
     };
   }
 
@@ -994,6 +956,7 @@ export class SpaceHub {
     const people = [
       ...currentPeople(readSpacePeople((await data.readMeta('people.json')) ?? undefined)).keys(),
     ].filter((address) => address !== readAccountKey(account).address);
+    const who = await data.readMeta('people.json');
     await this.service.forget(space);
     await data.removeLink();
     await data.reset();
@@ -1001,6 +964,7 @@ export class SpaceHub {
     if (shared.ok) return { ok: true, people };
     // Not shared after all: it stays as it was, ended, with Share again still offered.
     await data.writeLink(link);
+    if (who !== null) await data.writeMeta('people.json', who);
     await this.service.reload();
     return shared;
   }

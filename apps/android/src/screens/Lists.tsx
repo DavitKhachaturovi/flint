@@ -1,4 +1,4 @@
-import { type ReactElement } from 'react';
+import { type ReactElement, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useFlint } from '../flint';
 import { EditButton } from '../ui/EditBar';
@@ -18,6 +18,8 @@ export function Lists(props: {
   readonly onSync: () => void;
   /** The switcher (SPACE-11). */
   readonly onSpaces: () => void;
+  /** The space shown ended: what happens to it (SPACE-08). */
+  readonly notice: ReactNode;
   readonly onSpace: (id: string) => void;
   readonly onOpen: (list: ListSummary) => void;
   readonly onMenu: (list: ListSummary, group: string | null) => void;
@@ -35,7 +37,12 @@ export function Lists(props: {
       <PageTop
         title="Lists"
         space={{ name, onPress: props.onSpaces }}
-        under={<SpaceLine onPress={props.onSpace} />}
+        under={
+          <>
+            <SpaceLine onPress={props.onSpace} />
+            {props.notice}
+          </>
+        }
         onSearch={props.onSearch}
         editing={
           selected && {

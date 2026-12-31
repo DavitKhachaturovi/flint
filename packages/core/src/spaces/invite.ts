@@ -26,7 +26,7 @@ export function inviteEmail(note: string, request: JoinRequest): InviteEmail {
     `I'm sharing "${name}" with you in Flint. Click to join:`,
     joinPageLink(request),
     '',
-    `${HOW[request.provider]} If the link doesn't open, copy it into your browser, or paste it in Flint (Ctrl+K, Join with an invite link).`,
+    `${HOW[request.provider]} If the link doesn't open, copy it into your browser, or paste it in Flint (on a PC: Ctrl+K, Join with an invite link; on a phone: Spaces, Join with a link).`,
     '',
     `Don't have Flint yet? https://flintnotes.app`,
   ];

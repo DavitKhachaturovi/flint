@@ -96,6 +96,8 @@ function Card(props: { readonly label: string; readonly children: ReactNode }): 
 function AccountsCard(props: {
   readonly onAccount: (key: string | null) => void;
   readonly onSpace: (id: string) => void;
+  readonly onNewSpace: () => void;
+  readonly onJoin: () => void;
 }): ReactElement {
   const { accounts, spaces, workspace } = useFlint();
   const count = (id: string): string => {
@@ -132,20 +134,24 @@ function AccountsCard(props: {
           <Icon name="plus" size={18} color={color.textSecondary} />
         </Row>
       </Card>
-      <Reveal on={spaces.view.length > 0}>
-        <Card label="Spaces">
-          <Rows items={spaces.view}>
-            {({ item: space }, index) => (
-              <Row
-                first={index === 0}
-                title={space.name}
-                detail={`${switcherLine(space)} · ${count(space.id)}`}
-                onPress={() => props.onSpace(space.id)}
-              />
-            )}
-          </Rows>
-        </Card>
-      </Reveal>
+      <Card label="Spaces">
+        <Rows items={spaces.view}>
+          {({ item: space }, index) => (
+            <Row
+              first={index === 0}
+              title={space.name}
+              detail={`${switcherLine(space)} · ${count(space.id)}`}
+              onPress={() => props.onSpace(space.id)}
+            />
+          )}
+        </Rows>
+        <Row first={spaces.view.length === 0} title="New space…" bare onPress={props.onNewSpace}>
+          <Icon name="plus" size={18} color={color.textSecondary} />
+        </Row>
+        <Row title="Join with a link…" bare onPress={props.onJoin}>
+          <Icon name="link" size={18} color={color.textSecondary} />
+        </Row>
+      </Card>
     </>
   );
 }
@@ -160,6 +166,8 @@ export function Settings(props: {
   readonly onConnect: () => void;
   readonly onSwitchPlace: () => void;
   readonly onSnooze: () => void;
+  readonly onNewSpace: () => void;
+  readonly onJoin: () => void;
   /** An account, or null for another one; a space (SPACE-10, SPACE-11). */
   readonly onAccount: (key: string | null) => void;
   readonly onSpace: (id: string) => void;
@@ -237,7 +245,12 @@ export function Settings(props: {
         />
       </View>
 
-      <AccountsCard onAccount={props.onAccount} onSpace={props.onSpace} />
+      <AccountsCard
+        onAccount={props.onAccount}
+        onSpace={props.onSpace}
+        onNewSpace={props.onNewSpace}
+        onJoin={props.onJoin}
+      />
 
       <Reveal on={syncView.email !== null || accounts.forSpaces().length > 0}>
         <Card label="On mobile data">

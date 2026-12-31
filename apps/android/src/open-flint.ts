@@ -15,10 +15,10 @@ import { phoneCodec, phoneFiles, phoneHash, syncFiles } from '../modules/flint-f
 import { flintSystem } from '../modules/flint-system';
 import { appState, saveAppState } from './app-state';
 import { Accounts } from './spaces/accounts';
-import { SpaceJoin } from './spaces/join';
+import { SpaceJoin, spaceProblem } from './spaces/join';
 import { SpaceMoves } from './spaces/moves';
 import { PhoneSpaceData } from './spaces/space-data';
-import { PhoneSpaces, type LeaveKeep } from './spaces/spaces';
+import { PhoneSpaces, type LeaveKeep, type SharedSpace } from './spaces/spaces';
 import { googleDrive, pickSpaceFiles, signInToGoogle } from './sync/google';
 import { microsoft } from './sync/microsoft';
 import { MobileData, type MobileChoice } from './sync/mobile-data';
@@ -38,6 +38,21 @@ export interface OpenFlint {
   readonly moves: SpaceMoves;
   /** An invite, from its link to the space on this phone (SPACE-06). */
   readonly joining: (request: JoinRequest) => SpaceJoin;
+  /**
+   * A new space, and the people it is shared with (SPACE-05). `problem`: it is made, but couldn't be
+   * shared.
+   */
+  readonly makeSpace: (
+    name: string,
+    account: string | null,
+    people: readonly string[],
+  ) => Promise<{
+    readonly space: string;
+    readonly name: string;
+    readonly answer: SharedSpace | null;
+    readonly problem: string | null;
+  }>;
+  readonly inviteTo: (space: string, people: readonly string[]) => Promise<SharedSpace>;
   /** Leaves a space, once its last changes went up, also on mobile data (SPACE-08). */
   readonly leaveSpace: (space: string, keep: LeaveKeep, anyway: boolean) => Promise<void>;
   /** What syncs on mobile data (D-224 Q3). */
@@ -56,6 +71,8 @@ const PACE_MS = 5_000;
 
 const folderName = (Constants.expoConfig?.extra?.['driveFolder'] as string | undefined) ?? 'Flint';
 const version = Constants.expoConfig?.version ?? '';
+/** Its invite links open a development Flint, never an installed one. */
+const development = Constants.expoConfig?.extra?.['scheme'] === 'flint-dev';
 /** As on the PC: `Flint spaces`, or `Flint spaces (development)`. */
 const spacesFolder = folderName.replace(/^Flint/, 'Flint spaces');
 let opening: Promise<OpenFlint> | null = null;
@@ -249,6 +266,26 @@ async function open(): Promise<OpenFlint> {
           return joined;
         },
       }),
+    makeSpace: (rawName, account, people) =>
+      mobile.once(async () => {
+        const space = await spaces.create(rawName, account);
+        const name = spaces.view.find(({ id }) => id === space)?.name ?? rawName;
+        if (account === null || people.length === 0)
+          return { space, name, answer: null, problem: null };
+        try {
+          const answer = await spaces.invite(space, people, development);
+          return { space, name, answer, problem: null };
+        } catch (error) {
+          const why = spaceProblem(error, readAccountKey(account).provider);
+          return {
+            space,
+            name,
+            answer: null,
+            problem: `${name} is made, but not shared yet. ${why}`,
+          };
+        }
+      }),
+    inviteTo: (space, people) => mobile.once(() => spaces.invite(space, people, development)),
     leaveSpace: (space, keep, anyway) => mobile.once(() => spaces.leave(space, keep, anyway)),
     mobile,
     chooseMobile: (choice) => goOn(mobile.choose(choice)),

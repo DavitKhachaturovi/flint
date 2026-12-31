@@ -9,7 +9,7 @@ import { join } from '../sync/words';
 import { color, font, radius, size } from '../theme';
 import { Icon, type IconName } from '../ui/icons';
 import { Button } from '../ui/parts';
-import { Come, Rows } from '../ui/presence';
+import { Come, Reveal, Rows } from '../ui/presence';
 import { Sheet } from '../ui/Sheet';
 import { SpaceLetter } from '../ui/SpaceLetter';
 import { megabytes } from '../ui/waiting';
@@ -229,6 +229,7 @@ export function SpacesSheet(props: {
   readonly onAccount: (key: string | null) => void;
   /** Join with a link that came some other way (SPACE-06). */
   readonly onJoin: () => void;
+  readonly onNew: () => void;
 }): ReactElement {
   const { spaces, space, showSpace, say, syncView, accounts } = useFlint();
   // Microsoft's spaces are off until they are turned on, as it then opens all its files (Q2).
@@ -303,7 +304,7 @@ export function SpacesSheet(props: {
           <Text style={styles.none}>
             {off
               ? `The spaces of ${off.address} are off on this phone.`
-              : 'Spaces keep lists apart, or share them with others. Make one in Flint on your PC, and it shows up here.'}
+              : 'Spaces keep lists apart, or share them with others.'}
           </Text>
         )}
         {off && (
@@ -320,22 +321,82 @@ export function SpacesSheet(props: {
             <Button label="Add an account…" onPress={() => props.onAccount(null)} />
           </View>
         )}
-        <Pressable
-          accessibilityRole="button"
-          onPress={props.onJoin}
-          style={({ pressed }) => [styles.act, pressed && styles.pressed]}
-        >
-          <View style={styles.actIcon}>
-            <Icon name="link" size={20} color={color.textSecondary} />
-          </View>
-          <Text style={styles.name}>Join with a link</Text>
-        </Pressable>
+        {(
+          [
+            ['plus', 'New space', props.onNew],
+            ['link', 'Join with a link', props.onJoin],
+          ] as const
+        ).map(([icon, label, go]) => (
+          <Pressable
+            key={label}
+            accessibilityRole="button"
+            onPress={go}
+            style={({ pressed }) => [styles.act, pressed && styles.pressed]}
+          >
+            <View style={styles.actIcon}>
+              <Icon name={icon} size={20} color={color.textSecondary} />
+            </View>
+            <Text style={styles.name}>{label}</Text>
+          </Pressable>
+        ))}
       </ScrollView>
     </Sheet>
   );
 }
 
+/**
+ * SPACE-08 (mockup 25, screen 12): the space shown ended, or you were taken out. Nothing was deleted,
+ * and it stays as it is until this is answered.
+ */
+export function EndedNotice(props: {
+  readonly onLeave: (id: string, keep: 'personal' | 'remove') => void;
+  readonly onHost: (id: string) => void;
+}): ReactElement {
+  const { spaces, space: id } = useFlint();
+  const space = spaces.view.find((each) => each.id === id);
+  const ended = space?.ended ?? null;
+  return (
+    <Reveal on={ended !== null}>
+      {space && ended && (
+        <View style={styles.ended}>
+          <Text style={styles.title}>
+            {ended.by === null
+              ? `${space.name}’s files are gone from your ${space.account === null ? 'drive' : driveOf(space.account)}`
+              : `${ended.by} stopped sharing ${space.name} with you`}
+          </Text>
+          <Text style={styles.endedText}>
+            Your copy stays on this phone as it was, and no longer syncs. Nothing in it was deleted.
+          </Text>
+          <Button
+            label="Move its lists to Personal"
+            onPress={() => props.onLeave(id, 'personal')}
+          />
+          <Button label="Share it again from my account" onPress={() => props.onHost(id)} />
+          <Button label="Remove it from this phone" onPress={() => props.onLeave(id, 'remove')} />
+        </View>
+      )}
+    </Reveal>
+  );
+}
+
 const styles = StyleSheet.create({
+  ended: {
+    marginHorizontal: 16,
+    marginBottom: 14,
+    padding: 16,
+    gap: 8,
+    borderRadius: radius.bar,
+    borderWidth: 1,
+    borderColor: color.edgeFloat,
+    backgroundColor: color.groundCard,
+  },
+  endedText: {
+    marginBottom: 6,
+    fontFamily: font.regular,
+    fontSize: 14,
+    lineHeight: 21,
+    color: color.textSecondary,
+  },
   line: { paddingHorizontal: 20, paddingBottom: 12 },
   linePart: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   dim: { opacity: 0.6 },
@@ -376,7 +437,6 @@ const styles = StyleSheet.create({
   },
   turnOn: { marginTop: 12, marginHorizontal: 6 },
   act: {
-    marginTop: 6,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,

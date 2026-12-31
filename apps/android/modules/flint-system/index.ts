@@ -34,6 +34,8 @@ interface FlintSystem {
   leave(): void;
   importShared(uris: readonly string[], base: string): Promise<AddedFile[]>;
   pick(kind: 'gallery' | 'camera' | 'file', base: string): Promise<AddedFile[]>;
+  /** One e-mail address from Android's contacts; null when none was picked (SPACE-05). */
+  pickEmail(): Promise<string | null>;
   export(name: string): Promise<number>;
   open(path: string): Promise<void>;
   firstFrame(path: string): Promise<string | null>;

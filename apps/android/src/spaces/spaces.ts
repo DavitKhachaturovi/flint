@@ -1,4 +1,6 @@
+import { generateId } from '@flint/core/format';
 import {
+  cleanSpaceName,
   currentPeople,
   listIdOf,
   readSpaceArchive,
@@ -6,6 +8,7 @@ import {
   sharedHash,
   SpaceStoreError,
   withMembers,
+  type JoinRequest,
   type SpaceDevice,
   type SpaceMember,
   type SpaceStore,
@@ -14,10 +17,14 @@ import {
 import {
   accountKey,
   lookAtInvited,
+  makeSpaceFiles,
   readAccountKey,
+  shareSpaceWith,
   spaceOffer,
   SpaceSyncService,
   type InvitedFiles,
+  type Shared,
+  type SpaceFiles,
   type InvitedSpace,
   type SpaceLink,
   type SpaceOffer,
@@ -26,7 +33,7 @@ import {
 } from '@flint/core/space-sync';
 import { conflictTime } from '@flint/core/sync';
 import { readText, type FlintFiles } from '../workspace/files';
-import { NotYet, type Workspace } from '../workspace/workspace';
+import { NameProblem, NotYet, type Workspace } from '../workspace/workspace';
 import type { Joined } from './join';
 import { phoneAttachments, PhoneSpace } from './phone-space';
 import { linkedSpaces, PhoneSpaceData } from './space-data';
@@ -53,6 +60,9 @@ export interface SpaceView {
  * made goes from this phone only, and goes on for everyone else (D-195, D-227).
  */
 export type LeaveKeep = 'personal' | 'remove' | 'here';
+
+/** Whom a space was shared with, and what its invite link says. */
+export type SharedSpace = Shared & { readonly request: JoinRequest };
 
 /** Leaving would lose what the others don't have yet; asked again, it goes anyway. */
 export class NotSynced extends Error {
@@ -409,6 +419,123 @@ export class PhoneSpaces {
     });
     await this.look();
     if (keep === 'here') void this.findMore();
+  }
+
+  /**
+   * SPACE-05: a new space, only on this phone, or in an account's drive for your other devices and
+   * the people invited to it. Not made at all when its files can't be made there.
+   */
+  async create(rawName: string, account: string | null): Promise<string> {
+    const { workspace } = this.options;
+    const name = this.freeName(rawName);
+    const id = `s-${generateId(() => false)}${generateId(() => false)}`;
+    await this.inTurn(async () => {
+      await workspace.addSpace({ id, name, extra: {} });
+      if (account === null) return;
+      try {
+        await this.link(id, account, await this.makeFiles(id, name, account));
+      } catch (error) {
+        await workspace.removeSpace(id, false, new Date(this.now())).catch(() => undefined);
+        throw error;
+      }
+    });
+    if (account !== null) void this.sync.request(id);
+    await this.look();
+    return id;
+  }
+
+  /** Why a name can't be a space's; null: it can. */
+  nameProblem(rawName: string): string | null {
+    const name = cleanSpaceName(rawName);
+    if (rawName.trim() === '') return 'It needs a name';
+    if (name === null) return 'That name can’t be used';
+    const same = (other: string): boolean => other.toLowerCase() === name.toLowerCase();
+    return same('Personal') || this.view.some((space) => same(space.name))
+      ? 'A space with that name exists'
+      : null;
+  }
+
+  private freeName(rawName: string): string {
+    const problem = this.nameProblem(rawName);
+    const name = cleanSpaceName(rawName);
+    if (problem !== null || name === null) throw new NameProblem(problem ?? 'It needs a name');
+    return name;
+  }
+
+  /** Its two files in the account's drive. */
+  private async makeFiles(space: string, name: string, account: string): Promise<SpaceFiles> {
+    const store = this.options.storeFor(account);
+    if (!store) throw new SpaceStoreError('auth');
+    return makeSpaceFiles(store, { id: space, name }, this.options.codec);
+  }
+
+  private async link(space: string, account: string, files: SpaceFiles): Promise<void> {
+    const { provider, address } = readAccountKey(account);
+    await new PhoneSpaceData(this.options.files, space).writeLink({
+      space,
+      provider,
+      account: address,
+      ...files,
+      extra: { owned: true },
+    });
+    await this.sync.reload();
+  }
+
+  /**
+   * One that is only here starts to sync; one that ended starts afresh, with files of its own
+   * (Share again, D-190 Q14): never with its old base. Those who were in it, to invite again.
+   */
+  async syncWith(space: string, account: string): Promise<readonly string[]> {
+    const data = new PhoneSpaceData(this.options.files, space);
+    const before = await this.inTurn(async () => {
+      const name = this.options.workspace.spaces().find(({ id }) => id === space)?.name;
+      if (name === undefined) throw new Error('That space is gone');
+      const link = await data.readLink();
+      if (link && link.extra?.['ended'] === undefined) return [];
+      const known = readSpacePeople((await data.readMeta('people.json')) ?? undefined);
+      const { address } = readAccountKey(account);
+      const people = link
+        ? [...currentPeople(known).keys()].filter((each) => each !== address)
+        : [];
+      // Its files first: when they can't be made, nothing of what is known here has changed.
+      const files = await this.makeFiles(space, name, account);
+      await data.removeLink();
+      await this.sync.forget(space);
+      await data.reset();
+      await this.link(space, account, files);
+      return people;
+    });
+    void this.sync.request(space);
+    await this.look();
+    return before;
+  }
+
+  /** Shares the space silently with these addresses; the link for them to join with (SPACE-05). */
+  async invite(
+    space: string,
+    addresses: readonly string[],
+    development: boolean,
+  ): Promise<SharedSpace> {
+    const link = await new PhoneSpaceData(this.options.files, space).readLink();
+    const name = this.options.workspace.spaces().find(({ id }) => id === space)?.name;
+    if (!link || name === undefined) throw new Error('This space doesn’t sync yet');
+    const { provider, account, fileId, filesId = fileId } = link;
+    const store = this.options.storeFor(accountKey(provider, account));
+    if (!store) throw new SpaceStoreError('auth');
+    const answer = await shareSpaceWith(store, link, addresses);
+    this.sync.askPeopleSoon(space);
+    void this.sync.request(space).then(() => this.look());
+    const named = link.extra?.['sharedName'];
+    return {
+      ...answer,
+      request: {
+        provider: provider === 'microsoft' ? 'microsoft' : 'google',
+        spaceFile: fileId,
+        filesFile: filesId,
+        name: typeof named === 'string' ? named : name,
+        development,
+      },
+    };
   }
 
   /** Whether this account holds the space's files, as the provider says; else as was heard last. */

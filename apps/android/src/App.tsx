@@ -75,7 +75,15 @@ import { Today } from './screens/Today';
 import { AccountSheet, SpaceSheet } from './screens/Accounts';
 import { JoinSheet } from './screens/Join';
 import { LeaveSheet } from './screens/Leave';
-import { MoveQuestion, MoveToSpaceSheet, SpacesSheet, useDeleteText } from './screens/Spaces';
+import { HostSheet, InvitePage, NewSpace, SendSheet, type Invited } from './screens/NewSpace';
+import type { LeaveKeep } from './spaces/spaces';
+import {
+  EndedNotice,
+  MoveQuestion,
+  MoveToSpaceSheet,
+  SpacesSheet,
+  useDeleteText,
+} from './screens/Spaces';
 import { Trash } from './screens/Trash';
 import { color, duration, font } from './theme';
 import { Icon, type IconName } from './ui/icons';
@@ -103,7 +111,9 @@ type Route =
   /** `line`: a line the search found, from 0 (MOB-14). */
   | { readonly kind: 'note'; readonly id: string; readonly line?: number }
   | { readonly kind: 'task' | 'body'; readonly key: string }
-  | { readonly kind: 'trash' | 'search' | 'links' | 'chooseSync' | 'triage' };
+  /** `before`: who was in it before it ended, filled in (Share again). */
+  | { readonly kind: 'invite'; readonly id: string; readonly before?: readonly string[] }
+  | { readonly kind: 'trash' | 'search' | 'links' | 'chooseSync' | 'triage' | 'newSpace' };
 type Named = Pick<ListSummary, 'id' | 'name' | 'mode'>;
 interface TempSort {
   readonly listId: string;
@@ -152,7 +162,11 @@ type SheetState =
   /** Null: another one (SPACE-10). */
   | { readonly kind: 'account'; readonly key: string | null }
   | { readonly kind: 'space'; readonly id: string }
-  | { readonly kind: 'leaveSpace'; readonly id: string }
+  | { readonly kind: 'leaveSpace'; readonly id: string; readonly keep?: LeaveKeep }
+  /** An account for a space that is only here (SPACE-05, SPACE-08). */
+  | { readonly kind: 'hostSpace'; readonly id: string }
+  /** People were invited: the link goes out next. */
+  | { readonly kind: 'sendInvite'; readonly invited: Invited }
   /** What syncs on mobile data (D-224 Q3). */
   | { readonly kind: 'mobileData' }
   | { readonly kind: 'connect' }
@@ -725,6 +739,13 @@ function Main(): ReactElement {
         },
       ];
 
+  const endedNotice = (
+    <EndedNotice
+      onLeave={(id, keep) => setSheet({ kind: 'leaveSpace', id, keep })}
+      onHost={(id) => setSheet({ kind: 'hostSpace', id })}
+    />
+  );
+
   const screen = (route: Route): ReactElement | null => {
     switch (route.kind) {
       case 'list':
@@ -753,6 +774,30 @@ function Main(): ReactElement {
         );
       case 'chooseSync':
         return <ChooseSync onBack={pop} />;
+      case 'newSpace':
+        return (
+          <NewSpace
+            onBack={pop}
+            onAccount={() => setSheet({ kind: 'account', key: null })}
+            onDone={(invited) => {
+              setStack([]);
+              choose('lists');
+              if (invited) setSheet({ kind: 'sendInvite', invited });
+            }}
+          />
+        );
+      case 'invite':
+        return (
+          <InvitePage
+            id={route.id}
+            before={route.before ?? []}
+            onBack={pop}
+            onDone={(invited) => {
+              pop();
+              setSheet({ kind: 'sendInvite', invited });
+            }}
+          />
+        );
       case 'links':
         return (
           <LinkPatterns
@@ -838,6 +883,7 @@ function Main(): ReactElement {
                 sort={listsSort}
                 onSpaces={() => setSheet({ kind: 'spaces' })}
                 onSpace={(id) => setSheet({ kind: 'space', id })}
+                notice={endedNotice}
                 onSort={() => setSheet({ kind: 'sortLists', of: 'lists' })}
                 onSearch={() => push({ kind: 'search' })}
                 onSync={listsSync}
@@ -855,6 +901,7 @@ function Main(): ReactElement {
                 sort={listsSort}
                 onSpaces={() => setSheet({ kind: 'spaces' })}
                 onSpace={(id) => setSheet({ kind: 'space', id })}
+                notice={endedNotice}
                 onSort={(cards) => setSheet({ kind: 'sortLists', of: 'notes', cards })}
                 onSearch={() => push({ kind: 'search' })}
                 onSync={listsSync}
@@ -876,6 +923,8 @@ function Main(): ReactElement {
                 onSnooze={() => setSheet({ kind: 'snooze' })}
                 onAccount={(key) => setSheet({ kind: 'account', key })}
                 onSpace={(id) => setSheet({ kind: 'space', id })}
+                onNewSpace={() => push({ kind: 'newSpace' })}
+                onJoin={() => setSheet({ kind: 'join', link: null })}
                 onMobile={() => setSheet({ kind: 'mobileData' })}
                 onConnect={() => setSheet({ kind: 'connect' })}
                 onSwitchPlace={() => setSheet({ kind: 'switchPlace' })}
@@ -975,6 +1024,7 @@ function Main(): ReactElement {
                 choose('lists');
               }}
               onChooseSync={() => push({ kind: 'chooseSync' })}
+              onRoute={push}
               listsSort={listsSort}
               onListsSort={(sort) => {
                 setListsSort(sort);
@@ -1276,6 +1326,7 @@ function Sheets(props: {
   readonly onSettings: () => void;
   /** The Lists tab (SPACE-11). */
   readonly onLists: () => void;
+  readonly onRoute: (route: Route) => void;
   readonly onChooseSync: () => void;
   readonly listsSort: ListsSort;
   readonly onListsSort: (sort: ListsSort) => void;
@@ -1903,6 +1954,10 @@ function Sheets(props: {
           onClose={onClose}
           onAccount={(key) => onSheet({ kind: 'account', key })}
           onJoin={() => onSheet({ kind: 'join', link: null })}
+          onNew={() => {
+            onClose();
+            props.onRoute({ kind: 'newSpace' });
+          }}
         />
       );
     case 'join':
@@ -1924,10 +1979,26 @@ function Sheets(props: {
           onClose={onClose}
           onShow={props.onLists}
           onLeave={() => onSheet({ kind: 'leaveSpace', id: sheet.id })}
+          onInvite={() => {
+            onClose();
+            props.onRoute({ kind: 'invite', id: sheet.id });
+          }}
+          onHost={() => onSheet({ kind: 'hostSpace', id: sheet.id })}
         />
       );
     case 'leaveSpace':
-      return <LeaveSheet id={sheet.id} onClose={onClose} />;
+      return <LeaveSheet id={sheet.id} keep={sheet.keep} onClose={onClose} />;
+    case 'hostSpace':
+      return (
+        <HostSheet
+          id={sheet.id}
+          onClose={onClose}
+          onAccount={() => onSheet({ kind: 'account', key: null })}
+          onAgain={(before) => props.onRoute({ kind: 'invite', id: sheet.id, before })}
+        />
+      );
+    case 'sendInvite':
+      return <SendSheet invited={sheet.invited} onClose={onClose} />;
     case 'connect':
       return <ConnectSheet onClose={onClose} />;
     case 'switchPlace':

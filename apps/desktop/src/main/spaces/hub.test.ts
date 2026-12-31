@@ -705,9 +705,14 @@ describe('ending (SPACE-08, D-190 Q13, Q14; S3c)', () => {
   });
 
   it('Share again from my Drive: new files, the sync started over (nothing trashed), the old people answered', async () => {
-    const { alex, sam, space } = await shared();
+    const { alex, sam, space, cloud } = await shared();
     await alex.hub.leave(space, 'personal');
     await sam.sync();
+    // Offline it stays as it is, and who was in it isn't forgotten.
+    cloud.offline = true;
+    expect((await sam.hub.shareAgain(space, 'sam@example.com')).ok).toBe(false);
+    cloud.offline = false;
+    expect((await sam.hub.details())[0]?.ended?.by).toBe('Alex');
     const again = await sam.hub.shareAgain(space, 'sam@example.com');
     expect(again).toEqual({ ok: true, people: ['alex@example.com'] });
     await sam.sync();

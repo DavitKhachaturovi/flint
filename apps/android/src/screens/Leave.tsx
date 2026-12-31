@@ -14,13 +14,15 @@ import { Sheet } from '../ui/Sheet';
 /** Leaving a space, or removing one that is only here (SPACE-08, D-227; mockup 25). */
 export function LeaveSheet(props: {
   readonly id: string;
+  /** Chosen where it was opened from; else the first choice. */
+  readonly keep?: LeaveKeep | undefined;
   readonly onClose: () => void;
 }): ReactElement | null {
   const { spaces, leaveSpace, say } = useFlint();
   // (As it was when it was asked: it is gone from the list before the sheet is.)
   const [space] = useState(() => spaces.view.find(({ id }) => id === props.id));
   const words = space && leaveWords(space);
-  const [keep, setKeep] = useState<LeaveKeep | null>(words?.choices[0]?.keep ?? null);
+  const [keep, setKeep] = useState<LeaveKeep | null>(props.keep ?? words?.choices[0]?.keep ?? null);
   const [problem, setProblem] = useState<string | null>(null);
   const [anyway, setAnyway] = useState(false);
   const [busy, setBusy] = useState(false);

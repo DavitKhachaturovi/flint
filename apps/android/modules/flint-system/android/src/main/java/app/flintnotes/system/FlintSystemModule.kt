@@ -18,6 +18,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.PowerManager
+import android.provider.ContactsContract
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -52,12 +53,14 @@ class FlintSystemModule : Module() {
     const val PICK = 4101
     const val CAMERA = 4102
     const val EXPORT = 4103
+    const val CONTACT = 4104
     const val NEW_TASK = "app.flintnotes.NEW_TASK"
   }
 
   private var picking: Pair<Promise, String>? = null
   private var exporting: Pair<Promise, String>? = null
   private var photo: File? = null
+  private var contact: Promise? = null
   private var unlocking: CancellationSignal? = null
 
   /** Started by another app's share or the shortcut, until JavaScript takes it. */
@@ -346,6 +349,17 @@ class FlintSystemModule : Module() {
       if (!started) picking = null
     }
 
+    /**
+     * SPACE-05: Android's own contacts, to pick one e-mail address; null when none was. Flint sees
+     * only the one picked, and needs no permission for it.
+     */
+    AsyncFunction("pickEmail") { promise: Promise ->
+      contact?.resolve(null)
+      contact = promise
+      val intent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Email.CONTENT_URI)
+      if (!start(intent, CONTACT, promise)) contact = null
+    }
+
     /** Copies the Flint folder, as plain files, into a new folder where the user chooses. */
     AsyncFunction("export") { name: String, promise: Promise ->
       exporting?.first?.resolve(-1)
@@ -379,6 +393,21 @@ class FlintSystemModule : Module() {
               photo = null
             }
           }.start()
+        }
+        CONTACT -> {
+          val promise = contact ?: return@OnActivityResult
+          contact = null
+          val uri = result.data?.data
+          val address =
+            if (!ok || uri == null) null
+            else
+              runCatching {
+                val column = ContactsContract.CommonDataKinds.Email.ADDRESS
+                context.contentResolver.query(uri, arrayOf(column), null, null, null)?.use {
+                  if (it.moveToFirst()) it.getString(0) else null
+                }
+              }.getOrNull()
+          promise.resolve(address)
         }
         EXPORT -> {
           val (promise, name) = exporting ?: return@OnActivityResult
