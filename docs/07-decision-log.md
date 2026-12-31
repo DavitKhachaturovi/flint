@@ -2171,3 +2171,9 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Now:** a check beside a ready update downloads a newer version, which then takes its place; in every other case (nothing newer, offline, a failed or cut-off download) the ready one stays, and Restart now works all the time.
 - **Found in electron-updater 6.8.12:** a second download first deletes the ready installer, and Restart now or a quit would then have installed nothing. Flint keeps that installer in a folder of its own until the newer one is whole and checked (05 §5).
 - **Proposed:** the automatic checks (every 4 hours, and on waking) go on while an update is ready, so Flint gets the newest version by itself; no second "Update ready" toast in a session.
+
+### D-226 — The phone app gets its updates from Google Play, no updater of its own (MOB-12, D-165)
+
+- **Date:** 31 Dec 2026 · **Status:** Decided (Davit).
+- **Until Flint is on Google Play** it stays as it is: Settings says that there is a new version and opens its page on GitHub. *Not selected (recommended):* an updater inside the app for those who install from GitHub: Android allows it (`PackageInstaller`, from Android 12 often without asking), Play doesn't, so it would have to be left out of a Play build.
+- **Developer verification:** from January 2027 Google checks worldwide who makes an app, also outside Play; an app of someone not registered installs only through a developer setting, a restart and a 24-hour wait. When this reaches direct downloads isn't settled (reports differ: 1 March 2027, or no date yet). Davit has to register as Flint's developer, best together with the Play account; the exact steps are still to be looked up.
