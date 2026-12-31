@@ -26,10 +26,18 @@ describe('the people to invite (SPACE-05)', () => {
 
   it('say whom it wasn’t shared with', () => {
     expect(
-      notShared({ shared: ['a@b.example'], noAccount: [], outside: [] }, 'Home', 'google'),
+      notShared(
+        { shared: ['a@b.example'], noAccount: [], outside: [], left: [] },
+        'Home',
+        'google',
+      ),
     ).toBe(null);
     expect(
-      notShared({ shared: [], noAccount: ['a@b.example'], outside: [] }, 'Home', 'google'),
+      notShared(
+        { shared: [], noAccount: ['a@b.example'], outside: [], left: [] },
+        'Home',
+        'google',
+      ),
     ).toContain('a@b.example has no Google account');
   });
 });

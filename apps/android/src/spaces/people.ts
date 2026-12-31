@@ -2,6 +2,7 @@ import type { Shared } from '@flint/core/space-sync';
 import type { SpaceProvider } from '@flint/core/spaces';
 import { COMPANY, join } from '../sync/words';
 import { DRIVE_NAMES } from '../sync/service';
+import { spaceProblem } from './join';
 
 /** The addresses typed for an invite (SPACE-05, mockup 25). */
 
@@ -23,7 +24,7 @@ export function takeAddresses(
 
 /** Whom it wasn't shared with, and why; null: with everyone. */
 export function notShared(
-  { noAccount, outside }: Shared,
+  { noAccount, outside, left, error }: Shared,
   name: string,
   provider: SpaceProvider,
 ): string | null {
@@ -39,5 +40,9 @@ export function notShared(
         ]
       : []),
   ];
+  if (left.length > 0)
+    said.push(
+      `Not shared with ${join(left)} yet. ${spaceProblem(error, provider)} Invite them again.`,
+    );
   return said.length === 0 ? null : said.join(' ');
 }

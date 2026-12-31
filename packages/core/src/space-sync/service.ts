@@ -274,22 +274,34 @@ export class SpaceSyncService {
    * it is linked and reloaded; resolves once a round already running has finished.
    */
   async forget(space: string): Promise<void> {
+    this.drop(space);
+    await this.ending.get(space);
+  }
+
+  /** Rounds still running of spaces that no longer sync here: nothing may change under them. */
+  private readonly ending = new Map<string, Promise<void>>();
+
+  private drop(space: string): void {
     const runner = this.runners.get(space);
     if (!runner) return;
     this.timers.clearTimeout(runner.retry);
     this.timers.clearTimeout(runner.holdTimer);
     this.runners.delete(space);
-    await runner.running?.catch(() => undefined);
+    runner.queued = false;
+    if (!runner.running) return;
+    const ended = Promise.all([runner.running.catch(() => undefined), this.ending.get(space)]).then(
+      () => {
+        if (this.ending.get(space) === ended) this.ending.delete(space);
+      },
+    );
+    this.ending.set(space, ended);
   }
 
   /** The links read again (a space linked, unlinked, or its `.flintmine` found). */
   async reload(): Promise<void> {
     const links = await this.options.links();
     for (const space of [...this.runners.keys()])
-      if (!links.some((link) => link.space === space)) {
-        this.timers.clearTimeout(this.runners.get(space)?.retry);
-        this.runners.delete(space);
-      }
+      if (!links.some((link) => link.space === space)) this.drop(space);
     for (const link of links) {
       const known = this.runners.get(link.space);
       if (known) known.link = link;
@@ -433,7 +445,10 @@ export class SpaceSyncService {
       runner.queued = true;
       return runner.running;
     }
-    runner.running = this.runOnce(runner).finally(() => {
+    // (Never beside one from before it was dropped and linked again.)
+    const before = this.ending.get(space);
+    const round = before ? before.then(() => this.runOnce(runner)) : this.runOnce(runner);
+    runner.running = round.finally(() => {
       runner.running = null;
       if (runner.queued) {
         runner.queued = false;

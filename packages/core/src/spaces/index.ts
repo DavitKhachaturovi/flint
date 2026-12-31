@@ -53,6 +53,7 @@ export {
   type MineFile,
   type MineRead,
 } from './mine-file.js';
+export { rejoinBase } from './rejoin.js';
 export {
   copyMayGo,
   followMoves,

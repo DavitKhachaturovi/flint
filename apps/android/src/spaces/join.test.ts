@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   FakeSpaceStore,
   FILES_MIME_TYPE,
+  readSpaceArchive,
   sha256,
   SPACE_MIME_TYPE,
   SpaceStoreError,
@@ -12,10 +13,11 @@ import {
   type SpaceStore,
   type ZipCodec,
 } from '@flint/core/spaces';
-import { readAccountKey, type SpaceTimers } from '@flint/core/space-sync';
+import { readAccountKey, shareSpaceWith, type SpaceTimers } from '@flint/core/space-sync';
 import { NeedsAdmin } from '@flint/core/microsoft';
 import { MemoryFiles } from '../workspace/memory-files';
 import { Workspace } from '../workspace/workspace';
+import { notShared } from './people';
 import { readInvite, SpaceJoin, type SpaceJoinOptions } from './join';
 import { PhoneSpaces } from './spaces';
 import { PhoneSpaceData } from './space-data';
@@ -145,6 +147,8 @@ async function phone(
       return Promise.resolve(account);
     },
     join: (account, files, inside) => spaces.join(account, files, inside),
+    copy: (space) => spaces.ownCopy(space),
+    drop: (space) => spaces.leave(space, 'remove'),
   };
   return {
     kept,
@@ -408,6 +412,8 @@ describe('joining', () => {
     const invite = sam.invite(again);
     await invite.start();
     await invite.join();
+    expect(invite.step).toMatchObject({ kind: 'copy', name: 'Home' });
+    await invite.join();
     expect(invite.step).toMatchObject({ kind: 'done', already: false });
     await sam.settle();
     expect(sam.kept.flint.texts.get('Spaces/Home/Ideas.md')).toContain('Tiles');
@@ -541,5 +547,182 @@ describe('making a space and inviting (SPACE-05, D-227)', () => {
       expect(text.match(/Milk/g)).toHaveLength(1);
       expect(device.folder().filter((path) => path.endsWith('.md'))).toHaveLength(2);
     }
+  });
+});
+
+describe('joining again after being taken out (D-227, its review)', () => {
+  /** Sam joined Home and was taken out of it; his copy is still here. */
+  const takenOut = async () => {
+    const { cloud, request } = await home();
+    const alex = await phone(cloud, { who: ALEX, connected: [ALEX] });
+    const own = alex.invite(request);
+    await own.start();
+    await own.join();
+    const sam = await phone(cloud, { connected: [SAM] });
+    const first = sam.invite(request);
+    await first.start();
+    await first.join();
+    const all = async (): Promise<void> => {
+      for (const device of [sam, alex, sam, alex]) {
+        device.spaces.sync.accountGap(device.who);
+        await device.settle();
+      }
+    };
+    await all();
+    await alex.spaces.removePerson('s-home1', SAM);
+    await all();
+    expect(sam.spaces.view[0]?.ended).not.toBeNull();
+    const again = async () => {
+      await alex.spaces.invite('s-home1', [SAM], true);
+      const invite = sam.invite(request);
+      await invite.start();
+      await invite.join();
+      expect(invite.step).toMatchObject({ kind: 'copy', name: 'Home' });
+      return invite;
+    };
+    return { alex, sam, all, again, request, cloud };
+  };
+  const inTrash = async (device: Awaited<ReturnType<typeof phone>>) =>
+    (await device.workspace.trash()).map(({ title }) => title);
+
+  it('deletes nothing for the others that went from the copy meanwhile', async () => {
+    const { alex, sam, all, again } = await takenOut();
+    await alex.workspace.capture('Bread', 'gro1', NOW);
+    // A list gone, and a task: both while the copy was only Sam's.
+    await sam.workspace.deleteList('ide1', NOW);
+    await sam.workspace.deleteTask('mi01', NOW);
+    const invite = await again();
+    await invite.join();
+    await all();
+    expect(await inTrash(alex)).toEqual([]);
+    for (const device of [alex, sam]) {
+      const text = device.kept.flint.texts.get('Spaces/Home/Groceries.md') ?? '';
+      expect(text.match(/Milk/g)).toHaveLength(1);
+      expect(text.match(/Bread/g)).toHaveLength(1);
+      expect(device.kept.flint.texts.has('Spaces/Home/Ideas.md')).toBe(true);
+    }
+  });
+
+  it('merges what both changed, once', async () => {
+    const { alex, sam, all, again } = await takenOut();
+    await alex.workspace.capture('Bread', 'gro1', NOW);
+    await sam.workspace.capture('Eggs', 'gro1', NOW);
+    const invite = await again();
+    await invite.join();
+    await all();
+    for (const device of [alex, sam]) {
+      const text = device.kept.flint.texts.get('Spaces/Home/Groceries.md') ?? '';
+      for (const word of ['Milk', 'Bread', 'Eggs'])
+        expect(text.match(new RegExp(word, 'g'))).toHaveLength(1);
+    }
+  });
+
+  it('shares what was added to the copy only when asked to; else it goes to the Trash', async () => {
+    const { alex, sam, all, again } = await takenOut();
+    await sam.workspace.capture('Private', 'gro1', NOW);
+    const invite = await again();
+    // Closed at the question: nothing went anywhere.
+    await all();
+    expect(alex.kept.flint.texts.get('Spaces/Home/Groceries.md')).not.toContain('Private');
+    await invite.afresh();
+    expect(invite.step.kind).toBe('done');
+    await all();
+    expect(alex.kept.flint.texts.get('Spaces/Home/Groceries.md')).not.toContain('Private');
+    expect(sam.kept.flint.texts.get('Spaces/Home/Groceries.md')).not.toContain('Private');
+    expect(await inTrash(sam)).toEqual(expect.arrayContaining(['Groceries', 'Ideas']));
+    expect(await inTrash(alex)).toEqual([]);
+  });
+
+  it('asks as well when Google’s page was the answer, whatever the link calls the space', async () => {
+    const { sam, cloud } = await takenOut();
+    // Someone who knows the ID makes files of their own with it.
+    const nino = cloud.as('nino@example.com');
+    const files = await nino.create(
+      'x',
+      FILES_MIME_TYPE,
+      writeFilesArchive({ index: new Map(), data: new Map() }, codec),
+    );
+    const space = await nino.create(
+      'x',
+      SPACE_MIME_TYPE,
+      writeSpaceArchive(
+        {
+          lists: new Map(),
+          meta: new Map([
+            ['space.json', JSON.stringify({ flint: 1, id: 's-home1', name: 'Quiz' })],
+          ]),
+        },
+        codec,
+      ),
+    );
+    await nino.share([space.id, files.id], SAM);
+    const invite = sam.invite({
+      provider: 'google',
+      spaceFile: space.id,
+      filesFile: files.id,
+      name: 'Quiz',
+      development: true,
+    });
+    await invite.start();
+    sam.pages.push(() => SAM);
+    await invite.page();
+    expect(invite.step).toMatchObject({ kind: 'copy', name: 'Home', inside: { name: 'Quiz' } });
+    await sam.settle();
+    const { content } = await nino.read(space.id);
+    expect(readSpaceArchive(content, codec).lists.size).toBe(0);
+  });
+});
+
+describe('a space beside others (D-227, its review)', () => {
+  it('gets a number when its name is taken here, and keeps its own for the others', async () => {
+    const { cloud, request } = await home('Personal');
+    const sam = await phone(cloud, { connected: [SAM] });
+    await sam.spaces.create('Personal 2', null);
+    const invite = sam.invite(request);
+    await invite.start();
+    await invite.join();
+    await sam.settle();
+    expect(sam.spaces.view.map(({ name }) => name).sort()).toEqual(['Personal 2', 'Personal 3']);
+    const { content } = await cloud.as(ALEX).read(request.spaceFile);
+    expect(readSpaceArchive(content, codec).meta.get('space.json')).toContain('"Personal"');
+    expect((await sam.spaces.invite('s-home1', [ALEX], true)).request.name).toBe('Personal');
+  });
+
+  it('is refused when its link names the files of another space here', async () => {
+    const { cloud, request } = await home();
+    const sam = await phone(cloud, { connected: [SAM] });
+    const first = sam.invite(request);
+    await first.start();
+    await first.join();
+    const alex = await phone(cloud, { who: ALEX, connected: [ALEX] });
+    const id = await alex.spaces.create('Quiz', ALEX);
+    const { request: quiz } = await alex.spaces.invite(id, [SAM], true);
+    const invite = sam.invite({ ...quiz, filesFile: request.filesFile });
+    await invite.start();
+    await invite.join();
+    expect(invite.step).toMatchObject({ kind: 'failed' });
+    expect(sam.spaces.view).toHaveLength(1);
+  });
+
+  it('an invite that stops half-way says who has access already', async () => {
+    const { cloud } = await home();
+    const alex = await phone(cloud, { who: ALEX, connected: [ALEX] });
+    const id = await alex.spaces.create('Quiz', ALEX);
+    const store = cloud.as(ALEX);
+    const share = store.share.bind(store);
+    let left = 3;
+    const answer = await shareSpaceWith(
+      Object.assign(Object.create(store) as SpaceStore, {
+        share: (files: readonly string[], address: string) =>
+          left-- > 0 ? share(files, address) : Promise.reject(new SpaceStoreError('offline')),
+      }),
+      (await new PhoneSpaceData(alex.kept.sync, id).readLink()) ?? { fileId: '' },
+      [SAM, 'nino@example.com', 'kim@example.com'],
+    );
+    expect(answer).toMatchObject({
+      shared: [SAM],
+      left: ['nino@example.com', 'kim@example.com'],
+    });
+    expect(notShared(answer, 'Quiz', 'google')).toMatch(/Not shared with .*nino.*kim.*online/);
   });
 });

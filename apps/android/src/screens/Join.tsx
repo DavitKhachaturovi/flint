@@ -163,6 +163,12 @@ function Invite(props: {
             <Button label="Use another account…" onPress={() => void invite.page()} />
           </>
         )}
+        {step.kind === 'copy' && (
+          <>
+            <Button primary label="Join with my copy" onPress={() => void invite.join()} />
+            <Button label="Put my copy in Trash and join" onPress={() => void invite.afresh()} />
+          </>
+        )}
         {step.kind === 'failed' && (
           <Button primary label="Try again" onPress={() => void invite.start()} />
         )}
@@ -183,6 +189,8 @@ function titleOf(step: JoinStep, name: string): string {
       return `“${name}” couldn’t be joined`;
     case 'no-access':
       return `This account can’t open “${name}”`;
+    case 'copy':
+      return `Your copy of “${step.name}” is here`;
     case 'one-file':
       return 'One file is still missing';
     case 'admin':
@@ -238,6 +246,18 @@ function Body(props: { readonly step: JoinStep; readonly request: JoinRequest })
             Everyone in it can add, change and delete.
           </Fact>
           <Fact icon="bell">{PINS}</Fact>
+        </>
+      );
+    case 'copy':
+      return (
+        <>
+          <Fact icon="folder">
+            It is the same space, from before it stopped syncing here. With your copy, everything in
+            it goes to everyone in “{step.inside.name}”, also what you added since.
+          </Fact>
+          {step.inside.by !== null && (
+            <Fact icon="person">Its files are {step.inside.by}’s now.</Fact>
+          )}
         </>
       );
     case 'one-file':

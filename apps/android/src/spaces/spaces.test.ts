@@ -1551,6 +1551,86 @@ describe('leaving a space (SPACE-08, D-227)', () => {
     expect(sam.spaces.view).toEqual([]);
   });
 
+  it('keeps its lists whatever the names here are: numbered, and cut when they are long', async () => {
+    const { sam } = await shared();
+    const long = 'x'.repeat(200);
+    for (const name of ['Groceries', long]) await sam.flint.newList(name, 'tasks', NOW);
+    for (const name of ['Groceries 2', long])
+      await sam.flint.newList(name, 'tasks', NOW, 's-home1');
+    // (Names that long don't sync: 06 §0.)
+    await sam.spaces.leave('s-home1', 'personal', true);
+    expect(mine(sam).map((path) => path.replace(long.slice(3), '…'))).toEqual(
+      expect.arrayContaining(['Groceries 2 2.md', 'Groceries 2.md', 'Groceries.md']),
+    );
+    expect(mine(sam)).toContain(`${'x'.repeat(198)} 2.md`);
+    expect(mine(sam)).toHaveLength(6);
+  });
+
+  it('changes nothing when a list or something in its Trash can’t be read', async () => {
+    for (const path of [
+      'Spaces/Home/Groceries.md',
+      'Spaces/Home/.flint/trash/2026-03-10-100000-Old.md',
+    ]) {
+      const { sam } = await shared();
+      sam.kept.flint.set('Spaces/Home/.flint/trash/2026-03-10-100000-Old.md', list('old1'));
+      sam.kept.flint.notText.add(path);
+      await expect(sam.spaces.leave('s-home1', 'remove', true)).rejects.toThrow(/can’t be read/);
+      expect(sam.text()).toContain('Milk');
+      expect(sam.spaces.view).toHaveLength(1);
+      expect(sam.kept.flint.texts.has(path)).toBe(true);
+    }
+  });
+
+  it('waits for a round that went on after its account was removed', async () => {
+    const { sam, pc, phone, all, cloud } = await shared();
+    const names = ['One', 'Two', 'Three'];
+    for (const name of names) await sam.flint.newList(name, 'tasks', NOW, 's-home1');
+    await all(sam, pc, phone);
+    // A round reads the space's file for as long as the test wants.
+    let go: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    const lists = Object.getOwnPropertyDescriptor(PhoneSpace.prototype, 'lists')?.value as (
+      this: PhoneSpace,
+    ) => ReturnType<PhoneSpace['lists']>;
+    let reading = false;
+    PhoneSpace.prototype.lists = async function (this: PhoneSpace) {
+      reading = true;
+      await gate;
+      return lists.call(this);
+    };
+    try {
+      await sam.flint.capture('Bread', 'gro1', NOW);
+      sam.spaces.sync.accountGap(SAM);
+      while (!reading) await new Promise((resolve) => setTimeout(resolve, 0));
+      sam.accounts = [];
+      await sam.spaces.sync.reload();
+      const left = sam.spaces.leave('s-home1', 'personal', true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(sam.text()).toContain('Milk');
+      go();
+      await left;
+    } finally {
+      go();
+      PhoneSpace.prototype.lists = lists;
+    }
+    await all(pc, phone);
+    expect(cloud).toBeDefined();
+    for (const device of [pc, phone]) {
+      expect(await inTrash(device)).toEqual([]);
+      expect(device.names()).toEqual(expect.arrayContaining(['Groceries', ...names]));
+    }
+  });
+
+  it('never ends for everyone without having said so', async () => {
+    const { phone, pc, all } = await shared();
+    await expect(phone.spaces.leave('s-home1', 'personal', false, false)).rejects.toThrow(
+      /ends it for everyone/,
+    );
+    await all(pc, phone);
+    expect(pc.spaces.view[0]?.ended).toBeNull();
+    expect(phone.text()).toContain('Milk');
+  });
+
   it('sends the last changes up before it goes', async () => {
     const { sam, phone, pc, all } = await shared();
     await sam.flint.capture('Bread', 'gro1', NOW);

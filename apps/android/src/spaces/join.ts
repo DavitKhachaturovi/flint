@@ -50,6 +50,14 @@ export type JoinStep =
   | { readonly kind: 'ask' }
   /** An account can open it: which, what is in the space, and the question. */
   | { readonly kind: 'question'; readonly account: string; readonly inside: InvitedSpace }
+  /** A copy of it is here that no longer syncs: what is in it goes to everyone. */
+  | {
+      readonly kind: 'copy';
+      readonly account: string;
+      readonly inside: InvitedSpace;
+      /** What the copy is called here. */
+      readonly name: string;
+    }
   /** Google's page was left with only one of the two files picked. */
   | { readonly kind: 'one-file'; readonly account: string }
   /** Never invited with this address, or removed since: the provider doesn't tell which. */
@@ -84,6 +92,10 @@ export interface SpaceJoinOptions {
    */
   readonly page: (request: JoinRequest) => Promise<string | null>;
   readonly join: (account: string, request: JoinRequest, inside: InvitedSpace) => Promise<Joined>;
+  /** The name of a copy of that space here that no longer syncs; null: there is none. */
+  readonly copy: (space: string) => Promise<string | null>;
+  /** That copy goes to the Trash. */
+  readonly drop: (space: string) => Promise<void>;
 }
 
 /** What went wrong with a space, for someone who can do something about it. */
@@ -200,11 +212,27 @@ export class SpaceJoin {
   /** The answer to the question. */
   join = (): Promise<void> =>
     this.run(async () => {
-      if (this.step.kind !== 'question') return;
-      await this.finish(this.step.account, this.step.inside);
+      if (this.step.kind === 'question') await this.finish(this.step.account, this.step.inside);
+      else if (this.step.kind === 'copy') await this.make(this.step.account, this.step.inside);
+    });
+
+  /** The copy here goes to the Trash, and the space comes as it is now. */
+  afresh = (): Promise<void> =>
+    this.run(async () => {
+      if (this.step.kind !== 'copy') return;
+      const { account, inside } = this.step;
+      this.show({ kind: 'joining' });
+      await this.options.drop(inside.id);
+      await this.make(account, inside);
     });
 
   private async finish(account: string, inside: InvitedSpace): Promise<void> {
+    const name = await this.options.copy(inside.id);
+    if (name !== null) this.show({ kind: 'copy', account, inside, name });
+    else await this.make(account, inside);
+  }
+
+  private async make(account: string, inside: InvitedSpace): Promise<void> {
     // (Closed while the provider was asked: not joined.)
     if (this.over) return;
     this.show({ kind: 'joining' });

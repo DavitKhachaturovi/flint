@@ -5,6 +5,7 @@ import {
   listIdOf,
   readSpaceArchive,
   readSpacePeople,
+  rejoinBase,
   sharedHash,
   SpaceStoreError,
   withMembers,
@@ -309,6 +310,30 @@ export class PhoneSpaces {
     await this.options.files.write(LEFT, JSON.stringify({ left }, null, 2));
   }
 
+  /** What went from a copy while it didn't sync goes from its merge base too. */
+  private async rebase(space: string, data: PhoneSpaceData): Promise<void> {
+    const base = await data.read();
+    if (!base) return;
+    const lists = new Map<string, string>();
+    for (const [name, text] of await this.options.workspace.spaceTexts(space)) {
+      if (text === null) throw new Error(`${name} can’t be read now. Try again.`);
+      lists.set(name, text);
+    }
+    await data.write(rejoinBase(base, lists, this.options.codec));
+  }
+
+  /** A name no other space here has, nor your own lists: else with a number. */
+  private free(name: string): string {
+    const taken = new Set(
+      ['Personal', ...this.options.workspace.spaces().map((space) => space.name)].map((each) =>
+        each.trim().toLowerCase(),
+      ),
+    );
+    let free = name;
+    for (let count = 2; taken.has(free.trim().toLowerCase()); count++) free = `${name} ${count}`;
+    return free;
+  }
+
   /** What an invited space holds, looked at with one account; nothing is made here (SPACE-06). */
   readonly lookAt = async (account: string, files: InvitedFiles): Promise<InvitedSpace> => {
     const store = this.options.storeFor(account);
@@ -316,11 +341,21 @@ export class PhoneSpaces {
     return lookAtInvited(store, account, files, this.options.codec);
   };
 
+  /** A copy of that space that is here and no longer syncs: joining gives it to everyone in it. */
+  async ownCopy(id: string): Promise<string | null> {
+    const here = this.options.workspace.spaces().find((space) => space.id === id);
+    // (Empty: joining it was stopped before anything came.)
+    if (!here || (await this.options.workspace.spaceTexts(id)).size === 0) return null;
+    const link = await new PhoneSpaceData(this.options.files, id).readLink();
+    return link && link.extra?.['ended'] === undefined ? null : here.name;
+  }
+
   /**
-   * SPACE-06: an invited space, made here under its own ID and synced down in the background. One
-   * that ended here is linked again: with the files it had it merges with its copy as before; with
-   * new ones (someone shared it again) it is a first meeting, never its old base, which would read
-   * what the new files lack as deleted.
+   * SPACE-06: an invited space, made here under its own ID and synced down in the background. A copy
+   * that ended here is linked again (`ownCopy`: asked before): with the files it had it merges as
+   * before, but for what went from it meanwhile, which was never deleted for the others
+   * (`rejoinBase`); with new ones (someone shared it again) it is a first meeting, never its old
+   * base, which would read what the new files lack as deleted.
    */
   async join(account: string, files: InvitedFiles, inside: InvitedSpace): Promise<Joined> {
     const { id, name, members } = inside;
@@ -330,13 +365,23 @@ export class PhoneSpaces {
       .map((member) => member.name);
     const already = await this.inTurn(async () => {
       if (this.unread(id)) throw new Error(`${name} is on this phone, but can’t be read now.`);
+      // Files another space here lives in, named by a made-up link: its pictures would mix.
+      const named = [files.spaceFile, files.filesFile];
+      for (const link of await linkedSpaces(this.options.files))
+        if (
+          link.space !== id &&
+          named.some((file) => file === link.fileId || file === link.filesId)
+        )
+          throw new Error('That link mixes up two spaces. Ask for a new invite.');
       const data = new PhoneSpaceData(this.options.files, id);
       const here = this.options.workspace.spaces().some((space) => space.id === id);
       const old = here ? await data.readLink() : null;
       if (old && old.extra?.['ended'] === undefined) return true;
       if (old?.fileId !== files.spaceFile) await data.reset();
+      else await this.rebase(id, data);
       await this.markLeft(id, false);
-      if (!here) await this.options.workspace.addSpace({ id, name, extra: {} });
+      const shown = here ? null : this.free(name);
+      if (shown !== null) await this.options.workspace.addSpace({ id, name: shown, extra: {} });
       if (members.length > 0) {
         const known = await data.readMeta('people.json');
         await data.writeMeta(
@@ -351,6 +396,11 @@ export class PhoneSpaces {
         account: address,
         fileId: files.spaceFile,
         filesId: files.filesFile,
+        // (Its name here is another one: this phone's only.)
+        extra: {
+          ...(shown !== null && shown !== name && { sharedName: name }),
+          ...(old?.extra?.['sharedName'] !== undefined && { sharedName: old.extra['sharedName'] }),
+        },
       });
       this.offers = this.offers.filter(({ space }) => space !== id);
       await this.sync.reload();
@@ -375,7 +425,13 @@ export class PhoneSpaces {
    * the space does: a round would else read what is taken away as deleted by you, for everyone.
    * `anyway`: also when the last changes can't go up now (`NotSynced`).
    */
-  async leave(space: string, keep: LeaveKeep, anyway = false): Promise<void> {
+  async leave(
+    space: string,
+    keep: LeaveKeep,
+    anyway = false,
+    /** What the question said: that it ends for everyone (`owned`). */
+    asked?: boolean,
+  ): Promise<void> {
     const { workspace, files } = this.options;
     const name = workspace.spaces().find(({ id }) => id === space)?.name;
     if (name === undefined) return;
@@ -383,6 +439,15 @@ export class PhoneSpaces {
     const link = await data.readLink();
     const syncs = link !== null && link.extra?.['ended'] === undefined;
     const ends = syncs && keep !== 'here' && (await this.holds(link, data));
+    // Who made it was heard otherwise before: never ended without having said so.
+    if (syncs && keep !== 'here' && asked !== undefined && ends !== asked) {
+      await this.look();
+      throw new Error(
+        ends
+          ? `This account made ${name}: leaving it ends it for everyone. Close this and open it again to choose.`
+          : `${name} belongs to someone else now. Close this and open it again to choose.`,
+      );
+    }
     // Pictures that still wait at the provider can't come any more once it is left.
     if (keep === 'personal')
       for (const { id } of workspace
@@ -523,6 +588,7 @@ export class PhoneSpaces {
     const store = this.options.storeFor(accountKey(provider, account));
     if (!store) throw new SpaceStoreError('auth');
     const answer = await shareSpaceWith(store, link, addresses);
+    if (answer.shared.length === 0 && answer.left.length > 0) throw answer.error;
     this.sync.askPeopleSoon(space);
     void this.sync.request(space).then(() => this.look());
     const named = link.extra?.['sharedName'];
@@ -544,7 +610,11 @@ export class PhoneSpaces {
     const store = this.options.storeFor(accountKey(link.provider, link.account));
     const members = await store?.members(link.fileId).catch(() => null);
     const said = members?.find(({ owner }) => owner)?.address.toLowerCase();
-    if (said !== undefined) return said === account;
+    if (members && said !== undefined) {
+      const known = (await data.readMeta('people.json')) ?? undefined;
+      await data.writeMeta('people.json', withMembers(known, members, new Date(this.now())));
+      return said === account;
+    }
     const people = readSpacePeople((await data.readMeta('people.json')) ?? undefined);
     const owner = [...people].find(([, person]) => person.owner)?.[0];
     return owner !== undefined ? owner === account : link.extra?.['owned'] === true;
@@ -661,7 +731,9 @@ export class PhoneSpaces {
     const { provider, address } = readAccountKey(account);
     // A new folder: a base of an earlier time here would delete for everyone what it lacks.
     await new PhoneSpaceData(this.options.files, space).reset();
-    await this.options.workspace.addSpace({ id: space, name, extra: {} });
+    const here = this.options.workspace.spaces().some(({ id }) => id === space);
+    const shown = here ? name : this.free(name);
+    await this.options.workspace.addSpace({ id: space, name: shown, extra: {} });
     // (Stopped in between: the space has no link, and is found and linked at the next look.)
     await new PhoneSpaceData(this.options.files, space).writeLink({
       space,
@@ -670,7 +742,7 @@ export class PhoneSpaces {
       fileId,
       mineId,
       ...(filesId !== undefined && { filesId }),
-      extra: { owned: own },
+      extra: { owned: own, ...(shown !== name && { sharedName: name }) },
     });
     await this.sync.reload();
     void this.sync.request(space);

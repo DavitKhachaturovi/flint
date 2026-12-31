@@ -54,7 +54,12 @@ export interface OpenFlint {
   }>;
   readonly inviteTo: (space: string, people: readonly string[]) => Promise<SharedSpace>;
   /** Leaves a space, once its last changes went up, also on mobile data (SPACE-08). */
-  readonly leaveSpace: (space: string, keep: LeaveKeep, anyway: boolean) => Promise<void>;
+  readonly leaveSpace: (
+    space: string,
+    keep: LeaveKeep,
+    anyway: boolean,
+    owned: boolean,
+  ) => Promise<void>;
   /** What syncs on mobile data (D-224 Q3). */
   readonly mobile: MobileData;
   /** Asks Android again: with no screen, nothing may have said that it changed. */
@@ -254,6 +259,8 @@ async function open(): Promise<OpenFlint> {
         accounts: (provider) =>
           accounts.forSpaces().filter((key) => readAccountKey(key).provider === provider),
         look: spaces.lookAt,
+        copy: (space) => spaces.ownCopy(space),
+        drop: (space) => spaces.leave(space, 'remove'),
         page: async ({ provider, spaceFile, filesFile }) => {
           if (provider === 'microsoft') return accounts.add(provider);
           const address = await pickSpaceFiles([spaceFile, filesFile]);
@@ -286,7 +293,8 @@ async function open(): Promise<OpenFlint> {
         }
       }),
     inviteTo: (space, people) => mobile.once(() => spaces.invite(space, people, development)),
-    leaveSpace: (space, keep, anyway) => mobile.once(() => spaces.leave(space, keep, anyway)),
+    leaveSpace: (space, keep, anyway, owned) =>
+      mobile.once(() => spaces.leave(space, keep, anyway, owned)),
     mobile,
     chooseMobile: (choice) => goOn(mobile.choose(choice)),
     started,

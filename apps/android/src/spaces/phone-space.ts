@@ -61,7 +61,7 @@ export class PhoneSpace implements LocalSpace {
   /** A space gone from this phone stops the round. */
   private get here(): { readonly workspace: Workspace; readonly space: string } {
     const { workspace, space } = this.options;
-    if (!workspace.spaces().some(({ id }) => id === space))
+    if (workspace.leaving.has(space) || !workspace.spaces().some(({ id }) => id === space))
       throw new SpaceFolderError('gone', `space ${space} isn't on this phone`);
     return { workspace, space };
   }

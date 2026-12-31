@@ -31,7 +31,7 @@ export function LeaveSheet(props: {
   const leave = (): void => {
     if (busy || keep === null) return;
     setBusy(true);
-    leaveSpace(space.id, keep, anyway)
+    leaveSpace(space.id, keep, anyway, space.owned)
       .then(
         () => {
           say(

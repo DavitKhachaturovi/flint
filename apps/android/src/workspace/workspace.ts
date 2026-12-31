@@ -160,6 +160,8 @@ interface MoveOptions {
   /** Whether it comes in with new IDs, asked right before. */
   readonly fresh?: () => Promise<boolean>;
   readonly guard?: (movedId: string) => Promise<void>;
+  /** Its name there, when its own is taken. */
+  readonly name?: string;
 }
 
 /** Between a list's path and a task's ID: no list's name and no ID has it. */
@@ -1955,7 +1957,8 @@ export class Workspace {
   ): Promise<string> {
     const id = this.idOf(list);
     const { document } = list.file;
-    const path = target.path(`${list.name}.md`);
+    const name = options.name ?? list.name;
+    const path = target.path(`${name}.md`);
     if ((await this.files.read(path)).kind !== 'missing')
       throw new NameProblem('A list with that name exists');
     const before = serializeDocument(document);
@@ -1992,6 +1995,7 @@ export class Workspace {
     }
     const { meta } = list.space;
     list.space = target;
+    list.name = name;
     list.file = await ListFile.open(this.files, path);
     if (made.size > 0) target.meta.seen([...made], now);
     else
@@ -2718,9 +2722,10 @@ export class Workspace {
     return this.run(async () => {
       const space = this.space(id);
       if (space.own) throw new Error('Personal stays');
-      const unread = await this.unreadIn(id);
+      const unread = await this.unreadable(space);
       if (unread !== null)
         throw new NameProblem(`${unread} can’t be read now, so nothing was changed`);
+      this.leaving.add(id);
       const order = this.arranged(space).flatMap((item) =>
         item.kind === 'group' ? item.lists : [item.id],
       );
@@ -2742,16 +2747,34 @@ export class Workspace {
       this.lists = this.lists.filter((list) => list.space !== space);
       // (What is left is no space any more, whatever stops this.)
       await this.clear(space.files, '').catch(() => undefined);
-    });
+    }).finally(() => void this.leaving.delete(id));
+  }
+
+  /** Spaces that are going from this phone: no round may read them any more. */
+  readonly leaving = new Set<string>();
+
+  /** Something in the space that would be lost, as it can't be read; null: nothing. */
+  private async unreadable(space: Space): Promise<string | null> {
+    const unread = await this.unreadIn(space.id);
+    if (unread !== null) return unread;
+    for (const { name, file } of this.inSpace(space))
+      if ((await this.files.read(file.path)).kind !== 'text') return name;
+    for (const { file } of await this.trashFiles(space))
+      if ((await readText(space.files, `${TRASH}/${file}`)) === null)
+        return `${TRASH_NAME.exec(file)?.[7] ?? file}, in its Trash,`;
+    return null;
   }
 
   /** One of its lists into your own, under a name that is free there, with IDs of its own if need be. */
   private async takeHome(list: Loaded, now: Date): Promise<void> {
+    const taken = (name: string): boolean => this.nameProblem(name) !== null;
     let name = list.name;
-    for (let count = 2; this.nameProblem(name) !== null; count++) name = `${list.name} ${count}`;
-    if (name !== list.name) await this.moveFile(list, name);
+    for (let count = 2; taken(name) && count < 1000; count++) {
+      const end = ` ${count}`;
+      name = `${list.name.slice(0, 200 - end.length).trimEnd()}${end}`;
+    }
     const known = this.holds(PERSONAL_SPACE, this.sharedId(list));
-    await this.intoSpace(list, this.personal, now, { fresh: () => Promise.resolve(known) });
+    await this.intoSpace(list, this.personal, now, { name, fresh: () => Promise.resolve(known) });
   }
 
   /** A text of a space into your own Trash, with its pictures. */

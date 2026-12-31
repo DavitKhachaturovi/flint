@@ -51,9 +51,16 @@ export interface Shared {
   readonly noAccount: readonly string[];
   /** An organisation's OneDrive didn't share with them (D-222): nothing was shared. */
   readonly outside: readonly string[];
+  /** It stopped before these: their access may be missing, or only half there. */
+  readonly left: readonly string[];
+  /** What stopped it. */
+  readonly error?: unknown;
 }
 
-/** Gives each address access to both files, without the provider's own e-mail (D-190 Q18). */
+/**
+ * Gives each address access to both files, without the provider's own e-mail (D-190 Q18). Never
+ * throws: those it reached have access, whatever stopped it at the next one.
+ */
 export async function shareSpaceWith(
   store: SpaceStore,
   { fileId, filesId }: { readonly fileId: string; readonly filesId?: string },
@@ -62,17 +69,17 @@ export async function shareSpaceWith(
   const shared: string[] = [];
   const noAccount: string[] = [];
   const outside: string[] = [];
-  for (const address of addresses) {
+  for (const [index, address] of addresses.entries()) {
     try {
       await store.share([fileId], address);
+      if (filesId !== undefined) await store.share([filesId], address);
+      shared.push(address);
     } catch (error) {
       const problem = error instanceof SpaceStoreError ? error.problem : null;
-      if (problem !== 'no-account' && problem !== 'outside') throw error;
-      (problem === 'outside' ? outside : noAccount).push(address);
-      continue;
+      if (problem === 'no-account') noAccount.push(address);
+      else if (problem === 'outside') outside.push(address);
+      else return { shared, noAccount, outside, left: addresses.slice(index), error };
     }
-    if (filesId !== undefined) await store.share([filesId], address);
-    shared.push(address);
   }
-  return { shared, noAccount, outside };
+  return { shared, noAccount, outside, left: [] };
 }

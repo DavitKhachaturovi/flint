@@ -20,6 +20,7 @@ import {
   currentPeople,
   readSpacePeople,
   readSpaceRemoved,
+  rejoinBase,
   withMembers,
   SpaceArchiveError,
   type JoinRequest,
@@ -51,7 +52,6 @@ import {
   refusalOf,
   shareSpaceWith,
   spaceOffer,
-  type Shared,
   type SpaceOffer,
 } from '@flint/core/space-sync';
 
@@ -549,12 +549,15 @@ export class SpaceHub {
         ok: false,
         problem: `Sign in to ${PROVIDER_NAMES[readAccountKey(keyOf(link)).provider].account} again`,
       };
-    let answer: Shared;
-    try {
-      answer = await shareSpaceWith(store, link, addresses);
-    } catch (error) {
+    const { left, error, ...answer } = await shareSpaceWith(store, link, addresses);
+    if (left.length > 0) {
       this.options.log(`spaces: inviting to ${space} failed: ${String(error)}`);
-      return { ok: false, problem: problemText(error, keyOf(link)) };
+      this.service.askPeopleSoon(space);
+      const { shared } = answer;
+      return {
+        ok: false,
+        problem: `${problemText(error, keyOf(link))}${shared.length > 0 ? `. Shared with ${shared.join(', ')} already, not with ${left.join(', ')}: invite them again` : ''}`,
+      };
     }
     const request: JoinRequest = {
       provider: readAccountKey(keyOf(link)).provider,
@@ -713,6 +716,11 @@ export class SpaceHub {
             : problemText(error, request.account),
       };
     }
+    // Files another space here lives in, named by a made-up link: its pictures would mix.
+    const files = [request.spaceFile, request.filesFile];
+    for (const link of await linkedSpaces(this.options.userData))
+      if (link.space !== id && files.some((file) => file === link.fileId || file === link.filesId))
+        return { ok: false, problem: 'That link mixes up two spaces. Ask for a new invite' };
     const here = this.options
       .workspace()
       .spaces()
@@ -726,6 +734,12 @@ export class SpaceHub {
       // Other files than the ones it ended with (someone's Share again): a first meeting, never
       // the old base (it would read what the new host lacks as deleted: the S3 review).
       if (old?.fileId !== request.spaceFile) await this.data(id).reset();
+      else {
+        const base = await this.data(id).read();
+        const lists = await this.folderSpace(id).lists();
+        // (What went from this copy meanwhile was never deleted for the others.)
+        if (base) await this.data(id).write(rejoinBase(base, lists, this.options.codec));
+      }
       await this.markLeft(id, false);
       await this.data(id).writeLink({
         space: id,
