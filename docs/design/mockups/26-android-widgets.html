@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home screen widgets and quick capture — Flint mockup (Proposed)</title>
+<link href="../tokens.css" rel="stylesheet">
+<style>
+@font-face{font-family:'Onest';src:url('../../../apps/desktop/src/renderer/fonts/Onest-Variable.woff2') format('woff2');font-weight:100 900}
+@font-face{font-family:'Geist Mono';src:url('../../../apps/desktop/src/renderer/fonts/GeistMono-Variable.woff2') format('woff2');font-weight:100 900}
+*{box-sizing:border-box}
+body{margin:0;background:#070708;font-family:var(--fl-font-ui);color:var(--fl-text-primary)}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+.page{padding:32px 40px 48px;width:1372px}
+h1{margin:0;font-size:22px;font-weight:600}
+.lead{margin:6px 0 26px;max-width:1160px;font-size:13.5px;line-height:1.55;color:var(--fl-text-muted)}
+h2{margin:34px 0 4px;font-size:17px;font-weight:600}
+h2+p{margin:0 0 16px;max-width:1160px;font-size:13px;line-height:1.5;color:var(--fl-text-muted)}
+.row{display:flex;gap:28px;align-items:flex-start}
+figure{margin:0;width:412px}
+figcaption{min-height:104px;padding-bottom:12px;font-size:13px;line-height:1.5;color:var(--fl-text-secondary)}
+figcaption b{display:flex;align-items:center;gap:8px;margin-bottom:3px;font-size:14px;font-weight:600;color:var(--fl-text-primary)}
+figcaption i{font:12px var(--fl-font-mono);color:var(--fl-text-muted)}
+.no{width:24px;height:24px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-float);font-size:12.5px}
+.pick{margin-left:auto;padding:2px 9px;border-radius:9px;background:var(--fl-strong-bg);color:var(--fl-strong-fg);font-size:11.5px;font-weight:600}
+/* A piece of a home screen. What is in a widget is in the phone's own font: Android allows no other. */
+.home{position:relative;width:412px;padding:20px;border-radius:24px;overflow:hidden;font-family:Roboto,system-ui,sans-serif;background:radial-gradient(120% 90% at 15% 0%,#3b4250 0%,#262b35 45%,#171a20 100%);display:flex;flex-direction:column;justify-content:flex-end;gap:16px}
+.home.light{background:radial-gradient(120% 90% at 20% 0%,#f1efe9 0%,#d3d3cf 50%,#aeb2b6 100%)}
+.home.light .app{color:#23262b}
+.line{display:flex;gap:16px;align-items:center}
+.app{width:81px;display:flex;flex-direction:column;align-items:center;gap:7px;font-size:12px;color:#e8eaee}
+.app u{width:54px;height:54px;border-radius:17px;background:rgba(255,255,255,.13)}
+.light .app u{background:rgba(20,24,30,.16)}
+.app img,.app .one{width:54px;height:54px;border-radius:17px}
+.w{position:relative;overflow:hidden;border-radius:26px;background:var(--fl-ground-card);box-shadow:inset 0 0 0 1px var(--fl-edge-float);color:var(--fl-text-body)}
+.c4{width:372px}.c2{width:178px}.h1{height:84px}.h2{height:184px}.h3{height:284px}.h4{height:384px}
+.grow{flex:1;min-width:0}
+.hd{display:flex;align-items:center;gap:10px;height:54px;padding:4px 8px 0 18px;font-size:16px;font-weight:500;color:#fff;white-space:nowrap}
+.hd em{font-style:normal;font-weight:400;font-size:14px;color:var(--fl-text-muted)}
+.add{width:36px;height:36px;margin-right:4px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:var(--fl-strong-bg);color:var(--fl-strong-fg)}
+.add svg{stroke-width:2.2}
+.t{position:relative;display:flex;gap:13px;min-height:54px;padding:8px 14px 8px 18px;align-items:center;font-size:15px;line-height:1.25}
+.t+.t:before{content:'';position:absolute;top:0;left:55px;right:0;height:1px;background:var(--fl-edge-divider)}
+.t .s{position:absolute;left:5px;top:13px;bottom:13px;border-radius:2px;width:4px;background:#fff}
+.t .s.m{width:3px;background:var(--fl-accent)}.t .s.l{width:2px;background:var(--fl-pri-low-color)}
+.t .n{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.box{width:24px;height:24px;border-radius:8px;border:1.5px solid var(--fl-checkbox-border);flex:0 0 auto;display:flex;align-items:center;justify-content:center}
+.box.on{background:var(--fl-accent);border-color:var(--fl-accent);color:var(--fl-strong-fg)}.box.on svg{width:16px;height:16px;stroke-width:2.6}
+.off .n{color:var(--fl-text-faint);text-decoration:line-through}
+.meta{display:flex;align-items:center;gap:5px;margin-top:4px;font-size:12.5px;color:var(--fl-text-muted)}.meta svg{width:12px;height:12px}
+.mm{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:5px;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-float);font-size:9.5px;font-weight:600;color:#fff;flex:0 0 auto}
+.fade{position:absolute;left:0;right:0;bottom:0;height:26px;background:linear-gradient(transparent,var(--fl-ground-card))}
+.prog{height:5px;border-radius:3px;background:var(--fl-ground-tile);overflow:hidden}.prog u{display:block;height:100%;border-radius:3px;background:var(--fl-strong-bg)}
+.big{font-size:23px;line-height:1.24;font-weight:500;letter-spacing:-.01em;color:var(--fl-text-heading-soft)}.big b{font-weight:500;color:#fff}
+.bar{display:flex;align-items:center;gap:4px;height:60px;padding:0 8px 0 20px;border-radius:30px}
+.bar .ask{flex:1;font-size:16px;color:var(--fl-text-muted)}
+.ib{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--fl-text-secondary)}
+.board{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px;height:100%}
+.board div{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;border-radius:17px;background:var(--fl-ground-tile);font-size:13px;color:var(--fl-text-primary)}
+.board div:first-child{background:var(--fl-strong-bg);color:var(--fl-strong-fg);font-weight:500}
+.one{display:flex;align-items:center;justify-content:center;background:var(--fl-strong-bg);color:var(--fl-strong-fg)}.one svg{width:26px;height:26px;stroke-width:2.2}
+.time{font-size:34px;font-weight:400;letter-spacing:-.02em;color:#fff;line-height:1}
+.tl{display:flex;align-items:center;gap:12px;height:34px;font-size:14.5px}.tl time{width:42px;font-size:13.5px;color:var(--fl-text-muted)}
+.tl .d{width:7px;height:7px;border-radius:4px;background:var(--fl-accent)}.tl.p{color:var(--fl-text-faint)}.tl.p .d{background:var(--fl-edge-chip)}.tl.p time{color:var(--fl-text-faint)}
+.nowl{display:flex;align-items:center;gap:12px;height:12px;font-size:12px;color:#fff}.nowl:after{content:'';flex:1;height:1px;background:#fff;opacity:.55}
+.paper{padding:16px 18px;font-size:13.5px;line-height:1.5;color:var(--fl-text-secondary)}.paper strong{display:block;margin-bottom:6px;font-size:15.5px;font-weight:500;color:#fff}
+.mini{flex:1;min-width:0;height:112px;overflow:hidden;padding:11px 12px;border-radius:15px;background:var(--fl-ground-tile);font-size:11.5px;line-height:1.45;color:var(--fl-text-secondary)}.mini strong{display:block;margin-bottom:4px;font-size:12.5px;font-weight:500;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mid{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;height:100%;padding:0 22px;text-align:center;font-size:14px;line-height:1.4;color:var(--fl-text-secondary)}.mid svg{width:22px;height:22px;color:var(--fl-text-muted)}.mid b{font-size:15.5px;font-weight:500;color:#fff}
+.ph{position:relative;width:412px;height:800px;padding:0;gap:0;border-radius:28px;display:block}
+.dim{position:absolute;inset:0;background:rgba(5,6,7,.55)}
+.cap{position:absolute;left:12px;right:12px;bottom:284px;padding:16px 14px 12px 18px;border-radius:24px;font-family:var(--fl-font-ui);background:var(--fl-ground-float);box-shadow:0 0 0 1px var(--fl-edge-float),0 -10px 40px rgba(0,0,0,.5)}
+.cap .in{min-height:56px;font-size:20px;line-height:1.35;color:#fff}.cap .in:after{content:'';display:inline-block;width:2px;height:23px;margin-left:2px;vertical-align:-4px;background:var(--fl-accent)}
+.seg{display:flex;padding:3px;border-radius:12px;background:var(--fl-ground-well);font-size:13.5px;color:var(--fl-text-secondary)}.seg span{display:flex;align-items:center;height:32px;padding:0 13px;border-radius:9px}.seg .on{background:var(--fl-ground-tile);color:#fff;box-shadow:inset 0 0 0 1px var(--fl-edge-float)}
+.save{width:44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:var(--fl-strong-bg);color:var(--fl-strong-fg)}
+.keys{position:absolute;left:0;right:0;bottom:0;height:272px;padding:12px 6px;background:#1c1e22;display:flex;flex-direction:column;gap:10px}
+.keys div{flex:1;display:flex;gap:6px;justify-content:center}.keys s{width:34px;border-radius:7px;background:#34373d;text-decoration:none;display:flex;align-items:center;justify-content:center;font-size:18px;color:#e8eaee}.keys s.x{width:190px}.keys s.y{width:52px;background:#282b30}
+.clock{padding-top:96px;text-align:center;color:#fff;font-size:76px;font-weight:300;letter-spacing:-.02em;line-height:1}.clock small{display:block;margin-top:12px;font-size:16px;font-weight:400;letter-spacing:0;color:#d6d9de}
+.set{display:flex;align-items:center;gap:14px;min-height:72px;padding:12px 16px;font-size:15.5px}.set+.set{border-top:1px solid var(--fl-edge-divider)}.set small{display:block;margin-top:3px;font-size:12.5px;line-height:1.42;color:var(--fl-text-muted)}.set>svg{color:var(--fl-text-secondary)}
+.card{margin:0 16px;border-radius:18px;background:var(--fl-ground-card);box-shadow:var(--fl-shadow-card)}
+.lbl{margin:20px 20px 8px;font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--fl-text-muted)}
+.sw{width:44px;height:26px;border-radius:13px;background:var(--fl-strong-bg);position:relative;flex:0 0 auto}.sw:after{content:'';position:absolute;right:3px;top:3px;width:20px;height:20px;border-radius:10px;background:var(--fl-strong-fg)}
+.btn{padding:0 14px;height:36px;border-radius:10px;display:flex;align-items:center;font-size:14px;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-float)}
+</style>
+</head>
+<body>
+<div id="out"></div>
+<script>
+const P = {
+  today:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  lists:'<path d="M9 6h11M9 12h11M9 18h11m-16.500-12 1 1 2-2M3.500 12l1 1 2-2M3.500 18l1 1 2-2"/>',
+  note:'<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>', check:'<path d="m5 12.500 4.500 4.500L19 7.500"/>', task:'<rect x="4" y="4" width="16" height="16" rx="5"/><path d="m8.500 12 2.500 2.500 4.500-5"/>',
+  bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.300 21a1.900 1.900 0 0 0 3.400 0"/>',
+  camera:'<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.400"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.500-3.500"/>', send:'<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>',
+  lock:'<rect x="5" y="11" width="14" height="9.500" rx="2.200"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', phone:'<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>', right:'<path d="m9 6 6 6-6 6"/>', back:'<path d="M19 12H5M11 6l-6 6 6 6"/>',
+  tile:'<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><path d="M16.500 13.500v6M13.500 16.500h6"/>',
+};
+const ic = (n) => `<svg viewBox="0 0 24 24">${P[n]}</svg>`;
+const add = `<span class="add">${ic('plus')}</span>`;
+const flint = '<img src="../../../assets/icon/flint-icon-512.svg" alt="">';
+const app = (n, inner = '<u></u>') => `<span class="app">${inner}${n}</span>`;
+const apps = `<div class="line">${app('Mail')}${app('Maps')}${app('Photos')}${app('Flint', flint)}</div>`;
+const home = (inner, h = 324, cls = '') => `<div class="home ${cls}" style="height:${h}px">${inner}</div>`;
+const w = (size, inner, style = '') => `<div class="w ${size}" style="${style}">${inner}</div>`;
+const letter = (l) => (l ? `<span class="mm">${l}</span>` : '');
+const task = (t, o = {}) => `<div class="t ${o.done ? 'off' : ''}">${o.p ? `<span class="s ${o.p}"></span>` : ''}<span class="box ${o.done ? 'on' : ''}">${o.done ? ic('check') : ''}</span><div class="grow"><div class="n">${t}</div>${o.list || o.at ? `<div class="meta">${letter(o.l)}${o.list ?? ''}${o.at ? `${o.list ? ' · ' : ''}${ic('bell')}${o.at}` : ''}</div>` : ''}</div></div>`;
+const T = [
+  task('Fix the token refresh', { p: 'h', list: 'Backend' }),
+  task('Review the release notes', { p: 'm', l: 'U', list: 'Release checklist', at: '15:00' }),
+  task('Birthday present for Alex', { l: 'H', list: 'Gifts', at: '18:00' }),
+  task('Order the new mattress', { l: 'H', list: 'Chores' }),
+  task('Book the dentist', { list: 'Inbox' }),
+];
+const ring = (share) => `<svg viewBox="0 0 64 64" style="width:64px;height:64px;stroke-width:6"><circle cx="32" cy="32" r="27" stroke="#26282C"/><circle cx="32" cy="32" r="27" stroke="#ECEDEE" stroke-dasharray="${share * 169.6} 170" transform="rotate(-90 32 32)"/></svg>`;
+const todayList = (size, n = 5) => w(size, `<div class="hd"><span class="grow">Today <em>&nbsp;5 left</em></span>${add}</div>${T.slice(0, n).join('')}<div class="fade"></div>`);
+const bar = w('c4 bar', `<span class="ask">What needs doing?</span><span class="ib">${ic('camera')}</span><span class="ib">${ic('note')}</span><span class="add" style="margin:0;border-radius:18px;width:44px;height:44px">${ic('plus')}</span>`, 'border-radius:30px');
+const groceries = (size) => w(size, `<div class="hd">${letter('H')}<span class="grow">Groceries <em>4</em></span>${add}</div>${task('Coffee beans')}${task('Oat milk', { done: true })}${task('Lemons')}${task('Olive oil')}${task('Bread')}<div class="fade"></div>`);
+const note = (size) => w(size, `<div class="paper"><strong>Trip ideas</strong>Kazbegi in May, two nights.<br>Rent the car early.<br>Ask Sam about the tent.<br>Bring the old map.</div><div class="fade"></div>`);
+const next = w('c4 h1', `<div style="display:flex;align-items:center;gap:16px;height:100%;padding:0 12px 0 20px"><span class="time">15:00</span><div class="grow" style="font-size:15px"><div class="n" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Review the release notes</div><div class="meta">${letter('U')}Release checklist · then 18:00</div></div><span class="box" style="margin-right:8px"></span></div>`);
+
+const fig = (no, name, size, text, html, pick) => `<figure><figcaption><b><span class="no">${no}</span>${name}<i>${size}</i>${pick ? '<span class="pick">My pick</span>' : ''}</figcaption-b></b>${text}</figcaption>${html}</figure>`.replace('</figcaption-b>', '');
+const keys = `<div class="keys">${['qwertyuiop', 'asdfghjkl', 'zxcvbnm'].map((r, i) => `<div>${i === 2 ? '<s class="y"></s>' : ''}${[...r].map((k) => `<s>${k}</s>`).join('')}${i === 2 ? '<s class="y"></s>' : ''}</div>`).join('')}<div><s class="y"></s><s class="x"></s><s class="y"></s></div></div>`;
+const capture = (text, on) => `<div class="cap"><div class="in">${text}</div><div style="display:flex;align-items:center;gap:10px;margin-top:12px"><div class="seg"><span class="${on ? '' : 'on'}">Task</span><span class="${on ? 'on' : ''}">Note</span></div><span class="grow" style="font-size:13px;color:var(--fl-text-muted)">${on ? 'to Notes' : 'to Inbox'}</span><span class="save">${ic('send')}</span></div></div>`;
+const set = (i, t, s, end) => `<div class="set">${ic(i)}<div class="grow">${t}<small>${s}</small></div>${end}</div>`;
+const go = '<span style="color:var(--fl-text-secondary)"><svg viewBox="0 0 24 24" style="width:13px;height:13px;stroke-width:2.4">' + P.right + '</svg></span>';
+
+const parts = {
+  widgets: `<div class="page"><h1>Home screen widgets: twelve to choose from</h1>
+<p class="lead">MOB-22 (Proposed). At real size on a 412-wide phone; sizes are in home screen squares (across × down), and those with rows or text can be made larger or smaller. A widget’s text is in the phone’s own font, since Android doesn’t reliably let an app bring its own; here a stand-in for it. Nobody can type inside a widget either, so “write” always opens a small window with the keyboard up. A letter such as H marks a list from a shared space.</p>
+<h2>Today</h2><p>The same thing in three designs: what you pinned for today, from all your spaces.</p>
+<div class="row">
+${fig(1, 'Today, the list', '4 × 3', 'Tick a task off right there, without opening Flint. It scrolls. + writes a new one, a tap on a task opens it. Made smaller, it shows fewer rows.', home(todayList('c4 h3') + apps, 424), true)}
+${fig(2, 'Today, in words', '4 × 2', 'Calm: how much is left, how far you are, and what rings next. Nothing to tick, a tap opens Today.', home(w('c4 h2', `<div style="display:flex;flex-direction:column;height:100%;padding:20px"><div class="big grow"><b>Five tasks</b> left today.<br>Two are done.</div><div class="prog"><u style="width:29%"></u></div><div class="meta" style="margin-top:13px;font-size:14px">${ic('bell')}15:00 · Review the release notes</div></div>`) + apps, 424))}
+${fig(3, 'Today, small', '2 × 2', 'A ring that fills as you finish, and the next task under it. Leaves room for something beside it.', home(`<div class="line">${w('c2 h2', `<div style="display:flex;flex-direction:column;height:100%;padding:18px"><div style="position:relative;width:64px;height:64px">${ring(0.29)}<span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:500;color:#fff">5</span></div><span class="grow"></span><div class="meta" style="margin:0 0 3px">Next</div><div style="font-size:15px;line-height:1.3;color:#fff">Fix the token refresh</div></div>`)}<div style="display:flex;flex-direction:column;gap:16px"><div class="line">${app('Mail')}${app('Maps')}</div></div></div>` + apps, 424))}
+</div>
+<h2>Writing something down</h2><p>Three ways to the same small window. They show nothing of yours, so there is nothing to read over your shoulder.</p>
+<div class="row">
+${fig(4, 'Write bar', '4 × 1', 'Tap the words and type. The buttons on the right start with a photo or a quick note instead.', home(bar + apps, 324), true)}
+${fig(5, 'Four buttons', '2 × 2', 'Task, note, photo, search. One tap each.', home(`<div class="line">${w('c2 h2', `<div class="board"><div>${ic('task')}Task</div><div>${ic('note')}Note</div><div>${ic('camera')}Photo</div><div>${ic('search')}Search</div></div>`)}<div class="line">${app('Mail')}${app('Maps')}</div></div>` + apps, 324))}
+${fig(6, 'One button', '1 × 1', 'As small as an app’s icon. One tap and you type. For a page that is already full.', home(`<div class="line">${app('Mail')}${app('Maps')}${app('Photos')}${app('New task', `<span class="one">${ic('plus')}</span>`)}</div>` + apps, 324))}
+</div>
+<h2>One list, one note</h2><p>You choose which one when you put it on the home screen, and can place several.</p>
+<div class="row">
+${fig(7, 'One list', '2 × 3 or 4 × 3', 'Any list, also a shared one: groceries, a project, your Inbox. Tick off, + adds to that list.', home(`<div class="line" style="align-items:flex-end">${groceries('c2 h3')}<div style="display:flex;flex-direction:column;gap:16px"><div class="line">${app('Mail')}${app('Maps')}</div><div class="line">${app('Music')}${app('Photos')}</div></div></div>` + apps, 424), true)}
+${fig(8, 'One note', '2 × 2 or larger', 'The start of a note you want in sight. A tap opens it at the same place. A locked note can’t be chosen; locked later, only a padlock is left.', home(`<div class="line">${note('c2 h2')}${w('c2 h2', `<div class="mid">${ic('lock')}<b>Trip ideas</b>Locked</div>`)}</div>` + apps, 424), true)}
+${fig(9, 'Latest notes', '4 × 2', 'The three notes you changed last. A locked one shows its name only. + starts a new one.', home(w('c4 h2', `<div class="hd"><span class="grow">Notes</span>${add}</div><div style="display:flex;gap:8px;padding:2px 12px 0"><div class="mini"><strong>Trip ideas</strong>Kazbegi in May, two nights. Rent the car early.</div><div class="mini"><strong>Who pays what</strong>Electricity on the 5th. Water every second month.</div><div class="mini"><strong>Passport</strong><span style="display:flex;justify-content:center;padding-top:14px;color:var(--fl-text-muted)">${ic('lock')}</span></div></div>`) + apps, 424))}
+</div>
+<h2>Reminders, and all in one</h2><p>Times are shown as times, not as “in 25 minutes”: that would mean waking the phone every minute.</p>
+<div class="row">
+${fig(10, 'Next reminder', '4 × 1', 'The next thing that rings, large. Tick it if it is done already, and the one after it takes its place.', home(next + apps, 524))}
+${fig(11, 'The day’s reminders', '4 × 2', 'The timeline from Today: what rang, a line for now, what is still to come.', home(w('c4 h2', `<div style="padding:15px 20px"><div class="tl p"><time>09:30</time><span class="d"></span>Call the landlord</div><div class="nowl">Now</div><div class="tl" style="margin-top:4px"><time>15:00</time><span class="d"></span>Review the release notes</div><div class="tl"><time>18:00</time><span class="d"></span>Birthday present for Alex</div><div class="tl"><time>20:30</time><span class="d"></span>Water the plants</div></div>`) + apps, 524))}
+${fig(12, 'Everything', '4 × 4', 'The write bar and Today in one. Fine if Flint gets most of a page to itself; 1 and 4 together do the same and can be placed freely.', home(w('c4 h3', `<div style="margin:12px 12px 2px;height:48px;padding:0 4px 0 17px;border-radius:24px;display:flex;align-items:center;background:var(--fl-ground-tile);font-size:15.5px;color:var(--fl-text-muted)"><span class="grow">What needs doing?</span>${add}</div>${T.join('')}<div class="fade"></div>`, 'height:384px') + apps, 524))}
+</div></div>`,
+  picks: `<div class="page"><h1>My four together, and what they show when there is nothing to show</h1>
+<p class="lead">Left: 1, 4, 7 and 8 on one light home screen. Right: the moments between.</p>
+<div class="row">
+<figure><figcaption><b>1, 4, 7 and 8 on one page</b>On a light picture the widgets stay dark, as Flint is. The write bar on top, Today under it, a list and a note side by side.</figcaption>${home(bar + todayList('c4 h3', 5) + `<div class="line">${w('c2 h2', `<div class="hd">${letter('H')}<span class="grow">Groceries</span></div>${task('Coffee beans')}${task('Lemons')}<div class="fade"></div>`)}${note('c2 h2')}</div>` + apps, 760, 'light')}</figure>
+<figure><figcaption><b>A tick, step by step</b>It is ticked at once, stays a moment so that a wrong tap can be taken back, then leaves. Flint itself writes it into the list, the same way as in the app.</figcaption>${home(w('c4', `<div class="hd"><span class="grow">Today <em>&nbsp;5 left</em></span>${add}</div>${task('Fix the token refresh', { p: 'h', list: 'Backend' })}${T[1]}`, 'height:166px') + w('c4', `<div class="hd"><span class="grow">Today <em>&nbsp;4 left</em></span>${add}</div>${task('Fix the token refresh', { done: true, list: 'Backend' })}${T[1]}`, 'height:166px') + w('c4', `<div class="hd"><span class="grow">Today <em>&nbsp;4 left</em></span>${add}</div>${T[1]}${T[2]}`, 'height:166px'), 760)}</figure>
+<figure><figcaption><b>Empty, hidden, not opened yet</b>All done; “Hide the task’s text” on (Settings → Reminders); the list was deleted or left; Flint never opened since it was installed.</figcaption>${home(w('c4', `<div class="mid">${ic('check')}<div><b>All done for today</b></div></div>`, 'height:140px') + w('c4', `<div class="hd"><span class="grow">Today <em>&nbsp;5 left</em></span>${add}</div><div class="mid" style="height:auto;padding-top:6px">Text is hidden. Tap to open Flint.</div>`, 'height:140px') + w('c4', `<div class="mid">${ic('lists')}<div>This list is no longer on this phone.<br><b>Choose another</b></div></div>`, 'height:140px') + w('c4', `<div class="mid">${ic('phone')}<div><b>Open Flint once</b><br>Then your tasks show here.</div></div>`, 'height:140px'), 760)}</figure>
+</div></div>`,
+  button: `<div class="page"><h1>A press of the button, and you write</h1>
+<p class="lead">MOB-23 (Proposed). The phone’s maker decides what its button may open; Flint adds its own entry, “Flint quick note”, for the button to be set to (whether Samsung’s list shows it is still to be tried on a phone). The write bar, the tile and the icon’s menu open the same small window. It is not the whole app, so it should be there almost at once (to be measured once it is built).</p>
+<div class="row">
+<figure><figcaption><b>The small window</b>Over whatever you were doing. Task or note; !h, ##list and @15:00 work as in the app. Enter or the arrow saves and you are back where you were.</figcaption><div class="home ph"><div style="position:absolute;left:20px;top:300px">${apps}</div><div class="dim"></div>${capture('Call Alex about the lift @15:00')}${keys}</div></figure>
+<figure><figcaption><b>From the lock screen</b>The same window with nothing else in it: no lists, no tasks, no suggestions. Someone who picks up the phone could write to your Inbox, but not read anything.</figcaption><div class="home ph"><div class="clock">14:20<small>Friday 1 January</small></div>${capture('Buy lemons')}${keys}</div></figure>
+<figure><figcaption><b>Settings → Quick capture</b>Each way with what to do for it. For the side button Flint can only show the steps: Samsung lets no app change it.</figcaption><div class="home ph" style="background:var(--fl-ground-window);font-family:var(--fl-font-ui)"><div style="padding:20px 14px 0;color:var(--fl-text-secondary)">${ic('back')}</div><div style="padding:14px 20px 2px;font-size:28px;font-weight:700;letter-spacing:-.025em;color:#fff">Quick capture</div><div class="lbl">Ways to open it</div><div class="card">${set('phone', 'Side button', 'Press twice. Three steps in Samsung’s settings, shown here.', go)}${set('tile', 'Quick Settings tile', 'Swipe down from the top, tap Flint.', '<span class="btn">Add</span>')}${set('plus', 'Home screen', 'The write bar, or hold Flint’s icon.', '<span class="btn">Add</span>')}</div><div class="lbl">On the lock screen</div><div class="card">${set('lock', 'Write without unlocking', 'Only an empty field. Your lists stay closed until you unlock.', '<span class="sw"></span>')}</div></div></figure>
+</div></div>`,
+};
+function setMode(part) {
+  document.getElementById('out').innerHTML = part === 'all' ? Object.values(parts).join('') : parts[part];
+}
+setMode('all');
+</script>
+</body>
+</html>
