@@ -2177,3 +2177,10 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 - **Date:** 31 Dec 2026 · **Status:** Decided (Davit).
 - **Until Flint is on Google Play** it stays as it is: Settings says that there is a new version and opens its page on GitHub. *Not selected (recommended):* an updater inside the app for those who install from GitHub: Android allows it (`PackageInstaller`, from Android 12 often without asking), Play doesn't, so it would have to be left out of a Play build.
 - **Developer verification:** from January 2027 Google checks worldwide who makes an app, also outside Play; an app of someone not registered installs only through a developer setting, a restart and a 24-hour wait. When this reaches direct downloads isn't settled (reports differ: 1 March 2027, or no date yet). Davit has to register as Flint's developer, best together with the Play account; the exact steps are still to be looked up.
+
+### D-227 — Joining, making, sharing and leaving spaces on the phone (SPACE-05, SPACE-06, SPACE-08, SPACE-11): the grill
+
+- **Date:** 31 Dec 2026 · **Status:** In progress. The PC's rules carry over; what differs on a phone is asked one at a time.
+- **Q1, how much at once (recommended, accepted):** joining, making, inviting and leaving in **one version**; **joining is built first and tried on Davit's phone** before the rest, as Google's step is the one uncertain part. *Not selected:* a release with joining alone: someone who joins on the phone also needs a way to leave there.
+- **Google's step on Android (from its documentation and the library, not tried yet):** `AuthorizationRequest` with `PICKER_OAUTH_TRIGGER`, `PICKER_FILE_IDS` and `PICKER_ALLOW_MULTIPLE`, prompt `CONSENT | SELECT_ACCOUNT`, `drive.file` only; all of them are in play-services-auth 22.0.0, which the app has.
+- **Proposed:** an invite is sent through Android's share menu; an invite link opens Flint straight away (an App Link of the released app), and the web page where Flint isn't installed.
