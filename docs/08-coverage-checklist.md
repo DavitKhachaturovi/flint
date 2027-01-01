@@ -1515,3 +1515,4 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 7 | Chips and menus in the small window, read by Flint itself; typing a sign opens its menu | MOB-23 · Built | 02, mockup 28, `quick-read.test.ts` |
 | 8 | On a locked phone not even whether a list exists | MOB-23 · Built | 02, `quick-read.test.ts` |
 | 9 | The write bar becomes the window and comes back, also when Flint is stopped meanwhile | MOB-22, MOB-23 · Built | 05 §8, D-230 |
+| 10 | What was picked in the `##` menu is meant, whatever is in its name; "New list" makes one | MOB-23, SPACE-04 · Built | D-230, `picked.test.ts` |
