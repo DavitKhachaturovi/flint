@@ -914,9 +914,6 @@ export type TourAction =
 export type TourEvent =
   | 'captured'
   | 'shorthand'
-  /** D-122: step 4: a named list, note or group, or a quick note with text or a title. */
-  | 'made'
-  | 'pinned'
   | 'reminder'
   | 'mini-open';
 

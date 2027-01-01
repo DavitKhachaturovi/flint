@@ -1224,7 +1224,7 @@ async function start(): Promise<void> {
         })
       : null,
   );
-  /** D-116: the walkthrough's steps 3, 5 and 6: shorthand typed, a task pinned, a reminder set. */
+  /** D-116: the walkthrough's steps 3 and 4: shorthand typed, a reminder set. */
   const tourChange = (change: ListChange, now: Date): void => {
     if (!tour.running) return;
     if (change.kind === 'many') for (const each of change.changes) tourChange(each, now);
@@ -1239,9 +1239,9 @@ async function start(): Promise<void> {
       );
       if (parsed.counts.priority + parsed.counts.reminder + parsed.counts.list > 0)
         tourEvent('shorthand');
-      if (parsed.reminder) tourEvent('reminder');
-    } else if (change.kind === 'pin' && change.pinned) tourEvent('pinned');
-    else if (change.kind === 'reminder') tourEvent('reminder');
+      // (A time typed in step 3 is that step's; step 4 is still to be seen.)
+      if (parsed.reminder && tour.currentStep !== 2) tourEvent('reminder');
+    } else if (change.kind === 'reminder') tourEvent('reminder');
   };
   ipcMain.handle(Channels.mainChange, async (event, id: unknown, change: unknown) => {
     if (!owns(event.sender) || typeof id !== 'string' || typeof change !== 'object' || !change)
@@ -1355,7 +1355,6 @@ async function start(): Promise<void> {
     return run
       .then((outcome) => {
         // D-122: the walkthrough's step 4: a named list or note, or a quick note given a title.
-        if (outcome.ok && (request.kind === 'new' || request.kind === 'rename')) tourEvent('made');
         return outcome;
       })
       .catch((error: unknown) => {
@@ -1800,7 +1799,6 @@ async function start(): Promise<void> {
       .sidebarAction(action as SidebarAction, new Date(), false, spaceArg(space))
       .then((outcome) => {
         // D-122: step 4: a new group.
-        if (outcome.ok && (action as SidebarAction).kind === 'newGroup') tourEvent('made');
         return outcome;
       })
       .catch((error: unknown) => {
@@ -1818,15 +1816,6 @@ async function start(): Promise<void> {
         log(`could not save the note: ${String(error)}`);
         return { ok: false, problem: 'Flint could not save the note' } as const;
       });
-      // D-122: step 4: a quick note with something in it (an empty one opened isn't "made").
-      if (
-        outcome.ok &&
-        tour.running &&
-        tour.currentStep === 3 &&
-        text.trim() !== '' &&
-        workspace.summaries(now).some((list) => list.id === outcome.listId && list.quick)
-      )
-        tourEvent('made');
       return outcome;
     },
   );

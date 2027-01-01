@@ -6,7 +6,7 @@ import { writeFileAtomic } from './storage/atomic.js';
  * APP-10, D-116, D-119: the walkthrough's progress in app data (`tour.json`), never in the Flint
  * folder. It exists only while a tour is due or running:
  * - step −1: due (a fresh install), run once the main window shows;
- * - step 0 to 8: running, with what existed when it started (to remove what it made, D-117);
+ * - step 0 to 5: running, with what existed when it started (to remove what it made, D-117);
  * - `restart`: step 1's folder change is restarting Flint, so it goes on after the restart.
  * Any other start finding a running tour means it was cut short (a quit or a crash): it ends, and
  * the window says so once (D-119).

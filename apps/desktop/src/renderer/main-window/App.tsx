@@ -187,7 +187,14 @@ import {
 import { TrashPreviewView, TrashScreen } from './Trash.js';
 import { SnapshotDiffView, SnapshotsScreen } from './Snapshots.js';
 import { SETTINGS_SECTIONS, SettingsIndex, SettingsScreen } from './Settings.js';
-import { onboardingOnce, Walkthrough, WhatsNew, type TourEnd } from './Onboarding.js';
+import {
+  onboardingOnce,
+  Walkthrough,
+  WhatsNew,
+  type TourEnd,
+  type TourPlace,
+  type TourStart,
+} from './Onboarding.js';
 import { TipLayer, tipHappened, useFrontAdds } from './Tips.js';
 import { Palette, PaletteButton, type PaletteItem, type PaletteSources } from './Palette.js';
 import { GiveToClaude } from './GiveToClaude.js';
@@ -1451,7 +1458,7 @@ export function App(): ReactElement {
   }, [go, travel, listId, page]);
 
   const openList = useCallback((id: string): void => go({ list: id, page: null }), [go]);
-  /** D-116: the walkthrough's steps 3 to 6 are on Inbox. */
+  /** D-116: some of the walkthrough's steps are on Inbox. */
   const tourInbox = useCallback((): void => {
     const id = listsRef.current.find((list) => list.inbox)?.id;
     if (id && (listIdRef.current !== id || pageRef.current !== null)) openList(id);
@@ -5339,6 +5346,23 @@ export function App(): ReactElement {
   };
   const openSettingsRef = useRef(openSettings);
   openSettingsRef.current = openSettings;
+  /** D-233: where a walkthrough's card is at home. */
+  const tourPlace = useCallback(
+    (place: TourPlace): void => {
+      if (place === 'agents') openSettingsRef.current('agents');
+      else if (place === 'focus') openList(FOCUS_ID);
+      else tourInbox();
+    },
+    [openList, tourInbox],
+  );
+  /** D-233: what a walkthrough's stop starts (AI agents and Focus are already in view). */
+  const tourStart = (what: TourStart): void => {
+    if (what === 'sync') openSettings('sync');
+    else if (what === 'space') {
+      loadAccounts();
+      setNewSpace('local');
+    }
+  };
   /**
    * AGENT-07: undoing an agent's change (Settings' list, the palette) is the user's own action: on
    * the window's Ctrl+Z stack, so its toast carries Undo (Davit, 13 Nov 2026), which is Ctrl+Z.
@@ -8008,8 +8032,8 @@ export function App(): ReactElement {
               key={tourRun.run}
               from={tourRun.from}
               folder={tourFolder}
-              paletteOpen={palette}
-              onInbox={tourInbox}
+              onPlace={tourPlace}
+              onStart={tourStart}
               onEnd={endTour}
             />
           )}

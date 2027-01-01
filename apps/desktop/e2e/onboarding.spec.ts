@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -99,7 +99,29 @@ async function clickAt(main: Page, selector: string): Promise<void> {
   await main.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 }
 
-test('a fresh install: the walkthrough, each step moving on when it is done; Remove what I created, undoable (APP-10, D-116, D-117, D-120)', async () => {
+/** The card's step, as its dots say it. */
+const onStep = (main: Page, step: number): Promise<void> =>
+  expect(
+    main.locator('.spotlight-card').getByRole('img', { name: `Step ${step} of 5` }),
+  ).toBeVisible();
+
+/** What the card covers of what it is about. */
+const covered = (main: Page): Promise<string[]> =>
+  main.evaluate(() => {
+    const box = document.querySelector('.spotlight-card')?.getBoundingClientRect();
+    if (!box) return ['no card'];
+    return [...document.querySelectorAll('.spotlight-ring')].flatMap((element) => {
+      const other = element.getBoundingClientRect();
+      const apart =
+        box.right <= other.left ||
+        other.right <= box.left ||
+        box.bottom <= other.top ||
+        other.bottom <= box.top;
+      return apart ? [] : [element.className];
+    });
+  });
+
+test('a fresh install: five steps, each moving on when it is done; Remove what I created, undoable (APP-10, D-116, D-117, D-233)', async () => {
   await fresh();
   const { main } = await launch();
   const card = main.locator('.spotlight-card');
@@ -107,16 +129,16 @@ test('a fresh install: the walkthrough, each step moving on when it is done; Rem
 
   // 1: welcome, the folder, nothing ringed; under the dim nothing takes a click.
   await expect(card).toContainText('Welcome to Flint');
-  await expect(card).toContainText('1 / 8');
+  await onStep(main, 1);
   await expect(card).toContainText(join(dataDirectory, 'Flint'));
-  await expect(card).toContainText('Nothing leaves your computer.');
+  await expect(card).toContainText('There is no Flint account and no Flint server.');
   await expect(main.locator('.spotlight-ring')).toHaveCount(0);
   const before = await main.locator('.nav.on').textContent();
   await clickAt(main, `.nav[data-key="@today"]`);
   await expect(main.locator('.nav.on')).toHaveText(before ?? '');
   // The card never takes the keyboard.
-  await card.getByRole('button', { name: 'Next' }).click();
-  await expect(card).toContainText('2 / 8');
+  await card.getByRole('button', { name: 'Start' }).click();
+  await onStep(main, 2);
   expect(await main.evaluate(() => document.activeElement?.closest('.spotlight-card'))).toBeNull();
   await expect
     .poll(
@@ -125,88 +147,38 @@ test('a fresh install: the walkthrough, each step moving on when it is done; Rem
     )
     .toMatchObject({ step: 1, restart: false });
 
-  // 2: a capture from the popup; D-122: the dim and the card stay while it is open.
-  await expect(card).toContainText('Capture from anywhere');
+  // 2: a capture from the popup; D-122: the dim and the card stay while it is open. The picture of
+  // it in the card takes no click.
+  await expect(card).toContainText('Write from any app');
+  await expect(card.locator('.tour-picture')).toHaveCSS('pointer-events', 'none');
   await app?.evaluate(() =>
     (globalThis as { __flintE2E?: { showPopup?: () => void } }).__flintE2E?.showPopup?.(),
   );
-  await main.waitForTimeout(300);
-  await expect(main.locator('.spotlight-dim')).toHaveCount(1);
-  await expect(card).toContainText('2 / 8');
   const popupPage = (): Page | undefined =>
     app?.windows().find((page) => page.url().includes('capture-popup'));
   await expect.poll(() => popupPage() !== undefined, { timeout: 15_000 }).toBe(true);
   const popup = popupPage() as Page;
   await popup.locator('#capture').fill('call the bank');
+  await expect(main.locator('.spotlight-dim')).toHaveCount(1);
+  await onStep(main, 2);
   await popup.locator('#capture').press('Enter');
 
-  // 3: on Inbox, the composer ringed and live; shorthand moves it on.
-  await expect(card).toContainText('3 / 8');
-  await expect(card).toContainText('Shorthand as you type');
-  await expect(main.locator('.spotlight-dim')).toHaveCount(1);
+  // 3: on Inbox, the composer ringed and live; shorthand moves it on, by one step only: a time
+  // typed here isn't step 4's reminder.
+  await onStep(main, 3);
+  await expect(card).toContainText('Set everything while typing');
   await expect(main.locator('.spotlight-ring')).toHaveCount(1);
+  await expect.poll(() => covered(main)).toEqual([]);
   await main.locator('.main .composer-input').click();
-  await main.keyboard.type('water the plants !h');
+  await main.keyboard.type('water the plants !h @tomorrow 9');
   await main.keyboard.press('Enter');
+  await expect.poll(inbox).toContain('water the plants');
 
-  // 4: the sidebar's + and Quick note. D-122: an empty quick note isn't "made": the step waits,
-  // the note stays open; its text moves it on once the typing pauses.
-  await expect(card).toContainText('4 / 8');
-  await expect(main.locator('.spotlight-ring')).toHaveCount(2);
-  await clickAt(main, '[title="Quick note (Ctrl+Shift+J)"]');
-  const editor = main.locator('.note-card .cm-content');
-  await expect(editor).toBeVisible();
-  await main.waitForTimeout(800);
-  await expect(card).toContainText('4 / 8');
-  // D-125: the card never covers the ringed targets or where you type: it moved out of the way.
-  const covers = (): Promise<string[]> =>
-    main.evaluate(() => {
-      const box = document.querySelector('.spotlight-card')?.getBoundingClientRect();
-      if (!box) return ['no card'];
-      const kept = document.querySelectorAll(
-        '.spotlight-ring, .note-card .list-header, .note-card .cm-line',
-      );
-      return [...kept].flatMap((element) => {
-        const other = element.getBoundingClientRect();
-        const apart =
-          box.right <= other.left ||
-          other.right <= box.left ||
-          box.bottom <= other.top ||
-          other.bottom <= box.top;
-        return apart ? [] : [element.className];
-      });
-    });
-  await expect.poll(covers).toEqual([]);
-  await editor.click();
-  await main.keyboard.type('buy stamps');
-  await expect(card).toContainText('4 / 8');
-  expect(await covers()).toEqual([]);
-  await expect(card).toContainText('5 / 8', { timeout: 6000 });
-  const notes = async (): Promise<string[]> =>
-    (await readdir(join(dataDirectory, 'Flint'))).filter((name) => name.startsWith('Quick note'));
-  await expect.poll(notes).toHaveLength(1);
-
-  // 5: back on Inbox, the faint pin of the first task ringed; a click on it pins.
-  await expect(main.locator('h1')).toContainText('Inbox');
+  // 4: the composer's bell; a reminder set moves it on.
+  await onStep(main, 4);
+  await expect(card).toContainText('Reminders that wait for you');
   await expect(main.locator('.spotlight-ring')).toHaveCount(1);
-  // It settles in with a pop (D-89, D-122). D-156: the pop's start is waited for, not its class,
-  // which is there for about a second: polled on a slow runner, the check could miss it.
-  await main.evaluate(() => {
-    const page = window as { popped?: boolean };
-    page.popped = false;
-    document.addEventListener('animationstart', (event) => {
-      if (event.animationName === 'pin-pop') page.popped = true;
-    });
-  });
-  // Playwright's own click: it waits until the pin is still and takes clicks. The ring counted above
-  // may still be the fallback's, around Today, from before Inbox's rows were drawn: the dim then
-  // covers the pin until its next frame, and a click there does nothing.
-  await main.locator('.main .row[data-key]:not(.done) .pin-hover').first().click();
-  await expect.poll(() => main.evaluate(() => (window as { popped?: boolean }).popped)).toBe(true);
-  await expect(main.locator('.main .row .pin-ind')).toHaveCount(1);
-
-  // 6: the composer's bell; a reminder set moves it on.
-  await expect(card).toContainText('6 / 8');
+  await expect.poll(() => covered(main)).toEqual([]);
   // Each step waits for what it acts on (a slower machine opens the picker later, D-138).
   await main.getByRole('button', { name: 'Set reminder' }).click();
   await expect(main.locator('.fl-picker')).toHaveCount(1);
@@ -219,37 +191,91 @@ test('a fresh install: the walkthrough, each step moving on when it is done; Rem
   await main.keyboard.press('Enter');
   await expect.poll(inbox).toMatch(/- \[ \] pay the rent \[reminder:: \d{4}-\d{2}-\d{2}T10:00\]/);
 
-  // 7: the palette's button; the palette opening moves it on. Esc then closes the palette only.
-  await expect(card).toContainText('7 / 8');
-  await main.keyboard.press('Control+k');
-  await expect(card).toContainText('8 / 8');
-  await main.keyboard.press('Escape');
-  await expect(main.locator('.palette-layer')).toHaveCount(0);
-  await expect(card).toContainText('Mini mode');
-
-  // 8: the title bar's mini button; mini opening ends the tour: You're set.
+  // 5: the title bar's mini button; mini opening leads to what else there is.
+  await onStep(main, 5);
+  await expect(card).toContainText('A small Flint for calls');
   await expect(main.locator('.spotlight-ring')).toHaveCount(1);
   await main.locator('.mini-toggle').click();
-  await expect(card).toContainText('You’re set');
-  await expect(card).toContainText('you can turn tips off in Settings');
+  await expect(card).toContainText('What else would help you?');
+  await expect(main.locator('.tour-choice')).toHaveCount(6);
+  await expect(main.locator('.spotlight-ring')).toHaveCount(0);
   await app?.evaluate(() =>
     (globalThis as { __flintE2E?: { hideMini?: () => void } }).__flintE2E?.hideMini?.(),
   );
 
-  // Remove what I created during the tour: the captures, the tasks, the quick note; one undo.
+  // Remove what I created during the tour: the captures and the tasks; one undo.
   expect(await inbox()).toContain('call the bank');
-  expect(await notes()).toHaveLength(1);
   await card.getByRole('button', { name: 'Remove what I created during the tour' }).click();
   await expect(card).toHaveCount(0);
-  await expect(main.locator('.toast')).toContainText('Removed 4 items from the tour');
+  await expect(main.locator('.toast')).toContainText('Removed 3 items from the tour');
   // Each item goes in turn: wait for all of them.
   const made = /call the bank|water the plants|pay the rent/g;
   await expect.poll(async () => (await inbox()).match(made)?.length ?? 0).toBe(0);
-  await expect.poll(notes).toHaveLength(0);
   expect(await exists(join(dataDirectory, 'appdata', 'tour.json'))).toBe(false);
-  await main.keyboard.press('Control+z');
+  // The caret is still in the composer, whose own undo Ctrl+Z is: the message's Undo.
+  await main.locator('.toast').getByRole('button', { name: 'Undo' }).click();
   await expect.poll(async () => (await inbox()).match(made)?.length ?? 0).toBe(3);
-  await expect.poll(notes).toHaveLength(1);
+});
+
+test('what else there is: each choice at its real place, ticked once seen; its button starts it and the tour waits (APP-10, D-233)', async () => {
+  // Straight to the page to choose from: a tour going on there.
+  await fresh(
+    { lastSeenVersion: VERSION },
+    { step: 5, restart: true, baseline: { lists: ['inbox'], tasks: [] } },
+  );
+  const { main } = await launch();
+  const card = main.locator('.spotlight-card');
+  const choice = (name: string) => main.locator('.tour-choice', { hasText: name });
+  await expect(card).toContainText('What else would help you?');
+  await expect(choice('Sync your devices')).toBeVisible();
+
+  // Each opens beside what it is about, and comes back ticked. Esc goes back too.
+  for (const [name, title, ring, leave] of [
+    ['Sync your devices', 'The same lists on every device', 1, 'Back'],
+    ['Share with people', 'Spaces keep things apart', 1, 'Esc'],
+    ['AI agents', 'Let your AI work with Flint', 1, 'Back'],
+    ['Locked notes', 'For your eyes only', 0, 'Got it'],
+    ['Everything by keyboard', 'Everything, one key away', 1, 'Got it'],
+  ] as const) {
+    await choice(name).click();
+    await expect(card).toContainText(title);
+    await expect(main.locator('.spotlight-ring')).toHaveCount(ring);
+    await expect.poll(() => covered(main)).toEqual([]);
+    if (leave === 'Esc') await main.keyboard.press('Escape');
+    else await card.getByRole('button', { name: leave }).click();
+    await expect(card).toContainText('What else would help you?');
+    await expect(choice(name)).toHaveClass(/seen/);
+  }
+  await expect(main.locator('.tour-choice.seen')).toHaveCount(5);
+
+  // Focus: its page is there; Stay here leaves it open, the tour waiting in the corner.
+  await choice('Focus timer').click();
+  await expect(main.locator('h1')).toContainText('Focus');
+  await card.getByRole('button', { name: 'Stay here' }).click();
+  const waiting = main.locator('.tour-waiting');
+  await expect(waiting).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await expect(main.locator('.spotlight-dim')).toHaveCount(0);
+  // The app is the user's meanwhile, Esc too.
+  await main.locator('.nav', { hasText: 'Inbox' }).click();
+  await expect(main.locator('h1')).toContainText('Inbox');
+  await main.keyboard.press('Escape');
+  await expect(waiting).toBeVisible();
+  await waiting.getByRole('button', { name: 'Show me' }).click();
+  await expect(main.locator('.tour-choice.seen')).toHaveCount(6);
+
+  // A new space: its dialog opens with nothing over it.
+  await choice('Share with people').click();
+  await card.getByRole('button', { name: 'New space…' }).click();
+  await expect(main.getByRole('dialog', { name: /space/i })).toBeVisible();
+  await expect(main.locator('.spotlight-dim')).toHaveCount(0);
+  await main.keyboard.press('Escape');
+  await expect(main.getByRole('dialog', { name: /space/i })).toHaveCount(0);
+  await waiting.getByRole('button', { name: 'Show me' }).click();
+  await card.getByRole('button', { name: 'Start using Flint' }).click();
+  await expect(card).toHaveCount(0);
+  await expect(main.locator('h1')).toContainText('Inbox');
+  await expect.poll(() => exists(join(dataDirectory, 'appdata', 'tour.json'))).toBe(false);
 });
 
 test('Esc ends the walkthrough and says where to replay it; a tour cut short says so once, with Replay (D-115, D-119)', async () => {
@@ -263,7 +289,7 @@ test('Esc ends the walkthrough and says where to replay it; a tour cut short say
   await expect(main.locator('.spotlight-card')).toHaveCount(0);
   expect(await exists(join(dataDirectory, 'appdata', 'tour.json'))).toBe(false);
   await toast.getByRole('button', { name: 'Replay' }).click();
-  await expect(main.locator('.spotlight-card')).toContainText('1 / 8');
+  await onStep(main, 1);
   await main.keyboard.press('Escape');
   await expect(main.locator('.spotlight-card')).toHaveCount(0);
   await expect(main.locator('.spotlight-dim')).toHaveCount(0);
@@ -284,8 +310,8 @@ test('step 1’s folder change restarts Flint and the tour goes on at step 2 (D-
     { step: 1, restart: true, baseline: { lists: ['inbox'], tasks: [] } },
   );
   const { main } = await launch();
-  await expect(main.locator('.spotlight-card')).toContainText('Capture from anywhere');
-  await expect(main.locator('.spotlight-card')).toContainText('2 / 8');
+  await expect(main.locator('.spotlight-card')).toContainText('Write from any app');
+  await onStep(main, 2);
   // Going on, not cut short: a quit now would be.
   expect(
     JSON.parse(await readFile(join(dataDirectory, 'appdata', 'tour.json'), 'utf8')),

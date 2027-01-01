@@ -10,21 +10,28 @@ import {
 } from 'react';
 import whatsNewText from '../../../../../docs/whats-new.md?raw';
 import { bodyHtml } from '../../shared/body-markdown.js';
-import {
-  TODAY_ID,
-  type FolderChoice,
-  type OnboardingState,
-  type TourEvent,
-} from '../../shared/ipc.js';
+import type { FolderChoice, OnboardingState, TourEvent } from '../../shared/ipc.js';
 import { entriesSince, readWhatsNew, type WhatsNewEntry } from '../../shared/whats-new.js';
-import { CloseIcon } from './icons.js';
+import flintIcon from '../../../../../assets/icon/flint-icon-512.svg';
+import { FOCUS_ID } from '../../shared/focus.js';
+import {
+  AgentIcon,
+  CheckIcon,
+  CloseIcon,
+  CloudIcon,
+  FocusIcon,
+  LockIcon,
+  PeopleIcon,
+  ReminderBellIcon,
+  SearchIcon,
+} from './icons.js';
 import { FolderChangePanel } from './Settings.js';
 
 /**
  * APP-10, APP-13, APP-15 (D-113, D-115 to D-120): onboarding in the main window. The spotlight (a
  * soft dim with the step's targets cut out and ringed, only they take clicks; a card beside them
- * that never takes the keyboard), the 8-step walkthrough that moves on by itself when you do the
- * thing, and the What's new card.
+ * that never takes the keyboard), the walkthrough (D-233: five steps that move on by themselves when
+ * you do the thing, then a page to choose what else to see), and the What's new card.
  */
 
 let asked: Promise<OnboardingState | null> | null = null;
@@ -60,101 +67,220 @@ const Token = (props: { readonly children: ReactNode }): ReactElement => (
   <span className="chip">{props.children}</span>
 );
 
+/** What the card shows of something outside the window: a picture, nothing in it takes a click. */
+const Picture = (props: { readonly children: ReactNode }): ReactElement => (
+  <div className="tour-picture" aria-hidden="true">
+    {props.children}
+  </div>
+);
+const CapturePicture = (): ReactElement => (
+  <Picture>
+    <div className="tour-popup">
+      <span>
+        Renew the certificate <i>@15:00</i>
+        <b className="tour-caret" />
+      </span>
+      <Token>
+        <ReminderBellIcon size={11} />
+        Today 15:00
+      </Token>
+    </div>
+  </Picture>
+);
+const ReminderPicture = (): ReactElement => (
+  <Picture>
+    <div className="tour-toast">
+      <span className="tour-toast-app">
+        <img src={flintIcon} alt="" />
+        Flint
+      </span>
+      <strong>Renew the certificate</strong>
+      <span className="tour-toast-buttons">
+        <span>Done</span>
+        <span>Snooze 10m</span>
+        <span>Open</span>
+      </span>
+    </div>
+  </Picture>
+);
+const MiniPicture = (): ReactElement => (
+  <Picture>
+    <div className="tour-mini">
+      <span className="tour-mini-tabs">
+        <span className="on">Today</span>
+        <span>Inbox</span>
+        <span>Note</span>
+      </span>
+      <span className="tour-mini-row">Renew the certificate</span>
+      <span className="tour-mini-row">Reply to Alex</span>
+    </div>
+    <img className="tour-edge" src={flintIcon} alt="" />
+  </Picture>
+);
+
+/** Where a card is at home, for App to go there. */
+export type TourPlace = 'inbox' | 'agents' | 'focus';
+/** What a stop's button starts, in App. */
+export type TourStart = 'sync' | 'space' | 'agents' | 'focus';
+
 interface Step {
   readonly title: string;
   readonly text: ReactNode;
+  readonly picture?: ReactElement;
   /** What the ring goes around (each a selector; the first found of each). None: centred card. */
   readonly targets: readonly string[];
-  /** Used when none of `targets` is on screen (step 5 with an empty Inbox: Today). */
+  /** Used when none of `targets` is on screen. */
   readonly fallback?: readonly string[];
-  /**
-   * D-122: what the step's target opens, live too but not ringed, and not where the card goes
-   * (step 4: the quick note just made, the new list's name field).
-   */
-  readonly also?: readonly string[];
-  /**
-   * D-125: what the card must never cover besides the targets: where you type in what a target
-   * opened (every match of each selector).
-   */
-  readonly clear?: readonly string[];
-  /** On Inbox (steps 3 to 6). */
-  readonly inbox?: boolean;
-  /** What moves it on by itself (main's event); `list`: a list, note or quick note made. */
-  readonly until?: TourEvent | 'palette';
+  readonly place?: TourPlace;
+  /** What moves it on by itself (main's event). */
+  readonly until?: TourEvent;
+  /** What to do for that, said on the card. */
+  readonly tryIt?: string;
 }
 
-/** D-120: the words, card by card (step 5's: D-121, Proposed). */
+/**
+ * D-233 (the words: D-120's, anew): the five steps everyone gets. Only what nobody would expect of a
+ * notes and task app; a list or a note needs no explaining (Davit).
+ */
 const STEPS: readonly Step[] = [
   {
     title: 'Welcome to Flint',
-    text: null, // The folder's path and Change…, in the card itself.
+    text: null, // The folder's path and Change folder…, in the card itself.
     targets: [],
   },
   {
-    title: 'Capture from anywhere',
+    title: 'Write from any app',
     text: (
       <>
-        In any app, press <Key>Ctrl+Shift+Space</Key>, type, Enter: it lands in Inbox.{' '}
-        <Key>Ctrl+Shift+X</Key> captures the text you&rsquo;ve selected. Try it now.
+        Press <Key>Ctrl+Shift+Space</Key> wherever you are, type, and press Enter. It waits in your
+        Inbox. Selected some text? <Key>Ctrl+Shift+X</Key> captures that.
       </>
     ),
+    picture: <CapturePicture />,
     targets: [],
     until: 'captured',
+    tryIt: 'Try it now',
   },
   {
-    title: 'Shorthand as you type',
+    title: 'Set everything while typing',
     text: (
       <>
-        Add a task here: <Token>!h</Token> sets priority, <Token>@15:00</Token> a reminder,{' '}
-        <Token>##Work</Token> a list. Shift+Enter adds notes; paste screenshots and code straight
-        in.
+        <Token>!h</Token> makes it important, <Token>@15:00</Token> reminds you,{' '}
+        <Token>##Work</Token> sends it to a list. Times like <Token>@tomorrow 9</Token> work too,
+        here and in the capture window.
       </>
     ),
     targets: ['.main .composer'],
-    inbox: true,
+    place: 'inbox',
     until: 'shorthand',
+    tryIt: 'Add a task like this',
   },
   {
-    title: 'Lists, notes, quick notes',
+    title: 'Reminders that wait for you',
     text: (
       <>
-        <strong>+</strong> makes a task list, a note or a group. <Key>Ctrl+Shift+J</Key> opens a
-        quick note for a thought that isn&rsquo;t a task yet.
+        They stay on screen until you answer, by default even during Do Not Disturb. Were you away?
+        Today shows what you missed.
       </>
     ),
-    targets: ['[aria-label="New list or note"]', '[title="Quick note (Ctrl+Shift+J)"]'],
-    also: ['.main .note-card', '.sidebar .name-field'],
-    clear: ['.main .note-card .list-header', '.main .note-card .cm-line', '.sidebar .name-field'],
-    inbox: true,
-    until: 'made',
-  },
-  {
-    title: 'Today',
-    text: (
-      <>
-        Pin a task and it shows on Today, whatever list it&rsquo;s in. Click its pin, or select it
-        and press <Key>P</Key>.
-      </>
-    ),
-    // D-122: the faint pin on the first open task (shown on every row during this step).
-    targets: ['.main .row[data-key]:not(.done) .pin-hover'],
-    fallback: [`.nav[data-key="${TODAY_ID}"]`],
-    inbox: true,
-    until: 'pinned',
-  },
-  {
-    title: 'Reminders',
-    text: (
-      <>
-        Give a task a time (type <Token>@15:00</Token> or use the bell) and Windows reminds you, by
-        default even during Do Not Disturb. Missed ones wait in Today&rsquo;s Overdue card.
-      </>
-    ),
+    picture: <ReminderPicture />,
     targets: ['.main .composer [aria-label="Set reminder"]'],
-    inbox: true,
+    place: 'inbox',
     until: 'reminder',
+    tryIt: 'Add a task with a time',
   },
   {
+    title: 'A small Flint for calls',
+    text: (
+      <>
+        <Key>Ctrl+Alt+Space</Key> keeps Today on top of your other apps, hidden when you share your
+        screen. Put away, it waits as a small tab at the edge of your screen: rest the mouse on it
+        to peek.
+      </>
+    ),
+    picture: <MiniPicture />,
+    targets: ['.mini-toggle'],
+    until: 'mini-open',
+    tryIt: 'Open it',
+  },
+];
+/** After the fifth: what else there is. */
+const CHOICES_STEP = STEPS.length;
+
+type StopId = 'sync' | 'spaces' | 'agents' | 'focus' | 'locks' | 'keys';
+interface Stop extends Step {
+  readonly id: StopId;
+  readonly icon: ReactElement;
+  /** On its tile. */
+  readonly name: string;
+  readonly detail: string;
+  /** Its button: what it starts; without one, Got it. */
+  readonly start?: { readonly label: string; readonly what: TourStart };
+}
+
+/** D-233: what else there is: only who picks one sees it. */
+const STOPS: readonly Stop[] = [
+  {
+    id: 'sync',
+    icon: <CloudIcon size={16} />,
+    name: 'Sync your devices',
+    detail: 'Other PCs and your Android phone, through your own Google Drive or OneDrive.',
+    title: 'The same lists on every device',
+    text: 'Flint syncs through your own Google Drive or OneDrive. You choose what goes there, and this cloud shows how it’s going.',
+    targets: ['.sync-button'],
+    fallback: ['.space-btn', '.lists-label'],
+    place: 'inbox',
+    start: { label: 'Set up sync…', what: 'sync' },
+  },
+  {
+    id: 'spaces',
+    icon: <PeopleIcon size={16} />,
+    name: 'Share with people',
+    detail: 'A space for home or a project, with its own lists. Invite people with a link.',
+    title: 'Spaces keep things apart',
+    text: 'Make one for home, work or a project. Keep it to yourself, or invite people and work on the same lists. Your spaces are here.',
+    targets: ['.space-btn'],
+    fallback: ['.lists-label'],
+    place: 'inbox',
+    start: { label: 'New space…', what: 'space' },
+  },
+  {
+    id: 'agents',
+    icon: <AgentIcon size={16} />,
+    name: 'AI agents',
+    detail: 'Claude, Cursor and others can read, add and change tasks for you.',
+    title: 'Let your AI work with Flint',
+    text: 'Connect Claude, Cursor or VS Code here, and ask it to plan your day or write up a note. It’s off until you turn it on, you can hide lists from it, and undo what it did.',
+    targets: ['#settings-agents-switch'],
+    fallback: ['#settings-agents'],
+    place: 'agents',
+    start: { label: 'Set it up', what: 'agents' },
+  },
+  {
+    id: 'focus',
+    icon: <FocusIcon size={16} />,
+    name: 'Focus timer',
+    detail: 'Work in sessions, with the tasks you picked for them.',
+    title: 'One thing at a time',
+    text: 'Send tasks to Focus, press Start, and work in 25-minute sessions with breaks. It runs in mini mode too.',
+    targets: [`.nav[data-key="${FOCUS_ID}"]`],
+    place: 'focus',
+    start: { label: 'Stay here', what: 'focus' },
+  },
+  {
+    id: 'locks',
+    icon: <LockIcon size={16} />,
+    name: 'Locked notes',
+    detail: 'They open only with Windows Hello.',
+    title: 'For your eyes only',
+    text: 'Right-click a note and choose Lock. It opens only with your fingerprint, face or PIN, and closes again when you leave it.',
+    targets: [],
+  },
+  {
+    id: 'keys',
+    icon: <SearchIcon size={16} />,
+    name: 'Everything by keyboard',
+    detail: 'Ctrl+K finds any list, task or command.',
     title: 'Everything, one key away',
     text: (
       <>
@@ -163,23 +289,8 @@ const STEPS: readonly Step[] = [
       </>
     ),
     targets: ['.palette-button'],
-    until: 'palette',
-  },
-  {
-    title: 'Mini mode',
-    text: (
-      <>
-        A small Flint that stays on top, for calls and meetings, and is hidden when you share your
-        screen: this button or <Key>Ctrl+Alt+Space</Key>. It also waits as a small tab at the edge
-        of your screen: rest the mouse on it to peek, click it to open.
-      </>
-    ),
-    targets: ['.mini-toggle'],
-    until: 'mini-open',
   },
 ];
-/** After the eighth: You're set. */
-const DONE_STEP = STEPS.length;
 
 interface Hole {
   readonly x: number;
@@ -222,57 +333,20 @@ const sameHoles = (a: readonly Hole[], b: readonly Hole[]): boolean =>
       hole.height === b[index]?.height,
   );
 
-/** D-125: every element `selectors` match, as the box the card keeps clear of. */
-function findClear(selectors: readonly string[]): Hole[] {
-  return selectors.flatMap((selector) =>
-    [...document.querySelectorAll<HTMLElement>(selector)].flatMap((element): Hole[] => {
-      const rect = element.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return [];
-      return [
-        {
-          x: Math.round(rect.left),
-          y: Math.round(rect.top),
-          width: Math.round(rect.width),
-          height: Math.round(rect.height),
-          radius: 0,
-        },
-      ];
-    }),
-  );
-}
-
-interface Holes {
-  /** Around the step's targets: ringed, and what the card sits beside. */
-  readonly ringed: readonly Hole[];
-  /** What a target opened (`also`): live, not ringed. */
-  readonly open: readonly Hole[];
-  /** D-125: where you type in what it opened: the card keeps clear of it. */
-  readonly clear: readonly Hole[];
-}
-const NO_HOLES: Holes = { ringed: [], open: [], clear: [] };
-
 /** Where the step's targets are, followed every frame while it shows (they scroll and resize). */
-function useHoles(step: Step | null): Holes {
-  const [holes, setHoles] = useState<Holes>(NO_HOLES);
+function useHoles(step: Step | null): readonly Hole[] {
+  const [holes, setHoles] = useState<readonly Hole[]>([]);
   useEffect(() => {
-    if (!step) {
-      setHoles(NO_HOLES);
-      return;
-    }
+    setHoles([]);
+    if (!step || step.targets.length === 0) return;
     let frame = 0;
-    let last: Holes = NO_HOLES;
+    let last: readonly Hole[] = [];
     const tick = (): void => {
-      let ringed = findHoles(step.targets);
-      if (ringed.length === 0 && step.fallback) ringed = findHoles(step.fallback);
-      const open = step.also ? findHoles(step.also) : [];
-      const clear = step.clear ? findClear(step.clear) : [];
-      if (
-        !sameHoles(ringed, last.ringed) ||
-        !sameHoles(open, last.open) ||
-        !sameHoles(clear, last.clear)
-      ) {
-        last = { ringed, open, clear };
-        setHoles(last);
+      let found = findHoles(step.targets);
+      if (found.length === 0 && step.fallback) found = findHoles(step.fallback).slice(0, 1);
+      if (!sameHoles(found, last)) {
+        last = found;
+        setHoles(found);
       }
       frame = requestAnimationFrame(tick);
     };
@@ -307,21 +381,16 @@ function useWindowSize(): { readonly width: number; readonly height: number } {
   return size;
 }
 
-/** D-122: how long typing must pause before a step made by typing moves on (ms). */
-const TYPING_PAUSE = 1500;
-
 const CARD_GAP = 14;
 const EDGE = 16;
 
 /**
  * Where the card goes: beside the targets (to the right of the sidebar's, below or above the
- * others), or in the middle when there are none. D-125: it never covers a target or what it must
- * keep clear (where you type in what a target opened): then it moves out of the way, to the
- * window's bottom-right corner, else the top-right, else the bottom-left.
+ * others), or in the middle when there are none. D-125: it never covers a target: then it moves out
+ * of the way, to the window's bottom-right corner, else the top-right, else the bottom-left.
  */
 function cardPlace(
   holes: readonly Hole[],
-  clear: readonly Hole[],
   card: { readonly width: number; readonly height: number },
   view: { readonly width: number; readonly height: number },
   sidebarRight: number | null,
@@ -350,9 +419,8 @@ function cardPlace(
     { left: clampX(view.width), top: clampY(0) },
     { left: clampX(0), top: clampY(view.height) },
   ];
-  const keep = [...holes, ...clear];
   const free = (place: { readonly left: number; readonly top: number }): boolean =>
-    keep.every(
+    holes.every(
       (box) =>
         place.left + card.width <= box.x ||
         box.x + box.width <= place.left ||
@@ -385,21 +453,28 @@ function CardButton(props: {
 export type TourEnd = 'done' | 'skipped' | 'remove';
 
 /**
- * APP-10: the walkthrough, from `from` (0-based). It tells main each step (D-119: a restart in
- * step 1 goes on at step 2), and moves on when the step's thing happens.
+ * APP-10, D-233: the walkthrough, from `from` (0-based). It tells main each step (D-119: a restart in
+ * step 1 goes on at step 2), and moves on when the step's thing happens. After the five steps: what
+ * else there is, each a stop of its own. A stop's button starts the thing itself: the tour then
+ * waits as a small card in the corner, nothing dimmed.
  */
 export function Walkthrough(props: {
   readonly from: number;
   readonly folder: string;
-  readonly paletteOpen: boolean;
-  /** Steps 3 to 6 are on Inbox. */
-  readonly onInbox: () => void;
+  readonly onPlace: (place: TourPlace) => void;
+  readonly onStart: (what: TourStart) => void;
   readonly onEnd: (how: TourEnd) => void;
 }): ReactElement | null {
-  const { from, folder, paletteOpen, onInbox, onEnd } = props;
-  const [step, setStep] = useState(from);
+  const { from, folder, onPlace, onStart, onEnd } = props;
+  const [step, setStep] = useState(Math.min(from, CHOICES_STEP));
+  const [stop, setStop] = useState<Stop | null>(null);
+  const [seen, setSeen] = useState<ReadonlySet<StopId>>(new Set());
+  const [waiting, setWaiting] = useState(false);
   const [choice, setChoice] = useState<FolderChoice | null>(null);
-  const current = step < DONE_STEP ? (STEPS[step] ?? null) : null;
+  const current: Step | null = waiting ? null : (stop ?? STEPS[step] ?? null);
+  const choosing = !waiting && !stop && step >= CHOICES_STEP;
+  /** Which card this is. */
+  const at = waiting ? 'waiting' : (stop?.id ?? String(step));
   const holes = useHoles(current);
   const view = useWindowSize();
   const card = useRef<HTMLDivElement>(null);
@@ -416,205 +491,235 @@ export function Walkthrough(props: {
   const next = useCallback((): void => {
     setChoice(null);
     setStep((now) => {
-      const after = Math.min(now + 1, DONE_STEP);
+      const after = Math.min(now + 1, CHOICES_STEP);
       void window.flintMain.tour({ kind: 'step', step: after });
       return after;
     });
   }, []);
+  /** From a stop to the page to choose from, which has it ticked. */
+  const back = useCallback((): void => {
+    setStop((now) => {
+      if (now) setSeen((before) => new Set([...before, now.id]));
+      return null;
+    });
+  }, []);
+  const begin = (what: TourStart): void => {
+    back();
+    setWaiting(true);
+    onStart(what);
+  };
 
-  // Steps 3 to 6 on Inbox.
-  const inbox = current?.inbox === true;
+  // Where the card is at home.
+  const home = current?.place;
   useEffect(() => {
-    if (inbox) onInbox();
-  }, [inbox, step, onInbox]);
+    if (home) onPlace(home);
+  }, [home, at, onPlace]);
 
   // What moves the step on: main's events. D-122: the dim and the card stay while the capture
   // popup or mini mode is open (they float above them).
   const until = current?.until;
-  useEffect(() => {
-    let waiting: number | undefined;
-    let typedLast = 0;
-    const onKey = (): void => {
-      typedLast = Date.now();
-    };
-    window.addEventListener('keydown', onKey, true);
-    const stop = onTourEvent((event) => {
-      if (event !== until) return;
-      // D-122: something made while typing in it (a quick note's text) moves on once the typing
-      // pauses, so the note isn't left mid-sentence.
-      const typing = (): boolean => {
-        const active = document.activeElement;
-        return (
-          active instanceof HTMLElement &&
-          (active.isContentEditable || active instanceof HTMLTextAreaElement) &&
-          Date.now() - typedLast < TYPING_PAUSE
-        );
-      };
-      if (event !== 'made' || !typing()) {
-        next();
-        return;
-      }
-      const check = (): void => {
-        if (typing()) waiting = window.setTimeout(check, 300);
-        else next();
-      };
-      waiting = window.setTimeout(check, 300);
-    });
-    return () => {
-      stop();
-      window.clearTimeout(waiting);
-      window.removeEventListener('keydown', onKey, true);
-    };
-  }, [until, next]);
-  // D-122: step 5 rings a row's faint pin, shown on every open row while it is up.
-  useEffect(() => {
-    document.body.dataset['tourStep'] = String(step + 1);
-    return () => {
-      delete document.body.dataset['tourStep'];
-    };
-  }, [step]);
-  // Step 7: the palette opened (Ctrl+K or its button).
-  useEffect(() => {
-    if (until === 'palette' && paletteOpen) next();
-  }, [until, paletteOpen, next]);
+  useEffect(
+    () =>
+      onTourEvent((event) => {
+        if (event === until) next();
+      }),
+    [until, next],
+  );
 
-  // D-115: Esc ends it (as Skip all), unless a menu, picker or the palette takes it first.
+  // D-115: Esc ends it (as Skip all), unless a menu, picker or the palette takes it first; from a
+  // stop it goes back. While the tour waits, Esc is the app's.
   useEffect(() => {
+    if (waiting) return;
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || document.querySelector(FLOATING)) return;
       event.preventDefault();
       event.stopPropagation();
-      onEnd(step >= DONE_STEP ? 'done' : 'skipped');
+      if (stop) back();
+      else onEnd(step >= CHOICES_STEP ? 'done' : 'skipped');
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [onEnd, step]);
+  }, [onEnd, step, stop, back, waiting]);
 
   // The card beside its targets, measured once it is laid out.
   useLayoutEffect(() => {
     const element = card.current;
-    if (!element) return;
+    if (!element || waiting) return;
     const { width, height } = element.getBoundingClientRect();
     const sidebar = document.querySelector('.sidebar')?.getBoundingClientRect();
-    const placed = cardPlace(
-      holes.ringed,
-      holes.clear,
-      { width, height },
-      view,
-      sidebar ? sidebar.right : null,
-    );
+    const placed = cardPlace(holes, { width, height }, view, sidebar ? sidebar.right : null);
     setPlace((now) => (now?.left === placed.left && now.top === placed.top ? now : placed));
   });
   // D-125: once placed, a card moving out of the way glides there (not from where it was measured).
-  const [placedStep, setPlacedStep] = useState(-1);
+  const [placedAt, setPlacedAt] = useState('');
   useEffect(() => {
-    if (!place || placedStep === step) return;
-    const frame = requestAnimationFrame(() => setPlacedStep(step));
+    if (!place || placedAt === at) return;
+    const frame = requestAnimationFrame(() => setPlacedAt(at));
     return () => cancelAnimationFrame(frame);
-  }, [place, placedStep, step]);
+  }, [place, placedAt, at]);
 
   const ringed = current !== null && current.targets.length > 0;
   const dim = useMemo(
-    () =>
-      ringed && holes.ringed.length === 0
-        ? null
-        : dimPath(ringed ? [...holes.ringed, ...holes.open] : [], view.width, view.height),
+    () => (ringed && holes.length === 0 ? null : dimPath(holes, view.width, view.height)),
     [ringed, holes, view],
   );
 
-  const body =
-    step >= DONE_STEP ? (
-      <>
-        <div className="spotlight-head">
-          <span className="spotlight-title">You&rsquo;re set</span>
-        </div>
-        <p className="spotlight-text">
-          Replay this tour any time from Settings. Flint will point out a few more things as you go;
-          you can turn tips off in Settings.
-        </p>
+  if (waiting)
+    return (
+      <div className="tip-card tour-waiting" role="status">
+        <p className="tip-text">There is more to see when you&rsquo;re ready.</p>
         <div className="spotlight-actions">
-          <CardButton onClick={() => onEnd('remove')}>
-            Remove what I created during the tour
-          </CardButton>
-          <CardButton primary onClick={() => onEnd('done')}>
-            Done
+          <CardButton onClick={() => onEnd('done')}>Close</CardButton>
+          <CardButton primary onClick={() => setWaiting(false)}>
+            Show me
           </CardButton>
         </div>
-      </>
-    ) : (
-      <>
-        <div className="spotlight-head">
-          <span className="spotlight-title">{current?.title}</span>
-          <span className="spotlight-count">
-            {step + 1} / {STEPS.length}
-          </span>
-        </div>
-        {step === 0 ? (
-          <>
-            <p className="spotlight-text">
-              Your lists and notes are plain markdown files in{' '}
-              <span className="settings-path">{folder}</span>, readable in Obsidian or any editor.
-              Nothing leaves your computer.
-            </p>
-            {choice ? (
-              <FolderChangePanel
-                choice={choice}
-                onChooseAgain={() =>
-                  void window.flintMain.chooseFolder().then((again) => setChoice(again))
-                }
-                onCancel={() => setChoice(null)}
-              />
-            ) : (
-              <div className="spotlight-folder">
-                <CardButton
-                  onClick={() =>
-                    void window.flintMain.chooseFolder().then((picked) => setChoice(picked))
-                  }
-                >
-                  Change…
-                </CardButton>
-              </div>
-            )}
-            <p className="spotlight-note">Skip now, replay any time from Settings.</p>
-          </>
-        ) : (
-          <p className="spotlight-text">{current?.text}</p>
-        )}
-        <div className="spotlight-actions">
-          <CardButton onClick={() => onEnd('skipped')}>Skip all</CardButton>
-          <CardButton primary onClick={next}>
-            Next
-          </CardButton>
-        </div>
-      </>
+      </div>
     );
 
+  const body = choosing ? (
+    <>
+      <div className="spotlight-head">
+        <span className="spotlight-title">
+          That&rsquo;s the everyday part. What else would help you?
+        </span>
+      </div>
+      <p className="spotlight-text">
+        Pick what interests you. The rest is there when you need it; replay this any time from
+        Settings.
+      </p>
+      <div className="tour-choices">
+        {STOPS.map((each) => (
+          <button
+            key={each.id}
+            type="button"
+            tabIndex={-1}
+            className={seen.has(each.id) ? 'tour-choice seen' : 'tour-choice'}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => setStop(each)}
+          >
+            <span className="tile">{seen.has(each.id) ? <CheckIcon size={14} /> : each.icon}</span>
+            <span className="tour-choice-text">
+              <strong>{each.name}</strong>
+              <span>{each.detail}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      <div className="spotlight-actions apart">
+        <CardButton onClick={() => onEnd('remove')}>
+          Remove what I created during the tour
+        </CardButton>
+        <CardButton
+          primary
+          onClick={() => {
+            onPlace('inbox');
+            onEnd('done');
+          }}
+        >
+          Start using Flint
+        </CardButton>
+      </div>
+    </>
+  ) : (
+    <>
+      <div className="spotlight-head">
+        <span className="spotlight-title">{current?.title}</span>
+        {!stop && (
+          <span className="tour-dots" role="img" aria-label={`Step ${step + 1} of ${STEPS.length}`}>
+            {STEPS.map((each, index) => (
+              <i key={each.title} className={index < step ? 'past' : index === step ? 'on' : ''} />
+            ))}
+          </span>
+        )}
+      </div>
+      {current?.picture}
+      {!stop && step === 0 ? (
+        <>
+          <p className="spotlight-text">
+            Your lists and notes are plain markdown files on this PC, in{' '}
+            <span className="settings-path">{folder}</span>, readable in any editor. There is no
+            Flint account and no Flint server.
+          </p>
+          {choice ? (
+            <FolderChangePanel
+              choice={choice}
+              onChooseAgain={() =>
+                void window.flintMain.chooseFolder().then((again) => setChoice(again))
+              }
+              onCancel={() => setChoice(null)}
+            />
+          ) : (
+            <div className="spotlight-folder">
+              <CardButton
+                onClick={() =>
+                  void window.flintMain.chooseFolder().then((picked) => setChoice(picked))
+                }
+              >
+                Change folder…
+              </CardButton>
+            </div>
+          )}
+          <p className="spotlight-note">
+            Five short steps, about a minute. Skip them now, and replay them any time from Settings.
+          </p>
+        </>
+      ) : (
+        <p className="spotlight-text">{current?.text}</p>
+      )}
+      {current?.tryIt && (
+        <p className="spotlight-note try">{current.tryIt}, and it goes on by itself.</p>
+      )}
+      <div className="spotlight-actions apart">
+        {stop ? (
+          <CardButton onClick={back}>Back</CardButton>
+        ) : (
+          <CardButton onClick={() => onEnd('skipped')}>Skip all</CardButton>
+        )}
+        {stop ? (
+          <CardButton
+            primary
+            onClick={() => {
+              if (stop.start) begin(stop.start.what);
+              else back();
+            }}
+          >
+            {stop.start?.label ?? 'Got it'}
+          </CardButton>
+        ) : (
+          <CardButton primary onClick={next}>
+            {step === 0 ? 'Start' : 'Next'}
+          </CardButton>
+        )}
+      </div>
+    </>
+  );
+
   return (
-    <div className="spotlight" data-step={step + 1}>
+    <div className="spotlight" data-step={at}>
       {dim !== null && (
         <div className="spotlight-dim" style={{ clipPath: dim }} aria-hidden="true" />
       )}
-      {ringed &&
-        holes.ringed.map((hole, index) => (
-          <div
-            key={index}
-            className="spotlight-ring"
-            aria-hidden="true"
-            style={{
-              left: hole.x,
-              top: hole.y,
-              width: hole.width,
-              height: hole.height,
-              borderRadius: hole.radius,
-            }}
-          />
-        ))}
+      {holes.map((hole, index) => (
+        <div
+          key={index}
+          className="spotlight-ring"
+          aria-hidden="true"
+          style={{
+            left: hole.x,
+            top: hole.y,
+            width: hole.width,
+            height: hole.height,
+            borderRadius: hole.radius,
+          }}
+        />
+      ))}
       <div
-        key={step}
+        key={at}
         ref={card}
-        className={`spotlight-card${step >= DONE_STEP ? ' wide' : ''}${place ? '' : ' measuring'}${placedStep === step ? ' placed' : ''}`}
+        className={`spotlight-card${choosing ? ' choices' : ''}${place ? '' : ' measuring'}${placedAt === at ? ' placed' : ''}`}
         role="dialog"
-        aria-label={step >= DONE_STEP ? 'You’re set' : (current?.title ?? '')}
+        aria-label={choosing ? 'What else would help you?' : (current?.title ?? '')}
         style={place ? { left: place.left, top: place.top } : undefined}
       >
         {body}
