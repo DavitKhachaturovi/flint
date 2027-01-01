@@ -44,6 +44,8 @@ export function TaskList(props: {
   readonly onSync: () => void;
   /** Inbox: how rows are swiped, until one was. */
   readonly hint?: boolean;
+  /** Inbox: Get started, over its tasks (MOB-12). */
+  readonly guide?: ReactElement;
   /** Inbox: one task at a time (MOB-16). */
   readonly onTriage?: () => void;
   /** Inbox: its own way to the search, as Today has (MOB-19). */
@@ -242,6 +244,7 @@ export function TaskList(props: {
                   <Text style={[styles.sortedText, styles.sortedBack]}>Back to manual order</Text>
                 </Pressable>
               </Reveal>
+              {props.guide}
               {list?.readOnly && (
                 <Text style={styles.sortedText}>
                   {list.readOnly === 'newer-format'

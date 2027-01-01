@@ -89,6 +89,7 @@ import { Trash } from './screens/Trash';
 import { color, duration, font } from './theme';
 import { Icon, type IconName } from './ui/icons';
 import { AddMenu, type Making } from './ui/AddMenu';
+import { GetStarted } from './ui/GetStarted';
 import { AddButton, Button } from './ui/parts';
 import { Held } from './ui/Held';
 import { Come, usePresence } from './ui/presence';
@@ -103,6 +104,7 @@ import { fileName, fileType } from './workspace/note-blocks';
 import type { ListsSort, ListSummary, TaskRow, TaskSort } from './workspace/views';
 import { DRIVE_NAMES } from './sync/service';
 import { typingIn } from './sync/typing';
+import { NEW_GUIDE, type Guide } from './workspace/guide';
 import { isUntitled, shownName } from './workspace/names';
 import { INBOX, type Done, type Workspace } from './workspace/workspace';
 
@@ -250,6 +252,11 @@ function Main(): ReactElement {
   const [finding, setFinding] = useState(false);
   const [hint, setHint] = useState(() => !(appState().swiped ?? false));
   const [started, setStarted] = useState(() => appState().started ?? false);
+  const [guide, setGuide] = useState<Guide | null>(() => appState().guide ?? null);
+  const keepGuide = useCallback((next: Guide): void => {
+    setGuide(next);
+    saveAppState({ guide: next });
+  }, []);
   // The rows and previews outside the editor read the patterns from core (NOTE-07).
   useMemo(() => {
     setLinkPatterns(links.patterns);
@@ -916,6 +923,21 @@ function Main(): ReactElement {
                 id={INBOX}
                 actions={actions}
                 hint={hint}
+                guide={
+                  <GetStarted
+                    guide={guide}
+                    onGuide={keepGuide}
+                    hidden={selecting}
+                    synced={syncView.email !== null}
+                    tasks={(workspace.list(INBOX, now)?.open ?? 0) > 0}
+                    onSync={() => setSheet({ kind: 'connect' })}
+                    onCapture={() => setSheet({ kind: 'capture', listId: INBOX })}
+                    onSpaces={() => {
+                      choose('lists');
+                      setSheet({ kind: 'spaces' });
+                    }}
+                  />
+                }
                 onTriage={() => push({ kind: 'triage' })}
                 onSearch={() => push({ kind: 'search' })}
                 onSync={openSync}
@@ -1158,6 +1180,9 @@ function Main(): ReactElement {
           onStart={() => {
             setStarted(true);
             saveAppState({ started: true });
+            // MOB-12, D-233: on to Inbox, where Get started is.
+            if (!appState().guide) keepGuide(NEW_GUIDE);
+            choose('inbox');
           }}
         />
       </Come>

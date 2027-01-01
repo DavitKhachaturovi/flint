@@ -2,6 +2,7 @@ import type { LinkPattern } from '@flint/core/links';
 import type { Picked } from '@flint/core/shorthand';
 import { File, Paths } from 'expo-file-system';
 import type { Draft } from './workspace/drafts';
+import type { Guide } from './workspace/guide';
 import { usedList } from './workspace/recent-lists';
 import { openedPlace, type Place } from './workspace/recent-places';
 import type { Rung } from './workspace/reminder-plan';
@@ -37,6 +38,8 @@ export interface AppState {
   readonly draftList?: Picked | null;
   /** The first-use screen was answered (MOB-12). */
   readonly started?: boolean;
+  /** Get started (D-233); none on a phone that had Flint before it. */
+  readonly guide?: Guide;
   /** A row was swiped once: Inbox's hint about it is gone (MOB-05). */
   readonly swiped?: boolean;
   readonly snoozeMinutes?: number;

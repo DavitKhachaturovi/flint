@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
-import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState, type ReactElement, type ReactNode } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { quickCapture } from '../../modules/flint-widgets';
-import { useFlint } from '../flint';
+import { useQuickPlaces } from '../quick-places';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { color, duration, font } from '../theme';
 import { Icon } from '../ui/icons';
@@ -44,35 +44,8 @@ export function QuickCapture(props: {
   readonly onButton: () => void;
   readonly onBack: () => void;
 }): ReactElement {
-  const { say } = useFlint();
   const [locked, setLocked] = useState(quickCapture.mayWriteLocked);
-  const look = (): { tile: boolean; bar: boolean } => ({
-    tile: quickCapture.hasTile(),
-    bar: quickCapture.hasBar(),
-  });
-  const [there, setThere] = useState(look);
-  // Android asks in a window of its own; the tile or the bar may also be taken away elsewhere.
-  useEffect(() => {
-    const state = AppState.addEventListener('change', () => setThere(look()));
-    const focus = AppState.addEventListener('focus', () => setThere(look()));
-    return () => {
-      state.remove();
-      focus.remove();
-    };
-  }, []);
-  const addTile = (): void =>
-    void quickCapture.addTile().then(
-      (asked) => {
-        setThere(look());
-        if (!asked)
-          say(`Swipe down twice from the top, tap the pencil, and drag “${quickCapture.name}” in`);
-      },
-      () => say('The tile couldn’t be added'),
-    );
-  const addBar = (): void => {
-    if (!quickCapture.addBar())
-      say('Hold an empty place on the home screen, tap Widgets, and choose Flint');
-  };
+  const { there, addTile, addBar } = useQuickPlaces();
   return (
     <Page
       title="Quick capture"
