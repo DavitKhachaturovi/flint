@@ -2,6 +2,7 @@ import { useEffect, useRef, type ComponentRef, type ReactElement } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { tick } from '../flint';
 import { color, font, radius } from '../theme';
+import { OwnScroll } from './Sheet';
 
 const ROW = 44;
 const two = (value: number): string => String(value).padStart(2, '0');
@@ -42,28 +43,30 @@ function Wheel(props: {
       }}
       style={styles.wheel}
     >
-      <FlatList
-        ref={list}
-        data={values}
-        keyExtractor={String}
-        initialScrollIndex={Math.max(0, values.indexOf(value))}
-        getItemLayout={(_, index) => ({ length: ROW, offset: ROW * index, index })}
-        initialNumToRender={values.length}
-        nestedScrollEnabled
-        showsVerticalScrollIndicator={false}
-        snapToInterval={ROW}
-        decelerationRate="fast"
-        onMomentumScrollEnd={({ nativeEvent }) => settle(nativeEvent.contentOffset.y)}
-        onScrollEndDrag={({ nativeEvent }) => {
-          if (Math.abs(nativeEvent.velocity?.y ?? 0) < 0.05) settle(nativeEvent.contentOffset.y);
-        }}
-        contentContainerStyle={styles.wheelContent}
-        renderItem={({ item }) => (
-          <Pressable onPress={() => onChange(item)} style={styles.value}>
-            <Text style={[styles.valueText, item === value && styles.valueOn]}>{two(item)}</Text>
-          </Pressable>
-        )}
-      />
+      <OwnScroll long>
+        <FlatList
+          ref={list}
+          data={values}
+          keyExtractor={String}
+          initialScrollIndex={Math.max(0, values.indexOf(value))}
+          getItemLayout={(_, index) => ({ length: ROW, offset: ROW * index, index })}
+          initialNumToRender={values.length}
+          nestedScrollEnabled
+          showsVerticalScrollIndicator={false}
+          snapToInterval={ROW}
+          decelerationRate="fast"
+          onMomentumScrollEnd={({ nativeEvent }) => settle(nativeEvent.contentOffset.y)}
+          onScrollEndDrag={({ nativeEvent }) => {
+            if (Math.abs(nativeEvent.velocity?.y ?? 0) < 0.05) settle(nativeEvent.contentOffset.y);
+          }}
+          contentContainerStyle={styles.wheelContent}
+          renderItem={({ item }) => (
+            <Pressable onPress={() => onChange(item)} style={styles.value}>
+              <Text style={[styles.valueText, item === value && styles.valueOn]}>{two(item)}</Text>
+            </Pressable>
+          )}
+        />
+      </OwnScroll>
     </View>
   );
 }

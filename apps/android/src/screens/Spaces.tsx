@@ -1,7 +1,7 @@
 import type { SpaceOffer } from '@flint/core/space-sync';
 import { PERSONAL_SPACE } from '@flint/core/spaces';
 import { useEffect, useState, type ReactElement } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { tick, useFlint } from '../flint';
 import { driveOf, spaceLine, switcherLine, withPeople } from '../spaces/words';
 import { DRIVE_NAMES } from '../sync/service';
@@ -10,7 +10,7 @@ import { color, font, radius, size } from '../theme';
 import { Icon, type IconName } from '../ui/icons';
 import { Button } from '../ui/parts';
 import { Come, Reveal, Rows } from '../ui/presence';
-import { Sheet } from '../ui/Sheet';
+import { Sheet, SheetScroll } from '../ui/Sheet';
 import { SpaceLetter } from '../ui/SpaceLetter';
 import { megabytes } from '../ui/waiting';
 
@@ -53,7 +53,7 @@ export function MoveToSpaceSheet(props: {
       <Text numberOfLines={2} style={styles.title}>
         Move “{props.name}” to
       </Text>
-      <ScrollView style={styles.list}>
+      <SheetScroll style={styles.list}>
         {targets.map(({ id, name }) => {
           const problem = moves.problem(props.id, id);
           const { to, from: left } = moves.plan(props.id, id);
@@ -80,7 +80,7 @@ export function MoveToSpaceSheet(props: {
             />
           );
         })}
-      </ScrollView>
+      </SheetScroll>
     </Sheet>
   );
 }
@@ -258,7 +258,7 @@ export function SpacesSheet(props: {
   return (
     <Sheet label="Spaces" onClose={props.onClose}>
       <Text style={styles.title}>Spaces</Text>
-      <ScrollView style={styles.list}>
+      <SheetScroll style={styles.list}>
         <SpaceRow
           name={null}
           title="Personal"
@@ -339,7 +339,7 @@ export function SpacesSheet(props: {
             <Text style={styles.name}>{label}</Text>
           </Pressable>
         ))}
-      </ScrollView>
+      </SheetScroll>
     </Sheet>
   );
 }

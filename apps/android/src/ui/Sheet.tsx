@@ -2,21 +2,26 @@ import {
   createContext,
   useContext,
   useEffect,
+  useMemo,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import {
   BackHandler,
   Keyboard,
   KeyboardAvoidingView,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
+  type ScrollViewProps,
 } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, type GestureType } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -33,6 +38,42 @@ export const SheetTurn = createContext<SheetTurnValue>({
   on: true,
   gone: () => undefined,
 });
+
+/** The swipe that closes the sheet, for what scrolls in it. */
+const Pull = createContext<RefObject<GestureType | undefined> | null>(null);
+
+/**
+ * What scrolls in a sheet keeps its own swipes (D-231): the sheet isn't pulled down with them, only
+ * by its bar and what is around the list. `long`: there is something to scroll; a short menu is
+ * pulled anywhere.
+ */
+export function OwnScroll(props: {
+  readonly long: boolean;
+  readonly children: ReactElement;
+}): ReactElement {
+  const pull = useContext(Pull);
+  const { long } = props;
+  const own = useMemo(() => {
+    const native = Gesture.Native();
+    return long && pull ? native.blocksExternalGesture(pull) : native;
+  }, [long, pull]);
+  return <GestureDetector gesture={own}>{props.children}</GestureDetector>;
+}
+
+/** A list in a sheet. */
+export function SheetScroll(props: ScrollViewProps): ReactElement {
+  const [room, setRoom] = useState(0);
+  const [content, setContent] = useState(0);
+  return (
+    <OwnScroll long={content > room + 1}>
+      <ScrollView
+        {...props}
+        onLayout={({ nativeEvent }) => setRoom(nativeEvent.layout.height)}
+        onContentSizeChange={(_, height) => setContent(height)}
+      />
+    </OwnScroll>
+  );
+}
 
 /**
  * A sheet from the bottom (docs/03 §8): it rises over a dimmed screen; a swipe down, a tap outside
@@ -75,7 +116,9 @@ export function Sheet(props: {
   // A field in it keeps Android's keyboard up after it is gone, unless told.
   useEffect(() => (on ? () => Keyboard.dismiss() : undefined), [on]);
 
+  const pullRef = useRef<GestureType | undefined>(undefined);
   const pull = Gesture.Pan()
+    .withRef(pullRef)
     .activeOffsetY(8)
     .failOffsetX([-24, 24])
     .onUpdate((event) => {
@@ -107,7 +150,7 @@ export function Sheet(props: {
             <GestureDetector gesture={pull}>
               <Animated.View style={[styles.sheet, { paddingBottom: typing ? 12 : room }, place]}>
                 <View style={styles.handle} />
-                {props.children}
+                <Pull.Provider value={pullRef}>{props.children}</Pull.Provider>
               </Animated.View>
             </GestureDetector>
           </View>
