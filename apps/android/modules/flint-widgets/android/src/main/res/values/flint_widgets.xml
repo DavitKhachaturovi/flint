@@ -36,6 +36,8 @@
     <item name="android:statusBarColor">@android:color/transparent</item>
     <item name="android:navigationBarColor">@android:color/transparent</item>
     <item name="android:colorAccent">@color/flint_accent</item>
+    <!-- The text's cursor and handles: a phone's own theme may draw them dark on dark. -->
+    <item name="android:colorControlActivated">@color/flint_highlight</item>
     <item name="android:forceDarkAllowed">false</item>
   </style>
   <style name="FlintChoose" parent="@android:style/Theme.DeviceDefault.NoActionBar">

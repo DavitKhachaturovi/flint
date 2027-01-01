@@ -26,4 +26,6 @@
       <ImageView android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center" android:background="@drawable/flint_bar_add" android:importantForAccessibility="no" android:scaleType="center" android:src="@drawable/flint_plus" />
     </FrameLayout>
   </LinearLayout>
+  <!-- Nothing to see: with it the home screen tells that it has drawn the bar (BarSeen.kt). -->
+  <ImageView android:id="@+id/flint_seen" android:layout_width="1dp" android:layout_height="1dp" android:importantForAccessibility="no" />
 </FrameLayout>

@@ -48,6 +48,8 @@
       <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
     </activity>
 
+    <!-- Over the lock screen from the start: a tile or a button asks for an unlock first otherwise,
+         before Flint is asked. Where that was switched off, the window says so itself. -->
     <activity
       android:name=".QuickActivity"
       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|smallestScreenSize"
@@ -55,6 +57,7 @@
       android:exported="false"
       android:label="Flint quick note"
       android:launchMode="singleInstance"
+      android:showWhenLocked="true"
       android:taskAffinity="app.flintnotes.quick"
       android:theme="@style/FlintQuick"
       android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
@@ -72,7 +75,18 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
+      <!-- Samsung's side button lists one entry for each app, its first icon; this is how an app
+           names another one in its place. -->
+      <intent-filter>
+        <action android:name="com.samsung.android.settings.action.SIDE_KEY_SUPPORTED_APPS" />
+      </intent-filter>
+      <meta-data android:name="com.android.settings.title" android:value="Flint quick note" />
+      <meta-data android:name="com.android.settings.icon" android:resource="@drawable/flint_quick_icon" />
     </activity-alias>
+    <provider
+      android:name=".BarSeen"
+      android:authorities="${applicationId}.bar-seen"
+      android:exported="true" />
     <service
       android:name=".QuickTile"
       android:exported="true"

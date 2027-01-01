@@ -12,6 +12,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -90,17 +91,17 @@ class QuickActivity : Activity(), QuickReader.Window {
       @Suppress("DEPRECATION") overridePendingTransition(0, 0)
     }
     locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
-    if (locked) {
-      setTurnScreenOn(true)
-      if (Quick.mayWriteLocked(this)) setShowWhenLocked(true)
-      else
-        unlock {
-          if (field.text.isBlank()) {
-            take(intent)
-            restore()
-          }
+    // (The manifest says yes. Opened on an unlocked phone it may show a draft or a list: never there.)
+    val overLock = locked && Quick.mayWriteLocked(this)
+    setShowWhenLocked(overLock)
+    if (locked) setTurnScreenOn(true)
+    if (locked && !overLock)
+      unlock {
+        if (field.text.isBlank()) {
+          take(intent)
+          restore()
         }
-    }
+      }
     window.setDecorFitsSystemWindows(false)
     window.isNavigationBarContrastEnforced = false
     window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -694,6 +695,8 @@ class QuickActivity : Activity(), QuickReader.Window {
   /** The write bar on the home screen it comes from, in the window's own measure. */
   private var bar: RectF? = null
   private var hidden = 0
+  /** How large the home screen draws it. */
+  private var drawnAt = 1f
   /** 0: the bar; 1: the window. */
   private var grown = 1f
   /** How far up from the bottom, for the keyboard. */
@@ -706,13 +709,20 @@ class QuickActivity : Activity(), QuickReader.Window {
 
   /** What of the bar was tapped tells where all of it is: the note's button ends 54 from its right. */
   private fun barOf(intent: Intent): RectF? {
-    if (locked || intent.getIntExtra("bar", 0) == 0) return null
+    val widget = intent.getIntExtra("bar", 0)
+    if (locked || widget == 0) return null
     val tapped = intent.sourceBounds ?: return null
     if (tapped.isEmpty) return null
-    if (!intent.getBooleanExtra("note", false)) return RectF(tapped)
-    val right = tapped.right + parts.px(54).toFloat()
-    val half = parts.px(30)
-    val middle = tapped.exactCenterY()
+    // Android gives where it is as drawn, but how large it is as if it weren't drawn smaller.
+    val size = Widgets.drawnAt(this, widget)
+    drawnAt = size
+    val left = tapped.left.toFloat()
+    val top = tapped.top.toFloat()
+    if (!intent.getBooleanExtra("note", false))
+      return RectF(left, top, left + tapped.width() * size, top + tapped.height() * size)
+    val right = left + (tapped.width() + parts.px(54)) * size
+    val half = parts.px(30) * size
+    val middle = top + tapped.height() * size / 2
     val wide = resources.displayMetrics.widthPixels
     return RectF(wide - right, middle - half, right, middle + half)
   }
@@ -749,21 +759,37 @@ class QuickActivity : Activity(), QuickReader.Window {
     }
     grown = 0f
     was.isVisible = true
-    was.layoutParams = was.layoutParams.apply { width = from.width().toInt() }
+    was.layoutParams = was.layoutParams.apply { width = (from.width() / drawnAt).toInt() }
+    was.pivotX = 0f
+    was.pivotY = 0f
+    was.scaleX = drawnAt
+    was.scaleY = drawnAt
+    val slot = findViewById<View>(R.id.flint_slot)
+    slot.layoutParams = slot.layoutParams.apply { width = (from.width() / drawnAt).toInt() }
+    slot.pivotX = 0f
+    slot.pivotY = 0f
+    slot.scaleX = drawnAt
+    slot.scaleY = drawnAt
+    slot.isVisible = true
     root.doOnPreDraw {
       val at = IntArray(2)
       root.getLocationOnScreen(at)
       from.offset(-at[0].toFloat(), -at[1].toFloat())
+      slot.translationX = from.left
+      slot.translationY = from.top
       place()
       // Only once it is on screen, over the bar: or for a moment there would be neither.
       root.viewTreeObserver.registerFrameCommitCallback {
         root.postDelayed({
           if (over) return@postDelayed
           hidden = intent.getIntExtra("bar", 0)
-          Widgets.hideBar(this, hidden, true)
+          scrim.animate().alpha(1f).setDuration(MOVE).start()
+          // The bar leaves with all that is in it; its empty shape covers the one on the home screen
+          // until that is gone, which takes as long as it takes.
+          val gone = BarSeen.next(this, 3_000) { slot.animate().alpha(0f).setDuration(SHORT).start() }
+          Widgets.hideBar(this, hidden, true, gone)
           BarBack.expect(this)
-          // (A moment for the home screen to take the bar away from under it.)
-          root.postDelayed({ if (!over) grow(1f) {} }, 50)
+          grow(1f) {}
         }, 16)
       }
     }
@@ -781,9 +807,9 @@ class QuickActivity : Activity(), QuickReader.Window {
     liftTo(maxOf(if (there) ime else maxOf(ime, expected), bars).toFloat())
   }
 
-  private fun showBar() {
+  private fun showBar(seen: Uri? = null) {
     if (hidden == 0) return
-    Widgets.hideBar(this, hidden, false)
+    Widgets.hideBar(this, hidden, false, seen)
     BarBack.done(this)
     hidden = 0
   }
@@ -799,14 +825,19 @@ class QuickActivity : Activity(), QuickReader.Window {
       return
     }
     was.isVisible = true
+    scrim.animate().alpha(0f).setDuration(MOVE).start()
     grow(0f) {
+      if (hidden == 0) return@grow finishAndRemoveTask()
       // It lies where the bar is: the bar comes back under it, and then it goes.
-      showBar()
-      root.postDelayed({
-        // (Android moves a window once more as it ends: there is nothing in it by then.)
-        root.visibility = View.INVISIBLE
-        root.postDelayed({ finishAndRemoveTask() }, 32)
-      }, 90)
+      val back =
+        BarSeen.next(this, 400) {
+          root.postDelayed({
+            // (Android moves a window once more as it ends: there is nothing in it by then.)
+            root.visibility = View.INVISIBLE
+            root.postDelayed({ finishAndRemoveTask() }, 32)
+          }, 32)
+        }
+      showBar(back)
     }
   }
 
@@ -836,7 +867,6 @@ class QuickActivity : Activity(), QuickReader.Window {
     growing =
       animate(grown, to, MOVE, {
         grown = it
-        scrim.alpha = it
         place()
       }) {
         if (to == 1f) was.isVisible = false

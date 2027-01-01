@@ -7,6 +7,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.net.Uri
 import android.content.Intent
 import android.os.Bundle
 import android.text.SpannableStringBuilder
@@ -120,16 +121,24 @@ object Widgets {
 
   /** Its place stays empty meanwhile, whatever else draws the widgets. */
   @Synchronized
-  fun hideBar(context: Context, widget: Int, hidden: Boolean) {
+  fun hideBar(context: Context, widget: Int, hidden: Boolean, seen: Uri? = null) {
     away = if (hidden) widget else 0
-    AppWidgetManager.getInstance(context).updateAppWidget(widget, write(context, widget))
+    AppWidgetManager.getInstance(context).updateAppWidget(widget, write(context, widget, seen))
   }
 
-  private fun write(context: Context, widget: Int): RemoteViews {
+  /** One UI draws every widget smaller than it lets it think it is, and has a word for how much. */
+  fun drawnAt(context: Context, widget: Int): Float {
+    val options = AppWidgetManager.getInstance(context).getAppWidgetOptions(widget)
+    @Suppress("DEPRECATION") val ratio = (options.get("hsResizeRatio") as? Number)?.toFloat()
+    return ratio?.takeIf { it in 0.3f..1.5f } ?: 1f
+  }
+
+  private fun write(context: Context, widget: Int, seen: Uri? = null): RemoteViews {
     val hidden = widget == away
     fun bar(all: Boolean) =
       RemoteViews(context.packageName, R.layout.flint_write_widget).apply {
         setViewVisibility(R.id.flint_bar, if (hidden) View.INVISIBLE else View.VISIBLE)
+        if (seen != null) setImageViewUri(R.id.flint_seen, seen)
         setContentDescription(R.id.flint_bar, "Write a task")
         setOnClickPendingIntent(
           R.id.flint_bar,

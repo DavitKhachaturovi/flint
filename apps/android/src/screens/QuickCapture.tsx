@@ -94,7 +94,11 @@ export function QuickCapture(props: {
         <Row
           icon="tile"
           title="Quick Settings tile"
-          detail="Swipe down from the top, tap Flint. A locked phone asks to be unlocked first."
+          detail={
+            locked
+              ? 'Swipe down from the top, tap Flint. It opens on the lock screen too.'
+              : 'Swipe down from the top, tap Flint. A locked phone asks to be unlocked first.'
+          }
         >
           <Place there={there.tile} onAdd={addTile} />
         </Row>
@@ -126,7 +130,7 @@ export function QuickCapture(props: {
 const STEPS = quickCapture.samsung
   ? [
       'Open the side button’s page, below. It is in Advanced features, Side button, Double press.',
-      'Choose Apps, tap the wheel beside it, and pick “Flint quick note” in the list.',
+      'Choose Apps, tap the wheel beside it, and pick “Flint quick note”. It is there in Flint’s place.',
     ]
   : [
       'Look in your phone’s settings for its button or gesture: on a Pixel it is Gestures, Quick Tap.',
@@ -178,7 +182,7 @@ export function QuickButton(props: { readonly onBack: () => void }): ReactElemen
             first
             icon="lock"
             title="One of its two corner icons"
-            detail="Hold the lock screen, tap a corner’s icon, and choose “Flint quick note”."
+            detail="Hold the lock screen, tap a corner’s icon, and choose “Flint quick note”. Samsung asks for an unlock there; the side button doesn’t."
           />
         </Card>
       )}
