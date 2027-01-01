@@ -111,7 +111,7 @@ export function QuickCapture(props: {
           first
           icon="lock"
           title="Write without unlocking"
-          detail="Only an empty field. Your lists stay closed until you unlock."
+          detail={`${quickCapture.samsung ? 'From the Quick Settings tile. ' : ''}Only an empty field. Your lists stay closed until you unlock.`}
         >
           <Switch
             label="Write without unlocking"
@@ -182,7 +182,7 @@ export function QuickButton(props: { readonly onBack: () => void }): ReactElemen
             first
             icon="lock"
             title="One of its two corner icons"
-            detail="Hold the lock screen, tap a corner’s icon, and choose “Flint quick note”. Samsung asks for an unlock there; the side button doesn’t."
+            detail="Hold the lock screen, tap a corner’s icon, and choose “Flint quick note”. Samsung asks for an unlock first, here and with the side button. The Quick Settings tile opens without one."
           />
         </Card>
       )}

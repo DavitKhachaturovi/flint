@@ -120,10 +120,15 @@ object Widgets {
   @Volatile private var away = 0
 
   /** Its place stays empty meanwhile, whatever else draws the widgets. */
+  fun hideBar(context: Context, widget: Int, hidden: Boolean, seen: Uri? = null) =
+    hidingBar(context, widget, hidden, seen)()
+
+  /** The same, made ready: to be sent in the moment it is run. */
   @Synchronized
-  fun hideBar(context: Context, widget: Int, hidden: Boolean, seen: Uri? = null) {
+  fun hidingBar(context: Context, widget: Int, hidden: Boolean, seen: Uri? = null): () -> Unit {
     away = if (hidden) widget else 0
-    AppWidgetManager.getInstance(context).updateAppWidget(widget, write(context, widget, seen))
+    val views = write(context, widget, seen)
+    return { AppWidgetManager.getInstance(context).updateAppWidget(widget, views) }
   }
 
   /** One UI draws every widget smaller than it lets it think it is, and has a word for how much. */

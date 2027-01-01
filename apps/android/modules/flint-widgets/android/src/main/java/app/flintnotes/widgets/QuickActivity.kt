@@ -17,6 +17,9 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.LeadingMarginSpan
 import android.transition.ChangeBounds
 import android.transition.TransitionManager
 import android.view.KeyEvent
@@ -202,7 +205,11 @@ class QuickActivity : Activity(), QuickReader.Window {
 
   private fun write(asNote: Boolean) {
     note = asNote
-    field.hint = if (asNote) "Write it down" else "What needs doing?"
+    // A little to the right, or the cursor would stand in its first letter.
+    val hint = SpannableString(if (asNote) "Write it down" else "What needs doing?")
+    val aside = LeadingMarginSpan.Standard(parts.px(3))
+    hint.setSpan(aside, 0, hint.length, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
+    field.hint = hint
     findViewById<View>(R.id.flint_as_note).contentDescription =
       if (asNote) "Write a task instead" else "Write a note instead"
     findViewById<ImageView>(R.id.flint_as_note_icon).apply {
@@ -771,6 +778,16 @@ class QuickActivity : Activity(), QuickReader.Window {
     slot.scaleX = drawnAt
     slot.scaleY = drawnAt
     slot.isVisible = true
+    // Once its window shows, a home screen puts off every change to its widgets (One UI: 650 ms), and
+    // needs only a few ms for one before that. So the bar is sent away right before the first
+    // picture, which lies exactly over it. Should that come too late, its empty shape stays until then.
+    hidden = intent.getIntExtra("bar", 0)
+    val gone =
+      BarSeen.next(this, 3_000) {
+        if (grown < 0.2f) slot.isVisible = false
+        else slot.animate().alpha(0f).setDuration(SHORT).start()
+      }
+    val hide = Widgets.hidingBar(this, hidden, true, gone)
     root.doOnPreDraw {
       val at = IntArray(2)
       root.getLocationOnScreen(at)
@@ -778,19 +795,14 @@ class QuickActivity : Activity(), QuickReader.Window {
       slot.translationX = from.left
       slot.translationY = from.top
       place()
-      // Only once it is on screen, over the bar: or for a moment there would be neither.
+      if (!over) hide()
       root.viewTreeObserver.registerFrameCommitCallback {
-        root.postDelayed({
-          if (over) return@postDelayed
-          hidden = intent.getIntExtra("bar", 0)
-          scrim.animate().alpha(1f).setDuration(MOVE).start()
-          // The bar leaves with all that is in it; its empty shape covers the one on the home screen
-          // until that is gone, which takes as long as it takes.
-          val gone = BarSeen.next(this, 3_000) { slot.animate().alpha(0f).setDuration(SHORT).start() }
-          Widgets.hideBar(this, hidden, true, gone)
+        root.post {
+          if (over) return@post
           BarBack.expect(this)
+          scrim.animate().alpha(1f).setDuration(MOVE).start()
           grow(1f) {}
-        }, 16)
+        }
       }
     }
   }
