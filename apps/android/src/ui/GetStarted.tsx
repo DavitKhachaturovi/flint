@@ -71,6 +71,8 @@ export function GetStarted(props: {
   const [chosen, setChosen] = useState<GuidePoint | 'none' | null>(null);
   const small = folded ?? props.tasks;
   const done = guide?.done ?? [];
+  // One more is done: on to the next that is left.
+  useEffect(() => setChosen(null), [done.length]);
   const open = chosen ?? (guide && nextPoint(guide));
   const did = (point: GuidePoint, then: () => void): void => {
     if (guide) onGuide(withPoint(guide, point));
@@ -86,8 +88,10 @@ export function GetStarted(props: {
       text: 'From your home screen, or by swiping down from the top, even while the phone is locked.',
       buttons: (
         <>
-          <Button primary label="Add the write bar" onPress={places.addBar} />
-          <Button label="Add the tile" onPress={places.addTile} />
+          {!places.there.bar && (
+            <Button primary label="Add the write bar" onPress={places.addBar} />
+          )}
+          {!places.there.tile && <Button label="Add the tile" onPress={places.addTile} />}
         </>
       ),
     },
