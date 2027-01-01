@@ -1,9 +1,10 @@
 import { AppRegistry } from 'react-native';
-import { phoneOutbox, placedLists, showWidgets } from '../modules/flint-widgets';
+import { phoneOutbox, placedLists, quickWindow, showWidgets } from '../modules/flint-widgets';
 import { appState } from './app-state';
 import { openFlint } from './open-flint';
 import { applyReminderActions, syncReminders } from './reminders';
 import { applyOutbox, SECOND_THOUGHTS_MS } from './workspace/outbox';
+import { readQuick } from './workspace/quick-read';
 import { widgetSnapshot } from './workspace/widget-view';
 import type { Workspace } from './workspace/workspace';
 
@@ -83,4 +84,28 @@ async function run(): Promise<void> {
 
 AppRegistry.registerHeadlessTask(TASK, () => async () => {
   await run().catch((error: unknown) => console.log(`home screen: ${String(error)}`));
+});
+
+/**
+ * While the small window is open (MOB-23): what its text means, each time it changes. The window
+ * itself is Android's and doesn't wait for this.
+ */
+AppRegistry.registerHeadlessTask('flint-quick', () => async () => {
+  try {
+    const { workspace } = await openFlint();
+    // Its menu has the lists as they are now.
+    showNow(workspace);
+    await new Promise<void>((done) => {
+      const asked = quickWindow.onAsk((ask) => {
+        if (ask) quickWindow.answer(readQuick(workspace, ask, new Date()));
+        else {
+          asked.remove();
+          done();
+        }
+      });
+      quickWindow.ready();
+    });
+  } catch (error) {
+    console.log(`quick window: ${String(error)}`);
+  }
 });

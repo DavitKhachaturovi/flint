@@ -1,78 +1,118 @@
 package app.flintnotes.widgets
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.RectF
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.transition.ChangeBounds
 import android.transition.TransitionManager
+import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import androidx.core.content.edit
+import androidx.core.graphics.ColorUtils
+import androidx.core.view.children
+import androidx.core.view.doOnPreDraw
+import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
-import kotlin.math.max
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import org.json.JSONObject
 
 /**
- * MOB-23: the small window to write a task or a note in, over whatever is on screen. It is Android's
- * own, not React Native's, so that it is there at once. It knows nothing of the lists, and puts what
- * is written into the queue. Over the lock screen it shows nothing that was written before.
+ * MOB-23 (mockup 28): the small window to write a task or a note in, over whatever is on screen. It is
+ * Android's own, not React Native's, so that it is there at once; Flint starts behind it and says what
+ * it makes of the text (`QuickReader`). What is written goes into the queue. From the write bar it is
+ * the bar itself, which moves to the keyboard and back. Over the lock screen it shows nothing that
+ * was written before, and no list's name.
  */
-class QuickActivity : Activity() {
+class QuickActivity : Activity(), QuickReader.Window {
+  private lateinit var root: View
   private lateinit var field: EditText
-  private lateinit var card: View
+  private lateinit var card: GrowingCard
+  private lateinit var inside: View
+  private lateinit var was: View
   private lateinit var scrim: View
+  private lateinit var chips: LinearLayout
+  private lateinit var menu: ScrollView
+  private lateinit var rows: LinearLayout
+  // (Later: Android gives an activity its resources after it is made.)
+  private val parts by lazy { QuickMenu(this) }
+  private val scope = MainScope()
+
   private var note = false
   private var list = ""
   private var name = ""
   private var pinned = false
+  private var picked = ""
   private var locked = false
   private var over = false
   /** It was on screen: before that, Android may stop it while the phone wakes or is unlocked. */
   private var seen = false
-  private var lift = 0
-  private var shownLines = 1
 
   private val prefs
     get() = getSharedPreferences("flint-widgets", Context.MODE_PRIVATE)
 
   override fun onCreate(state: Bundle?) {
     super.onCreate(state)
-    val keyguard = getSystemService(KeyguardManager::class.java)
-    locked = keyguard.isKeyguardLocked
-    if (locked)
-      if (Quick.mayWriteLocked(this)) {
-        setShowWhenLocked(true)
-        setTurnScreenOn(true)
-      } else {
-        setTurnScreenOn(true)
-        keyguard.requestDismissKeyguard(
-          this,
-          object : KeyguardManager.KeyguardDismissCallback() {
-            override fun onDismissSucceeded() {
-              locked = false
-              if (field.text.isNotBlank()) return
-              take(intent)
-              restore()
-            }
-          },
-        )
-      }
+    // Its own movement only, not Android's on top of it.
+    if (Build.VERSION.SDK_INT >= 34) {
+      overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+      overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+    } else {
+      @Suppress("DEPRECATION") overridePendingTransition(0, 0)
+    }
+    locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    if (locked) {
+      setTurnScreenOn(true)
+      if (Quick.mayWriteLocked(this)) setShowWhenLocked(true)
+      else
+        unlock {
+          if (field.text.isBlank()) {
+            take(intent)
+            restore()
+          }
+        }
+    }
     window.setDecorFitsSystemWindows(false)
     window.isNavigationBarContrastEnforced = false
+    window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
     setContentView(R.layout.flint_quick)
+    root = findViewById(R.id.flint_quick)
     field = findViewById(R.id.flint_text)
     card = findViewById(R.id.flint_card)
+    inside = findViewById(R.id.flint_inside)
+    was = findViewById(R.id.flint_was)
     scrim = findViewById(R.id.flint_scrim)
+    chips = findViewById(R.id.flint_chips)
+    menu = findViewById(R.id.flint_menu)
+    rows = findViewById(R.id.flint_menu_rows)
     window.insetsController?.setSystemBarsAppearance(
       0,
       WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
@@ -80,39 +120,41 @@ class QuickActivity : Activity() {
     )
     for (id in listOf(R.id.flint_text, R.id.flint_where))
       findViewById<TextView>(id).typeface = Fonts.get(this, 400)
-    for (id in listOf(R.id.flint_as_task, R.id.flint_as_note))
-      findViewById<TextView>(id).typeface = Fonts.get(this, 500)
-    findViewById<View>(R.id.flint_as_task).setOnClickListener { write(false) }
-    findViewById<View>(R.id.flint_as_note).setOnClickListener { write(true) }
+    findViewById<View>(R.id.flint_as_note).setOnClickListener {
+      hideMenu()
+      write(!note)
+    }
     findViewById<View>(R.id.flint_send).setOnClickListener { save() }
-    scrim.setOnClickListener { close() }
+    for ((id, kind) in TOOLS)
+      findViewById<View>(id).setOnClickListener { if (open == kind) leaveMenu() else showMenu(kind) }
+    // Beside a menu: the menu goes first, then the window.
+    scrim.setOnClickListener { back() }
+    card.setOnClickListener { if (open != null) leaveMenu() }
     field.setOnEditorActionListener { _, action, event ->
       // (Enter on a real keyboard comes as a key.)
-      val enter = action == EditorInfo.IME_NULL && event?.action == android.view.KeyEvent.ACTION_DOWN
+      val enter = action == EditorInfo.IME_NULL && event?.action == KeyEvent.ACTION_DOWN
       if (!note && (action == EditorInfo.IME_ACTION_DONE || enter)) save()
       !note
     }
-    // One line until the text needs a second; from the third on it scrolls in there.
-    field.doAfterTextChanged {
-      val lines = field.lineCount.coerceIn(1, 2)
-      if (lines == shownLines) return@doAfterTextChanged
-      shownLines = lines
-      TransitionManager.beginDelayedTransition(
-        findViewById(R.id.flint_quick),
-        ChangeBounds().setDuration(120),
-      )
-    }
-    if (android.os.Build.VERSION.SDK_INT >= 33)
+    field.doAfterTextChanged { changed() }
+    if (Build.VERSION.SDK_INT >= 33)
       onBackInvokedDispatcher.registerOnBackInvokedCallback(
         OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-      ) { close() }
+      ) { back() }
     take(intent)
-    if (state == null) restore() else write(state.getBoolean("note"))
-    rise()
+    if (state == null) restore()
+    else {
+      picked = state.getString("picked", "")
+      write(state.getBoolean("note"))
+    }
+    enter(again = state != null)
+    QuickReader.open(this, scope, this)
   }
 
   @Deprecated("Android 12 has no other")
-  override fun onBackPressed() = close()
+  override fun onBackPressed() = back()
+
+  private fun back() = if (open != null) leaveMenu() else close()
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
@@ -125,7 +167,27 @@ class QuickActivity : Activity() {
   override fun onSaveInstanceState(state: Bundle) {
     super.onSaveInstanceState(state)
     state.putBoolean("note", note)
+    state.putString("picked", picked)
   }
+
+  override fun onDestroy() {
+    QuickReader.close(this)
+    scope.cancel()
+    showBar()
+    super.onDestroy()
+  }
+
+  private fun unlock(then: () -> Unit) =
+    getSystemService(KeyguardManager::class.java)
+      .requestDismissKeyguard(
+        this,
+        object : KeyguardManager.KeyguardDismissCallback() {
+          override fun onDismissSucceeded() {
+            locked = false
+            then()
+          }
+        },
+      )
 
   /** From the app list or a phone's button (the alias) it says nothing more, whoever sent it. */
   private fun take(intent: Intent) {
@@ -138,11 +200,16 @@ class QuickActivity : Activity() {
 
   private fun write(asNote: Boolean) {
     note = asNote
-    findViewById<TextView>(R.id.flint_as_task).choose(!asNote)
-    findViewById<TextView>(R.id.flint_as_note).choose(asNote)
     field.hint = if (asNote) "Write it down" else "What needs doing?"
-    findViewById<TextView>(R.id.flint_where).text =
-      if (asNote) "to Notes" else "to ${name.ifEmpty { "Inbox" }}"
+    findViewById<View>(R.id.flint_as_note).contentDescription =
+      if (asNote) "Write a task instead" else "Write a note instead"
+    findViewById<ImageView>(R.id.flint_as_note_icon).apply {
+      setBackgroundResource(if (asNote) R.drawable.flint_tool_on else 0)
+      tint(asNote)
+    }
+    findViewById<View>(R.id.flint_tools).isVisible = !asNote
+    findViewById<TextView>(R.id.flint_where).textAlignment =
+      if (asNote) View.TEXT_ALIGNMENT_VIEW_START else View.TEXT_ALIGNMENT_VIEW_END
     // A task's Enter saves, though a long one shows on several lines; a note's is a new line.
     val text =
       InputType.TYPE_CLASS_TEXT or
@@ -153,30 +220,419 @@ class QuickActivity : Activity() {
     field.imeOptions =
       (if (asNote) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE) or
         EditorInfo.IME_FLAG_NO_EXTRACT_UI
-    getSystemService(android.view.inputmethod.InputMethodManager::class.java).restartInput(field)
+    getSystemService(InputMethodManager::class.java).restartInput(field)
     if (at >= 0) field.setSelection(at)
+    if (asNote) reading = null
+    say()
+    ask()
   }
 
-  private fun TextView.choose(on: Boolean) {
-    isSelected = on
-    setTextColor(getColor(if (on) R.color.flint_highlight else R.color.flint_secondary))
+  private fun ImageView.tint(on: Boolean) {
+    val color = getColor(if (on) R.color.flint_highlight else R.color.flint_secondary)
+    imageTintList = ColorStateList.valueOf(color)
   }
+
+  // ── What Flint makes of it ──
+
+  private var reading: JSONObject? = null
+  private var choices: List<JSONObject> = emptyList()
+
+  private fun ask() =
+    QuickReader.ask(
+      JSONObject()
+        .put("text", field.text.toString())
+        .put("note", note)
+        .put("picked", picked)
+        .put("locked", locked),
+    )
+
+  override fun onReader() {
+    readChoices()
+    ask()
+  }
+
+  override fun onReading(reading: JSONObject) {
+    if (over || note) return
+    this.reading = reading
+    say()
+    followText()
+  }
+
+  /** The reading of the text as it is now; an older one only still shows. */
+  private fun current(): JSONObject? =
+    reading?.takeIf { it.getString("text") == field.text.toString() }
+
+  /** From what the widgets have: there before Flint is. Never on a locked phone. */
+  private fun readChoices() {
+    val all = if (locked) null else Widgets.snapshot(this)?.optJSONArray("choices")
+    choices = if (all == null) emptyList() else (0 until all.length()).map(all::getJSONObject)
+  }
+
+  private fun changed() {
+    // One line until the text needs a second; from the third on it scrolls in there.
+    val lines = field.lineCount.coerceIn(1, 2)
+    if (lines != shownLines) {
+      shownLines = lines
+      settle()
+    }
+    if (field.text.isBlank()) {
+      picked = ""
+      reading = null
+      say()
+    }
+    ask()
+    followText()
+  }
+
+  private var shownLines = 1
+  private var shownChips = ""
+
+  /** The chips, and where it goes. */
+  private fun say() {
+    val said = reading
+    val priority = said?.optString("priority").orEmpty().takeIf { it in STRIPES }.orEmpty()
+    val to = said?.optJSONObject("list")
+    val reminder = said?.optString("reminder").orEmpty()
+    val now = listOf(priority, to?.toString().orEmpty(), reminder).joinToString("|")
+    findViewById<TextView>(R.id.flint_where).text =
+      when {
+        note -> "to Notes"
+        to != null -> ""
+        else -> "to ${name.ifEmpty { "Inbox" }}"
+      }
+    tools(priority != "", to != null, reminder != "")
+    if (now == shownChips) return
+    shownChips = now
+    val before = chips.children.associateBy { it.tag as String }
+    val wanted = mutableListOf<View>()
+    fun chip(tag: String, mark: () -> View, label: String, kind: String) {
+      wanted +=
+        before[tag]
+          ?: parts.chip(mark(), label) { showMenu(kind) }.apply {
+            this.tag = tag
+            alpha = 0f
+            scaleX = 0.92f
+            scaleY = 0.92f
+            animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(SHORT).start()
+          }
+    }
+    if (priority != "")
+      chip(
+        "p$priority",
+        { parts.stripe(priority, 14) },
+        priority.replaceFirstChar(Char::uppercase),
+        PRIORITY,
+      )
+    if (to != null) {
+      val kind = to.getString("kind")
+      val called = to.getString("name")
+      chip(
+        "l$to",
+        {
+          if (to.getString("letter") != "")
+            parts.letter(to.getString("letter"), to.getString("space"))
+          else parts.icon(LIST_ICONS[kind] ?: R.drawable.flint_i_lists, 13, R.color.flint_primary)
+        },
+        if (kind == "new") "New list $called" else called,
+        LIST,
+      )
+    }
+    if (reminder != "")
+      chip(
+        "r$reminder",
+        { parts.icon(R.drawable.flint_i_bell, 13, R.color.flint_primary) },
+        reminder,
+        REMINDER,
+      )
+    chips.removeAllViews()
+    wanted.forEach(chips::addView)
+    val line = findViewById<View>(R.id.flint_chips_line)
+    if (line.isVisible != wanted.isNotEmpty()) {
+      settle()
+      line.isVisible = wanted.isNotEmpty()
+    }
+  }
+
+  private fun tools(priority: Boolean, list: Boolean, reminder: Boolean) {
+    val set = mapOf(PRIORITY to priority, LIST to list, REMINDER to reminder)
+    for ((id, kind) in TOOLS) {
+      val lit = open == kind || open == TIME && kind == REMINDER
+      findViewById<ImageView>(id).apply {
+        setBackgroundResource(if (lit) R.drawable.flint_tool_on else R.drawable.flint_press)
+        tint(lit || set[kind] == true)
+        isSelected = lit
+      }
+    }
+  }
+
+  // ── Typing and picking ──
+
+  /** What is being typed at the end of the first line, and whose menu that is. */
+  private fun half(): Pair<String, String>? {
+    if (note) return null
+    val line = field.text.toString().substringBefore('\n')
+    if (field.selectionEnd < line.length) return null
+    LIST_HALF.find(line)?.let { return LIST to it.groupValues[1] }
+    PRIORITY_HALF.find(line)?.let {
+      val typed = it.groupValues[1].lowercase()
+      return if (typed in WHOLE) null else PRIORITY to typed
+    }
+    TIME_HALF.find(line)?.let { return REMINDER to it.groupValues[1] }
+    return null
+  }
+
+  /** As the app's pickers do (CAP-11): the shorthand typing would give; null only takes it away. */
+  private fun put(kind: String, sign: String?) {
+    val text = field.text.toString()
+    var line = text.substringBefore('\n')
+    val rest = text.substring(line.length)
+    val half = half()
+    val tokens = current()?.optJSONArray("tokens")
+    if (tokens != null)
+      (0 until tokens.length())
+        .map(tokens::getJSONObject)
+        .filter { it.getString("kind") == kind && it.getInt("end") <= line.length }
+        .sortedByDescending { it.getInt("start") }
+        .forEach { line = line.without(it.getInt("start"), it.getInt("end")) }
+    else SIGNS[kind]?.find(line)?.let { line = line.without(it.range.first, it.range.last + 1) }
+    // What was only begun (`##`, `@to`) goes as well.
+    if (half?.first == kind) line = line.replace(HALVES.getValue(kind), "")
+    if (sign != null) line = if (line.isBlank()) "$sign " else "${line.trimEnd()} $sign "
+    field.setText(line + rest)
+    field.setSelection(line.length)
+  }
+
+  private fun String.without(start: Int, end: Int): String {
+    val after = substring(end)
+    return substring(0, start) + if (after.firstOrNull()?.isWhitespace() == true) after.drop(1) else after
+  }
+
+  // ── The menus ──
+
+  private var open: String? = null
+  /** It came by typing its sign, and goes with it. */
+  private var typed = false
+  /** Closed by hand: it stays away until another sign is typed. */
+  private var away = ""
+  private var shownMenu = ""
+
+  private fun showMenu(kind: String) {
+    if (kind == LIST) readChoices()
+    typed = false
+    open = kind
+    drawMenu()
+    say()
+  }
+
+  private fun leaveMenu() {
+    away = half()?.first ?: ""
+    hideMenu()
+  }
+
+  private fun hideMenu() {
+    if (open == null) return
+    open = null
+    typed = false
+    shownMenu = ""
+    menu.animate().cancel()
+    menu.animate().alpha(0f).translationYBy(parts.px(6).toFloat()).setDuration(120)
+      .withEndAction { if (open == null) menu.isVisible = false }
+      .start()
+    say()
+  }
+
+  /** Typing `!`, `@` or `##` opens its menu and narrows it. */
+  private fun followText() {
+    val half = half()
+    if (half == null) away = ""
+    val kind = half?.first
+    if (kind != null && away != kind && !isWord(half)) {
+      if (open != kind || !typed) {
+        if (kind == LIST) readChoices()
+        open = kind
+        typed = true
+        say()
+      }
+    } else if (typed) return hideMenu()
+    if (open != null && open != TIME) drawMenu()
+  }
+
+  /** `@alex` is no time: nothing to choose there. */
+  private fun isWord(half: Pair<String, String>): Boolean {
+    val (kind, word) = half
+    if (kind != REMINDER || word.length < 3 || word.any { !it.isLetter() }) return false
+    return DAYS.none { it.startsWith(word.lowercase()) }
+  }
+
+  private fun drawMenu() {
+    val kind = open ?: return
+    val half = half()?.takeIf { it.first == kind }?.second
+    val said = current()
+    val content = listOf(kind, half, said?.toString(), choices.size, locked).joinToString("|")
+    if (content == shownMenu) return place()
+    shownMenu = content
+    rows.removeAllViews()
+    when (kind) {
+      PRIORITY -> priorities(half, said)
+      LIST -> lists(half, said)
+      REMINDER -> reminders(half, said)
+      TIME -> parts.time(LocalDate.now(), 15, 0) { pick(REMINDER, it) }.forEach(rows::addView)
+    }
+    menu.scrollTo(0, 0)
+    val fresh = !menu.isVisible || menu.alpha < 1f
+    menu.isVisible = true
+    place()
+    if (!fresh) return
+    menu.animate().cancel()
+    menu.alpha = 0f
+    menu.scaleX = 0.97f
+    menu.scaleY = 0.97f
+    menu.pivotX = parts.px(40).toFloat()
+    menu.pivotY = menu.layoutParams.height.toFloat()
+    menu.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(SHORT).start()
+  }
+
+  private fun pick(kind: String, sign: String?) {
+    hideMenu()
+    put(kind, sign)
+  }
+
+  private fun priorities(half: String?, said: JSONObject?) {
+    val now = said?.optString("priority").orEmpty().takeIf { it in STRIPES }
+    STRIPES.filter { it.startsWith(half ?: "") }.forEachIndexed { index, each ->
+      val best = if (now != null) now == each else !half.isNullOrEmpty() && index == 0
+      val sign = "!${each.first()}"
+      val label = each.replaceFirstChar(Char::uppercase)
+      rows.addView(parts.row(parts.stripe(each), label, sign, best) { pick(PRIORITY, sign) })
+    }
+    if (rows.childCount == 0) rows.addView(parts.sentence("!h is high, !m medium, !l low."))
+    if (now != null) none("No priority", PRIORITY)
+  }
+
+  private fun none(label: String, kind: String) {
+    rows.addView(parts.line())
+    rows.addView(
+      parts.row(parts.icon(R.drawable.flint_i_close), label, "", false) {
+        if (kind == LIST) picked = ""
+        pick(kind, null)
+      },
+    )
+  }
+
+  private fun lists(half: String?, said: JSONObject?) {
+    if (locked) {
+      rows.addView(
+        parts.sentence(
+          "Your lists stay hidden while the phone is locked. Type ## and a name: " +
+            "Flint finds it once it is saved.",
+        ),
+      )
+      rows.addView(
+        parts.row(parts.icon(R.drawable.flint_i_lock), "Unlock to see them", "", false) {
+          unlock {
+            readChoices()
+            shownMenu = ""
+            drawMenu()
+            ask()
+          }
+        },
+      )
+      return
+    }
+    val wanted = half.orEmpty().lowercase()
+    // The very name first (it is the one that is used), then what starts with it, then the rest.
+    fun rank(list: JSONObject): Int {
+      val token = list.getString("token").lowercase()
+      return when {
+        token == wanted -> 0
+        token.startsWith(wanted) -> 1
+        token.contains(wanted) -> 2
+        else -> 3
+      }
+    }
+    val found = choices.filter { rank(it) < 3 }.sortedBy(::rank)
+    val to = said?.optJSONObject("list")
+    for (list in found) {
+      val letter = list.getString("letter")
+      val inbox = list.getString("id") == "inbox"
+      val best =
+        to != null &&
+          to.getString("kind") != "new" &&
+          to.getString("name") == list.getString("name") &&
+          to.getString("space") == list.getString("space")
+      rows.addView(
+        parts.row(
+          if (letter != "") parts.letter(letter, list.getString("space"))
+          else parts.icon(if (inbox) R.drawable.flint_i_inbox else R.drawable.flint_i_lists),
+          list.getString("name"),
+          list.getInt("open").toString(),
+          best,
+        ) {
+          picked = list.getString("id")
+          pick(LIST, "##" + list.getString("token"))
+        },
+      )
+    }
+    if (wanted != "" && found.none { rank(it) == 0 }) {
+      if (found.isNotEmpty()) rows.addView(parts.line())
+      rows.addView(
+        parts.row(parts.icon(R.drawable.flint_i_plus), "New list $half", "", found.isEmpty()) {
+          picked = ""
+          pick(LIST, "##$half")
+        },
+      )
+    }
+    if (rows.childCount == 0) rows.addView(parts.sentence("Open Flint once, then your lists show here."))
+    if (half == null && to != null) none("Back to ${name.ifEmpty { "Inbox" }}", LIST)
+  }
+
+  private fun reminders(half: String?, said: JSONObject?) {
+    val now = LocalTime.now()
+    val clock = DateTimeFormatter.ofPattern("HH:mm")
+    val read = said?.optString("reminder").orEmpty()
+    fun row(label: String, end: String, sign: String) =
+      rows.addView(
+        parts.row(parts.icon(R.drawable.flint_i_clock), label, end, false) { pick(REMINDER, sign) },
+      )
+    if (!half.isNullOrEmpty() && read != "") {
+      rows.addView(
+        parts.row(parts.icon(R.drawable.flint_i_bell), read, "as typed", true) {
+          hideMenu()
+          field.append(" ")
+        },
+      )
+      rows.addView(parts.line())
+    }
+    row("In 10 min", now.plusMinutes(10).format(clock), "@10m")
+    row("In 1 hour", now.plusHours(1).format(clock), "@1h")
+    if (now.hour < 17) row("This evening", "18:00", "@18:00")
+    row("Tomorrow", "10:00", "@tomorrow 10:00")
+    rows.addView(parts.line())
+    rows.addView(
+      parts.row(parts.icon(R.drawable.flint_i_bell), "Pick a time…", "", false) {
+        open = TIME
+        typed = false
+        drawMenu()
+      },
+    )
+    if (half == null && read != "") none("No reminder", REMINDER)
+  }
+
+  // ── Saving, and what was only begun ──
 
   private fun save() {
     val text = field.text.toString()
     if (over || text.isBlank()) return
-    if (!Outbox.write(this, text, note, list, pinned)) {
+    if (!Outbox.write(this, text, note, list, pinned, picked)) {
       Toast.makeText(this, "That couldn’t be saved. The phone may be full.", Toast.LENGTH_LONG).show()
       return
     }
     over = true
     FlintRun.now(this)
-    Toast.makeText(
-      this,
-      if (locked) "Saved" else if (note) "Saved to Notes" else "Saved to ${name.ifEmpty { "Inbox" }}",
-      Toast.LENGTH_SHORT,
-    ).show()
-    fall()
+    val to = current()?.optJSONObject("list")?.getString("name") ?: name.ifEmpty { "Inbox" }
+    val said = if (locked) "Saved" else if (note) "Saved to Notes" else "Saved to $to"
+    Toast.makeText(this, said, Toast.LENGTH_SHORT).show()
+    leave()
   }
 
   /** Closed without saving: what was written is there again next time, for a day. */
@@ -184,7 +640,7 @@ class QuickActivity : Activity() {
     if (over) return
     keep()
     over = true
-    fall()
+    leave()
   }
 
   private fun keep() {
@@ -207,6 +663,8 @@ class QuickActivity : Activity() {
     val fresh = System.currentTimeMillis() - prefs.getLong(DRAFT_AT, 0) < 24 * 60 * 60_000L
     prefs.edit(commit = true) { remove(DRAFT) }
     if (text.isBlank() || !fresh) return
+    // Its menus stay closed: nothing is being typed.
+    away = ANY
     field.setText(text)
     field.setSelection(text.length)
     if (prefs.getBoolean(DRAFT_NOTE, false)) write(true)
@@ -219,6 +677,7 @@ class QuickActivity : Activity() {
 
   override fun onStop() {
     super.onStop()
+    showBar()
     if (over || !seen || isChangingConfigurations) return
     // Another app, or the screen went off.
     over = true
@@ -228,43 +687,272 @@ class QuickActivity : Activity() {
 
   // ── Motion (docs/03 §5): it never holds up a key ──
 
-  private fun rise() {
-    val root = findViewById<View>(R.id.flint_quick)
-    root.setOnApplyWindowInsetsListener { _, insets ->
-      val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
-      val bars = insets.getInsets(WindowInsets.Type.systemBars()).bottom
-      lift = max(keyboard, bars)
-      if (!over) card.animate().translationY(-lift.toFloat()).alpha(1f).setDuration(SHORT).start()
-      WindowInsets.CONSUMED
-    }
-    card.alpha = 0f
-    card.translationY = 40 * resources.displayMetrics.density
-    scrim.animate().alpha(1f).setDuration(SHORT).start()
-    card.animate()
-      .alpha(1f)
-      .translationY(-lift.toFloat())
-      .setInterpolator(DecelerateInterpolator())
-      .setDuration(SHORT)
-      .start()
-    field.requestFocus()
-    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+  /** The write bar on the home screen it comes from, in the window's own measure. */
+  private var bar: RectF? = null
+  private var hidden = 0
+  /** 0: the bar; 1: the window. */
+  private var grown = 1f
+  /** How far up from the bottom, for the keyboard. */
+  private var lift = 0f
+  /** The keyboard is still coming up. */
+  private var coming = true
+  private var lifting: ValueAnimator? = null
+  private var growing: ValueAnimator? = null
+  private var following: ValueAnimator? = null
+
+  /** What of the bar was tapped tells where all of it is: the note's button ends 54 from its right. */
+  private fun barOf(intent: Intent): RectF? {
+    if (locked || intent.getIntExtra("bar", 0) == 0) return null
+    val tapped = intent.sourceBounds ?: return null
+    if (tapped.isEmpty) return null
+    if (!intent.getBooleanExtra("note", false)) return RectF(tapped)
+    val right = tapped.right + parts.px(54).toFloat()
+    val half = parts.px(30)
+    val middle = tapped.exactCenterY()
+    val wide = resources.displayMetrics.widthPixels
+    return RectF(wide - right, middle - half, right, middle + half)
   }
 
-  private fun fall() {
+  private fun enter(again: Boolean) {
+    root.setOnApplyWindowInsetsListener { _, insets ->
+      follow(insets)
+      WindowInsets.CONSUMED
+    }
+    // No keyboard came: a real one is there, or it was closed at once.
+    root.postDelayed({
+      coming = false
+      root.rootWindowInsets?.let(::follow)
+    }, if (resources.configuration.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO) 0 else 2_500)
+    field.requestFocus()
+    val from = if (again) null else barOf(intent)
+    bar = from
+    if (from == null) {
+      scrim.animate().alpha(1f).setDuration(MOVE).start()
+      if (again) return
+      card.alpha = 0f
+      inside.translationY = 0f
+      rise(from = 1f, to = 0f) {}
+      return
+    }
+    grown = 0f
+    was.isVisible = true
+    was.layoutParams = was.layoutParams.apply { width = from.width().toInt() }
+    root.doOnPreDraw {
+      val at = IntArray(2)
+      root.getLocationOnScreen(at)
+      from.offset(-at[0].toFloat(), -at[1].toFloat())
+      place()
+      // Only once it is on screen, over the bar: or for a moment there would be neither.
+      root.viewTreeObserver.registerFrameCommitCallback {
+        root.postDelayed({
+          if (over) return@postDelayed
+          hidden = intent.getIntExtra("bar", 0)
+          Widgets.hideBar(this, hidden, true)
+          BarBack.expect(this)
+          // (A moment for the home screen to take the bar away from under it.)
+          root.postDelayed({ if (!over) grow(1f) {} }, 50)
+        }, 16)
+      }
+    }
+  }
+
+  private fun follow(insets: WindowInsets) {
+    if (over) return
+    val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+    val bars = insets.getInsets(WindowInsets.Type.systemBars()).bottom
+    // On its way, Android says for a moment that there is none, or one of a few pixels: then where it
+    // was last time, so that the window goes there in one movement.
+    val there = ime > parts.px(120)
+    if (there) prefs.edit { putInt(KEYBOARD, ime) }
+    val expected = if (coming) prefs.getInt(KEYBOARD, (root.height * 0.37f).toInt()) else 0
+    liftTo(maxOf(if (there) ime else maxOf(ime, expected), bars).toFloat())
+  }
+
+  private fun showBar() {
+    if (hidden == 0) return
+    Widgets.hideBar(this, hidden, false)
+    BarBack.done(this)
+    hidden = 0
+  }
+
+  private fun leave() {
+    hideMenu()
     window.insetsController?.hide(WindowInsets.Type.ime())
-    scrim.animate().alpha(0f).setDuration(SHORT).start()
-    card.animate()
-      .alpha(0f)
-      .translationYBy(40 * resources.displayMetrics.density)
-      .setDuration(SHORT)
-      .withEndAction { finishAndRemoveTask() }
-      .start()
+    lifting?.cancel()
+    val to = bar
+    if (to == null || !seen) {
+      scrim.animate().alpha(0f).setDuration(MOVE).start()
+      rise(from = 0f, to = 1f) { finishAndRemoveTask() }
+      return
+    }
+    was.isVisible = true
+    grow(0f) {
+      // It lies where the bar is: the bar comes back under it, and then it goes.
+      showBar()
+      root.postDelayed({
+        // (Android moves a window once more as it ends: there is nothing in it by then.)
+        root.visibility = View.INVISIBLE
+        root.postDelayed({ finishAndRemoveTask() }, 32)
+      }, 90)
+    }
+  }
+
+  private fun animate(from: Float, to: Float, long: Long, step: (Float) -> Unit, end: () -> Unit) =
+    ValueAnimator.ofFloat(from, to).apply {
+      duration = long
+      interpolator = EASE
+      addUpdateListener { step(it.animatedValue as Float) }
+      addListener(
+        object : AnimatorListenerAdapter() {
+          private var cancelled = false
+
+          override fun onAnimationCancel(animation: Animator) {
+            cancelled = true
+          }
+
+          override fun onAnimationEnd(animation: Animator) {
+            if (!cancelled) end()
+          }
+        },
+      )
+      start()
+    }
+
+  private fun grow(to: Float, end: () -> Unit) {
+    growing?.cancel()
+    growing =
+      animate(grown, to, MOVE, {
+        grown = it
+        scrim.alpha = it
+        place()
+      }) {
+        if (to == 1f) was.isVisible = false
+        end()
+      }
+  }
+
+  private var fallen = 0f
+
+  /** With no bar to come from: up from a little below, and back. */
+  private fun rise(from: Float, to: Float, end: () -> Unit) {
+    growing?.cancel()
+    growing =
+      animate(from, to, MOVE, {
+        fallen = it * parts.px(40)
+        card.alpha = 1f - it
+        place()
+      }, end)
+  }
+
+  private fun liftTo(next: Float) {
+    if (next == lift) return
+    lifting?.cancel()
+    // Before it shows, or while it grows, there is nothing to see of it.
+    if (lift == 0f || grown < 1f) {
+      lift = next
+      return place()
+    }
+    lifting =
+      animate(lift, next, SHORT, {
+        lift = it
+        place()
+      }) {}
+  }
+
+  /** Its height changed: the card follows, the menu with it. */
+  private fun settle() {
+    if (grown < 1f) return
+    TransitionManager.beginDelayedTransition(
+      root as ViewGroup,
+      ChangeBounds().setDuration(120).excludeTarget(menu, true),
+    )
+    // (The menu goes along on every frame, and rests where the card does.)
+    following?.cancel()
+    following = animate(0f, 1f, 180, { place() }) { place() }
+  }
+
+  private fun place() {
+    val from = bar
+    val t = grown
+    val top = card.top - lift + fallen
+    if (from == null || t == 1f) {
+      card.translationX = 0f
+      card.translationY = top - card.top
+      card.draw(null, parts.px(24).toFloat(), getColor(R.color.flint_float))
+      inside.alpha = 1f
+    } else {
+      fun between(a: Float, b: Float) = a + (b - a) * t
+      card.translationX = between(from.left, card.left.toFloat()) - card.left
+      card.translationY = between(from.top, top) - card.top
+      card.draw(
+        between(from.width(), card.width.toFloat()) to between(from.height(), card.height.toFloat()),
+        between(from.height() / 2, parts.px(24).toFloat()),
+        ColorUtils.blendARGB(getColor(R.color.flint_card), getColor(R.color.flint_float), t),
+      )
+      inside.alpha = ((t - 0.35f) / 0.65f).coerceIn(0f, 1f)
+      was.alpha = (1f - t / 0.55f).coerceIn(0f, 1f)
+    }
+    val kind = open ?: return
+    // Over the window, never over the clock; longer, it scrolls.
+    val room = top - parts.px(8) - parts.px(44)
+    rows.measure(
+      View.MeasureSpec.makeMeasureSpec(parts.px(252), View.MeasureSpec.EXACTLY),
+      View.MeasureSpec.UNSPECIFIED,
+    )
+    val high = minOf(rows.measuredHeight, room.toInt().coerceAtLeast(parts.px(96)))
+    if (menu.layoutParams.height != high)
+      menu.layoutParams = menu.layoutParams.apply { height = high }
+    menu.translationY = -(root.height - top) - parts.px(8)
+    val left = mapOf(PRIORITY to 12, LIST to 44).getOrDefault(kind, 92)
+    val most = root.width - parts.px(252 + 12)
+    menu.translationX = minOf(parts.px(left), most).toFloat()
   }
 
   private companion object {
     const val DRAFT = "draft"
     const val DRAFT_NOTE = "draft-note"
     const val DRAFT_AT = "draft-at"
-    const val SHORT = 200L
+    const val KEYBOARD = "keyboard-height"
+    const val SHORT = 150L
+    const val MOVE = 260L
+    val EASE = PathInterpolator(0.2f, 0.9f, 0.3f, 1f)
+
+    const val PRIORITY = "priority"
+    const val LIST = "list"
+    const val REMINDER = "reminder"
+    const val TIME = "time"
+    const val ANY = "any"
+    val TOOLS =
+      listOf(
+        R.id.flint_flag to PRIORITY,
+        R.id.flint_hash to LIST,
+        R.id.flint_bell_tool to REMINDER,
+      )
+    val STRIPES = listOf("high", "medium", "low")
+    val LIST_ICONS =
+      mapOf(
+        "inbox" to R.drawable.flint_i_inbox,
+        "new" to R.drawable.flint_i_plus,
+        "typed" to R.drawable.flint_i_hash,
+      )
+    val WHOLE = setOf("h", "high", "m", "med", "medium", "l", "low")
+    val DAYS =
+      listOf("today", "tomorrow", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday") +
+        listOf("saturday", "sunday", "next", "noon", "morning", "evening")
+    val LIST_HALF = Regex("""(?:^|\s)##([\p{L}\p{N}_.-]*)$""")
+    val PRIORITY_HALF = Regex("""(?:^|\s)!([a-zA-Z]*)$""")
+    val TIME_HALF = Regex("""(?:^|\s)@(\S*)$""")
+    val HALVES =
+      mapOf(
+        LIST to Regex("""##[\p{L}\p{N}_.-]*$"""),
+        PRIORITY to Regex("""![a-zA-Z]*$"""),
+        REMINDER to Regex("""@\S*$"""),
+      )
+    /** Before Flint answers, what can be told without it. */
+    val SIGNS =
+      mapOf(
+        LIST to Regex("""(?<=^|\s)##[\p{L}\p{N}_.-]+"""),
+        PRIORITY to Regex("""(?<=^|\s)!(?:high|h|medium|med|m|low|l)(?=\s|$)""", RegexOption.IGNORE_CASE),
+      )
   }
 }

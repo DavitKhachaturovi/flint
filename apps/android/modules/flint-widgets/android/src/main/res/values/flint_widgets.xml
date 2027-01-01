@@ -6,6 +6,8 @@
   <color name="flint_well">#0E0F11</color>
   <color name="flint_window">#0D0E10</color>
   <color name="flint_edge_float">#2A2C30</color>
+  <color name="flint_edge_chip">#2C2E33</color>
+  <color name="flint_action">#26282C</color>
   <color name="flint_edge_divider">#1C1E21</color>
   <color name="flint_checkbox_border">#4A4D52</color>
   <color name="flint_highlight">#FFFFFF</color>

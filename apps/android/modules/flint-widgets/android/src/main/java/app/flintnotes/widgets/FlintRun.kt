@@ -64,16 +64,16 @@ class FlintRun(context: Context, params: WorkerParameters) : CoroutineWorker(con
     }
   }
 
-  /** Ready to be called; it may be starting already, for Expo's background sync or the screen. */
-  private suspend fun ready(host: ReactHost): ReactContext {
-    host.start()
-    while (true) {
-      host.currentReactContext?.takeIf { it.hasActiveReactInstance() }?.let { return it }
-      delay(50)
-    }
-  }
-
   companion object {
+    /** Ready to be called; it may be starting already, for Expo's background sync or the screen. */
+    suspend fun ready(host: ReactHost): ReactContext {
+      host.start()
+      while (true) {
+        host.currentReactContext?.takeIf { it.hasActiveReactInstance() }?.let { return it }
+        delay(50)
+      }
+    }
+
     /** As in `src/widgets.ts`. */
     private const val TASK = "flint-home-screen"
     private const val LONGEST = 80_000L

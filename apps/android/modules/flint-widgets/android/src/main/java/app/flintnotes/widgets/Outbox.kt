@@ -57,12 +57,24 @@ object Outbox {
 
   /** False: it couldn't be kept, so the text must stay where it was written. */
   @Synchronized
-  fun write(context: Context, text: String, note: Boolean, list: String, pinned: Boolean): Boolean =
+  fun write(
+    context: Context,
+    text: String,
+    note: Boolean,
+    list: String,
+    pinned: Boolean,
+    picked: String,
+  ): Boolean =
     save(
       context,
       entries(context) +
         if (note) entry("note").put("text", text)
-        else entry("task").put("text", text).put("list", list).put("pinned", pinned),
+        else
+          entry("task")
+            .put("text", text)
+            .put("list", list)
+            .put("pinned", pinned)
+            .put("picked", picked),
     )
 
   @Synchronized

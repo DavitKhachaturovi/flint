@@ -21,6 +21,8 @@ export type OutboxEntry = {
       readonly list: string;
       /** From Today's widget: pinned there (TODAY-01). */
       readonly pinned: boolean;
+      /** The list picked in the window's menu; its `##` is in the text (SPACE-04). */
+      readonly picked?: string;
     }
   | { readonly kind: 'note'; readonly text: string }
 );
@@ -79,12 +81,13 @@ async function apply(flint: Workspace, outbox: Outbox, entry: OutboxEntry): Prom
   const list = flint.list(entry.list, at);
   const usable = list?.mode === 'tasks' && list.readOnly === null;
   const into = usable ? list.id : INBOX;
-  const { target } = flint.parse(entry.text, at);
+  const picked = entry.picked === undefined || entry.picked === '' ? null : entry.picked;
+  const { target } = flint.parse(entry.text, at, picked);
   const named = target.kind === 'existing' || target.kind === 'close-match' ? target.list.id : null;
   const closed = named !== null && flint.list(named, at)?.readOnly !== null;
   const done = closed
     ? null
-    : await flint.capture(entry.text, into, at, [], '', entry.pinned, null, id);
+    : await flint.capture(entry.text, into, at, [], '', entry.pinned, picked, id);
   // Nothing but shorthand, or for a list that can't be written: kept as it was typed.
   if (done === null) await flint.captureAsIs(entry.text, at, entry.pinned, id);
 }

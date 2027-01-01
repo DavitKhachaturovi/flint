@@ -5,6 +5,7 @@
  */
 import { requireNativeModule } from 'expo';
 import type { Outbox, OutboxEntry } from '../../src/workspace/outbox';
+import type { QuickAsk, QuickReading } from '../../src/workspace/quick-read';
 
 interface FlintWidgets {
   placed(): string[];
@@ -23,6 +24,12 @@ interface FlintWidgets {
   hasTile(): boolean;
   hasBar(): boolean;
   openButtonSettings(): void;
+  quickReady(): void;
+  quickAnswer(reading: string): void;
+  addListener(
+    event: 'onQuick',
+    listener: (event: { readonly ask: string }) => void,
+  ): { remove(): void };
 }
 
 const native = requireNativeModule<FlintWidgets>('FlintWidgets');
@@ -35,6 +42,17 @@ export const phoneOutbox: Outbox = {
   waiting: () => JSON.parse(native.waiting()) as OutboxEntry[],
   begin: (entry, id) => native.begin(entry, id),
   finish: (entry) => native.finish(entry),
+};
+
+/** The small window, while it is open (MOB-23). */
+export const quickWindow = {
+  /** What is in it, each time that changes; null: it closed. */
+  onAsk: (listener: (ask: QuickAsk | null) => void): { remove(): void } =>
+    native.addListener('onQuick', ({ ask }) =>
+      listener(ask === '' ? null : (JSON.parse(ask) as QuickAsk)),
+    ),
+  ready: (): void => native.quickReady(),
+  answer: (reading: QuickReading): void => native.quickAnswer(JSON.stringify(reading)),
 };
 
 /** Settings → Quick capture. */

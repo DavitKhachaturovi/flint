@@ -1,5 +1,6 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent" android:theme="@android:style/Theme.DeviceDefault">
   <LinearLayout
+    android:id="@+id/flint_bar"
     android:layout_width="match_parent"
     android:layout_height="60dp"
     android:layout_gravity="center"
@@ -9,11 +10,9 @@
     android:orientation="horizontal"
     android:paddingEnd="6dp">
     <TextView
-      android:id="@+id/flint_ask"
       android:layout_width="0dp"
       android:layout_height="match_parent"
       android:layout_weight="1"
-      android:background="@drawable/flint_press"
       android:ellipsize="end"
       android:gravity="center_vertical"
       android:maxLines="1"
@@ -23,7 +22,7 @@
       android:textSize="16sp" />
     <ImageView android:id="@+id/flint_photo" android:layout_width="48dp" android:layout_height="48dp" android:background="@drawable/flint_press" android:contentDescription="Take a photo" android:scaleType="center" android:src="@drawable/flint_camera" />
     <ImageView android:id="@+id/flint_note" android:layout_width="48dp" android:layout_height="48dp" android:background="@drawable/flint_press" android:contentDescription="Write a note" android:scaleType="center" android:src="@drawable/flint_note" />
-    <FrameLayout android:id="@+id/flint_add" android:layout_width="48dp" android:layout_height="48dp" android:contentDescription="Write a task">
+    <FrameLayout android:layout_width="48dp" android:layout_height="48dp">
       <ImageView android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center" android:background="@drawable/flint_bar_add" android:importantForAccessibility="no" android:scaleType="center" android:src="@drawable/flint_plus" />
     </FrameLayout>
   </LinearLayout>

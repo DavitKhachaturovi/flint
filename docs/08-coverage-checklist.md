@@ -1512,3 +1512,6 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 4 | The small window, from the icon, the tile, the widgets and a phone's button | MOB-23 · Built | 02, 05 §8, D-230 |
 | 5 | On the lock screen only an empty field; a switch turns it off | MOB-23 · Built | 02, D-230 |
 | 6 | Settings → Quick capture, with the steps for the side button | MOB-23 · Built | 02, D-230 |
+| 7 | Chips and menus in the small window, read by Flint itself; typing a sign opens its menu | MOB-23 · Built | 02, mockup 28, `quick-read.test.ts` |
+| 8 | On a locked phone not even whether a list exists | MOB-23 · Built | 02, `quick-read.test.ts` |
+| 9 | The write bar becomes the window and comes back, also when Flint is stopped meanwhile | MOB-22, MOB-23 · Built | 05 §8, D-230 |

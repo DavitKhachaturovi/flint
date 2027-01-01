@@ -100,7 +100,7 @@ object Widgets {
         TodayWidget::class.java -> today(context, snapshot, ticks)
         ListWidget::class.java -> list(context, id, snapshot, ticks)
         DayWidget::class.java -> day(context, snapshot, ticks)
-        WriteWidget::class.java -> write(context)
+        WriteWidget::class.java -> write(context, id)
         else -> button(context)
       }
     AppWidgetManager.getInstance(context).updateAppWidget(id, views)
@@ -115,15 +115,29 @@ object Widgets {
       )
     }
 
-  private fun write(context: Context): RemoteViews {
+  /** The write bar that is the window now (`QuickActivity`); 0: none, also after Flint was stopped. */
+  @Volatile private var away = 0
+
+  /** Its place stays empty meanwhile, whatever else draws the widgets. */
+  @Synchronized
+  fun hideBar(context: Context, widget: Int, hidden: Boolean) {
+    away = if (hidden) widget else 0
+    AppWidgetManager.getInstance(context).updateAppWidget(widget, write(context, widget))
+  }
+
+  private fun write(context: Context, widget: Int): RemoteViews {
+    val hidden = widget == away
     fun bar(all: Boolean) =
       RemoteViews(context.packageName, R.layout.flint_write_widget).apply {
-        val task = Links.pending(context, "write", Links.write(context))
-        setOnClickPendingIntent(R.id.flint_ask, task)
-        setOnClickPendingIntent(R.id.flint_add, task)
+        setViewVisibility(R.id.flint_bar, if (hidden) View.INVISIBLE else View.VISIBLE)
+        setContentDescription(R.id.flint_bar, "Write a task")
+        setOnClickPendingIntent(
+          R.id.flint_bar,
+          Links.placed(context, "bar-$widget", Links.write(context, bar = widget)),
+        )
         setOnClickPendingIntent(
           R.id.flint_note,
-          Links.pending(context, "write-note", Links.write(context, note = true)),
+          Links.placed(context, "bar-note-$widget", Links.write(context, note = true, bar = widget)),
         )
         setOnClickPendingIntent(
           R.id.flint_photo,

@@ -13,10 +13,19 @@ class FlintWidgetsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("FlintWidgets")
 
+    Events("onQuick")
+
     OnCreate {
+      QuickReader.attach { ask -> sendEvent("onQuick", mapOf("ask" to ask)) }
       runCatching { Quick.setShortcuts(context) }
       runCatching { Quick.keepEntry(context) }
     }
+
+    OnDestroy { QuickReader.attach(null) }
+
+    Function("quickReady") { QuickReader.ready() }
+
+    Function("quickAnswer") { reading: String -> QuickReader.answer(reading) }
 
     /** The lists that have a widget. */
     Function("placed") { Widgets.placed(context) }

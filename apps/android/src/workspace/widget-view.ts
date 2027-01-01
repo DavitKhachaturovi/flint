@@ -1,3 +1,4 @@
+import { listToken } from '@flint/core/shorthand';
 import { spaceLetter } from '../spaces/words';
 import { dayStamp } from './side-files';
 import type { TaskRow } from './views';
@@ -31,6 +32,8 @@ export interface WidgetReminder extends WidgetRow {
 export interface WidgetList {
   readonly id: string;
   readonly name: string;
+  /** As it is typed after `##`. */
+  readonly token: string;
   readonly letter: string;
   readonly space: string;
   readonly open: number;
@@ -87,13 +90,20 @@ export function widgetSnapshot(
 ): WidgetSnapshot {
   const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   const today = flint.todayView(now);
-  const choices = flint
-    .summaries()
-    .flatMap(({ id, name, mode, open, space }) =>
-      mode === 'tasks'
-        ? [{ id, name, open, letter: space ? spaceLetter(space) : '', space: space ?? '' }]
-        : [],
-    );
+  const choices = flint.summaries().flatMap(({ id, name, mode, open, space }) =>
+    mode === 'tasks'
+      ? [
+          {
+            id,
+            name,
+            token: listToken(name),
+            open,
+            letter: space ? spaceLetter(space) : '',
+            space: space ?? '',
+          },
+        ]
+      : [],
+  );
   // (Inbox first, then your own lists, then those of spaces: as `##` has them.)
   const order = new Map(flint.listInfos().map(({ id }, index) => [id, index]));
   choices.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
