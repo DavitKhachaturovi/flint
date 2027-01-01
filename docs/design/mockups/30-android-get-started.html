@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get started on the phone — Flint mockup (MOB-12, Proposed)</title>
+<!-- Tokens and fonts from the repository itself: no network request (APP-09, D-60). -->
+<link rel="stylesheet" href="../tokens.css">
+<style>
+@font-face{font-family:'Onest';src:url('../../../apps/desktop/src/renderer/fonts/Onest-Variable.woff2') format('woff2');font-weight:100 900;font-display:block}
+@font-face{font-family:'Geist Mono';src:url('../../../apps/desktop/src/renderer/fonts/GeistMono-Variable.woff2') format('woff2');font-weight:100 900;font-display:block}
+*{box-sizing:border-box}
+body{margin:0;background:color-mix(in srgb,var(--fl-ground-window),black 45%);font-family:var(--fl-font-ui);color:var(--fl-text-primary)}
+:where(button){font:inherit;color:inherit;background:none;border:0;padding:0;cursor:default;text-align:left}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto;display:block}
+.page{width:max-content;margin:0 auto;padding:24px 28px 40px}
+.screens{display:flex;gap:30px}
+figure{margin:0;width:360px}
+figcaption{height:84px;font-size:13px;line-height:1.5;color:var(--fl-text-secondary)}figcaption b{display:block;font-weight:600;color:var(--fl-text-primary)}
+.ph{position:relative;width:360px;height:760px;overflow:hidden;border-radius:28px;background:var(--fl-ground-window);box-shadow:0 0 0 1px var(--fl-edge-card)}
+.top{display:flex;align-items:center;padding:26px 4px 8px 18px}.top b{flex:1;font-size:27px;font-weight:700;letter-spacing:-.025em;color:var(--fl-text-heading-soft)}
+.icon{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--fl-text-secondary)}
+.nav{position:absolute;left:0;right:0;bottom:0;height:78px;display:flex;padding:0 6px;background:var(--fl-ground-sidebar);border-top:1px solid var(--fl-edge-divider)}
+.nav span{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;padding-top:12px;font-size:12px;color:var(--fl-text-secondary)}.nav i{width:54px;height:30px;border-radius:15px;display:flex;align-items:center;justify-content:center}
+.nav .on{color:var(--fl-text-highlight)}.nav .on i{background:var(--fl-strong-bg);color:var(--fl-strong-fg)}
+.fab{position:absolute;right:16px;bottom:94px;width:58px;height:58px;border-radius:18px;background:var(--fl-strong-bg);color:var(--fl-strong-fg);display:flex;align-items:center;justify-content:center;box-shadow:0 6px 16px rgba(0,0,0,.55)}.fab svg{width:25px;height:25px}
+.card{margin:0 14px 14px;border-radius:18px;background:var(--fl-ground-card);box-shadow:var(--fl-shadow-card);overflow:hidden}
+.gh{display:flex;align-items:center;gap:10px;width:100%;min-height:54px;padding:6px 4px 6px 18px}.gh b{flex:1;font-size:16.5px;font-weight:600}.gh em{font:12.5px var(--fl-font-mono);color:var(--fl-text-muted)}
+.prog{height:4px;margin:0 18px 8px;border-radius:2px;background:var(--fl-ground-tile);overflow:hidden}.prog i{display:block;height:100%;background:var(--fl-strong-bg);transition:width .3s}
+.it{border-top:1px solid var(--fl-edge-divider)}
+.ih{display:flex;align-items:center;gap:14px;width:100%;min-height:54px;padding:8px 16px 8px 18px;font-size:15.5px}.ih span{flex:1}.ih svg.c{width:16px;height:16px;color:var(--fl-text-faint);transition:transform .2s}.it.open .ih svg.c{transform:rotate(90deg)}
+.o{width:22px!important;flex:0 0 22px!important;height:22px;border-radius:11px;border:1.5px solid var(--fl-checkbox-border);display:flex;align-items:center;justify-content:center}.o svg{width:13px;height:13px;stroke-width:2.6}
+.ok .ih{color:var(--fl-text-muted)}.ok .o{border:0;background:var(--fl-accent);color:var(--fl-strong-fg)}
+.ib{display:grid;grid-template-rows:0fr;transition:grid-template-rows .22s cubic-bezier(.2,.9,.3,1)}.it.open .ib{grid-template-rows:1fr}.ib>div{overflow:hidden}
+.ib p{margin:0 18px 12px 54px;font-size:14px;line-height:1.5;color:var(--fl-text-secondary)}
+.bs{display:flex;flex-wrap:wrap;gap:8px;margin:0 18px 16px 54px}
+.b{height:40px;padding:0 15px;border-radius:12px;font-size:14px;font-weight:500;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-float)}.b.p{background:var(--fl-strong-bg);color:var(--fl-strong-fg);box-shadow:none}
+.t{display:inline-flex;align-items:center;height:21px;padding:0 6px;border-radius:6px;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);font:12px var(--fl-font-mono);color:var(--fl-text-primary)}
+.task{display:flex;align-items:center;gap:14px;min-height:54px;padding:10px 18px;font-size:15.5px;color:var(--fl-text-body)}.task+.task{border-top:1px solid var(--fl-edge-divider)}.task .k{width:23px;height:23px;border-radius:8px;border:1.5px solid var(--fl-checkbox-border)}
+.dim{position:absolute;inset:0;background:var(--fl-spotlight-dim)}
+.sheet{position:absolute;left:0;right:0;bottom:0;padding:10px 20px 24px;border-radius:28px 28px 0 0;background:var(--fl-ground-float);box-shadow:0 0 0 1px var(--fl-edge-float)}.sheet .bar{width:36px;height:4px;margin:0 auto 18px;border-radius:2px;background:var(--fl-edge-chip)}
+.sheet h3{margin:0 0 8px;font-size:19px;font-weight:600}.sheet p{margin:0 0 18px;font-size:14.5px;line-height:1.5;color:var(--fl-text-secondary)}.sheet .f{display:flex;align-items:center;justify-content:space-between}
+.dots{display:flex;gap:6px}.dots i{width:7px;height:7px;border-radius:4px;background:var(--fl-edge-chip)}.dots i.on{width:18px;background:var(--fl-strong-bg)}
+.pic{height:150px;margin-bottom:18px;border-radius:16px;background:var(--fl-ground-well);box-shadow:inset 0 0 0 1px var(--fl-edge-card);display:flex;align-items:center;justify-content:center}
+.wb{display:flex;align-items:center;gap:12px;width:270px;height:54px;padding:0 7px 0 18px;border-radius:27px;background:var(--fl-ground-card);box-shadow:0 0 0 1px var(--fl-edge-float);font-size:14.5px;color:var(--fl-text-muted)}.wb span{flex:1}.wb i{width:40px;height:40px;border-radius:20px;background:var(--fl-strong-bg);color:var(--fl-strong-fg);display:flex;align-items:center;justify-content:center}
+.said{margin:0 18px 14px;font-size:13.5px;color:var(--fl-text-muted)}
+</style>
+</head>
+<body>
+<div class="page"><div class="screens" id="out"></div></div>
+<script>
+const P={today:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600 7 7M17 17l1.400 1.400M5.600 18.400 7 17M17 7l1.400-1.400"/>',inbox:'<path d="M3 13h5l1.500 3h5L16 13h5"/><path d="M5.500 5h13L21 13v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5Z"/>',
+lists:'<path d="m3.500 6 1.300 1.300L7 5M3.500 12l1.300 1.300L7 11M3.500 18l1.300 1.300L7 17M11 6.500h9.500M11 12.500h9.500M11 18.500h9.500"/>',note:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+settings:'<path d="M5 4v6M5 14v6M12 4v3M12 11v9M19 4v9M19 17v3M2.500 14h5M9.500 7h5M16.500 17h5"/>',right:'<path d="m9 6 6 6-6 6"/>',check:'<path d="m5 12.500 4.500 4.500L19 7.500"/>',plus:'<path d="M12 5v14M5 12h14"/>',search:'<circle cx="11" cy="11" r="6.500"/><path d="m20 20-4.200-4.200"/>',x:'<path d="M6 6l12 12M18 6 6 18"/>',down:'<path d="m6 9 6 6 6-6"/>'};
+const ic=(n,c='')=>`<svg viewBox="0 0 24 24" class="${c}">${P[n]}</svg>`, T=(t)=>`<span class="t">${t}</span>`;
+const ITEMS=[
+ {t:'Bring your lists from your PC',x:'Flint syncs through your own Google Drive or OneDrive. You choose what goes there.',b:['Set up sync'],done:'Set up sync'},
+ {t:'Write without opening Flint',x:'From your home screen, or by swiping down from the top, even while the phone is locked.',b:['Add the write bar','Add the tile'],done:'Add the write bar'},
+ {t:'Set everything while typing',x:`${T('!h')} makes it important, ${T('@15:00')} reminds you, ${T('##Work')} sends it to a list.`,b:['Try it'],done:'Try it'},
+ {t:'Keep home and work apart',x:'Spaces have their own lists, only for you or shared with others. Tap the title in Lists to switch.',b:['Show me'],done:'Show me'},
+];
+const nav=()=>`<div class="nav">${[['today','Today'],['inbox','Inbox'],['lists','Lists'],['note','Notes'],['settings','Settings']].map(([i,n])=>`<span class="${n==='Inbox'?'on':''}"><i>${ic(i)}</i>${n}</span>`).join('')}</div>`;
+const top_=`<div class="top"><b>Inbox</b><span class="icon">${ic('search')}</span></div>`, fab=`<div class="fab">${ic('plus')}</div>`;
+const tasks=(...l)=>`<div class="card">${l.map((t)=>`<div class="task"><span class="k"></span>${t}</div>`).join('')}</div>`;
+let live={open:1,ok:[0]};
+const guide=(st,id)=>`<div class="card" data-g="${id}"><button class="gh" data-fold><b>Get started</b><em>${st.ok.length} of 4</em><span class="icon" data-close>${ic('x')}</span></button><div class="prog"><i style="width:${st.ok.length*25}%"></i></div>${ITEMS.map((i,n)=>`<div class="it ${st.ok.includes(n)?'ok':''} ${st.open===n?'open':''}"><button class="ih" data-i="${n}"><span class="o">${st.ok.includes(n)?ic('check'):''}</span><span>${i.t}</span>${ic('right','c')}</button><div class="ib"><div><p>${i.x}</p><div class="bs">${i.b.map((b,k)=>`<button class="b ${k?'':'p'}" data-do="${n}">${b}</button>`).join('')}</div></div></div></div>`).join('')}</div>`;
+const SCREENS=[
+ {n:'1 · A card in the Inbox (my pick)',c:'Right after the first screen. Tap a point to open it. This one is live: try it.',h:()=>top_+guide(live,'live')+fab},
+ {n:'2 · Later',c:'Once there are tasks it folds to one line above them. Four of four, or the x, and it is gone for good.',h:()=>top_+`<div class="card"><div class="gh"><b>Get started</b><em>2 of 4</em><span class="icon">${ic('down')}</span></div></div>`+tasks('Reply to Alex about the demo','Renew the certificate','Lemons')+fab},
+ {n:'Instead: one tip at a time',c:'A sheet on the first days, one a day. It reaches everyone, but it stands in the way just as you want to write.',h:()=>top_+tasks('Reply to Alex about the demo','Lemons')+nav()+`<div class="dim"></div><div class="sheet"><div class="bar"></div><div class="pic"><div class="wb"><span>What needs doing?</span><i>${ic('plus')}</i></div></div><h3>Write without opening Flint</h3><p>Put the write bar on your home screen. One tap, and you write.</p><div class="f"><button class="b">Not now</button><button class="b p">Add the write bar</button></div></div>`,own:1},
+ {n:'Instead: pages before you start',c:'What many apps do. Most people swipe through without reading, and nothing is set up at the end.',h:()=>`<div style="padding:120px 26px 0"><div class="pic" style="height:250px"><div class="wb"><span>What needs doing?</span><i>${ic('plus')}</i></div></div><h3 style="margin:26px 0 10px;font-size:25px;letter-spacing:-.02em">Write without opening Flint</h3><p style="margin:0;font-size:15.5px;line-height:1.55;color:var(--fl-text-secondary)">From your home screen, or by swiping down from the top, even while the phone is locked.</p></div><div style="position:absolute;left:26px;right:26px;bottom:34px;display:flex;align-items:center;justify-content:space-between"><div class="dots"><i></i><i class="on"></i><i></i><i></i></div><button class="b p">Next</button></div>`,own:1},
+];
+function draw(){document.getElementById('out').innerHTML=SCREENS.map((s)=>`<figure><figcaption><b>${s.n}</b>${s.c}</figcaption><div class="ph">${s.h()}${s.own?'':nav()}</div></figure>`).join('');}
+document.addEventListener('click',(e)=>{
+  if(!e.target.closest('[data-g="live"]'))return;
+  const g=document.querySelector('[data-g="live"]');if(e.target.closest('[data-close]')){g.remove();return;}
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.i){const n=+b.dataset.i;live.open=live.open===n?-1:n;[...g.querySelectorAll('.it')].forEach((x,i)=>x.classList.toggle('open',i===live.open));return;}
+  if(b.dataset.do){const n=+b.dataset.do;if(!live.ok.includes(n))live.ok.push(n);const left=ITEMS.findIndex((_,i)=>!live.ok.includes(i));live.open=left;draw();if(left<0)document.querySelector('[data-g="live"]').remove();}
+});
+function setMode(){draw();}
+draw();
+</script>
+</body>
+</html>

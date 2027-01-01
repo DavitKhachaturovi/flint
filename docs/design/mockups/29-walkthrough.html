@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The walkthrough — Flint mockup (APP-10, Proposed)</title>
+<!-- Tokens and fonts from the repository itself: no network request (APP-09, D-60). -->
+<link rel="stylesheet" href="../tokens.css">
+<style>
+@font-face{font-family:'Onest';src:url('../../../apps/desktop/src/renderer/fonts/Onest-Variable.woff2') format('woff2');font-weight:100 900;font-display:block}
+@font-face{font-family:'Geist Mono';src:url('../../../apps/desktop/src/renderer/fonts/GeistMono-Variable.woff2') format('woff2');font-weight:100 900;font-display:block}
+*{box-sizing:border-box}
+body{margin:0;background:color-mix(in srgb,var(--fl-ground-window),black 45%);font-family:var(--fl-font-ui);font-size:14px;color:var(--fl-text-primary)}
+:where(button){font:inherit;color:inherit;background:none;border:0;padding:0;cursor:default;text-align:left}
+svg{display:block;flex:0 0 auto}
+.stage{width:1280px;margin:0 auto;padding-bottom:36px}
+.switcher{display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 0 4px}
+.tabs{display:flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:12px;background:var(--fl-ground-card);box-shadow:inset 0 0 0 1px var(--fl-edge-card)}
+.tabs button{height:28px;padding:0 11px;border-radius:9px;color:var(--fl-text-muted);font-size:12.5px;white-space:nowrap}
+.tabs button:hover{color:var(--fl-text-primary)}
+.tabs button.on{background:var(--fl-strong-bg);color:var(--fl-strong-fg);font-weight:500}
+.caption{min-height:52px;display:flex;align-items:center;justify-content:center;padding:6px 120px;font-size:12.5px;line-height:1.5;color:var(--fl-text-muted);text-align:center}
+
+/* The window (app.css) */
+.win{position:relative;width:1280px;height:800px;display:flex;overflow:hidden;background:var(--fl-ground-window);border-radius:8px;box-shadow:0 0 0 1px var(--fl-edge-card)}
+.caps{position:absolute;right:0;top:0;height:40px;display:flex;align-items:center;color:var(--fl-text-faint)}
+.caps span{width:46px;display:flex;justify-content:center}
+.tbtns{position:absolute;right:146px;top:6px;display:flex;gap:4px}
+.tbtns span{width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--fl-text-faint)}
+.sidebar{flex:0 0 236px;display:flex;flex-direction:column;gap:3px;padding:14px 12px;background:var(--fl-ground-sidebar);border-right:1px solid var(--fl-edge-divider)}
+.brand{display:flex;align-items:center;gap:10px;padding:6px 8px 16px;font-weight:600;font-size:17px;letter-spacing:-.01em}
+.brand img{width:34px;height:34px}
+.brand .search{margin-left:auto;width:30px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:8px;color:var(--fl-text-faint)}
+.nav{display:flex;align-items:center;gap:10px;width:100%;padding:7px 10px 7px 7px;border-radius:var(--fl-radius-row)}
+.nav.on{background:var(--fl-ground-float);box-shadow:var(--fl-shadow-selected)}
+.nav.on .nn{color:var(--fl-text-highlight);font-weight:500}
+.nav.on .tile,.tile.strong{background:var(--fl-strong-bg);color:var(--fl-strong-fg);box-shadow:var(--fl-shadow-strong-tile)}
+.nn{flex:1;min-width:0;color:var(--fl-text-heading-soft)}
+.nc{font-family:var(--fl-font-mono);font-size:12px;color:var(--fl-text-faint)}
+.tile{width:26px;height:26px;flex:0 0 auto;border-radius:var(--fl-radius-tile);display:flex;align-items:center;justify-content:center;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);color:var(--fl-text-heading-soft)}
+.line{height:1px;margin:12px 4px 8px;background:var(--fl-edge-divider)}
+.shead{display:flex;align-items:center;gap:2px}
+.sbtn{display:flex;align-items:center;gap:8px;flex:1;height:34px;padding:0 8px 0 4px;border-radius:10px;font-weight:600}
+.sbtn .tile{width:22px;height:22px;border-radius:7px}
+.sbtn svg.c{color:var(--fl-text-faint)}
+.tool{width:26px;height:26px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--fl-text-secondary)}
+.foot{margin-top:auto;display:flex;gap:6px}
+.foot .nav{flex:1;height:36px;justify-content:center;gap:6px;padding:0 8px;background:var(--fl-ground-card);box-shadow:0 0 0 1px var(--fl-edge-card)}
+.foot .nn{flex:0 1 auto;font-size:13px}.foot .tile{width:22px;height:22px}
+.main{flex:1;min-width:0;padding:48px 0 0;display:flex;justify-content:center}
+.content{width:720px;display:flex;flex-direction:column;gap:16px}
+.title{margin:0 4px;font-size:30px;font-weight:700;letter-spacing:-.025em;color:var(--fl-text-heading-soft)}.title b{color:var(--fl-text-highlight)}
+.card{background:var(--fl-ground-card);border-radius:var(--fl-radius-card);box-shadow:var(--fl-shadow-card)}
+.composer{display:flex;flex-direction:column;gap:10px;padding:12px 12px 12px 18px}
+.composer .r1{display:flex;align-items:center;gap:12px}
+.ph{flex:1;color:var(--fl-text-faint)}.ph.typed{color:var(--fl-text-primary)}
+.tools{display:flex;gap:4px;color:var(--fl-text-muted)}.tools span{width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:8px}
+.send{width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);color:var(--fl-text-muted)}
+.chips{display:flex;gap:6px}
+.chip,.token{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:7px;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);font-family:var(--fl-font-mono);font-size:11.5px;color:var(--fl-text-secondary)}
+.token{height:20px;padding:0 6px;color:var(--fl-text-primary);vertical-align:-1px}
+.caret{display:inline-block;width:1.5px;height:17px;margin-left:1px;vertical-align:-3px;background:var(--fl-accent);animation:bl 1.1s steps(1) infinite}@keyframes bl{50%{opacity:0}}
+.rows{padding:6px}
+.row{position:relative;display:flex;align-items:center;gap:12px;min-height:42px;padding:9px 12px 9px 16px;border-radius:12px;color:var(--fl-text-body)}
+.row .t{flex:1}.row .i{display:flex;align-items:center;gap:7px;font-family:var(--fl-font-mono);font-size:12px;color:var(--fl-text-muted)}
+.ck{width:20px;height:20px;border-radius:7px;border:1.5px solid var(--fl-checkbox-border)}
+.st{position:absolute;left:3px;top:11px;bottom:11px;width:4px;border-radius:3px;background:var(--fl-pri-high-color)}.st.m{width:3px;background:var(--fl-accent)}
+
+/* The spotlight (APP-13, as built) */
+.dim{position:absolute;inset:0;background:var(--fl-spotlight-dim);animation:fade .2s}
+.ring{position:absolute;border:2px solid var(--fl-accent);box-shadow:0 0 0 4000px var(--fl-spotlight-dim);transition:left var(--fl-dur-page) var(--fl-ease-spring),top var(--fl-dur-page) var(--fl-ease-spring),width var(--fl-dur-page) var(--fl-ease-spring),height var(--fl-dur-page) var(--fl-ease-spring)}
+.spot{position:absolute;width:348px;padding:16px 18px 14px;border-radius:var(--fl-radius-card);background:var(--fl-ground-float);box-shadow:var(--fl-shadow-float);animation:rise var(--fl-dur-base) cubic-bezier(.2,.9,.3,1)}
+.spot.w{width:420px}.spot.hub{width:660px;padding:20px 22px 16px}
+@keyframes fade{from{opacity:0}}@keyframes rise{from{opacity:0;transform:translateY(6px)}}
+.sh{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.sh b{flex:1;font-size:15.5px;font-weight:600;color:var(--fl-text-highlight)}.hub .sh b{font-size:19px;letter-spacing:-.01em}
+.cnt{font-family:var(--fl-font-mono);font-size:11.5px;color:var(--fl-text-faint)}
+.dots{display:flex;gap:5px}.dots i{width:6px;height:6px;border-radius:3px;background:var(--fl-edge-chip);transition:width .2s}.dots i.d{background:var(--fl-accent)}.dots i.on{width:16px;background:var(--fl-strong-bg)}
+.spot p{margin:0 0 10px;font-size:13.5px;line-height:1.55;color:var(--fl-text-secondary)}.spot p.n{font-size:12.5px;color:var(--fl-text-muted)}
+.key{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:6px;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);font-family:var(--fl-font-mono);font-size:11.5px;color:var(--fl-text-primary);vertical-align:-1px;white-space:nowrap}
+.path{font-family:var(--fl-font-mono);font-size:12px;color:var(--fl-text-primary)}
+.acts{display:flex;align-items:center;gap:8px;margin-top:14px}.acts .g{flex:1}
+.b{height:32px;padding:0 13px;border-radius:10px;font-size:13px;font-weight:500;color:var(--fl-text-secondary)}.b:hover{color:var(--fl-text-primary)}
+.b.p{background:var(--fl-strong-bg);color:var(--fl-strong-fg);box-shadow:var(--fl-shadow-primary-button)}
+.b.s{background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);color:var(--fl-text-primary)}
+.b.q{padding:0 6px;margin-left:-6px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0 4px}
+.opt{display:flex;gap:12px;padding:13px 14px;border-radius:14px;background:var(--fl-ground-card);box-shadow:inset 0 0 0 1px var(--fl-edge-float);transition:background-color .12s}
+.opt:hover{background:var(--fl-ground-tile)}
+.opt .tile{width:30px;height:30px;border-radius:9px}
+.opt strong{display:block;font-size:14px;font-weight:600;color:var(--fl-text-primary)}
+.opt small{display:block;margin-top:3px;font-size:12.5px;line-height:1.45;color:var(--fl-text-muted)}
+.opt.seen .tile{background:var(--fl-accent);color:var(--fl-strong-fg);box-shadow:none}
+
+/* What a step shows */
+.pop{position:absolute;left:50%;top:64px;width:600px;margin-left:-300px;padding:16px 16px 12px 20px;border-radius:22px;background:var(--fl-ground-float);box-shadow:var(--fl-shadow-float);animation:rise .2s}
+.pop .in{font-size:20px;line-height:30px}.pop .bar{display:flex;align-items:center;gap:12px;margin-top:12px;font-size:12px;color:var(--fl-text-faint)}.pop .bar .g{flex:1}
+.toast{position:absolute;right:18px;bottom:18px;width:348px;padding:14px 16px;border-radius:10px;background:var(--fl-ground-tile);box-shadow:var(--fl-shadow-float);animation:rise .25s}
+.toast .h{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fl-text-muted)}.toast .h img{width:16px;height:16px}
+.toast .x{margin:10px 0 12px;font-weight:600}.toast .bs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}.toast .bs span{height:30px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:12.5px;background:var(--fl-edge-chip)}
+.mini{position:absolute;right:74px;top:92px;width:330px;padding:10px;border-radius:22px;background:var(--fl-ground-card);box-shadow:var(--fl-shadow-float);animation:slide .32s cubic-bezier(.2,.9,.3,1)}@keyframes slide{from{opacity:0;transform:translateX(60px)}}
+.mini .seg{display:inline-flex;padding:3px;border-radius:12px;background:var(--fl-ground-well);margin-bottom:8px}.mini .seg span{height:26px;padding:0 11px;border-radius:9px;display:flex;align-items:center;font-size:12.5px;color:var(--fl-text-muted)}.mini .seg .on{background:var(--fl-ground-tile);color:var(--fl-text-highlight)}
+.mini .row{min-height:36px;padding:7px 10px 7px 14px;font-size:13px}.mini .ck{width:17px;height:17px;border-radius:6px}
+.edge{position:absolute;right:-24px;top:300px;width:48px;height:48px;filter:drop-shadow(0 6px 12px rgba(0,0,0,.6))}
+.set{display:flex;align-items:center;gap:14px;padding:16px 18px}.set+.set{border-top:1px solid var(--fl-edge-divider)}
+.set .g{flex:1}.set small{display:block;margin-top:3px;font-size:12.5px;line-height:1.45;color:var(--fl-text-muted)}
+.sw{width:36px;height:20px;border-radius:10px;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);position:relative}.sw::after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:7px;background:var(--fl-text-muted)}
+.timer{padding:34px 0 30px;text-align:center}.timer div{font-family:var(--fl-font-mono);font-size:76px;letter-spacing:-.04em;color:var(--fl-text-highlight)}.timer .b{display:inline-flex;align-items:center;margin-top:16px}
+
+/* C: the list in the corner */
+.guide{position:absolute;right:20px;bottom:20px;width:336px;padding:14px 8px 8px;border-radius:var(--fl-radius-card);background:var(--fl-ground-float);box-shadow:var(--fl-shadow-float)}
+.guide .gh{display:flex;align-items:center;gap:8px;padding:0 8px 8px}.guide .gh b{flex:1;font-size:14.5px;font-weight:600}
+.guide .prog{height:4px;margin:0 8px 8px;border-radius:2px;background:var(--fl-ground-tile);overflow:hidden}.guide .prog i{display:block;height:100%;background:var(--fl-strong-bg);transition:width .3s}
+.gi{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:6px 8px;border-radius:10px;font-size:13.5px;color:var(--fl-text-body)}.gi:hover{background:var(--fl-ground-tile)}
+.gi .o{width:18px;height:18px;border-radius:9px;border:1.5px solid var(--fl-checkbox-border);display:flex;align-items:center;justify-content:center}.gi.ok{color:var(--fl-text-faint)}.gi.ok .o{border:0;background:var(--fl-accent);color:var(--fl-strong-fg)}
+.gi span:nth-child(2){flex:1}.gi svg.c{color:var(--fl-text-faint)}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="switcher"><div class="tabs" id="ver"></div><div class="tabs" id="steps"></div></div>
+  <div class="caption" id="cap"></div>
+  <div class="win" id="win"></div>
+</div>
+<script>
+const P={today:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.700 17.700l1.4 1.4M2 12h2M20 12h2M4.900 19.100l1.4-1.4M17.700 6.300l1.4-1.4"/>',
+inbox:'<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.500 5.100 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.500-6.900A2 2 0 0 0 16.800 4H7.200a2 2 0 0 0-1.700 1.100Z"/>',
+focus:'<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.500 2.500M9.500 2h5"/>',plus:'<path d="M12 5v14M5 12h14"/>',
+list:'<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.500 6 1 1 2-2M3.500 12l1 1 2-2M3.500 18l1 1 2-2"/>',
+note:'<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
+search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.500-3.500"/>',sort:'<path d="M4 7h16M7 12h10M10 17h4"/>',
+settings:'<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+trash:'<path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14"/>',
+right:'<path d="m9 6 6 6-6 6"/>',down:'<path d="m6 9 6 6 6-6"/>',cloud:'<path d="M7 18.500a4.500 4.500 0 0 1-.5-8.970A6 6 0 0 1 18 8.500a4 4 0 0 1-.5 10Z"/>',
+user:'<circle cx="12" cy="8.200" r="3.600"/><path d="M5 20a7 7 0 0 1 14 0"/>',people:'<circle cx="9" cy="8.500" r="3.300"/><path d="M2.800 20a6.200 6.200 0 0 1 12.400 0"/><path d="M15.600 5.300a3.300 3.300 0 0 1 0 6.400M18 14.300a6.200 6.200 0 0 1 3.200 5.700"/>',
+bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.300 21a1.900 1.900 0 0 0 3.400 0"/>',flag:'<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',hash:'<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/>',
+check:'<path d="m5 12 5 5 9-10"/>',x:'<path d="M6 6l12 12M18 6 6 18"/>',up:'<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>',
+panel:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/>',mini:'<rect x="3" y="4" width="18" height="16" rx="3"/><rect x="12" y="7" width="6" height="5" rx="1.500"/>',
+agent:'<path d="M12 4l1.800 5.200L19 11l-5.200 1.800L12 18l-1.800-5.200L5 11l5.200-1.800Z"/>',lock:'<rect x="5" y="11" width="14" height="9" rx="2.500"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'};
+const ic=(n,s=14,c='')=>`<svg class="${c}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${P[n]}</svg>`;
+const ICON='../../../assets/icon/flint-icon-512.svg';
+const K=(t)=>`<span class="key">${t}</span>`, T=(t)=>`<span class="token">${t}</span>`;
+const $=(s)=>document.querySelector(s);
+
+const nav=(i,n,c='',on=false,id='')=>`<div class="nav ${on?'on':''}" id="${id}"><span class="tile">${ic(i)}</span><span class="nn">${n}</span><span class="nc">${c}</span></div>`;
+const side=(on)=>`<div class="sidebar"><div class="brand"><img src="${ICON}" alt="">Flint<span class="search" id="palette">${ic('search',16)}</span></div>
+${nav('today','Today','',on==='today')}${nav('inbox','Inbox',on==='empty'?'':'2',on==='inbox'||on==='empty')}${nav('focus','Focus','',on==='focus','focus')}${nav('plus','Quick note')}
+<div class="line"></div><div class="shead"><div class="sbtn" id="space"><span class="tile">${ic('user',13)}</span>Personal ${ic('down',12,'c')}</div><span class="tool" id="cloud">${ic('cloud',15)}</span><span class="tool">${ic('sort',15)}</span><span class="tool">${ic('plus',15)}</span></div>
+${on==='empty'?'':nav('list','Work','1')+nav('note','Ideas','',on==='note','note')}
+<div class="foot">${nav('settings','Settings','',on==='settings')}${nav('trash','Trash')}</div></div>`;
+const row=(t,i='',s='')=>`<div class="row">${s?`<span class="st ${s}"></span>`:''}<span class="ck"></span><span class="t">${t}</span><span class="i">${i}</span></div>`;
+const composer=(typed='',chips='')=>`<div class="card composer" id="composer"><div class="r1"><span class="ph ${typed?'typed':''}">${typed?typed+'<span class="caret"></span>':'Add a task to Inbox…'}</span><span class="tools"><span>${ic('flag',15)}</span><span>${ic('hash',15)}</span><span id="bell">${ic('bell',15)}</span></span><span class="send">${ic('up',15)}</span></div>${chips?`<div class="chips">${chips}</div>`:''}</div>`;
+const inbox=(typed,chips,rows='')=>`<h1 class="title">Inbox${rows?' · <b>2 open</b>':''}</h1>${composer(typed,chips)}${rows?`<div class="card rows">${rows}</div>`:''}`;
+const ROWS=row('Reply to Alex about the demo')+row('Renew the certificate',ic('bell',13)+'15:00','h');
+const PAGES={
+  empty:()=>['empty',inbox()],inbox:()=>['inbox',inbox('','',ROWS)],
+  typed:()=>['inbox',inbox('Call the bank !h @15:00 ##Work',`<span class="chip"><i style="width:3px;height:12px;border-radius:2px;background:#fff"></i>High</span><span class="chip">${ic('bell',12)}Today 15:00</span><span class="chip">${ic('hash',12)}Work</span>`,ROWS)],
+  focus:()=>['focus',`<h1 class="title">Focus</h1><div class="card timer"><div>25:00</div><span class="b p">Start</span></div><div class="card rows">${row('Renew the certificate','0/2','h')}${row('Reply to Alex about the demo','0/1')}</div>`],
+  note:()=>['note',`<h1 class="title">Ideas</h1><div style="margin:0 4px;line-height:1.8;color:var(--fl-text-body)">Gift for Alex: the blue notebook<br>Ask about the lake house in May</div>`],
+  agents:()=>['settings',`<h1 class="title">Settings</h1><div class="card" id="agents"><div class="set"><span class="tile">${ic('agent',15)}</span><div class="g">AI agents<small>Let AI agents such as Claude, Cursor and VS Code read and change your lists and notes.</small></div><span class="sw"></span></div><div class="set"><span class="tile">${ic('plus',15)}</span><div class="g">Connect an app<small>Claude Desktop, Claude Code, Cursor, VS Code</small></div></div><div class="set"><span class="tile">${ic('note',15)}</span><div class="g">Skill<small>Teaches Claude how to work with Flint.</small></div></div></div>`],
+};
+const popup=`<div class="pop"><div class="in">Renew the certificate <span style="color:var(--fl-text-muted)">@15:00</span><span class="caret" style="height:22px;vertical-align:-4px"></span></div><div class="chips" style="margin-top:10px"><span class="chip">${ic('bell',12)}Today 15:00</span></div><div class="bar"><span>Enter saves · Esc keeps the draft</span><span class="g"></span><span>to Inbox</span><span class="send">${ic('up',15)}</span></div></div>`;
+const toast=`<div class="toast"><div class="h"><img src="${ICON}" alt="">Flint</div><div class="x">Reminder<br><span style="font-weight:400;color:var(--fl-text-secondary)">Renew the certificate</span></div><div class="bs"><span>Done</span><span>Snooze 10m</span><span>Open</span></div></div>`;
+const mini=`<div class="mini"><div class="seg"><span class="on">Today</span><span>Inbox</span><span>Note</span></div>${row('Renew the certificate','15:00','h')}${row('Reply to Alex about the demo')}</div><img class="edge" src="${ICON}" alt="">`;
+
+/* Each step: page, target, side, title, text, extra. `try`: what moves it on. */
+const S={
+  welcome:{n:'Welcome',page:'empty',w:1,t:'Welcome to Flint',x:`Your lists and notes are plain files on this PC, in <span class="path">C:\\Users\\you\\Flint</span>. There is no Flint account and no Flint server.`,note:(k)=>k,change:1,go:'Start'},
+  capture:{n:'Capture',page:'empty',extra:popup,at:[466,300],t:'Write from any app',x:`Press ${K('Ctrl+Shift+Space')} wherever you are, type, and press Enter. It waits in your Inbox.<br><br>Selected some text? ${K('Ctrl+Shift+X')} captures that.`,tr:'Try it now'},
+  short:{n:'Shorthand',page:'typed',on:'#composer',side:'below',t:'Set everything while typing',x:`${T('!h')} makes it important, ${T('@15:00')} reminds you, ${T('##Work')} sends it to a list. Times like ${T('@tomorrow 9')} work too, here and in the capture window.`,tr:'Add a task like this'},
+  remind:{n:'Reminders',page:'inbox',on:'#bell',side:'below',extra:toast,t:'Reminders that wait for you',x:`They stay on screen until you answer, even in Do Not Disturb. Done and Snooze are right there.<br><br>Were you away? Flint shows what you missed.`,tr:'Set a reminder'},
+  mini:{n:'Mini mode',page:'inbox',on:'#minib',side:'leftbelow',extra:mini,t:'A small Flint for calls',x:`${K('Ctrl+Alt+Space')} keeps Today on top of your other apps. Nobody sees it when you share your screen.<br><br>Put away, it waits as a small tab at the edge of your screen. Rest the mouse on it to peek.`,tr:'Open it'},
+  sync:{n:'Sync',page:'inbox',on:'#cloud',side:'right',i:'cloud',h:'Sync your devices',d:'Other PCs and your Android phone, through your own Google Drive or OneDrive.',t:'The same lists on every device',x:`Flint syncs through your own Google Drive or OneDrive. You choose what goes there, and this cloud shows how it’s going.`,go:'Set up sync…'},
+  spaces:{n:'Spaces',page:'inbox',on:'#space',side:'right',i:'people',h:'Share with people',d:'A space for home or a project, with its own lists. Invite anyone with a link.',t:'Spaces keep things apart',x:`Make one for home, work or a project. Keep it to yourself, or invite people and work on the same lists. Click here to switch.`,go:'New space…'},
+  agents:{n:'AI agents',page:'agents',on:'#agents',side:'below',i:'agent',h:'AI agents',d:'Claude, Cursor and others can read, add and change tasks for you.',t:'Let your AI work with Flint',x:`Connect Claude, Cursor or VS Code with one click, and ask it to plan your day or write up a note. It’s off until you turn it on, you can hide lists from it, and undo what it did.`,go:'Turn it on…'},
+  focus:{n:'Focus',page:'focus',on:'#focus',side:'right',i:'focus',h:'Focus timer',d:'Work in sessions, with the tasks you picked for them.',t:'One thing at a time',x:`Send tasks to Focus, press Start, and work in 25-minute sessions with breaks. It runs in mini mode too.`,go:'Open Focus'},
+  lock:{n:'Locked notes',page:'note',on:'#note',side:'right',i:'lock',h:'Locked notes',d:'They open only with Windows Hello.',t:'For your eyes only',x:`Right-click a note and choose Lock. It opens only with your fingerprint, face or PIN, and closes again when you leave it.`,go:'Got it'},
+  keys:{n:'Ctrl+K',page:'inbox',on:'#palette',side:'right',i:'search',h:'Everything by keyboard',d:'Ctrl+K finds any list, task or command.',t:'Everything, one key away',x:`${K('Ctrl+K')} finds any list, task or command. ${K('?')} shows every shortcut.`,go:'Got it'},
+};
+const A=['welcome','capture','short','remind','mini'], MORE=['sync','spaces','agents','focus','lock','keys'];
+const V={
+  A:{n:'A · Five steps, then you choose',c:'<b style="color:var(--fl-text-primary)">My pick.</b>&nbsp; Five short steps everyone gets, then a page where you look only at what interests you. Everything here can be clicked.',s:[...A,'hub']},
+  B:{n:'B · Everything in a row',c:'The same words, one after another: eleven steps. Nothing is missed, but it is long, and most people skip the rest somewhere in the middle.',s:[...A,...MORE]},
+  C:{n:'C · A list at your own pace',c:'After the welcome nothing is dimmed: a small list waits in the corner, and each point shows you its place when you click it. Calm, but easy to close and forget.',s:['welcome','guide']},
+};
+let v='A',at='welcome',from=null,seen=new Set(),guide=null;
+
+function place(el,s){
+  const w=$('#win').getBoundingClientRect(),spot=$('.spot');
+  if(!spot)return;
+  const W=spot.offsetWidth,H=spot.offsetHeight;
+  if(!el){const [x,y]=s?.at||[(1280-W)/2,(800-H)/2.3];spot.style.left=x+'px';spot.style.top=y+'px';return;}
+  const r=el.getBoundingClientRect(),o=6,b={x:r.left-w.left-o,y:r.top-w.top-o,w:r.width+2*o,h:r.height+2*o};
+  const ring=$('.ring');Object.assign(ring.style,{left:b.x+'px',top:b.y+'px',width:b.w+'px',height:b.h+'px',borderRadius:(parseFloat(getComputedStyle(el).borderTopLeftRadius)||0)+o+'px'});
+  let x=b.x,y=b.y+b.h+14;
+  if(s.side==='right'){x=b.x+b.w+14;y=b.y;}
+  if(s.side==='leftbelow'){x=1280-74-330-W-18;y=92;}
+  spot.style.left=Math.max(16,Math.min(x,1280-W-16))+'px';spot.style.top=Math.max(16,Math.min(y,800-H-16))+'px';
+}
+function spotCard(k){
+  const s=S[k],list=V[v].s,i=list.indexOf(k),more=MORE.includes(k)&&v!=='B',count=v==='A'?5:list.length;
+  const head=more||v==='C'?'':v==='A'?`<span class="dots">${A.map((_,n)=>`<i class="${n<i?'d':n===i?'on':''}"></i>`).join('')}</span>`:`<span class="cnt">${i+1} / ${count}</span>`;
+  const first=k==='welcome';
+  const note=first?`<p class="n">${v==='A'?'Five short steps, about a minute.':v==='B'?'Eleven short steps, about three minutes.':'A short list shows you around, whenever you like.'} Replay it any time from Settings.</p>`:'';
+  const acts=more||(v==='C'&&!first)?`<button class="b q" data-back>Back</button><span class="g"></span><button class="b p" data-back>${s.go||'Got it'}</button>`
+    :`<button class="b q" data-skip>Skip all</button><span class="g"></span>${s.go&&!first?`<button class="b s" data-next>${s.go}</button>`:''}<button class="b p" data-next>${first?'Start':'Next'}</button>`;
+  return `<div class="spot ${s.w?'w':''}"><div class="sh"><b>${s.t}</b>${head}</div><p>${s.x}</p>${s.change?`<p><button class="b s">Change folder…</button></p>`:''}${note}${s.tr&&!more?`<p class="n" style="color:var(--fl-text-primary)">${s.tr}, and it goes on by itself.</p>`:''}<div class="acts">${acts}</div></div>`;
+}
+const hub=()=>`<div class="spot hub"><div class="sh"><b>That’s the everyday part. What else would help you?</b></div><p>Pick what interests you. The rest is there when you need it.</p><div class="grid">${MORE.map((k)=>`<button class="opt ${seen.has(k)?'seen':''}" data-go="${k}"><span class="tile">${ic(seen.has(k)?'check':S[k].i,16)}</span><span><strong>${S[k].h}</strong><small>${S[k].d}</small></span></button>`).join('')}</div><div class="acts"><button class="b q">Remove what I created during the tour</button><span class="g"></span><button class="b p" data-skip>Start using Flint</button></div></div>`;
+const GUIDE=['capture','short','remind','mini',...MORE];
+const guideBox=()=>`<div class="guide"><div class="gh"><b>Get to know Flint</b><span class="cnt">${seen.size} of ${GUIDE.length}</span><span class="tool">${ic('x',13)}</span></div><div class="prog"><i style="width:${seen.size*10}%"></i></div>${GUIDE.map((k)=>`<button class="gi ${seen.has(k)?'ok':''}" data-go="${k}"><span class="o">${seen.has(k)?ic('check',11):''}</span><span>${S[k].h||S[k].t}</span>${ic('right',13,'c')}</button>`).join('')}</div>`;
+
+function draw(){
+  $('#ver').innerHTML=Object.entries(V).map(([k,x])=>`<button class="${k===v?'on':''}" data-v="${k}">${x.n}</button>`).join('');
+  $('#steps').innerHTML=V[v].s.map((k,i)=>`<button class="${k===at||(k===from)?'on':''}" data-s="${k}">${k==='hub'?'What else?':k==='guide'?'The list':`${i+1} ${S[k].n}`}</button>`).join('');
+  $('#cap').innerHTML=`<span>${V[v].c}</span>`;
+  const s=S[at],done=at==='end',[on,body]=PAGES[s?.page||'inbox']();
+  let over='';
+  if(at==='hub')over=`<div class="dim"></div>${hub()}`;
+  else if(at==='guide')over=guideBox();
+  else if(s)over=(s.on?'<div class="ring"></div>':'<div class="dim"></div>')+(s.extra||'')+spotCard(at);
+  $('#win').innerHTML=side(on)+`<div class="main"><div class="content">${body}</div></div><div class="tbtns"><span id="minib">${ic('mini',16)}</span><span>${ic('panel',16)}</span></div><div class="caps"><span>–</span><span>▢</span><span>✕</span></div>`+over;
+  place(s?.on?$(s.on):null,s);
+}
+document.addEventListener('click',(e)=>{
+  const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if(d.v){v=d.v;at='welcome';from=null;seen=new Set();}
+  else if(d.s){at=d.s;from=null;}
+  else if(d.go){from=at;at=d.go;}
+  else if('back' in d){seen.add(at);at=from||(v==='C'?'guide':'hub');from=null;}
+  else if('next' in d){const l=V[v].s,i=l.indexOf(at);at=l[i+1]||'end';}
+  else if('skip' in d){at='end';}
+  else return;
+  draw();
+});
+/** For the renderer: `A-hub`, `B-sync`, `C-guide`. */
+function setMode(id){const [a,b]=id.split('-');v=a;at=b;from=MORE.includes(b)&&a!=='B'?(a==='C'?'guide':'hub'):null;if(id==='C-guide')seen=new Set(['capture','short','remind']);draw();}
+draw();
+</script>
+</body>
+</html>
