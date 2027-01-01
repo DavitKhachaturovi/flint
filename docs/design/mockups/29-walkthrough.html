@@ -185,12 +185,16 @@ const V={
 };
 let v='A',at='welcome',from=null,seen=new Set(),guide=null;
 
+/** As large as the browser's window lets it be. */
+let Z=1;
+function fit(){Z=Math.min(1,(innerWidth-8)/1280);$('.stage').style.zoom=Z;}
+addEventListener('resize',()=>{fit();draw();});
 function place(el,s){
   const w=$('#win').getBoundingClientRect(),spot=$('.spot');
   if(!spot)return;
   const W=spot.offsetWidth,H=spot.offsetHeight;
   if(!el){const [x,y]=s?.at||[(1280-W)/2,(800-H)/2.3];spot.style.left=x+'px';spot.style.top=y+'px';return;}
-  const r=el.getBoundingClientRect(),o=6,b={x:r.left-w.left-o,y:r.top-w.top-o,w:r.width+2*o,h:r.height+2*o};
+  const r=el.getBoundingClientRect(),o=6,b={x:(r.left-w.left)/Z-o,y:(r.top-w.top)/Z-o,w:r.width/Z+2*o,h:r.height/Z+2*o};
   const ring=$('.ring');Object.assign(ring.style,{left:b.x+'px',top:b.y+'px',width:b.w+'px',height:b.h+'px',borderRadius:(parseFloat(getComputedStyle(el).borderTopLeftRadius)||0)+o+'px'});
   let x=b.x,y=b.y+b.h+14;
   if(s.side==='right'){x=b.x+b.w+14;y=b.y;}
@@ -235,6 +239,7 @@ document.addEventListener('click',(e)=>{
 });
 /** For the renderer: `A-hub`, `B-sync`, `C-guide`. */
 function setMode(id){const [a,b]=id.split('-');v=a;at=b;from=MORE.includes(b)&&a!=='B'?(a==='C'?'guide':'hub'):null;if(id==='C-guide')seen=new Set(['capture','short','remind']);draw();}
+fit();
 draw();
 </script>
 </body>

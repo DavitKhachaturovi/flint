@@ -79,6 +79,10 @@ document.addEventListener('click',(e)=>{
   if(b.dataset.do){const n=+b.dataset.do;if(!live.ok.includes(n))live.ok.push(n);const left=ITEMS.findIndex((_,i)=>!live.ok.includes(i));live.open=left;draw();if(left<0)document.querySelector('[data-g="live"]').remove();}
 });
 function setMode(){draw();}
+/** As large as the browser's window lets it be. */
+const fit=()=>{document.querySelector('.page').style.zoom=Math.min(1,(innerWidth-8)/1586);};
+addEventListener('resize',fit);
+fit();
 draw();
 </script>
 </body>
