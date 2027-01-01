@@ -1,10 +1,9 @@
-import { listToken } from '@flint/core/shorthand';
+import { listToken, type Picked } from '@flint/core/shorthand';
 import { type ReactElement } from 'react';
 
 import { appState } from '../app-state';
 import { useFlint } from '../flint';
 import { color } from '../theme';
-import type { Picked } from '../workspace/picked';
 import { moveTargets } from '../workspace/recent-lists';
 import { ChoiceRow } from './ChoiceRow';
 import { Icon } from './icons';

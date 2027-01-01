@@ -295,16 +295,24 @@ export function parseCapture(input: string, context: ShorthandContext): CaptureP
   };
 }
 
-/** The `##` token the caret is in, for autocomplete (CAP-05): its range and the text typed so far. */
+/**
+ * The `##` token the caret is in, for autocomplete (CAP-05): its range and the text typed so far.
+ * `picked`: what a menu wrote after `##` is one piece, whatever is in the name (D-232).
+ */
 export function listTokenAt(
   text: string,
   caret: number,
+  picked?: string,
 ): { readonly start: number; readonly end: number; readonly typed: string } | null {
   let start = caret;
   while (start > 0 && !isSpace(text[start - 1])) start--;
   if (!text.startsWith('##', start)) return null;
   const match = LIST_NAME.exec(text.slice(start + 2));
-  const end = start + 2 + (match?.[0].length ?? 0);
+  let end = start + 2 + (match?.[0].length ?? 0);
+  if (picked && text.startsWith(picked, start + 2)) {
+    const after = start + 2 + picked.length;
+    if (after === text.length || isSpace(text[after])) end = after;
+  }
   if (caret > end) return null;
   return { start, end, typed: text.slice(start + 2, caret) };
 }

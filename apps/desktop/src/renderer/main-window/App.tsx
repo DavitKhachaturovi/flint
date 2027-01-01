@@ -17,6 +17,7 @@ import {
   fencedBlock,
   parseCapture,
   type ListInfo,
+  type PickedList,
 } from '@flint/core/shorthand';
 import {
   describeTime,
@@ -2521,14 +2522,14 @@ export function App(): ReactElement {
   );
 
   const addFromComposer = useCallback(
-    async (text: string, chooseNewList: boolean, picked?: string): Promise<void> => {
+    async (text: string, chooseNewList: boolean, picked?: PickedList): Promise<void> => {
       const outcome = await change({
         kind: 'add',
         text,
         where: 'top',
         ...(chooseNewList && { chooseNewList }),
-        // SPACE-04: the list picked in the `##` menu (another space's of a name Personal has too).
-        ...(picked && { listId: picked }),
+        // SPACE-04, D-232: the list picked for `##`.
+        ...(picked && { picked }),
       });
       if (!outcome?.key) return;
       frontAdd();

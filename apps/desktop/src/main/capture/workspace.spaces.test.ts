@@ -326,7 +326,11 @@ describe('spaces in the workspace (SPACE-01, D-190 Q20)', () => {
     expect(infos.find((info) => info.id === 'gro9')?.space).toBeUndefined();
     // The capture popup.
     await workspace.capture(
-      { text: 'eggs ##Groceries', chooseNewList: false, listId: 'gro1' },
+      {
+        text: 'eggs ##Groceries',
+        chooseNewList: false,
+        picked: { id: 'gro1', token: 'Groceries' },
+      },
       now,
     );
     expect(await readFile(join(space, 'Groceries.md'), 'utf8')).toContain('eggs');
@@ -335,14 +339,24 @@ describe('spaces in the workspace (SPACE-01, D-190 Q20)', () => {
     // The composer.
     await workspace.change(
       'inbox',
-      { kind: 'add', text: 'bread ##Groceries', where: 'top', listId: 'gro1' },
+      {
+        kind: 'add',
+        text: 'bread ##Groceries',
+        where: 'top',
+        picked: { id: 'gro1', token: 'Groceries' },
+      },
       now,
     );
     expect(await readFile(join(space, 'Groceries.md'), 'utf8')).toContain('bread');
     // A picked list the title no longer names is ignored (the name wins).
     await workspace.change(
       'inbox',
-      { kind: 'add', text: 'tea ##Groceries', where: 'top', listId: 'inbox' },
+      {
+        kind: 'add',
+        text: 'tea ##Groceries',
+        where: 'top',
+        picked: { id: 'inbox', token: 'Inbox' },
+      },
       now,
     );
     expect(await readFile(join(folder, 'Groceries.md'), 'utf8')).toContain('tea');

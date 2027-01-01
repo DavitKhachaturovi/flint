@@ -1,4 +1,4 @@
-import { listToken } from '@flint/core/shorthand';
+import { listToken, type PickedList } from '@flint/core/shorthand';
 import { formatLocalDateTime, type LocalDateTime } from '@flint/core/time';
 
 /**
@@ -7,8 +7,12 @@ import { formatLocalDateTime, type LocalDateTime } from '@flint/core/time';
  */
 export const PRIORITY_TOKENS = { high: '!h', medium: '!m', low: '!l' } as const;
 
-export function listShorthand(name: string): string {
-  return `##${listToken(name)}`;
+/**
+ * A list picked for `##` (D-232): what goes after `##`, kept with the text, so the list is meant
+ * whatever is in its name. `id`: null for a new list.
+ */
+export function pickedList(id: string | null, name: string): PickedList {
+  return { id, token: listToken(name) };
 }
 
 /** `@2026-11-02 15:00`: an explicit date and time the REM-02 grammar reads exactly. */

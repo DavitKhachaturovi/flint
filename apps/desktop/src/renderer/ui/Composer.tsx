@@ -12,15 +12,14 @@ import {
   blockFor,
   classifyPaste,
   fencedBlock,
-  listToken,
   listTokenAt,
-  normalizeListName,
-  parseCapture,
+  parsePicked,
   suggestLists,
   type ListInfo,
+  type PickedList,
   type TokenKind,
 } from '@flint/core/shorthand';
-import { listShorthand, PRIORITY_TOKENS, timeShorthand } from '../../shared/tokens.js';
+import { pickedList, PRIORITY_TOKENS, timeShorthand } from '../../shared/tokens.js';
 import {
   openListPicker,
   openPriorityPicker,
@@ -55,6 +54,8 @@ interface Draft {
   readonly text: ReturnType<InertText['snapshot']>;
   readonly notes: string | null;
   readonly pasted: readonly ComposerPaste[];
+  /** The list picked for its `##` (D-232). */
+  readonly picked: PickedList | null;
 }
 const drafts = new Map<string, Draft>();
 
@@ -81,11 +82,11 @@ export function Composer(props: {
   readonly lists: readonly ListSummary[];
   readonly inputRef: RefObject<HTMLInputElement | null>;
   /**
-   * `chooseNewList`: the close-match card was flipped to a new list (Tab, D-25). `listId`: the
-   * list picked in the `##` menu while the title still names it (SPACE-04: another space's list
-   * of a name Personal has too).
+   * `chooseNewList`: the close-match card was flipped to a new list (Tab, D-25). `picked`: the
+   * list picked for `##`, which wins while its `##` counts (SPACE-04, D-232: whatever is in its
+   * name, and another space's list of a name Personal has too).
    */
-  readonly onAdd: (text: string, chooseNewList: boolean, listId?: string) => Promise<void>;
+  readonly onAdd: (text: string, chooseNewList: boolean, picked?: PickedList) => Promise<void>;
   /** D-92: Today's "Add a task to today…". */
   readonly placeholder?: string;
   /**
@@ -118,14 +119,16 @@ export function Composer(props: {
    * markdown and other text is typed as usual (D-79).
    */
   const [pasted, setPasted] = useState<readonly ComposerPaste[]>(draft.current?.pasted ?? []);
+  /** SPACE-04, D-232: the list last picked for `##`: the menu, the close-match card, the # button. */
+  const [picked, setPicked] = useState<PickedList | null>(draft.current?.picked ?? null);
   useLayoutEffect(() => {
     if (draft.current) text.restore(draft.current.text);
   }, []);
   useEffect(() => {
     const kept = text.snapshot();
     if (kept.value === '' && (notes ?? '') === '' && pasted.length === 0) drafts.delete(listId);
-    else drafts.set(listId, { text: kept, notes, pasted });
-  }, [text.value, notes, pasted, listId]);
+    else drafts.set(listId, { text: kept, notes, pasted, picked });
+  }, [text.value, notes, pasted, picked, listId]);
   const pasteRules = (event: React.ClipboardEvent): boolean => {
     const image = [...event.clipboardData.items]
       .find((item) => item.kind === 'file' && item.type.startsWith('image/'))
@@ -154,8 +157,6 @@ export function Composer(props: {
     return true;
   };
   const byButton = useRef(false);
-  /** SPACE-04: the list last picked in the `##` menu or the close-match card. */
-  const chosen = useRef<ListInfo | null>(null);
   const submit = (): void => {
     const typed = text.escaped();
     if (typed.trim() === '') return;
@@ -173,22 +174,15 @@ export function Composer(props: {
     ];
     const body = parts.length > 0 ? `\n${parts.join('\n\n')}` : '';
     const newList = parsed?.target.kind === 'new' && chooseNewFor !== null;
-    // SPACE-04: the picked list, while the `##` token still names it (the main process checks too).
-    const picked =
-      chosen.current &&
-      (parsed?.target.kind === 'existing' || parsed?.target.kind === 'close-match') &&
-      normalizeListName(parsed.target.list.name) === normalizeListName(chosen.current.name)
-        ? chosen.current.id
-        : undefined;
-    chosen.current = null;
     text.reset('', false);
     setNotes(null);
     setPasted([]);
+    setPicked(null);
     setChooseNewFor(null);
     setCardAcceptedFor(null);
     setMenuAcceptedFor(null);
     inputRef.current?.focus();
-    void onAdd(typed + body, newList, picked);
+    void onAdd(typed + body, newList, picked ?? undefined);
   };
   // UI-09: auto-closing brackets and quotes in the composer.
   useEffect(() => (inputRef.current ? enableAutoPair(inputRef.current) : undefined), [inputRef]);
@@ -206,20 +200,20 @@ export function Composer(props: {
   const { parsed, flippedFrom } = useMemo(() => {
     if (value.trim() === '') return { parsed: null, flippedFrom: null };
     const now = new Date();
-    const first = parseCapture(escaped(), { now, lists: infos });
+    const first = parsePicked(escaped(), { now, lists: infos }, picked);
     if (chooseNewFor && first.target.kind === 'close-match' && first.target.name === chooseNewFor)
       return {
-        parsed: parseCapture(escaped(), { now, lists: infos, chooseNewList: true }),
+        parsed: parsePicked(escaped(), { now, lists: infos, chooseNewList: true }, picked),
         flippedFrom: first.target.list,
       };
     return { parsed: first, flippedFrom: null };
-  }, [value, escaped, infos, chooseNewFor]);
+  }, [value, escaped, infos, chooseNewFor, picked]);
   const token = useMemo(() => {
-    const at = listTokenAt(value, caret);
+    const at = listTokenAt(value, caret, picked?.token);
     // A pasted `##` is text (D-45): no menu for it.
     if (!at || escaped().includes(`\\${value.slice(at.start, at.end)}`)) return null;
     return { ...at, text: value.slice(at.start, at.end) };
-  }, [value, caret, escaped]);
+  }, [value, caret, escaped, picked]);
   const suggestions = useMemo(
     () =>
       // D-89: every matching list; the menu scrolls past five.
@@ -242,13 +236,14 @@ export function Composer(props: {
       : null;
   /** Replaces a stretch of the title with the list's own spelling, the caret after it. */
   const spell = (start: number, end: number, list: ListInfo): string => {
-    const spelled = `##${listToken(list.name)}`;
+    const pick = pickedList(list.id, list.name);
+    const spelled = `##${pick.token}`;
     const next = value.slice(0, start) + spelled + value.slice(end);
     text.change(next);
     const at = start + spelled.length;
     setCaret(at);
     window.requestAnimationFrame(() => inputRef.current?.setSelectionRange(at, at));
-    chosen.current = list;
+    setPicked(pick);
     return spelled;
   };
   const acceptSuggestion = (list: ListInfo | undefined): void => {
@@ -281,9 +276,8 @@ export function Composer(props: {
     if (token !== null) byButton.current = true;
     for (let guard = 0; guard < 10; guard++) {
       const { text: parsedText, toOriginal } = text.mapped();
-      const found = parseCapture(parsedText, { now: new Date(), lists: infos }).tokens.find(
-        (item) => item.kind === kind,
-      );
+      const { tokens } = parsePicked(parsedText, { now: new Date(), lists: infos }, picked);
+      const found = tokens.find((item) => item.kind === kind);
       if (!found) break;
       const current = text.current();
       let start = toOriginal(found.start);
@@ -294,6 +288,14 @@ export function Composer(props: {
     }
     if (token) text.insertLive(token);
     inputRef.current?.focus();
+  };
+  /** The # button's choice (D-232): what stood there goes as it was picked, then the new one is. */
+  const replaceList = (next: PickedList | null): void => {
+    const spelled = next && `##${next.token}`;
+    replaceToken('list', spelled);
+    setPicked(next);
+    // Chosen already: no menu for it (D-40).
+    setMenuAcceptedFor(spelled);
   };
   const host = (button: HTMLElement): PickerHost => ({
     anchor: button.getBoundingClientRect(),
@@ -528,14 +530,13 @@ export function Composer(props: {
                   infos,
                   { placeholder: 'Add to list…' },
                   (pick) =>
-                    replaceToken(
-                      'list',
+                    replaceList(
                       'newList' in pick
-                        ? listShorthand(pick.newList)
+                        ? pickedList(null, pick.newList)
                         : // The list the composer is in needs no token.
                           pick.list.id === listId
                           ? null
-                          : listShorthand(pick.list.name),
+                          : pickedList(pick.list.id, pick.list.name),
                     ),
                 )
               }

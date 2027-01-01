@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { CaptureBlock, TextRange } from '@flint/core/shorthand';
+import type { CaptureBlock, PickedList, TextRange } from '@flint/core/shorthand';
 import type { CaptureDraft } from '../../shared/ipc.js';
 import { writeFileAtomic } from '../storage/atomic.js';
 
@@ -38,6 +38,14 @@ export const IMAGE_TYPES: Readonly<Record<string, string>> = {
 
 const BLOCK_KINDS = new Set(['json', 'stack-trace', 'code', 'text', 'note']);
 
+/** D-232: the list picked for the title's `##`, if that is what was kept. */
+function readPicked(value: unknown): PickedList | null {
+  const { id, token } = (value ?? {}) as { id?: unknown; token?: unknown };
+  if ((id !== null && typeof id !== 'string') || typeof token !== 'string' || token === '')
+    return null;
+  return { id, token };
+}
+
 function readDraft(value: unknown): CaptureDraft {
   // Drafts saved before D-38 were one string: its first line is the title, the rest a text block.
   if (typeof value === 'string') {
@@ -45,12 +53,14 @@ function readDraft(value: unknown): CaptureDraft {
     const body = rest.join('\n').trim();
     return { title, blocks: body === '' ? [] : [{ kind: 'text', text: body }] };
   }
-  const { title, blocks, inert, note } = (value ?? {}) as {
+  const { title, blocks, inert, note, picked } = (value ?? {}) as {
     title?: unknown;
     note?: unknown;
     blocks?: unknown;
     inert?: unknown;
+    picked?: unknown;
   };
+  const list = readPicked(picked);
   const text = typeof title === 'string' ? title : '';
   const ranges = Array.isArray(inert)
     ? inert.filter(
@@ -66,6 +76,7 @@ function readDraft(value: unknown): CaptureDraft {
     title: text,
     ...(ranges.length > 0 ? { inert: ranges } : {}),
     ...(typeof note === 'string' ? { note } : {}),
+    ...(list ? { picked: list } : {}),
     blocks: Array.isArray(blocks)
       ? blocks.filter(
           (block): block is CaptureBlock =>

@@ -47,9 +47,11 @@ import {
   normalizeListName,
   paragraphAfter,
   parseCapture,
+  parsePicked,
   taskLabel,
   type CaptureParse,
   type ListInfo,
+  type PickedList,
 } from '@flint/core/shorthand';
 import { atDefaultTime, formatLocalDateTime, fromDate, toDate } from '@flint/core/time';
 import { opKeys, planInverse, planText, taskFingerprint } from '@flint/core/agents';
@@ -234,11 +236,11 @@ export interface CaptureRequest {
   /** Pasted images waiting in app data (CAP-06), saved into `attachments/` with the task. */
   readonly attachments?: readonly { readonly file: string; readonly extension: string }[];
   /**
-   * SPACE-04 (D-189 Q2): the list picked in the `##` menu: when the `##` name is still that list's,
-   * the capture goes to it, even where another space has a list of that name (by name alone,
-   * Personal's wins).
+   * SPACE-04 (D-189 Q2), D-232: the list picked for `##`: while its `##` is the one that counts, the
+   * capture goes to it, whatever is in its name, and even where another space has a list of that
+   * name (by name alone, Personal's wins).
    */
-  readonly listId?: string;
+  readonly picked?: PickedList;
 }
 
 /** `text` as the note's last paragraph, in the note's own line endings (CAP-12). */
@@ -2408,11 +2410,16 @@ export class Workspace {
     /** M6: added in Today: pinned, at the top of Today or after `after` there. */
     today?: { readonly after?: string },
   ): Promise<ChangeOutcome | null> {
-    const parsed = parseCapture(change.text, {
-      now,
-      lists: this.shorthandLists(),
-      ...(change.chooseNewList && { chooseNewList: true }),
-    });
+    // SPACE-04, D-232: the list picked in the composer wins while its `##` counts.
+    const parsed = parsePicked(
+      change.text,
+      {
+        now,
+        lists: this.shorthandLists(),
+        ...(change.chooseNewList && { chooseNewList: true }),
+      },
+      change.picked ?? null,
+    );
     // D-45, D-88: an untitled task is fine when it has notes (pasted code, TASK-09).
     if (parsed.title.trim() === '' && parsed.body.trim() === '') return null;
     let target = list;
@@ -2429,11 +2436,7 @@ export class Workspace {
       target = await this.createList(parsed.target.name);
       created = true;
     } else if (parsed.target.kind === 'existing' || parsed.target.kind === 'close-match') {
-      // SPACE-04: the list picked in the composer's `##` menu wins while `##` still names it.
-      target =
-        this.chosenOr(change.listId, parsed.target.list.name) ??
-        this.find(parsed.target.list.id) ??
-        list;
+      target = this.find(parsed.target.list.id) ?? list;
     }
     // SPACE-07: a picture pasted in the composer was saved in the open list's space; sent by `##`
     // to another space's list, it goes along.
@@ -4254,11 +4257,11 @@ export class Workspace {
 
   /** Parses what was typed, as the popup's chips show it (CAP-04). */
   parse(request: CaptureRequest, now: Date): CaptureParse {
-    return parseCapture(request.text, {
-      now,
-      lists: this.listInfos(),
-      chooseNewList: request.chooseNewList,
-    });
+    return parsePicked(
+      request.text,
+      { now, lists: this.listInfos(), chooseNewList: request.chooseNewList },
+      request.picked ?? null,
+    );
   }
 
   /**
@@ -4438,18 +4441,6 @@ export class Workspace {
     return this.lists.find(({ entry }) => this.listId(entry) === id);
   }
 
-  /**
-   * SPACE-04 (D-189 Q2): the task list picked in a `##` menu (`listId`), when the `##` name still
-   * names it (the same name ignoring case and separators); otherwise none, and the name decides.
-   */
-  private chosenOr(listId: string | undefined, name: string): Loaded | undefined {
-    if (!listId) return undefined;
-    const chosen = this.find(listId);
-    if (!chosen || chosen.entry.mode === 'note' || chosen.file.readOnly) return undefined;
-    const its = chosen.entry.id === INBOX_ID ? 'Inbox' : chosen.entry.name;
-    return normalizeListName(its) === normalizeListName(name) ? chosen : undefined;
-  }
-
   private get inbox(): Loaded {
     const inbox = this.find(INBOX_ID);
     if (!inbox) throw new Error('the Flint folder has no Inbox');
@@ -4477,10 +4468,7 @@ export class Workspace {
       target = await this.createList(parsed.target.name);
       createdList = { path: target.entry.path, name: target.entry.name, taskId: id };
     } else if (parsed.target.kind === 'existing' || parsed.target.kind === 'close-match') {
-      target =
-        this.chosenOr(request.listId, parsed.target.list.name) ??
-        this.find(parsed.target.list.id) ??
-        this.inbox;
+      target = this.find(parsed.target.list.id) ?? this.inbox;
     } else {
       // Inbox; notes and unusable names never win a `##` token, so they land here too.
       target = this.inbox;

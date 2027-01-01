@@ -40,9 +40,11 @@ import {
   normalizeListName,
   paragraphAfter,
   parseCapture,
+  parsePicked,
   taskLabel,
   type CaptureParse,
   type ListInfo,
+  type Picked,
 } from '@flint/core/shorthand';
 import {
   atDefaultTime,
@@ -90,7 +92,6 @@ import {
   type TodayView,
   type TrashItem,
 } from './views';
-import { parsePicked, type Picked } from './picked';
 
 /**
  * The Flint folder on the phone (docs/04 §8, docs/05 §8, MOB-04 to MOB-06, MOB-10): every list and
@@ -1507,7 +1508,7 @@ export class Workspace {
 
   /** `picked`: what was chosen in the `##` menu; it wins while `##` still names it (SPACE-04). */
   parse(text: string, now: Date, picked: Picked | null = null): CaptureParse {
-    return parsePicked(text, now, this.listInfos(), picked);
+    return parsePicked(text, { now, lists: this.listInfos() }, picked);
   }
 
   /**

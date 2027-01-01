@@ -1,4 +1,5 @@
 import { titleLinks } from '@flint/core/markdown';
+import type { Picked } from '@flint/core/shorthand';
 import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
 import {
   Linking,
@@ -26,7 +27,6 @@ import { Handle, Word } from '../ui/EditBar';
 import { useSpot } from '../ui/spots';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
 import { Meta } from '../ui/TaskRow';
-import type { Picked } from '../workspace/picked';
 import { readEdit, startEdit, toSave, typed, type TitleEdit } from '../workspace/title-edit';
 import type { TaskRow } from '../workspace/views';
 
