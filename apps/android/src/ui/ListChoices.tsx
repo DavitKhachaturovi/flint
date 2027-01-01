@@ -4,6 +4,7 @@ import { type ReactElement } from 'react';
 import { appState } from '../app-state';
 import { useFlint } from '../flint';
 import { color } from '../theme';
+import type { Picked } from '../workspace/picked';
 import { moveTargets } from '../workspace/recent-lists';
 import { ChoiceRow } from './ChoiceRow';
 import { Icon } from './icons';
@@ -23,7 +24,7 @@ export function ListChoices(props: {
   /** The line with the chosen list in it. */
   readonly onLine: (line: string) => void;
   /** Which one it is: two spaces may each have one of that name (SPACE-04). */
-  readonly onPick: (listId: string | null) => void;
+  readonly onPick: (picked: Picked) => void;
   /** In a page rather than a sheet: as wide as the screen, its first choice this far in. */
   readonly lead?: number;
 }): ReactElement | null {
@@ -47,7 +48,7 @@ export function ListChoices(props: {
     !lists.some(({ name }) => listToken(name).toLowerCase() === wanted) &&
     workspace.nameProblem(typed) === null;
   const choose = (name: string, id: string | null): void => {
-    props.onPick(id);
+    props.onPick({ id, token: name });
     onLine(line.replace(LIST_TYPED, () => ` ##${name} `).trimStart());
   };
   if (lists.length === 0 && !fresh) return null;

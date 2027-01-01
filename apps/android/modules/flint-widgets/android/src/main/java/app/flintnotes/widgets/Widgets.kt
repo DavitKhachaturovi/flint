@@ -119,6 +119,9 @@ object Widgets {
   /** The write bar that is the window now (`QuickActivity`); 0: none, also after Flint was stopped. */
   @Volatile private var away = 0
 
+  val isBarAway
+    get() = away != 0
+
   /** Its place stays empty meanwhile, whatever else draws the widgets. */
   fun hideBar(context: Context, widget: Int, hidden: Boolean, seen: Uri? = null) =
     hidingBar(context, widget, hidden, seen)()

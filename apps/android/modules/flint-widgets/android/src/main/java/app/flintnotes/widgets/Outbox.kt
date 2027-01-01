@@ -64,6 +64,7 @@ object Outbox {
     list: String,
     pinned: Boolean,
     picked: String,
+    pickedAs: String,
   ): Boolean =
     save(
       context,
@@ -74,7 +75,8 @@ object Outbox {
             .put("text", text)
             .put("list", list)
             .put("pinned", pinned)
-            .put("picked", picked),
+            .put("picked", picked)
+            .put("pickedAs", pickedAs),
     )
 
   @Synchronized

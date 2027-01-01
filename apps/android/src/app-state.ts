@@ -1,6 +1,7 @@
 import type { LinkPattern } from '@flint/core/links';
 import { File, Paths } from 'expo-file-system';
 import type { Draft } from './workspace/drafts';
+import type { Picked } from './workspace/picked';
 import { usedList } from './workspace/recent-lists';
 import { openedPlace, type Place } from './workspace/recent-places';
 import type { Rung } from './workspace/reminder-plan';
@@ -33,7 +34,7 @@ export interface AppState {
   /** Files added to the draft, `attachments/…`. */
   readonly draftFiles?: readonly string[];
   /** The list picked for it in the `##` menu (SPACE-04). */
-  readonly draftList?: string | null;
+  readonly draftList?: Picked | null;
   /** The first-use screen was answered (MOB-12). */
   readonly started?: boolean;
   /** A row was swiped once: Inbox's hint about it is gone (MOB-05). */

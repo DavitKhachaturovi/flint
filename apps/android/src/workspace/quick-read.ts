@@ -1,5 +1,6 @@
 import { parseCapture, type CaptureParse } from '@flint/core/shorthand';
 import { spaceLetter } from '../spaces/words';
+import { pickedOf } from './picked';
 import { INBOX, type Workspace } from './workspace';
 
 /** What is in the small window (MOB-23), as Android's side asks about it. */
@@ -8,6 +9,8 @@ export interface QuickAsk {
   readonly note: boolean;
   /** The list picked in its menu: of two with one name, the one that is meant (SPACE-04). */
   readonly picked: string;
+  /** How its `##` was written; with no `picked`: "New list" was chosen. */
+  readonly pickedAs?: string;
   readonly locked: boolean;
 }
 
@@ -33,13 +36,13 @@ export interface QuickReading {
 }
 
 export function readQuick(flint: Workspace, ask: QuickAsk, now: Date): QuickReading {
-  const { text, note, picked, locked } = ask;
+  const { text, note, locked } = ask;
   const nothing = { text, priority: null, reminder: '', list: null, tokens: [] };
   // CAP-12: nothing in a note is shorthand.
   if (note) return nothing;
   const parsed = locked
     ? parseCapture(text, { now, lists: [] })
-    : flint.parse(text, now, picked === '' ? null : picked);
+    : flint.parse(text, now, pickedOf(ask.picked, ask.pickedAs));
   const { target } = parsed;
   const list = ((): QuickReading['list'] => {
     if (target.kind === 'new')

@@ -175,7 +175,7 @@ class QuickMenu(private val activity: Activity) {
         // (A number being typed into a wheel counts too.)
         hours.clearFocus()
         minutes.clearFocus()
-        val at = "%02d:%02d".format(hours.value, minutes.value * 5)
+        val at = "%02d:%02d".format(Locale.ROOT, hours.value, minutes.value * 5)
         onSet("@" + typed(days[chosen], chosen) + at)
       }
     }

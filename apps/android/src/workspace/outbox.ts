@@ -1,3 +1,4 @@
+import { pickedOf } from './picked';
 import { INBOX, type Workspace } from './workspace';
 
 /**
@@ -23,6 +24,8 @@ export type OutboxEntry = {
       readonly pinned: boolean;
       /** The list picked in the window's menu; its `##` is in the text (SPACE-04). */
       readonly picked?: string;
+      /** How that was written; with no `picked`: "New list" was chosen. */
+      readonly pickedAs?: string;
     }
   | { readonly kind: 'note'; readonly text: string }
 );
@@ -81,7 +84,7 @@ async function apply(flint: Workspace, outbox: Outbox, entry: OutboxEntry): Prom
   const list = flint.list(entry.list, at);
   const usable = list?.mode === 'tasks' && list.readOnly === null;
   const into = usable ? list.id : INBOX;
-  const picked = entry.picked === undefined || entry.picked === '' ? null : entry.picked;
+  const picked = pickedOf(entry.picked, entry.pickedAs);
   const { target } = flint.parse(entry.text, at, picked);
   const named = target.kind === 'existing' || target.kind === 'close-match' ? target.list.id : null;
   const closed = named !== null && flint.list(named, at)?.readOnly !== null;

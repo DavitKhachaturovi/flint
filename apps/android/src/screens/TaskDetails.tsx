@@ -26,6 +26,7 @@ import { Handle, Word } from '../ui/EditBar';
 import { useSpot } from '../ui/spots';
 import { ReorderCopy, ReorderRow, useReorder } from '../ui/reorder';
 import { Meta } from '../ui/TaskRow';
+import type { Picked } from '../workspace/picked';
 import { readEdit, startEdit, toSave, typed, type TitleEdit } from '../workspace/title-edit';
 import type { TaskRow } from '../workspace/views';
 
@@ -46,7 +47,7 @@ export function TaskDetails(props: {
   /** The title being edited, as written in the file (LIST-02); null while it isn't. */
   const [editing, setEditing] = useState<TitleEdit | null>(null);
   /** The list picked in the `##` menu (SPACE-04). */
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Picked | null>(null);
   const read = useMemo(
     () => editing && readEdit(editing, (text) => workspace.parse(text, now, picked)),
     [editing, now, picked, workspace],

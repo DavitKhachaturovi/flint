@@ -90,6 +90,7 @@ import {
   type TodayView,
   type TrashItem,
 } from './views';
+import { parsePicked, type Picked } from './picked';
 
 /**
  * The Flint folder on the phone (docs/04 §8, docs/05 §8, MOB-04 to MOB-06, MOB-10): every list and
@@ -981,7 +982,7 @@ export class Workspace {
     key: string,
     text: string,
     now: Date,
-    picked: string | null = null,
+    picked: Picked | null = null,
   ): Promise<Done | null> {
     return this.run(async () => {
       const at = this.taskAt(key);
@@ -1504,12 +1505,9 @@ export class Workspace {
     return infos.sort((a, b) => Number(b.id === INBOX) - Number(a.id === INBOX));
   }
 
-  /** `picked`: the list chosen in the `##` menu; it wins while `##` still names it (SPACE-04). */
-  parse(text: string, now: Date, picked: string | null = null): CaptureParse {
-    const lists = this.listInfos();
-    // (Of several lists with one name, the first is meant: the one picked, else your own.)
-    if (picked !== null) lists.sort((a, b) => Number(b.id === picked) - Number(a.id === picked));
-    return parseCapture(text, { now, lists });
+  /** `picked`: what was chosen in the `##` menu; it wins while `##` still names it (SPACE-04). */
+  parse(text: string, now: Date, picked: Picked | null = null): CaptureParse {
+    return parsePicked(text, now, this.listInfos(), picked);
   }
 
   /**
@@ -1524,7 +1522,7 @@ export class Workspace {
     links: readonly string[] = [],
     notes = '',
     pinned = false,
-    picked: string | null = null,
+    picked: Picked | null = null,
     given: string | null = null,
   ): Promise<Done | null> {
     return this.run(async () => {

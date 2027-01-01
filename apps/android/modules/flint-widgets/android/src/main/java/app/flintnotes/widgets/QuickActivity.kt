@@ -76,6 +76,12 @@ class QuickActivity : Activity(), QuickReader.Window {
   private var name = ""
   private var pinned = false
   private var picked = ""
+  /** How its `##` was written; with no `picked`: "New list" was chosen. */
+  private var pickedAs = ""
+  /** The phone was locked as it opened: an older draft waits, unseen, and must not be lost. */
+  private var withheld = false
+  /** Open over the lock screen, as it was allowed to. */
+  private var overLock = false
   private var locked = false
   private var over = false
   /** It was on screen: before that, Android may stop it while the phone wakes or is unlocked. */
@@ -95,16 +101,14 @@ class QuickActivity : Activity(), QuickReader.Window {
     }
     locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
     // (The manifest says yes. Opened on an unlocked phone it may show a draft or a list: never there.)
-    val overLock = locked && Quick.mayWriteLocked(this)
+    overLock = locked && Quick.mayWriteLocked(this)
     setShowWhenLocked(overLock)
     if (locked) setTurnScreenOn(true)
-    if (locked && !overLock)
-      unlock {
-        if (field.text.isBlank()) {
-          take(intent)
-          restore()
-        }
-      }
+    // It was being closed as Android stopped it: its text is saved or kept already.
+    if (state?.getBoolean("over") == true) {
+      over = true
+      return finishAndRemoveTask()
+    }
     window.setDecorFitsSystemWindows(false)
     window.isNavigationBarContrastEnforced = false
     window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -150,9 +154,12 @@ class QuickActivity : Activity(), QuickReader.Window {
     if (state == null) restore()
     else {
       picked = state.getString("picked", "")
+      pickedAs = state.getString("pickedAs", "")
+      withheld = state.getBoolean("withheld")
       write(state.getBoolean("note"))
     }
     enter(again = state != null)
+    if (locked && !overLock) unlock()
     QuickReader.open(this, scope, this)
   }
 
@@ -173,6 +180,9 @@ class QuickActivity : Activity(), QuickReader.Window {
     super.onSaveInstanceState(state)
     state.putBoolean("note", note)
     state.putString("picked", picked)
+    state.putString("pickedAs", pickedAs)
+    state.putBoolean("withheld", withheld)
+    state.putBoolean("over", over)
   }
 
   override fun onDestroy() {
@@ -182,17 +192,43 @@ class QuickActivity : Activity(), QuickReader.Window {
     super.onDestroy()
   }
 
-  private fun unlock(then: () -> Unit) =
+  private fun isLocked() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+  private fun unlock() =
     getSystemService(KeyguardManager::class.java)
       .requestDismissKeyguard(
         this,
         object : KeyguardManager.KeyguardDismissCallback() {
-          override fun onDismissSucceeded() {
-            locked = false
-            then()
+          override fun onDismissSucceeded() = unlocked()
+
+          // (There was nothing to unlock any more.)
+          override fun onDismissError() = if (isLocked()) onDismissCancelled() else unlocked()
+
+          override fun onDismissCancelled() {
+            // Where nothing may be written without it, there is nothing more to do.
+            if (!overLock && locked && !over) {
+              over = true
+              finishAndRemoveTask()
+            }
           }
         },
       )
+
+  /** Here, or in another way: with a finger on the button, or by a watch. */
+  private fun unlocked() {
+    if (!locked || over) return
+    locked = false
+    setShowWhenLocked(false)
+    if (!overLock && field.text.isBlank()) {
+      take(intent)
+      restore()
+    }
+    readChoices()
+    shownMenu = ""
+    if (open != null) drawMenu()
+    say()
+    ask()
+  }
 
   /** From the app list or a phone's button (the alias) it says nothing more, whoever sent it. */
   private fun take(intent: Intent) {
@@ -252,6 +288,7 @@ class QuickActivity : Activity(), QuickReader.Window {
         .put("text", field.text.toString())
         .put("note", note)
         .put("picked", picked)
+        .put("pickedAs", pickedAs)
         .put("locked", locked),
     )
 
@@ -286,6 +323,7 @@ class QuickActivity : Activity(), QuickReader.Window {
     }
     if (field.text.isBlank()) {
       picked = ""
+      pickedAs = ""
       reading = null
       say()
     }
@@ -391,21 +429,24 @@ class QuickActivity : Activity(), QuickReader.Window {
   }
 
   /** As the app's pickers do (CAP-11): the shorthand typing would give; null only takes it away. */
-  private fun put(kind: String, sign: String?) {
+  private fun put(kind: String, sign: String?, byTyping: Boolean) {
     val text = field.text.toString()
     var line = text.substringBefore('\n')
     val rest = text.substring(line.length)
     val half = half()
     val tokens = current()?.optJSONArray("tokens")
+    val own = "##$pickedAs"
     if (tokens != null)
       (0 until tokens.length())
         .map(tokens::getJSONObject)
         .filter { it.getString("kind") == kind && it.getInt("end") <= line.length }
         .sortedByDescending { it.getInt("start") }
         .forEach { line = line.without(it.getInt("start"), it.getInt("end")) }
+    else if (kind == LIST && pickedAs != "" && own in line)
+      line = line.lastIndexOf(own).let { line.without(it, it + own.length) }
     else SIGNS[kind]?.find(line)?.let { line = line.without(it.range.first, it.range.last + 1) }
-    // What was only begun (`##`, `@to`) goes as well.
-    if (half?.first == kind) line = line.replace(HALVES.getValue(kind), "")
+    // What was only begun (`##`, `@to`) goes as well; a word with a sign before it (`@alex`) stays.
+    if (half?.first == kind && (byTyping || kind == LIST || half.second == "")) line = line.replace(HALVES.getValue(kind), "")
     if (sign != null) line = if (line.isBlank()) "$sign " else "${line.trimEnd()} $sign "
     field.setText(line + rest)
     field.setSelection(line.length)
@@ -421,6 +462,8 @@ class QuickActivity : Activity(), QuickReader.Window {
   private var open: String? = null
   /** It came by typing its sign, and goes with it. */
   private var typed = false
+  /** It came by typing, and what was typed gives way to the choice; also in the time it leads to. */
+  private var begun = false
   /** Closed by hand: it stays away until another sign is typed. */
   private var away = ""
   private var shownMenu = ""
@@ -428,6 +471,7 @@ class QuickActivity : Activity(), QuickReader.Window {
   private fun showMenu(kind: String) {
     if (kind == LIST) readChoices()
     typed = false
+    begun = false
     open = kind
     drawMenu()
     say()
@@ -455,11 +499,12 @@ class QuickActivity : Activity(), QuickReader.Window {
     val half = half()
     if (half == null) away = ""
     val kind = half?.first
-    if (kind != null && away != kind && !isWord(half)) {
+    if (kind != null && away != kind && away != ANY && !isWord(half)) {
       if (open != kind || !typed) {
         if (kind == LIST) readChoices()
         open = kind
         typed = true
+        begun = true
         say()
       }
     } else if (typed) return hideMenu()
@@ -505,8 +550,16 @@ class QuickActivity : Activity(), QuickReader.Window {
   }
 
   private fun pick(kind: String, sign: String?) {
+    val byTyping = begun
     hideMenu()
-    put(kind, sign)
+    put(kind, sign, byTyping)
+  }
+
+  /** Which list its `##` is, now that it is in the text. */
+  private fun means(id: String, token: String) {
+    picked = id
+    pickedAs = token
+    ask()
   }
 
   private fun priorities(half: String?, said: JSONObject?) {
@@ -525,7 +578,10 @@ class QuickActivity : Activity(), QuickReader.Window {
     rows.addView(parts.line())
     rows.addView(
       parts.row(parts.icon(R.drawable.flint_i_close), label, "", false) {
-        if (kind == LIST) picked = ""
+        if (kind == LIST) {
+          picked = ""
+          pickedAs = ""
+        }
         pick(kind, null)
       },
     )
@@ -541,12 +597,7 @@ class QuickActivity : Activity(), QuickReader.Window {
       )
       rows.addView(
         parts.row(parts.icon(R.drawable.flint_i_lock), "Unlock to see them", "", false) {
-          unlock {
-            readChoices()
-            shownMenu = ""
-            drawMenu()
-            ask()
-          }
+          unlock()
         },
       )
       return
@@ -580,8 +631,9 @@ class QuickActivity : Activity(), QuickReader.Window {
           list.getInt("open").toString(),
           best,
         ) {
-          picked = list.getString("id")
-          pick(LIST, "##" + list.getString("token"))
+          val token = list.getString("token")
+          pick(LIST, "##$token")
+          means(list.getString("id"), token)
         },
       )
     }
@@ -589,8 +641,8 @@ class QuickActivity : Activity(), QuickReader.Window {
       if (found.isNotEmpty()) rows.addView(parts.line())
       rows.addView(
         parts.row(parts.icon(R.drawable.flint_i_plus), "New list $half", "", found.isEmpty()) {
-          picked = ""
           pick(LIST, "##$half")
+          means("", half.orEmpty())
         },
       )
     }
@@ -635,7 +687,7 @@ class QuickActivity : Activity(), QuickReader.Window {
   private fun save() {
     val text = field.text.toString()
     if (over || text.isBlank()) return
-    if (!Outbox.write(this, text, note, list, pinned, picked)) {
+    if (!Outbox.write(this, text, note, list, pinned, picked, pickedAs)) {
       Toast.makeText(this, "That couldn’t be saved. The phone may be full.", Toast.LENGTH_LONG).show()
       return
     }
@@ -657,40 +709,61 @@ class QuickActivity : Activity(), QuickReader.Window {
 
   private fun keep() {
     val text = field.text.toString()
-    if (locked && text.isBlank()) return
-    // One written before that this window couldn't show stays, above this one.
-    val before = if (locked) prefs.getString(DRAFT, "") ?: "" else ""
+    if (withheld && text.isBlank()) return
+    // One written before that this window didn't show stays, above this one.
+    val before = if (withheld) draft() else ""
     val both = listOf(before, text).filter { it.isNotBlank() }.joinToString("\n")
     prefs.edit(commit = true) {
       putString(DRAFT, both)
-      putBoolean(DRAFT_NOTE, note)
+      putBoolean(DRAFT_NOTE, if (before != "") prefs.getBoolean(DRAFT_NOTE, false) else note)
+      // (What was picked belongs to the first line.)
+      if (before == "") {
+        putString(DRAFT_PICKED, picked)
+        putString(DRAFT_AS, pickedAs)
+      }
       putLong(DRAFT_AT, System.currentTimeMillis())
     }
   }
 
+  /** What was begun and not saved, for a day. */
+  private fun draft(): String {
+    val fresh = System.currentTimeMillis() - prefs.getLong(DRAFT_AT, 0) < 24 * 60 * 60_000L
+    return if (fresh) prefs.getString(DRAFT, "") ?: "" else ""
+  }
+
   private fun restore() {
     // Not on the lock screen: anyone could read it there.
+    withheld = locked
     if (locked) return
-    val text = prefs.getString(DRAFT, "") ?: ""
-    val fresh = System.currentTimeMillis() - prefs.getLong(DRAFT_AT, 0) < 24 * 60 * 60_000L
-    prefs.edit(commit = true) { remove(DRAFT) }
-    if (text.isBlank() || !fresh) return
+    val text = draft()
+    val mine = prefs.getString(DRAFT_PICKED, "") ?: ""
+    val mineAs = prefs.getString(DRAFT_AS, "") ?: ""
+    prefs.edit(commit = true) {
+      for (key in listOf(DRAFT, DRAFT_PICKED, DRAFT_AS)) remove(key)
+    }
+    if (text.isBlank()) return
     // Its menus stay closed: nothing is being typed.
     away = ANY
     field.setText(text)
     field.setSelection(text.length)
+    means(mine, mineAs)
     if (prefs.getBoolean(DRAFT_NOTE, false)) write(true)
   }
 
   override fun onWindowFocusChanged(focus: Boolean) {
     super.onWindowFocusChanged(focus)
-    if (focus) seen = true
+    if (!focus) return
+    seen = true
+    if (locked && !isLocked()) unlocked()
   }
 
   override fun onStop() {
     super.onStop()
     showBar()
-    if (over || !seen || isChangingConfigurations) return
+    if (isChangingConfigurations) return
+    // (Nobody sees the rest of its movement.)
+    if (over) return finishAndRemoveTask()
+    if (!seen) return
     // Another app, or the screen went off.
     over = true
     keep()
@@ -716,8 +789,10 @@ class QuickActivity : Activity(), QuickReader.Window {
 
   /** What of the bar was tapped tells where all of it is: the note's button ends 54 from its right. */
   private fun barOf(intent: Intent): RectF? {
+    // (Another app may only say that it is to open.)
+    val own = intent.component?.className == QuickActivity::class.java.name
     val widget = intent.getIntExtra("bar", 0)
-    if (locked || widget == 0) return null
+    if (locked || !own || widget == 0) return null
     val tapped = intent.sourceBounds ?: return null
     if (tapped.isEmpty) return null
     // Android gives where it is as drawn, but how large it is as if it weren't drawn smaller.
@@ -789,6 +864,7 @@ class QuickActivity : Activity(), QuickReader.Window {
         else slot.animate().alpha(0f).setDuration(SHORT).start()
       }
     val hide = Widgets.hidingBar(this, hidden, true, gone)
+    BarBack.expect(this)
     val early = started
     started = true
     if (early) hide()
@@ -803,7 +879,6 @@ class QuickActivity : Activity(), QuickReader.Window {
       root.viewTreeObserver.registerFrameCommitCallback {
         root.post {
           if (over) return@post
-          BarBack.expect(this)
           scrim.animate().alpha(1f).setDuration(MOVE).start()
           grow(1f) {}
         }
@@ -982,6 +1057,8 @@ class QuickActivity : Activity(), QuickReader.Window {
     const val DRAFT = "draft"
     const val DRAFT_NOTE = "draft-note"
     const val DRAFT_AT = "draft-at"
+    const val DRAFT_PICKED = "draft-picked"
+    const val DRAFT_AS = "draft-picked-as"
     const val KEYBOARD = "keyboard-height"
 
     /** The chips' line in flint_quick.xml, its padding too. */
