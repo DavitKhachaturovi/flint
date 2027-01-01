@@ -1523,3 +1523,12 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 |---|---|---|---|
 | 1 | A picked list is meant, whatever is in its name: popup, composer and mini; the `##` menu, the close-match card, the # button | CAP-05, CAP-11, SPACE-04 · Built | 02, D-232, `picked.test.ts`, `list-names.spec.ts` |
 | 2 | "New list" makes the list it names; a kept draft remembers what was picked | CAP-05, CAP-08 · Built | 02, D-232, `workspace.test.ts`, `list-names.spec.ts` |
+
+## After 1.16.0 and Android 1.6.0: the walkthrough anew (D-233)
+
+| # | Item | ID · status | Where |
+|---|---|---|---|
+| 1 | Five steps, each moving on when it is done; a time typed in step 3 doesn't skip step 4 | APP-10 · Built | 02, D-233, `onboarding.spec.ts` |
+| 2 | Six choices at their real places, ticked once seen; Esc goes back | APP-10, APP-13 · Built | 02, D-233, `onboarding.spec.ts` |
+| 3 | A choice's button starts the real thing, nothing dimmed; a small card to go on | APP-10 · Built | 02, D-233, `onboarding.spec.ts` |
+| 4 | Get started in the phone's Inbox: four points that tick themselves, one line with tasks, gone for good; only on a new phone | MOB-12 · Built | 02, mockup 30, `guide.test.ts` |

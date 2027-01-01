@@ -134,6 +134,15 @@ const SCREENS = {
     selector: '#phone',
     states: ['typed', 'priority', 'lists', 'reminder', 'time', 'note', 'locked'],
   },
+  // APP-10: the walkthrough's page to choose from, and two of its steps.
+  29: {
+    file: '29-walkthrough',
+    width: 1440,
+    height: 1000,
+    states: ['A-short', 'A-mini', 'A-hub'],
+  },
+  // MOB-12: Get started on the phone.
+  30: { file: '30-android-get-started', width: 1440, height: 1000, fullPage: true },
 };
 
 const args = process.argv.slice(2);
@@ -160,7 +169,9 @@ try {
       // Let entry animations (≤ 150 ms, docs/09 §9) finish.
       await page.waitForTimeout(400);
       const path = join(out, `${screen.file}${state ? `-${state}` : ''}.png`);
-      await (screen.selector ? page.locator(screen.selector) : page).screenshot({ path });
+      await (screen.selector
+        ? page.locator(screen.selector).screenshot({ path })
+        : page.screenshot({ path, fullPage: screen.fullPage === true }));
       console.log(`rendered ${path}`);
     }
     await page.close();

@@ -2,6 +2,10 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
+## 0f. The walkthrough anew: built, not released (1 Jan 2027)
+
+D-233 (APP-10, MOB-12, mockups 29 and 30), on `next` for the desktop version after 1.16.0 and the phone's after 1.6.0. The next desktop version's What's new also needs D-232 (lists like `R&D` after `##`). Then Google Play (D-226).
+
 ## 0e. Home screen widgets and quick capture on the phone: Flint for Android 1.6.0, released (1 Jan 2027)
 
 D-230 (MOB-22, MOB-23, mockups 26 and 28), in Flint for Android 1.6.0 (phone only; the desktop stays at 1.16.0; `eeff9d4`, tag `android-v1.6.0`; the published file was checked). Tried on the emulator (Android 17): all five widgets, ticking with Flint stopped, a tick taken back, tasks opened after Android had stopped Flint, writing over the lock screen with the switch on and off, the tile, hidden texts, midnight; then the writing window with chips and menus, which the write bar moves down into, and the fixes of its review. Tried by Davit on a Samsung (One UI 9): the widgets, the bar's movement, the side button's list, the tile on the locked phone. Samsung asks for an unlock at the side button and the lock screen's corners, and no app can change that. **Not tried:** a tick on two devices with a real account. **Lists like `R&D` with `##` on the desktop:** fixed on `next` (D-232), not released. The privacy page says what widgets and the lock screen show. **Next:** Google Play (D-226).
