@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The writing window, working — Flint mockup (Proposed)</title>
+<link href="../tokens.css" rel="stylesheet">
+<style>
+@font-face{font-family:'Onest';src:url('../../../apps/desktop/src/renderer/fonts/Onest-Variable.woff2') format('woff2');font-weight:100 900}
+@font-face{font-family:'Geist Mono';src:url('../../../apps/desktop/src/renderer/fonts/GeistMono-Variable.woff2') format('woff2');font-weight:100 900}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+:root{--ms:1;--go:cubic-bezier(.2,.9,.3,1)}
+body{margin:0;min-height:100vh;display:flex;justify-content:center;gap:44px;padding:28px;background:#070708;font-family:var(--fl-font-ui);color:var(--fl-text-primary)}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+#phone{position:relative;flex:0 0 360px;height:780px;overflow:hidden;border-radius:34px;user-select:none;background:radial-gradient(120% 90% at 15% 0%,#3b4250 0%,#262b35 45%,#171a20 100%);box-shadow:0 0 0 1px var(--fl-edge-float),0 0 0 9px #0c0d0f,0 0 0 10px var(--fl-edge-card)}
+.phoneui{font-family:Roboto,system-ui,sans-serif}
+.home,.lock{position:absolute;inset:0;transition:opacity calc(200ms*var(--ms))}
+.w{position:absolute;left:14px;right:14px;border-radius:26px;background:var(--fl-ground-card);box-shadow:inset 0 0 0 1px var(--fl-edge-float);overflow:hidden;transition:top calc(260ms*var(--ms)) var(--go),height calc(260ms*var(--ms)) var(--go)}
+.hd{display:flex;align-items:center;height:52px;padding:0 8px 0 18px;font-size:16px;font-weight:500;color:#fff}.hd em{font-style:normal;font-weight:400;font-size:14px;color:var(--fl-text-muted);margin-left:8px}
+.add{margin-left:auto;width:36px;height:36px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:var(--fl-strong-bg);color:var(--fl-strong-fg)}
+.t{position:relative;display:flex;align-items:center;gap:13px;height:54px;padding:0 14px 0 18px;font-size:15px;color:var(--fl-text-body)}.t+.t{border-top:1px solid var(--fl-edge-divider)}
+.t.new{animation:come calc(320ms*var(--ms)) var(--go)}@keyframes come{from{opacity:0;transform:translateY(-10px)}}
+.t .box{width:24px;height:24px;border-radius:8px;border:1.5px solid var(--fl-checkbox-border);flex:0 0 auto}
+.t .n{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.t small{display:flex;align-items:center;gap:5px;margin-top:3px;font-size:12.5px;color:var(--fl-text-muted)}.t small svg{width:12px;height:12px}
+.t .p{position:absolute;left:5px;top:13px;bottom:13px;border-radius:2px}
+.high{width:4px;background:#fff}.medium{width:3px;background:var(--fl-accent)}.low{width:2px;background:var(--fl-pri-low-color)}
+.bar{position:absolute;left:14px;right:14px;height:60px;border-radius:30px;display:flex;align-items:center;padding-right:7px;background:var(--fl-ground-card);box-shadow:inset 0 0 0 1px var(--fl-edge-float);font-size:16px;color:var(--fl-text-muted)}
+.bar .ask{flex:1;height:100%;padding-left:20px;cursor:text}.bar .ib{width:42px;height:48px;display:flex;align-items:center;justify-content:center;color:var(--fl-text-secondary)}.bar .pl{width:44px;height:44px;border-radius:22px;display:flex;align-items:center;justify-content:center;background:var(--fl-strong-bg);color:var(--fl-strong-fg)}
+.dock{position:absolute;left:0;right:0;bottom:26px;display:flex;justify-content:space-around;padding:0 18px}.dock i{width:54px;height:54px;border-radius:17px;background:rgba(255,255,255,.13)}.dock img{width:54px;height:54px;border-radius:17px}
+.lock{text-align:center;padding-top:100px;opacity:0;pointer-events:none}.lock b{display:block;font-size:76px;font-weight:300;letter-spacing:-.02em;line-height:1}.lock span{display:block;margin-top:12px;color:#d6d9de}
+.status{position:absolute;left:22px;right:22px;top:12px;display:flex;justify-content:space-between;font-size:13px;color:#e8eaee}
+#scrim{position:absolute;inset:0;background:rgba(5,6,7,.55);opacity:0;pointer-events:none;transition:opacity calc(240ms*var(--ms))}
+.open #scrim{opacity:1;pointer-events:auto}
+/* The window: the bar itself, until it is open. */
+#win{position:absolute;left:14px;right:14px;overflow:hidden;visibility:hidden;border-radius:30px;background:var(--fl-ground-card);box-shadow:0 0 0 1px var(--fl-edge-float),0 12px 36px rgba(0,0,0,.5);transition:bottom calc(300ms*var(--ms)) var(--go),height calc(260ms*var(--ms)) var(--go),border-radius calc(260ms*var(--ms)),background calc(200ms*var(--ms)),opacity calc(180ms*var(--ms)),left calc(260ms*var(--ms)),right calc(260ms*var(--ms))}
+.open #win{left:12px;right:12px;border-radius:24px;background:var(--fl-ground-float)}
+#win.quick{transition-duration:calc(150ms*var(--ms))}
+#was{position:absolute;inset:0 0 auto 0;height:60px;transition:opacity calc(140ms*var(--ms))}#was .bar{left:0;right:0;top:0;background:none;box-shadow:none}.open #was{opacity:0;pointer-events:none}
+#in{position:absolute;left:0;right:0;bottom:0;opacity:0;transition:opacity calc(200ms*var(--ms)) calc(70ms*var(--ms))}.open #in{opacity:1}
+#chips{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding:14px 14px 0 16px}#chips:empty{display:none}
+.chip{display:flex;align-items:center;gap:7px;height:32px;padding:0 11px;border-radius:9px;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-chip);font-size:13px;white-space:nowrap;flex:0 0 auto;animation:pop calc(150ms*var(--ms)) ease-out}.chip svg{width:13px;height:13px}.chip i{height:14px;border-radius:2px}@keyframes pop{from{opacity:0;transform:scale(.92)}}
+.mm{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:5px;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-float);font:600 9.5px var(--fl-font-ui);color:#fff;flex:0 0 auto}
+.write{display:flex;align-items:flex-start;gap:6px;padding:14px 10px 0 18px}
+textarea{flex:1;min-width:0;height:26px;max-height:52px;padding:0;border:0;outline:0;resize:none;overflow-y:auto;scrollbar-width:none;background:none;font:400 20px/26px var(--fl-font-ui);color:#fff;caret-color:var(--fl-accent)}textarea::placeholder{color:var(--fl-text-faint)}textarea::selection{background:var(--fl-selection)}
+.b{width:44px;height:44px;border-radius:11px;display:flex;align-items:center;justify-content:center;color:var(--fl-text-secondary);flex:0 0 auto;transition:background calc(120ms*var(--ms)),color calc(120ms*var(--ms))}
+.b.set{color:#fff}.b.set svg{fill:rgba(255,255,255,.22)}.b.on{background:#26282C;color:#fff}.b.sw{width:40px;height:40px;margin:-7px 0}
+.foot{display:flex;align-items:center;padding:10px 12px 12px 10px}.tools{display:flex;transition:opacity calc(150ms*var(--ms))}.note .tools{display:none}
+#to{flex:1;min-width:0;padding:0 12px 0 8px;text-align:right;font-size:13px;color:var(--fl-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.note #to{text-align:left}
+#send{width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:var(--fl-strong-bg);color:var(--fl-strong-fg);transition:opacity calc(120ms*var(--ms))}#send.no{opacity:.45}#send svg{stroke-width:2.2}
+/* Menus */
+#menu{position:absolute;width:252px;padding:7px;border-radius:18px;background:var(--fl-ground-float);box-shadow:0 0 0 1px var(--fl-edge-float),0 18px 44px rgba(0,0,0,.65);opacity:0;transform:translateY(8px) scale(.97);transform-origin:20% 100%;pointer-events:none;transition:opacity calc(140ms*var(--ms)),transform calc(160ms*var(--ms)) var(--go),left calc(160ms*var(--ms)) var(--go),bottom calc(150ms*var(--ms)) var(--go);overflow-y:auto;scrollbar-width:none}
+#menu.show{opacity:1;transform:none;pointer-events:auto}
+#menu .r{display:flex;align-items:center;gap:11px;width:100%;height:46px;padding:0 12px;border-radius:12px;font-size:14.5px;color:var(--fl-text-body)}#menu .r:hover{background:var(--fl-ground-tile)}#menu .r.best{background:var(--fl-ground-tile);color:#fff}
+#menu .r em{margin-left:auto;font-style:normal;font-size:12.5px;color:var(--fl-text-muted)}#menu .r svg{width:16px;height:16px;color:var(--fl-text-secondary)}#menu .r i{height:16px;border-radius:2px}#menu .ic{width:16px;display:flex;justify-content:center;flex:0 0 auto}
+#menu hr{height:1px;margin:5px 10px;border:0;background:var(--fl-edge-divider)}#menu p{margin:6px 12px 8px;font-size:12.5px;line-height:1.4;color:var(--fl-text-muted)}
+.days{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:5px}.days button{height:34px;padding:0 12px;border-radius:10px;font-size:13px;white-space:nowrap;color:var(--fl-text-secondary);box-shadow:inset 0 0 0 1px var(--fl-edge-chip)}.days .on{background:var(--fl-strong-bg);color:var(--fl-strong-fg);box-shadow:none}
+.wheels{position:relative;display:flex;justify-content:center;gap:6px;height:132px;margin:6px 0}.wheels:before{content:'';position:absolute;left:34px;right:34px;top:44px;height:44px;border-radius:12px;background:var(--fl-ground-tile)}
+.wheel{position:relative;width:70px;height:132px;overflow-y:scroll;scroll-snap-type:y mandatory;scrollbar-width:none;padding:44px 0;-webkit-mask:linear-gradient(transparent,#000 40%,#000 60%,transparent);mask:linear-gradient(transparent,#000 40%,#000 60%,transparent)}.wheel div{height:44px;display:flex;align-items:center;justify-content:center;scroll-snap-align:center;font:22px var(--fl-font-mono);cursor:pointer}
+.setb{display:flex;align-items:center;justify-content:center;width:calc(100% - 10px);height:44px;margin:4px 5px 5px;border-radius:12px;background:var(--fl-strong-bg);color:var(--fl-strong-fg);font-size:14.5px;font-weight:600}
+/* Keyboard */
+#keys{position:absolute;left:0;right:0;bottom:0;height:252px;padding:9px 4px 22px;background:#1c1e22;display:flex;flex-direction:column;gap:8px;transform:translateY(100%);transition:transform calc(260ms*var(--ms)) var(--go)}.open #keys{transform:none}
+#keys div{flex:1;display:flex;gap:5px;justify-content:center}#keys button{width:30.500px;border-radius:7px;background:#34373d;display:flex;align-items:center;justify-content:center;font:17px Roboto,system-ui,sans-serif;color:#e8eaee}#keys button:active{background:#50545c}#keys .f{width:45px;background:#282b30;font-size:13px}#keys .x{width:150px}#keys svg{width:18px;height:18px}
+#toast{position:absolute;left:50%;bottom:118px;transform:translate(-50%,12px);padding:11px 17px;border-radius:22px;background:#2b2e34;font-size:13.5px;white-space:nowrap;opacity:0;pointer-events:none;transition:all calc(200ms*var(--ms))}#toast.show{opacity:1;transform:translate(-50%,0)}
+/* Beside the phone */
+aside{width:420px;padding-top:6px}aside h1{margin:0;font-size:21px;font-weight:600}aside p{margin:8px 0 18px;font-size:13.5px;line-height:1.55;color:var(--fl-text-muted)}aside h2{margin:20px 0 9px;font-size:12px;font-weight:500;letter-spacing:.07em;text-transform:uppercase;color:var(--fl-text-muted)}
+.ctl{display:flex;flex-wrap:wrap;gap:8px}.ctl button{height:38px;padding:0 14px;border-radius:10px;font-size:13.5px;background:var(--fl-ground-tile);box-shadow:inset 0 0 0 1px var(--fl-edge-float)}.ctl button:hover{background:#26282C}.ctl .on{background:var(--fl-strong-bg);color:var(--fl-strong-fg)}
+aside ul{margin:0;padding:0;list-style:none;font-size:13.5px;line-height:1.5;color:var(--fl-text-secondary)}aside li{padding:5px 0}aside code{padding:2px 7px;border-radius:7px;background:var(--fl-ground-tile);font:12.5px var(--fl-font-mono);color:#fff;cursor:pointer}
+#saved{min-height:58px;padding:13px 16px;border-radius:14px;background:var(--fl-ground-card);box-shadow:0 0 0 1px var(--fl-edge-card);font-size:13.5px;line-height:1.5;color:var(--fl-text-secondary)}#saved b{color:#fff;font-weight:500}
+@media(max-width:860px){body{flex-direction:column;align-items:center;padding:16px 0}aside{width:360px}}
+</style>
+</head>
+<body>
+<div id="phone">
+  <div class="home phoneui" id="home"></div>
+  <div class="lock phoneui" id="lock"><b>14:20</b><span>Friday 1 January</span></div>
+  <div class="status phoneui"><span>14:20</span><span>82 %</span></div>
+  <div id="scrim"></div>
+  <div id="win"><div id="was" class="phoneui"></div><div id="in"><div id="chips"></div><div class="write"><textarea id="text" rows="1" spellcheck="false" aria-label="What needs doing?"></textarea><button class="b sw" id="sw"></button></div><div class="foot"><div class="tools"><button class="b" id="flag" aria-label="Priority"></button><button class="b" id="hash" aria-label="List"></button><button class="b" id="bell" aria-label="Reminder"></button></div><span id="to"></span><button id="send" aria-label="Save"></button></div></div></div>
+  <div id="keys"></div>
+  <div id="menu"></div>
+  <div id="toast" class="phoneui"></div>
+</div>
+<aside>
+  <h1>The writing window, working</h1>
+  <p>D-230, MOB-23 (Proposed): 2 · it moves to the keyboard, E’s menus, B’s chips, D’s Task and Note switch. Click the phone, or type on your own keyboard. Your words are read by Flint’s own code. It is always Friday 1 January, 14:20.</p>
+  <h2>Open it</h2>
+  <div class="ctl"><button id="c-bar">Tap the write bar</button><button id="c-side">Press the side button</button><button id="c-back">Back</button></div>
+  <h2>Try it with</h2>
+  <div class="ctl" id="c-set"><button data-k="locked">Locked phone</button><button data-k="low">Write bar low</button><button data-k="slow">Slow motion</button></div>
+  <h2>Things to type (a click types them)</h2>
+  <ul>
+    <li><code>Lemons !h ##groceries @15:00</code></li>
+    <li><code>Call the bank @tomorrow 9</code></li>
+    <li><code>Two litres of white ##paint</code> makes a new list</li>
+    <li><code>!</code> or <code>@</code> or <code>##</code> alone opens its menu</li>
+    <li><code>Ask Alex whether the new lamp fits in the hall and whether the lift is big enough</code> to see it scroll</li>
+  </ul>
+  <h2>What Flint saved</h2>
+  <div id="saved">Nothing yet.</div>
+</aside>
+<!-- Flint's own shorthand reader (packages/core/src/shorthand), bundled by Vite on 1 Jan 2027. -->
+<script>(function(){function e(e){return e.normalize(`NFC`).toLowerCase().replace(/[\s_-]+/g,``)}function t(e){return e.trim().replace(/\s+/g,`-`)}var n=/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(\..*)?$/i;function r(e){return e.length>0&&e.length<=200&&!/[<>:"/\\|?*]/.test(e)&&![...e].some(e=>e.charCodeAt(0)<32)&&!/[. ]$/.test(e)&&!n.test(e)}function i(e,t){let n=e.length+1,r=t.length+1,i=Array(n*r).fill(0),a=(e,t)=>i[e*r+t]??0;for(let e=0;e<n;e++)i[e*r]=e;for(let e=0;e<r;e++)i[e]=e;for(let o=1;o<n;o++)for(let n=1;n<r;n++){let s=e[o-1]===t[n-1]?0:1,c=Math.min(a(o-1,n)+1,a(o,n-1)+1,a(o-1,n-1)+s);o>1&&n>1&&e[o-1]===t[n-2]&&e[o-2]===t[n-1]&&(c=Math.min(c,a(o-2,n-2)+1)),i[o*r+n]=c}return a(n-1,r-1)}function a(t){let n=new Map,a=new Map,o=new Map,s=(e,t,n)=>{let r=e.get(t);r?r.push(n):e.set(t,[n])},c=new Map;t.forEach((t,r)=>{let i=e(t.name);s(n,i,t),t.mode===`tasks`&&(s(a,i.charAt(0),{list:t,normalized:i}),s(o,i.length,{list:t,normalized:i})),c.has(t)||c.set(t,r)});let l=(e,t)=>(e.recentRank??1/0)-(t.recentRank??1/0)||(c.get(e)??-1)-(c.get(t)??-1);return t=>{let s=e(t),c=n.get(s)??[],u=c.filter(e=>e.mode===`tasks`);if(u.length>0){let e=u.find(e=>e.name===t)??u[0];if(e)return{kind:`existing`,list:e}}let d=c[0];if(d)return{kind:`note`,list:d};if(s.length>=2){let e=(a.get(s.charAt(0))??[]).filter(e=>e.normalized.startsWith(s)).map(({list:e})=>e).sort(l)[0];if(e)return{kind:`close-match`,list:e,name:t}}let f=[];for(let e=s.length-2;e<=s.length+2;e+=1)for(let{list:t,normalized:n}of o.get(e)??[]){let e=n.length<=4?1:2;if(Math.abs(s.length-n.length)>e)continue;let r=i(s,n);r<=e&&f.push({list:t,distance:r})}f.sort((e,t)=>e.distance-t.distance||l(e.list,t.list));let p=f[0];return p?{kind:`close-match`,list:p.list,name:t}:r(t)?{kind:`new`,name:t}:{kind:`invalid-name`,name:t}}}function o(e){let t=[];if(!e.includes("`"))return t;let n,r=0;for(;r<e.length;){let i=e[r];if(i===`\\`){r+=2;continue}if(i!=="`"){r++;continue}let a=l(e,r),o=a-r;n??=c(e);let s=n.get(o)?.nextFrom(a)??-1;s===-1?r=a:(t.push([r,s+o]),r=s+o)}return t}var s=class{starts=[];next=0;nextFrom(e){for(;this.next<this.starts.length&&(this.starts[this.next]??0)<e;)this.next++;return this.starts[this.next]??-1}};function c(e){let t=new Map,n=e.indexOf("`");for(;n!==-1;){let r=l(e,n),i=t.get(r-n);i||(i=new s,t.set(r-n,i)),i.starts.push(n),n=e.indexOf("`",r)}return t}function l(e,t){let n=t;for(;e[n]==="`";)n++;return n}function u(e){return{year:e.getFullYear(),month:e.getMonth()+1,day:e.getDate(),hour:e.getHours(),minute:e.getMinutes(),second:e.getSeconds()}}function d(e){return new Date(e.year,e.month-1,e.day,e.hour,e.minute,e.second)}function f(e){switch(e.toLowerCase()){case`low`:case`lowest`:return`low`;case`medium`:return`medium`;case`high`:case`highest`:return`high`;default:return null}}var p=6,m={sun:0,sunday:0,mon:1,monday:1,tue:2,tues:2,tuesday:2,wed:3,wednesday:3,thu:4,thur:4,thurs:4,thursday:4,fri:5,friday:5,sat:6,saturday:6},h={jan:1,january:1,feb:2,february:2,mar:3,march:3,apr:4,april:4,may:5,jun:6,june:6,jul:7,july:7,aug:8,august:8,sep:9,sept:9,september:9,oct:10,october:10,nov:11,november:11,dec:12,december:12},g={m:1,h:60,d:1440};function _(e){return/^(m|mins?|minutes?)$/.test(e)?`m`:/^(h|hrs?|hours?)$/.test(e)?`h`:/^(d|days?)$/.test(e)?`d`:null}function v(e){let t=/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(e);if(!t)return null;let n=Number(t[1]),r=t[2]===void 0?0:Number(t[2]),i=t[3];if(r>59)return null;if(i){if(n<1||n>12)return null;i===`am`&&n===12&&(n=0),i===`pm`&&n!==12&&(n+=12)}else if(n>23)return null;return{hour:n,minute:r}}function y(e,t){let n=new Date(e.year,e.month-1,e.day+t);return{year:n.getFullYear(),month:n.getMonth()+1,day:n.getDate()}}function b(e,t,n){let r=new Date(e,t-1,n);return r.getFullYear()!==e||r.getMonth()!==t-1||r.getDate()!==n?null:{year:e,month:t,day:n}}function x(e,t,n){let r=b(n.year,e,t);return r&&(e>n.month||e===n.month&&t>=n.day)?r:b(n.year+1,e,t)}function S(e,t){if(e===`today`)return t;if(e===`tomorrow`||e===`tmrw`)return y(t,1);let n=/^(?:next\s+)?([a-z]+)$/.exec(e),r=n?m[n[1]??``]:void 0;if(r!==void 0)return y(t,(r-new Date(t.year,t.month-1,t.day).getDay()+6)%7+1);let i=/^(\d{4})-(\d{2})-(\d{2})$/.exec(e);if(i)return b(Number(i[1]),Number(i[2]),Number(i[3]));if(i=/^(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?$/.exec(e),i){let e=Number(i[1]),n=Number(i[2]);return i[3]?b(Number(i[3]),n,e):x(n,e,t)}i=/^(\d{1,2})\s+([a-z]+)$/.exec(e)??null;let a=i?h[i[2]??``]:void 0;return i&&a!==void 0?x(a,Number(i[1]),t):(i=/^([a-z]+)\s+(\d{1,2})$/.exec(e),a=i?h[i[1]??``]:void 0,i&&a!==void 0?x(a,Number(i[2]),t):null)}function C(e,t){return{year:e.year,month:e.month,day:e.day,hour:t.hour,minute:t.minute,second:0}}function w(e){let t=u(e.now);return{now:e.now,today:{year:t.year,month:t.month,day:t.day},defaultClock:{hour:e.defaultHour??10,minute:0}}}function T(e,{now:t,today:n,defaultClock:r}){let i=/^(?:in\s+)?(\d+)\s*([a-z]+)(?:\s*(\d+)\s*([a-z]+))?$/.exec(e);if(i){let e=_(i[2]??``),a=i[4]===void 0?null:_(i[4]);if(e&&(i[3]===void 0||a&&g[a]<g[e])){let o=Number(i[1]);if(e===`d`&&i[3]===void 0)return o>0?C(y(n,o),r):null;let s=o*g[e]+(a?Number(i[3])*g[a]:0);return s<=0?null:{...u(new Date(t.getTime()+s*6e4)),second:0}}}let a=/^(?:at\s+)?(.+)$/.exec(e),o=a?v(a[1]??``):null;if(o){let e=C(n,o);return d(e)>t?e:C(y(n,1),o)}let s=[[e,null]],c=/^(.+?)\s+(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)$/.exec(e);c&&s.push([c[1]??``,c[2]??``]);let l=/^(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+(.+)$/.exec(e);l&&s.push([l[2]??``,l[1]??``]);for(let[e,i]of s){let a=S(e,n);if(!a)continue;let o=i===null?r:v(i);if(!o)continue;let s=C(a,o);return d(s)>t?s:null}return null}var E=/^[a-z\d:.-]+$/,D=new Set([`in`,`at`,`next`,`today`,`tomorrow`,`tmrw`,...Object.keys(m),...Object.keys(h)]);function O(e,t){if(!/^\S/.test(e))return null;let n=[];for(let t of e.matchAll(/\S+/g)){let e=t[0].toLowerCase();if(!E.test(e)||(n.push({text:e,end:t.index+t[0].length}),n.length===p))break}let r=n[0]?.text;if(r===void 0||!/^\d/.test(r)&&!D.has(r))return null;let i=w(t);for(let e=n.length;e>=1;e--){let t=n[e-1];if(!t)continue;let r=T(n.slice(0,e).map(e=>e.text).join(` `),i);if(r)return{at:r,length:t.end}}return null}var k=[`Sun`,`Mon`,`Tue`,`Wed`,`Thu`,`Fri`,`Sat`],A=[`Jan`,`Feb`,`Mar`,`Apr`,`May`,`Jun`,`Jul`,`Aug`,`Sep`,`Oct`,`Nov`,`Dec`];function j(e,t){let n=`${String(e.hour).padStart(2,`0`)}:${String(e.minute).padStart(2,`0`)}`,r=new Date(t.getFullYear(),t.getMonth(),t.getDate()),i=new Date(e.year,e.month-1,e.day),a=Math.round((i.getTime()-r.getTime())/864e5);if(a===0)return`Today ${n}`;if(a===1)return`Tomorrow ${n}`;if(a>1&&a<7)return`${k[i.getDay()]} ${n}`;let o=`${e.day} ${A[e.month-1]}`;return e.year===t.getFullYear()?`${o} ${n}`:`${o} ${e.year} ${n}`}var M=/^!(h|high|m|med|medium|l|low)(?=\s|$)/i,N=/^[\p{L}\p{N}_.-]+/u,P=8;function F(t){return new Set(t.filter(e=>/\s/.test(e.name.trim())).map(t=>e(t.name)))}function I(t,n){if(n.size===0)return 0;let r=/^\S+(?:[ \t]+\S+){0,7}/.exec(t)?.[0]??``,i=``,a=0,o=0;for(let t of r.matchAll(/\S+/g)){if(i+=e(t[0]),a+=1,a>P)break;a>=2&&n.has(i)&&(o=t.index+t[0].length)}return o}function L(e){return f({h:`high`,m:`medium`,med:`medium`,l:`low`}[e]??e)}function R(e){return e!==void 0&&/\s/.test(e)}function z(e){let t=e.length;for(;t>0&&e[t-1]===`.`;)t--;return e.slice(0,t)}function B(e,t){let n=o(e),r=[],i=[],s=F(t.lists),c,l=new Map,u=e=>{let n=l.get(e);return n||(c??=a(t.lists),n=c(e),l.set(e,n)),n},d=0,f=0;for(;f<e.length;){let a=n[d];for(;a&&a[1]<=f;)a=n[++d];if(a&&a[0]<=f){f=a[1];continue}let o=f===0||R(e[f-1]),c=e[f];if(!o||c!==`\\`&&c!==`!`&&c!==`#`&&c!==`@`)f++;else if(c===`\\`){let t=e[f+1];if(t===`!`||t===`@`||e.startsWith(`##`,f+1)){for(i.push(f),f+=2;f<e.length&&!R(e[f]);)f++;continue}f++}else{if(c===`!`){let t=M.exec(e.slice(f)),n=t?L((t[1]??``).toLowerCase()):null;if(t&&n){r.push({kind:`priority`,start:f,end:f+t[0].length,priority:n}),f+=t[0].length;continue}}else if(c===`#`&&e.startsWith(`##`,f)){let t=I(e.slice(f+2),s);if(t>0){let n=f+2+t,i=e.slice(f+2,n);r.push({kind:`list`,start:f,end:n,list:u(i)}),f=n;continue}let n=z(N.exec(e.slice(f+2))?.[0]??``);if(n!==``){let e=f+2+n.length;r.push({kind:`list`,start:f,end:e,list:u(n)}),f=e;continue}}else if(c===`@`){let n=t.defaultHour===void 0?{now:t.now}:{now:t.now,defaultHour:t.defaultHour},i=O(e.slice(f+1),n);if(i){r.push({kind:`reminder`,start:f,end:f+1+i.length,reminder:i.at}),f+=1+i.length;continue}}f++}}return{found:r,escapes:i}}function V(e,t,n){let r=t.map(({start:t,end:n})=>{let r=t,i=n;if(r>0&&R(e[r-1]))for(;r>0&&R(e[r-1]);)r--;else for(;i<e.length&&R(e[i]);)i++;return[r,i]});for(let e of n)r.push([e,e+1]);r.sort((e,t)=>e[0]-t[0]);let i=``,a=0;for(let[t,n]of r)t>a&&(i+=e.slice(a,t)),a=Math.max(a,n);return i+=e.slice(a),i.trim()}function H(e,t){let n=/\r\n|\r|\n/.exec(e),r=n?e.slice(0,n.index):e,i=n?e.slice(n.index+n[0].length):``,{found:a,escapes:o}=B(r,t),s=e=>e.kind!==`list`||e.list?.kind!==`note`&&e.list?.kind!==`invalid-name`,c=[],l=[],u={priority:0,list:0,reminder:0};for(let e of[`priority`,`list`,`reminder`]){let t=a.filter(t=>t.kind===e&&s(t));u[e]=t.length;let n=t.at(-1);n&&c.push(n)}for(let e of a){let t=c.includes(e)?`winner`:s(e)?`extra`:`ignored`;l.push({kind:e.kind,start:e.start,end:e.end,role:t})}let d=c.find(e=>e.kind===`priority`)?.priority??null,f=c.find(e=>e.kind===`reminder`)?.reminder??null,p=c.find(e=>e.kind===`list`)?.list??{kind:`inbox`};return p.kind===`close-match`&&t.chooseNewList&&(p={kind:`new`,name:p.name}),{title:V(r,c,o),body:i,priority:d,reminder:f,reminderLabel:f?j(f,t.now):null,target:p,counts:u,ignoredLists:a.filter(e=>!s(e)).map(e=>e.list).filter(e=>e!==void 0),tokens:l.sort((e,t)=>e.start-t.start)}}globalThis.flintCore={parseCapture:H,listToken:t}})();</script>
+<script>
+const NOW = new Date(2027, 0, 1, 14, 20);
+const { parseCapture, listToken } = globalThis.flintCore;
+const HOME = { id: 'home', name: 'Home' }, UNICORN = { id: 'uni', name: 'Unicorn' };
+let lists = [
+  { id: 'inbox', name: 'Inbox', mode: 'tasks', n: 1 }, { id: 'backend', name: 'Backend', mode: 'tasks', n: 9 }, { id: 'trip', name: 'Trip ideas', mode: 'tasks', n: 5 }, { id: 'reading', name: 'Reading', mode: 'tasks', n: 2 },
+  { id: 'gro', name: 'Groceries', mode: 'tasks', n: 4, space: HOME }, { id: 'chores', name: 'Chores', mode: 'tasks', n: 3, space: HOME }, { id: 'gro2', name: 'Groceries', mode: 'tasks', n: 1, space: UNICORN }, { id: 'rel', name: 'Release checklist', mode: 'tasks', n: 2, space: UNICORN },
+];
+const P = {
+  flag:'<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>', hash:'<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/>', bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.300 21a1.900 1.900 0 0 0 3.400 0"/>', send:'<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>', plus:'<path d="M12 5v14M5 12h14"/>',
+  note:'<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>', camera:'<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.400"/>', clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.500 2"/>',
+  inbox:'<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.500 5.100 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.500-6.900A2 2 0 0 0 16.800 4H7.200a2 2 0 0 0-1.700 1.100Z"/>', lists:'<path d="M9 6h11M9 12h11M9 18h11m-16.500-12 1 1 2-2M3.500 12l1 1 2-2M3.500 18l1 1 2-2"/>', lock:'<rect x="5" y="11" width="14" height="9.500" rx="2.200"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', check:'<path d="m5 12.500 4.500 4.500L19 7.500"/>', del:'<path d="M9 5h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9l-6-7ZM12 9.500l5 5M17 9.500l-5 5"/>', up:'<path d="M12 5 5 12h4v6h6v-6h4Z"/>', close:'<path d="M6 6l12 12M18 6 6 18"/>',
+};
+const ic = (n) => `<svg viewBox="0 0 24 24">${P[n]}</svg>`;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const phone = $('phone'), win = $('win'), field = $('text'), menu = $('menu');
+const KEYS = 252, H = 780;
+const st = { open: false, note: false, locked: false, low: false, slow: false, menu: null, typed: false, away: '', picked: null, from: 'bar', symbols: false, shift: true, day: 0, view: 'list', saved: [{ t: 'Book the dentist', fresh: false }] };
+
+// ── The home screen ──
+const barTop = () => (st.low ? 452 : 62);
+const bar = `<button class="ask" data-do="bar">What needs doing?</button><button class="ib" data-do="photo" aria-label="Photo">${ic('camera')}</button><button class="ib" data-do="note" aria-label="Note">${ic('note')}</button><button class="pl" data-do="bar" aria-label="New task">${ic('plus')}</button>`;
+const row = (x) => `<div class="t ${x.fresh ? 'new' : ''}">${x.p ? `<span class="p ${x.p}"></span>` : ''}<span class="box"></span><div style="min-width:0"><div class="n">${esc(x.t)}</div>${x.m ? `<small>${x.m}</small>` : ''}</div></div>`;
+function drawHome() {
+  const shown = st.saved.slice(0, 4);
+  const y = st.low ? 62 : 138;
+  $('home').innerHTML = `<div class="bar" id="bar" style="top:${barTop()}px">${bar}</div>
+    <div class="w" style="top:${y}px;height:${52 + 54 * 2}px"><div class="hd">Today<em>2 left</em><button class="add" data-do="rise">${ic('plus')}</button></div>${row({ t: 'Fix the token refresh', p: 'high', m: 'Backend' })}${row({ t: 'Birthday present for Alex', m: `<span class="mm">H</span>Gifts · ${ic('bell')}18:00` })}</div>
+    <div class="w" style="top:${y + 176}px;height:${52 + 54 * shown.length + 4}px"><div class="hd">Inbox<em>${st.saved.length}</em><button class="add" data-do="rise">${ic('plus')}</button></div>${shown.map(row).join('')}</div>
+    <div class="dock"><i></i><i></i><i></i><img src="../../../assets/icon/flint-icon-512.svg" alt="Flint"></div>`;
+  for (const x of st.saved) x.fresh = false;
+  $('bar').style.visibility = st.open && st.from === 'bar' ? 'hidden' : '';
+}
+
+// ── Reading ──
+const known = () => (st.locked ? [] : st.picked ? [...lists].sort((a, b) => (b.id === st.picked) - (a.id === st.picked)) : lists);
+const parse = () => parseCapture(field.value, { now: NOW, lists: known() });
+/** What is being typed at the end of the first line, and which menu that is. */
+function partial() {
+  if (st.note) return null;
+  const line = field.value.split('\n')[0];
+  const m = /(?:^|\s)##([\p{L}\p{N}_.-]*)$/u.exec(line);
+  if (m) return { kind: 'list', typed: m[1] };
+  const p = /(?:^|\s)!([a-z]*)$/i.exec(line);
+  if (p && !/^(h|m|l|high|medium|med|low)$/i.test(p[1])) return { kind: 'priority', typed: p[1] };
+  const t = /(?:^|\s)@(\S*)$/.exec(line);
+  if (t) return { kind: 'reminder', typed: t[1] };
+  return null;
+}
+/** As the app's pickers do (CAP-11): the same shorthand typing would give. */
+function put(kind, token) {
+  const [first = '', ...rest] = field.value.split('\n');
+  let line = first;
+  const half = partial();
+  if (half?.kind === kind) line = line.replace(kind === 'list' ? /##[\p{L}\p{N}_.-]*$/u : kind === 'priority' ? /![a-z]*$/i : /@\S*$/, '');
+  for (const { start, end } of parseCapture(line, { now: NOW, lists: known() }).tokens.filter((t) => t.kind === kind).sort((a, b) => b.start - a.start)) {
+    const after = line.slice(end);
+    line = line.slice(0, start) + (/^\s/.test(after) ? after.slice(1) : after);
+  }
+  if (token) line = line.trim() === '' ? `${token} ` : `${line.trimEnd()} ${token} `;
+  field.value = [line, ...rest].join('\n');
+  toEnd();
+}
+const toEnd = () => { field.focus({ preventScroll: true }); field.setSelectionRange(field.value.length, field.value.length); };
+
+// ── Drawing the window ──
+let shownChips = '';
+function draw() {
+  const p = parse(), half = partial();
+  phone.classList.toggle('note', st.note);
+  field.placeholder = st.note ? 'Write it down' : 'What needs doing?';
+  $('sw').className = `b sw ${st.note ? 'on' : ''}`;
+  $('sw').setAttribute('aria-label', st.note ? 'Write a task instead' : 'Write a note instead');
+  const list = p.target.list, kind = p.target.kind;
+  const named = !st.note && ['existing', 'close-match', 'new'].includes(kind) && !(half?.kind === 'list' && half.typed === '');
+  const chips = st.note ? [] : [
+    ...(p.priority ? [['flag', `<i class="${p.priority}"></i>${p.priority[0].toUpperCase() + p.priority.slice(1)}`]] : []),
+    ...(named ? [['hash', st.locked ? `${ic('hash')}${esc(p.target.name)}` : kind === 'new' ? `${ic('plus')}New list ${esc(p.target.name)}` : `${list.space ? `<span class="mm">${list.space.name[0]}</span>` : ic(list.id === 'inbox' ? 'inbox' : 'lists')}${esc(list.name)}`]] : []),
+    ...(p.reminderLabel ? [['bell', `${ic('bell')}${p.reminderLabel}`]] : []),
+  ];
+  const html = chips.map(([k, h]) => `<button class="chip" data-chip="${k}">${h}</button>`).join('');
+  // (Only what is new pops in.)
+  if (html !== shownChips) { const old = new Set([...$('chips').children].map((c) => c.innerHTML)); $('chips').innerHTML = html; for (const c of $('chips').children) if (old.has(c.innerHTML)) c.style.animation = 'none'; shownChips = html; }
+  $('flag').className = `b ${p.priority ? 'set' : ''} ${st.menu === 'priority' ? 'on' : ''}`;
+  $('hash').className = `b ${named ? 'set' : ''} ${st.menu === 'list' ? 'on' : ''}`;
+  $('bell').className = `b ${p.reminder ? 'set' : ''} ${st.menu === 'reminder' ? 'on' : ''}`;
+  $('to').textContent = st.note ? 'to Notes' : named ? '' : 'to Inbox';
+  $('send').className = (st.note ? field.value.trim() : p.title.trim()) ? '' : 'no';
+  field.style.height = '26px';
+  field.style.height = `${Math.min(52, field.scrollHeight)}px`;
+  field.scrollTop = field.scrollHeight;
+  place();
+}
+function place() {
+  const h = $('in').offsetHeight;
+  if (st.open) Object.assign(win.style, { height: `${h}px`, bottom: `${KEYS + 10}px`, opacity: 1 });
+  if (st.menu) {
+    menu.style.bottom = `${KEYS + 10 + h + 8}px`;
+    menu.style.maxHeight = `${H - KEYS - h - 18 - 44}px`;
+    menu.style.left = `${{ priority: 12, list: 40, reminder: 84 }[st.menu]}px`;
+  }
+}
+
+// ── Menus ──
+const item = (act, icon, label, end = '', best = false) => `<button class="r ${best ? 'best' : ''}" data-act="${esc(act)}"><span class="ic">${icon}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${label}</span>${end ? `<em>${end}</em>` : ''}</button>`;
+const DAYS = Array.from({ length: 8 }, (_, i) => { const d = new Date(2027, 0, 1 + i); return { d, label: i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' }) }; });
+const two = (n) => String(n).padStart(2, '0');
+function menuHtml() {
+  const p = parse(), half = partial(), typed = half?.kind === st.menu ? half.typed.toLowerCase() : '';
+  if (st.menu === 'priority') {
+    const all = [['high', 'High', '!h'], ['medium', 'Medium', '!m'], ['low', 'Low', '!l']].filter(([k]) => k.startsWith(typed));
+    return all.map(([k, n, s], i) => item(`p ${s}`, `<i class="${k}"></i>`, n, s, p.priority ? p.priority === k : typed !== '' && i === 0)).join('') + (p.priority ? `<hr>${item('p', ic('close'), 'No priority')}` : '') + (all.length ? '' : '<p>!h, !m or !l</p>');
+  }
+  if (st.menu === 'list') {
+    if (st.locked) return `<p>Your lists stay hidden while the phone is locked. Type ## and a name: Flint finds it once it is saved.</p>${item('unlock', ic('lock'), 'Unlock to see them')}`;
+    const rank = (l) => { const t = listToken(l.name).toLowerCase(); return t === typed ? 0 : t.startsWith(typed) ? 1 : t.includes(typed) ? 2 : 9; };
+    const found = lists.filter((l) => rank(l) < 9).sort((a, b) => rank(a) - rank(b));
+    const exact = found.some((l) => rank(l) === 0);
+    const chosen = ['existing', 'close-match'].includes(p.target.kind) ? p.target.list.id : null;
+    return found.map((l) => item(`l ${l.id}`, l.space ? `<span class="mm">${l.space.name[0]}</span>` : ic(l.id === 'inbox' ? 'inbox' : 'lists'), esc(l.name), l.n, l.id === chosen)).join('') + (typed && !exact ? `${found.length ? '<hr>' : ''}${item(`n ${typed}`, ic('plus'), `New list ${esc(half.typed)}`, '', !found.length)}` : '') + (!half && chosen ? `<hr>${item('l', ic('close'), 'Back to Inbox')}` : '');
+  }
+  if (st.view === 'time') {
+    const at = p.reminder ?? { hour: 15, minute: 0 };
+    return `<div class="days">${DAYS.map((d, i) => `<button data-day="${i}" class="${i === st.day ? 'on' : ''}">${d.label}</button>`).join('')}</div><div class="wheels"><div class="wheel" id="hh" data-at="${at.hour}">${Array.from({ length: 24 }, (_, i) => `<div>${two(i)}</div>`).join('')}</div><div class="wheel" id="mi" data-at="${Math.round(at.minute / 5) % 12}">${Array.from({ length: 12 }, (_, i) => `<div>${two(i * 5)}</div>`).join('')}</div></div><button class="setb" data-act="set">Set the reminder</button>`;
+  }
+  const read = typed && p.reminderLabel ? item('keep', ic('bell'), p.reminderLabel, 'as typed', true) + '<hr>' : '';
+  return read + item('r @10m', ic('clock'), 'In 10 min', '14:30') + item('r @1h', ic('clock'), 'In 1 hour', '15:20') + item('r @18:00', ic('clock'), 'This evening', '18:00') + item('r @tomorrow 10:00', ic('clock'), 'Tomorrow', '10:00') + `<hr>${item('pick', ic('bell'), 'Pick a time…')}` + (p.reminder && !half ? item('r', ic('close'), 'No reminder') : '');
+}
+let menuShown = '';
+function drawMenu() {
+  if (st.menu) {
+    const html = menuHtml();
+    if (html !== menuShown) {
+      menu.innerHTML = html;
+      menuShown = html;
+      menu.scrollTop = 0;
+      for (const w of menu.querySelectorAll('.wheel')) w.scrollTop = Number(w.dataset.at) * 44;
+    }
+  } else menuShown = '';
+  menu.classList.toggle('show', st.menu !== null);
+}
+function show(kind, typed = false) { st.menu = kind; st.typed = typed; st.view = 'list'; menuShown = ''; draw(); drawMenu(); }
+function hide() { const half = partial(); st.away = half ? half.kind : ''; st.menu = null; draw(); drawMenu(); }
+function changed() {
+  const half = partial();
+  if (!half) st.away = '';
+  const valid = half?.kind === 'reminder' && half.typed !== '' && parse().reminder === null && /[a-z]{3,}/i.test(half.typed) && !'tomorrow today monday tuesday wednesday thursday friday saturday sunday'.split(' ').some((d) => d.startsWith(half.typed.toLowerCase()));
+  if (half && st.away !== half.kind && !valid) { if (st.menu !== half.kind || !st.typed) { st.menu = half.kind; st.typed = true; st.view = 'list'; } }
+  else if (st.typed) { st.menu = null; st.typed = false; }
+  draw(); drawMenu();
+}
+
+// ── Opening and closing ──
+let closing = 0;
+function open(from, note = false) {
+  if (st.open) return;
+  clearTimeout(closing);
+  st.from = from; st.note = note; st.menu = null; st.typed = false; st.away = '';
+  win.style.transition = 'none';
+  const at = from === 'bar' ? { bottom: `${H - barTop() - 60}px`, height: '60px', opacity: 1 } : { bottom: `${KEYS - 40}px`, height: `${$('in').offsetHeight}px`, opacity: 0 };
+  $('was').style.display = from === 'bar' ? '' : 'none';
+  Object.assign(win.style, at, { visibility: 'visible' });
+  if (from === 'bar' && $('bar')) $('bar').style.visibility = 'hidden';
+  void win.offsetHeight;
+  win.style.transition = '';
+  st.open = true;
+  phone.classList.add('open');
+  st.shift = field.value === '';
+  st.symbols = false;
+  $('toast').classList.remove('show');
+  draw(); drawMenu(); drawKeys(); toEnd();
+  setTimeout(() => st.open && win.classList.add('quick'), 320 * (st.slow ? 5 : 1));
+}
+function close() {
+  if (!st.open) return;
+  st.open = false; st.menu = null; drawMenu();
+  win.classList.remove('quick');
+  phone.classList.remove('open');
+  field.blur();
+  if (st.from === 'bar') Object.assign(win.style, { bottom: `${H - barTop() - 60}px`, height: '60px' });
+  else Object.assign(win.style, { bottom: `${KEYS - 40}px`, opacity: 0 });
+  closing = setTimeout(() => { win.style.visibility = 'hidden'; if ($('bar')) $('bar').style.visibility = ''; }, 310 * (st.slow ? 5 : 1));
+}
+let toastTimer = 0;
+function toast(t) { $('toast').textContent = t; $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), 1900); }
+function save() {
+  const p = parse();
+  if (!(st.note ? field.value.trim() : p.title.trim())) return;
+  let where = 'Inbox', said;
+  if (st.note) { where = 'Notes'; said = `<b>${esc(field.value.trim())}</b><br>A note, at the end of today’s latest quick note.`; }
+  else {
+    const { kind, list, name } = p.target;
+    if (kind === 'new' && !st.locked) { lists.push({ id: name, name, mode: 'tasks', n: 0 }); where = name; }
+    else if (kind === 'new') where = name;
+    else if (list) { where = list.name; }
+    const to = lists.find((l) => l.id === list?.id || (kind === 'new' && l.id === name)); if (to) to.n++;
+    if (where === 'Inbox') { st.saved.unshift({ t: p.title, p: p.priority, m: p.reminderLabel ? `${ic('bell')}${p.reminderLabel}` : '', fresh: true }); lists[0].n = st.saved.length; }
+    said = `<b>${esc(p.title)}</b><br>${[p.priority && `${p.priority} priority`, `in ${esc(where)}${list?.space ? ` (${list.space.name})` : ''}${kind === 'new' ? (st.locked ? ', if there is such a list, else a new one' : ', a new list') : ''}`, p.reminderLabel && `reminder ${p.reminderLabel}`].filter(Boolean).join(' · ')}`;
+  }
+  $('saved').innerHTML = said;
+  field.value = ''; st.picked = null; st.note = false;
+  close();
+  setTimeout(() => { draw(); drawHome(); if (st.from === 'bar') $('bar').style.visibility = 'hidden'; }, 60);
+  toast(st.locked ? 'Saved' : `Saved to ${where}`);
+}
+
+// ── The keyboard ──
+function drawKeys() {
+  const rows = st.symbols ? ['1234567890', '!@#:/.,-+', '?\'"()&%'] : ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+  const up = (k) => (st.shift && !st.symbols ? k.toUpperCase() : k);
+  $('keys').innerHTML = rows.map((r, i) => `<div>${i === 2 ? `<button class="f" data-key="shift" aria-label="Shift">${ic('up')}</button>` : ''}${[...r].map((k) => `<button data-key="${esc(up(k))}">${esc(up(k))}</button>`).join('')}${i === 2 ? `<button class="f" data-key="del" aria-label="Delete">${ic('del')}</button>` : ''}</div>`).join('') + `<div><button class="f" data-key="sym">${st.symbols ? 'ABC' : '?123'}</button><button data-key="${st.symbols ? '#' : '@'}">${st.symbols ? '#' : '@'}</button><button class="x" data-key=" " aria-label="Space"></button><button data-key="${st.symbols ? '!' : '.'}">${st.symbols ? '!' : '.'}</button><button class="f" data-key="enter" aria-label="Enter">${ic('check')}</button></div>`;
+}
+function type(t) { field.setRangeText(t, field.selectionStart, field.selectionEnd, 'end'); changed(); }
+function key(k) {
+  if (k === 'shift') st.shift = !st.shift;
+  else if (k === 'sym') st.symbols = !st.symbols;
+  else if (k === 'enter') { if (st.note) type('\n'); else save(); return; }
+  else if (k === 'del') { const [a, b] = [field.selectionStart, field.selectionEnd]; field.setRangeText('', a === b ? Math.max(0, a - 1) : a, b, 'end'); changed(); }
+  else { type(k); if (st.shift && !st.symbols) st.shift = false; if (k === ' ' && st.symbols) st.symbols = false; }
+  drawKeys();
+}
+
+// ── What is pressed ──
+phone.addEventListener('mousedown', (e) => { if (e.target !== field && !e.target.closest('.wheel')) e.preventDefault(); });
+phone.addEventListener('click', (e) => {
+  const on = (s) => e.target.closest(s);
+  const k = on('[data-key]'); if (k) return key(k.dataset.key);
+  const d = on('[data-do]');
+  if (d && !st.open) return { bar: () => open('bar'), note: () => open('bar', true), rise: () => open('below'), photo: () => toast('Opens the camera, then Flint’s own + sheet') }[d.dataset.do]();
+  const day = on('[data-day]'); if (day) { st.day = Number(day.dataset.day); const [h, m] = ['hh', 'mi'].map((i) => Math.round($(i).scrollTop / 44)); drawMenu(); $('hh').scrollTop = h * 44; $('mi').scrollTop = m * 44; return; }
+  const w = on('.wheel > div'); if (w) return w.parentElement.scrollTo({ top: [...w.parentElement.children].indexOf(w) * 44, behavior: 'smooth' });
+  const act = on('[data-act]'); if (act) return choose(act.dataset.act);
+  const chip = on('[data-chip]'); if (chip) return $(chip.dataset.chip).click();
+  if (on('#send')) return save();
+  if (on('#sw')) { st.note = !st.note; st.menu = null; draw(); drawMenu(); return toEnd(); }
+  for (const [id, kind] of [['flag', 'priority'], ['hash', 'list'], ['bell', 'reminder']]) if (on(`#${id}`)) { if (st.menu === kind) hide(); else show(kind); return toEnd(); }
+  if (on('#menu')) return;
+  // Beside a menu: the menu goes first, then the window.
+  if (on('#scrim')) return st.menu ? hide() : close();
+  if (st.menu && on('#win') && e.target !== field) hide();
+});
+function choose(act) {
+  const [what, ...rest] = act.split(' '), v = rest.join(' ');
+  if (what === 'pick') { st.view = 'time'; st.day = 0; const r = parse().reminder; if (r) st.day = Math.max(0, DAYS.findIndex(({ d }) => d.getDate() === r.day)); menuShown = ''; draw(); return drawMenu(); }
+  if (what === 'unlock') { st.locked = false; lockLook(); st.menu = null; draw(); drawMenu(); return toast('Unlocked'); }
+  if (what === 'p') put('priority', v || null);
+  if (what === 'r') put('reminder', v || null);
+  if (what === 'l') { const l = lists.find((x) => x.id === v); st.picked = l?.id ?? null; put('list', l ? `##${listToken(l.name)}` : null); }
+  if (what === 'n') { st.picked = null; put('list', `##${v}`); }
+  if (what === 'keep') { field.value = `${field.value} `; toEnd(); }
+  if (what === 'set') { const [h, m] = [Math.round($('hh').scrollTop / 44), Math.round($('mi').scrollTop / 44) * 5]; const { d } = DAYS[st.day]; const day = st.day === 0 ? '' : st.day === 1 ? 'tomorrow ' : st.day < 7 ? `${d.toLocaleDateString('en-GB', { weekday: 'short' }).toLowerCase()} ` : `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} `; put('reminder', `@${day}${two(h)}:${two(m)}`); }
+  st.menu = null; st.typed = false; st.symbols = false; draw(); drawMenu(); drawKeys();
+}
+field.addEventListener('input', changed);
+field.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !st.note) { e.preventDefault(); save(); } });
+addEventListener('keydown', (e) => { if (e.key === 'Escape') back(); });
+const back = () => (st.menu ? hide() : close());
+$('c-bar').onclick = () => (st.locked ? toast('The bar is on the home screen') : open('bar'));
+$('c-side').onclick = () => open('below');
+$('c-back').onclick = back;
+function lockLook() {
+  $('home').style.opacity = st.locked ? 0 : 1; $('home').style.pointerEvents = st.locked ? 'none' : ''; $('lock').style.opacity = st.locked ? 1 : 0;
+  for (const b of $('c-set').children) b.classList.toggle('on', st[b.dataset.k]);
+  document.documentElement.style.setProperty('--ms', st.slow ? 5 : 1);
+}
+$('c-set').onclick = (e) => { const k = e.target.dataset.k; if (!k) return; if (k !== 'slow') close(); st[k] = !st[k]; lockLook(); setTimeout(drawHome, k === 'low' ? 330 : 0); if (k === 'locked') draw(); };
+document.querySelector('aside ul').onclick = (e) => { if (e.target.tagName !== 'CODE') return; if (!st.open) open(st.locked ? 'below' : 'bar'); field.value = e.target.textContent; toEnd(); changed(); };
+
+$('was').innerHTML = `<div class="bar">${bar}</div>`;
+for (const [id, n] of [['sw', 'note'], ['flag', 'flag'], ['hash', 'hash'], ['bell', 'bell'], ['send', 'send']]) $(id).innerHTML = ic(n);
+drawHome(); draw(); drawKeys(); lockLook();
+
+/** For the pictures in docs/design/screenshots. */
+function setMode(mode) {
+  const full = 'Lemons !h ##groceries @15:00';
+  const go = { home: null, empty: '', typed: full, priority: 'Lemons !', lists: 'Lemons ##', reminder: 'Lemons @', time: 'Lemons ', note: 'The tiles we liked, second shelf from the left', locked: 'Lemons !h ##gro @15:00' };
+  st.locked = mode === 'locked'; field.value = ''; st.open = false; phone.classList.remove('open'); win.style.visibility = 'hidden'; st.menu = null; drawMenu(); lockLook(); drawHome();
+  if (go[mode] === null) return;
+  open(st.locked ? 'below' : 'bar', mode === 'note');
+  field.value = go[mode]; toEnd(); changed();
+  if (mode === 'locked') { st.away = 'reminder'; st.menu = null; st.typed = false; draw(); drawMenu(); }
+  if (mode === 'typed') { st.menu = null; st.typed = false; draw(); drawMenu(); }
+  if (mode === 'time') { show('reminder'); choose('pick'); }
+}
+</script>
+</body>
+</html>

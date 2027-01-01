@@ -126,6 +126,14 @@ const SCREENS = {
     selector: '.page',
     states: ['designs', 'motion'],
   },
+  // MOB-23: Davit's choice from 27, a page that works; the pictures are some of its moments.
+  28: {
+    file: '28-android-quick-window-live',
+    width: 940,
+    height: 840,
+    selector: '#phone',
+    states: ['typed', 'priority', 'lists', 'reminder', 'time', 'note', 'locked'],
+  },
 };
 
 const args = process.argv.slice(2);
