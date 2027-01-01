@@ -95,7 +95,7 @@ object Quick {
       .getSystemService(StatusBarManager::class.java)
       .requestAddTileService(
         ComponentName(context, QuickTile::class.java),
-        "Flint quick note",
+        context.getString(R.string.flint_quick_name),
         Icon.createWithResource(context, R.drawable.flint_mark),
         context.mainExecutor,
       ) {
@@ -144,7 +144,7 @@ class QuickTile : TileService() {
     Quick.setTile(this, true)
     qsTile?.apply {
       state = Tile.STATE_INACTIVE
-      label = "Flint quick note"
+      label = getString(R.string.flint_quick_name)
       updateTile()
     }
   }

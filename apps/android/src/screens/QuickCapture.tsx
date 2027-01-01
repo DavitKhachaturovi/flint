@@ -65,7 +65,7 @@ export function QuickCapture(props: {
       (asked) => {
         setThere(look());
         if (!asked)
-          say('Swipe down twice from the top, tap the pencil, and drag “Flint quick note” in');
+          say(`Swipe down twice from the top, tap the pencil, and drag “${quickCapture.name}” in`);
       },
       () => say('The tile couldn’t be added'),
     );
@@ -130,11 +130,11 @@ export function QuickCapture(props: {
 const STEPS = quickCapture.samsung
   ? [
       'Open the side button’s page, below. It is in Advanced features, Side button, Double press.',
-      'Choose Apps, tap the wheel beside it, and pick “Flint quick note”. It is there in Flint’s place.',
+      `Choose Apps, tap the wheel beside it, and pick “${quickCapture.name}”. It is there in Flint’s place.`,
     ]
   : [
       'Look in your phone’s settings for its button or gesture: on a Pixel it is Gestures, Quick Tap.',
-      'Have it open an app, and choose “Flint quick note”.',
+      `Have it open an app, and choose “${quickCapture.name}”.`,
     ];
 
 /** What Flint can't do itself: no app may change what a phone's button opens. */
@@ -150,11 +150,11 @@ export function QuickButton(props: { readonly onBack: () => void }): ReactElemen
         <Row
           first
           mark={<Text style={styles.step}>1</Text>}
-          title="Show “Flint quick note” as an app"
+          title={`Show “${quickCapture.name}” as an app`}
           detail="A second icon beside Flint’s, for the button to open."
         >
           <Switch
-            label="Show “Flint quick note” as an app"
+            label={`Show “${quickCapture.name}” as an app`}
             on={listed}
             onChange={(on) => {
               setListed(on);
@@ -182,7 +182,7 @@ export function QuickButton(props: { readonly onBack: () => void }): ReactElemen
             first
             icon="lock"
             title="One of its two corner icons"
-            detail="Hold the lock screen, tap a corner’s icon, and choose “Flint quick note”. Samsung asks for an unlock first, here and with the side button. The Quick Settings tile opens without one."
+            detail={`Hold the lock screen, tap a corner’s icon, and choose “${quickCapture.name}”. Samsung asks for an unlock first, here and with the side button. The Quick Settings tile opens without one.`}
           />
         </Card>
       )}

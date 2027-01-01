@@ -15,6 +15,7 @@ interface FlintWidgets {
   finish(entry: string): void;
   /** Whose side button it is: the steps in Settings are Samsung's own then. */
   readonly samsung: boolean;
+  readonly quickName: string;
   mayWriteLocked(): boolean;
   setMayWriteLocked(on: boolean): void;
   isListed(): boolean;
@@ -58,6 +59,8 @@ export const quickWindow = {
 /** Settings → Quick capture. */
 export const quickCapture = {
   samsung: native.samsung,
+  /** “Flint quick note”; the development app’s says so. */
+  name: native.quickName,
   mayWriteLocked: (): boolean => native.mayWriteLocked(),
   setMayWriteLocked: (on: boolean): void => native.setMayWriteLocked(on),
   /** “Flint quick note” is among the phone's apps, for its button to be set to. */

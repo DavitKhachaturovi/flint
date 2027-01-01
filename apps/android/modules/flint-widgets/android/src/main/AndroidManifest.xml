@@ -55,7 +55,7 @@
       android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|smallestScreenSize"
       android:excludeFromRecents="true"
       android:exported="false"
-      android:label="Flint quick note"
+      android:label="@string/flint_quick_name"
       android:launchMode="singleInstance"
       android:showWhenLocked="true"
       android:taskAffinity="app.flintnotes.quick"
@@ -69,7 +69,7 @@
       android:enabled="true"
       android:exported="true"
       android:icon="@drawable/flint_quick_icon"
-      android:label="Flint quick note"
+      android:label="@string/flint_quick_name"
       android:targetActivity=".QuickActivity">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
@@ -80,7 +80,7 @@
       <intent-filter>
         <action android:name="com.samsung.android.settings.action.SIDE_KEY_SUPPORTED_APPS" />
       </intent-filter>
-      <meta-data android:name="com.android.settings.title" android:value="Flint quick note" />
+      <meta-data android:name="com.android.settings.title" android:resource="@string/flint_quick_name" />
       <meta-data android:name="com.android.settings.icon" android:resource="@drawable/flint_quick_icon" />
     </activity-alias>
     <provider
@@ -91,7 +91,7 @@
       android:name=".QuickTile"
       android:exported="true"
       android:icon="@drawable/flint_mark"
-      android:label="Flint quick note"
+      android:label="@string/flint_quick_name"
       android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
       <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
     </service>

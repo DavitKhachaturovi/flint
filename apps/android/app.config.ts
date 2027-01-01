@@ -12,6 +12,7 @@ import {
   withProjectBuildGradle,
   withGradleProperties,
   withMainActivity,
+  withStringsXml,
   type ConfigPlugin,
 } from 'expo/config-plugins';
 import pkg from './package.json';
@@ -112,6 +113,16 @@ const withMainEntry: ConfigPlugin = (config) =>
       entry.category.push({ $: { 'android:name': name } });
     return mod;
   });
+
+/** MOB-23: both apps can be on one phone, so the development app's quick note says which it is. */
+const withQuickName: ConfigPlugin = (config) =>
+  release
+    ? config
+    : withStringsXml(config, (mod) => {
+        const item = { $: { name: 'flint_quick_name' }, _: 'Flint quick note (development)' };
+        mod.modResults = AndroidConfig.Strings.setStringItem([item], mod.modResults);
+        return mod;
+      });
 
 /**
  * What Flint was opened for (a share, a notification, a widget) is in its intent. React Native drops
@@ -237,5 +248,7 @@ const config: ExpoConfig = {
 };
 
 export default withReleaseKey(
-  withOwnIntent(withMainEntry(withDarkTheme(withAndroid12(withNewestCmake(config))))),
+  withQuickName(
+    withOwnIntent(withMainEntry(withDarkTheme(withAndroid12(withNewestCmake(config))))),
+  ),
 );

@@ -43,6 +43,7 @@ class FlintWidgetsModule : Module() {
 
     // ── Settings → Quick capture ──
 
+    Constant("quickName") { context.getString(R.string.flint_quick_name) }
     Constant("samsung") { Build.MANUFACTURER.equals("samsung", ignoreCase = true) }
 
     Function("mayWriteLocked") { Quick.mayWriteLocked(context) }

@@ -779,8 +779,9 @@ class QuickActivity : Activity(), QuickReader.Window {
     slot.scaleY = drawnAt
     slot.isVisible = true
     // Once its window shows, a home screen puts off every change to its widgets (One UI: 650 ms), and
-    // needs only a few ms for one before that. So the bar is sent away right before the first
-    // picture, which lies exactly over it. Should that come too late, its empty shape stays until then.
+    // needs only a few ms for one before that. So the bar is sent away at once: the first picture
+    // lies exactly over it. Where Flint is only starting, that takes longer, so right before it.
+    // Should it come too late all the same, the bar's empty shape stays until then.
     hidden = intent.getIntExtra("bar", 0)
     val gone =
       BarSeen.next(this, 3_000) {
@@ -788,6 +789,9 @@ class QuickActivity : Activity(), QuickReader.Window {
         else slot.animate().alpha(0f).setDuration(SHORT).start()
       }
     val hide = Widgets.hidingBar(this, hidden, true, gone)
+    val early = started
+    started = true
+    if (early) hide()
     root.doOnPreDraw {
       val at = IntArray(2)
       root.getLocationOnScreen(at)
@@ -795,7 +799,7 @@ class QuickActivity : Activity(), QuickReader.Window {
       slot.translationX = from.left
       slot.translationY = from.top
       place()
-      if (!over) hide()
+      if (!early && !over) hide()
       root.viewTreeObserver.registerFrameCommitCallback {
         root.post {
           if (over) return@post
@@ -972,6 +976,9 @@ class QuickActivity : Activity(), QuickReader.Window {
   }
 
   private companion object {
+    /** One was open before, since Flint was started. */
+    var started = false
+
     const val DRAFT = "draft"
     const val DRAFT_NOTE = "draft-note"
     const val DRAFT_AT = "draft-at"

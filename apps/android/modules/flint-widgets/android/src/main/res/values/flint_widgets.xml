@@ -22,6 +22,8 @@
   <color name="flint_strong_fg">#0E0F11</color>
   <color name="flint_scrim">#8C050607</color>
 
+  <!-- The development app has its own (app.config.ts): both can be on one phone. -->
+  <string name="flint_quick_name">Flint quick note</string>
   <string name="flint_today_about">What you pinned for today. Tick it off right here.</string>
   <string name="flint_list_about">A list you choose. Tick off, or add to it.</string>
   <string name="flint_day_about">What rang today, and what is still to come.</string>
