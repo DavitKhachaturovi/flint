@@ -20,6 +20,9 @@ interface FlintWidgets {
   setListed(on: boolean): void;
   addTile(): Promise<boolean>;
   addBar(): boolean;
+  hasTile(): boolean;
+  hasBar(): boolean;
+  openButtonSettings(): void;
 }
 
 const native = requireNativeModule<FlintWidgets>('FlintWidgets');
@@ -46,4 +49,8 @@ export const quickCapture = {
   addTile: (): Promise<boolean> => native.addTile(),
   /** Has the home screen offer the write bar; false when it can't. */
   addBar: (): boolean => native.addBar(),
+  hasTile: (): boolean => native.hasTile(),
+  hasBar: (): boolean => native.hasBar(),
+  /** Where the phone's button is set: Samsung's own page, else the phone's settings. */
+  openButtonSettings: (): void => native.openButtonSettings(),
 };

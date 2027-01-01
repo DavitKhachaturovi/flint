@@ -457,6 +457,7 @@ class ButtonWidget : FlintWidget() {
 
 class ClockReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) Quick.keepEntry(context)
     val day = LocalDate.now().toString()
     val snapshot = Widgets.snapshot(context)
     Widgets.drawAll(context)

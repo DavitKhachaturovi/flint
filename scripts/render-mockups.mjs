@@ -118,6 +118,14 @@ const SCREENS = {
     selector: '.page',
     states: ['widgets', 'picks', 'button'],
   },
+  // MOB-23: what the writing window shows, and how the write bar becomes it.
+  27: {
+    file: '27-android-quick-window',
+    width: 1604,
+    height: 900,
+    selector: '.page',
+    states: ['designs', 'motion'],
+  },
 };
 
 const args = process.argv.slice(2);

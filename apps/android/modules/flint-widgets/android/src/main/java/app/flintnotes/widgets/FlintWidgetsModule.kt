@@ -13,7 +13,10 @@ class FlintWidgetsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("FlintWidgets")
 
-    OnCreate { runCatching { Quick.setShortcuts(context) } }
+    OnCreate {
+      runCatching { Quick.setShortcuts(context) }
+      runCatching { Quick.keepEntry(context) }
+    }
 
     /** The lists that have a widget. */
     Function("placed") { Widgets.placed(context) }
@@ -45,5 +48,11 @@ class FlintWidgetsModule : Module() {
     AsyncFunction("addTile") { promise: Promise -> Quick.addTile(context, promise::resolve) }
 
     Function("addBar") { Quick.addBar(context) }
+
+    Function("hasTile") { Quick.hasTile(context) }
+
+    Function("hasBar") { Quick.hasBar(context) }
+
+    Function("openButtonSettings") { Quick.openButtonSettings(context) }
   }
 }

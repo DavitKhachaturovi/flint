@@ -58,11 +58,12 @@
       android:taskAffinity="app.flintnotes.quick"
       android:theme="@style/FlintQuick"
       android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
-    <!-- MOB-23: what a phone's button can be set to open. Off until it is wanted (Settings → Quick
-         capture), so that nobody gets a second icon unasked. -->
+    <!-- MOB-23: what a phone's button can be set to open. On here, and hidden by Flint until it is
+         wanted (Quick.kt): Samsung's own lists leave out an app's entry that is off in this file,
+         also when it was switched on since (One UI 9). -->
     <activity-alias
       android:name=".QuickNote"
-      android:enabled="false"
+      android:enabled="true"
       android:exported="true"
       android:icon="@drawable/flint_quick_icon"
       android:label="Flint quick note"

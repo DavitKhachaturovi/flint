@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.provider.Settings
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.core.content.edit
@@ -18,6 +19,8 @@ import androidx.core.graphics.drawable.IconCompat
 /** The ways to the small window besides the widgets (MOB-23): Settings → Quick capture. */
 object Quick {
   private const val LOCKED = "write-locked"
+  private const val LISTED = "listed"
+  private const val TILE = "tile"
 
   private fun prefs(context: Context) =
     context.getSharedPreferences("flint-widgets", Context.MODE_PRIVATE)
@@ -31,17 +34,59 @@ object Quick {
     ComponentName(context.packageName, "app.flintnotes.widgets.QuickNote")
 
   /** "Flint quick note" is among the phone's apps, for its button to be set to. */
-  fun isListed(context: Context): Boolean =
-    context.packageManager.getComponentEnabledSetting(entry(context)) ==
-      PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+  fun isListed(context: Context): Boolean = prefs(context).getBoolean(LISTED, false)
 
-  fun setListed(context: Context, on: Boolean) =
-    context.packageManager.setComponentEnabledSetting(
-      entry(context),
-      if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-      else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-      PackageManager.DONT_KILL_APP,
-    )
+  fun setListed(context: Context, on: Boolean) {
+    prefs(context).edit(commit = true) { putBoolean(LISTED, on) }
+    keepEntry(context)
+  }
+
+  /**
+   * As it was chosen: at Flint's start and after an update, since the entry is there until Flint hides
+   * it. Shown, it is as the manifest has it, which is what Samsung's lists look at.
+   */
+  fun keepEntry(context: Context) {
+    val packages = context.packageManager
+    val wanted =
+      if (isListed(context)) PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+      else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+    val now = packages.getComponentEnabledSetting(entry(context))
+    // (Switched on by the first builds, before there was this choice.)
+    if (now == PackageManager.COMPONENT_ENABLED_STATE_ENABLED && !prefs(context).contains(LISTED))
+      return setListed(context, true)
+    if (now != wanted)
+      packages.setComponentEnabledSetting(entry(context), wanted, PackageManager.DONT_KILL_APP)
+  }
+
+  /** The page where the button is set, over whatever Settings had open; Samsung's own, if it has one. */
+  fun openButtonSettings(context: Context) {
+    val pages =
+      listOf(
+        "com.samsung.android.intent.action.SIDE_KEY_DOUBLE_PRESS_SETTINGS",
+        "com.samsung.android.intent.action.SIDE_KEY_SETTINGS",
+        Settings.ACTION_SETTINGS,
+      )
+    for (page in pages) {
+      val opened = runCatching {
+        context.startActivity(
+          Intent(page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+      }
+      if (opened.isSuccess) return
+    }
+  }
+
+  // ── The tile ──
+
+  fun hasTile(context: Context): Boolean = prefs(context).getBoolean(TILE, false)
+
+  fun setTile(context: Context, there: Boolean) =
+    prefs(context).edit(commit = true) { putBoolean(TILE, there) }
+
+  fun hasBar(context: Context): Boolean =
+    AppWidgetManager.getInstance(context)
+      .getAppWidgetIds(ComponentName(context, WriteWidget::class.java))
+      .isNotEmpty()
 
   /** Android asks for a tile from Android 13 on; before, it is dragged in by hand. */
   fun addTile(context: Context, answer: (Boolean) -> Unit) {
@@ -57,6 +102,7 @@ object Quick {
         val added = StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED
         val there = StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED
         val refused = StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED
+        if (it == added || it == there) setTile(context, true)
         answer(it == added || it == there || it == refused)
       }
   }
@@ -90,7 +136,12 @@ object Quick {
 
 /** The tile in the panel that is swiped down from the top. */
 class QuickTile : TileService() {
+  override fun onTileAdded() = Quick.setTile(this, true)
+
+  override fun onTileRemoved() = Quick.setTile(this, false)
+
   override fun onStartListening() {
+    Quick.setTile(this, true)
     qsTile?.apply {
       state = Tile.STATE_INACTIVE
       label = "Flint quick note"

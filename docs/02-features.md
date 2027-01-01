@@ -1282,7 +1282,7 @@ A **companion** app: capture, Today, lists and notes, reminders and sync on the 
 
 ### MOB-23 — Quick capture from anywhere on the phone (D-230; mockup 26)
 - **The small window:** a field with the keyboard up, Task or Note, and the save button, over whatever is on screen. `!h`, `##list` and `@15:00` work as in the app (without chips); Enter saves a task and is a new line in a note. Nothing but shorthand is kept as it was typed. The field is one line high and grows to two; a longer text scrolls in it (Davit). A note goes to today's latest quick note, as in CAP-12. Closed without saving, the text is there again next time, for a day.
-- **Ways to it:** the write bar and New task (MOB-22), holding Flint's icon (**New task**, **Quick note**), a **Quick Settings tile**, and **"Flint quick note"**, a second entry among the phone's apps that its side button, gesture or lock screen corner can be set to open. The second icon shows only once it is switched on.
+- **Ways to it:** the write bar and New task (MOB-22), holding Flint's icon (**New task**, **Quick note**), a **Quick Settings tile**, and **"Flint quick note"**, a second entry among the phone's apps that its side button, gesture or lock screen corner can be set to open. Flint hides the second icon until it is switched on.
 - **Settings → Quick capture** has each way with what to do for it. A phone's button can only be changed by its owner, in the phone's own settings: Flint shows the steps.
 - **On the lock screen:** "Write without unlocking" (on; a switch): only an empty field. No list's name, no draft from before, nothing that was written. A tile asks to unlock first (Android's rule since Android 14).
 

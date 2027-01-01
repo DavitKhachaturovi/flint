@@ -1,8 +1,10 @@
-import { useState, type ReactElement, type ReactNode } from 'react';
-import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { quickCapture } from '../../modules/flint-widgets';
 import { useFlint } from '../flint';
-import { color, font } from '../theme';
+import Animated, { FadeIn } from 'react-native-reanimated';
+import { color, duration, font } from '../theme';
+import { Icon } from '../ui/icons';
 import { Button, IconButton, Switch } from '../ui/parts';
 import { Card, pageStyles, Row } from './Settings';
 
@@ -26,6 +28,17 @@ function Page(props: {
   );
 }
 
+/** Add, or that it is there: asked again, Android would say nothing. */
+function Place(props: { readonly there: boolean; readonly onAdd: () => void }): ReactElement {
+  if (!props.there) return <Button size="small" label="Add" onPress={props.onAdd} />;
+  return (
+    <Animated.View entering={FadeIn.duration(duration.state)} style={styles.there}>
+      <Icon name="check" size={16} color={color.textSecondary} />
+      <Text style={styles.thereText}>Added</Text>
+    </Animated.View>
+  );
+}
+
 /** MOB-23 (mockup 26): every way to the small window to write in, each with what to do for it. */
 export function QuickCapture(props: {
   readonly onButton: () => void;
@@ -33,9 +46,24 @@ export function QuickCapture(props: {
 }): ReactElement {
   const { say } = useFlint();
   const [locked, setLocked] = useState(quickCapture.mayWriteLocked);
+  const look = (): { tile: boolean; bar: boolean } => ({
+    tile: quickCapture.hasTile(),
+    bar: quickCapture.hasBar(),
+  });
+  const [there, setThere] = useState(look);
+  // Android asks in a window of its own; the tile or the bar may also be taken away elsewhere.
+  useEffect(() => {
+    const state = AppState.addEventListener('change', () => setThere(look()));
+    const focus = AppState.addEventListener('focus', () => setThere(look()));
+    return () => {
+      state.remove();
+      focus.remove();
+    };
+  }, []);
   const addTile = (): void =>
     void quickCapture.addTile().then(
       (asked) => {
+        setThere(look());
         if (!asked)
           say('Swipe down twice from the top, tap the pencil, and drag “Flint quick note” in');
       },
@@ -68,10 +96,10 @@ export function QuickCapture(props: {
           title="Quick Settings tile"
           detail="Swipe down from the top, tap Flint. A locked phone asks to be unlocked first."
         >
-          <Button size="small" label="Add" onPress={addTile} />
+          <Place there={there.tile} onAdd={addTile} />
         </Row>
         <Row icon="plus" title="Home screen" detail="The write bar, or hold Flint’s icon.">
-          <Button size="small" label="Add" onPress={addBar} />
+          <Place there={there.bar} onAdd={addBar} />
         </Row>
       </Card>
       <Card label="On the lock screen">
@@ -97,8 +125,8 @@ export function QuickCapture(props: {
 
 const STEPS = quickCapture.samsung
   ? [
-      'In your phone’s settings, open Advanced features, then Side button, then Double press.',
-      'Choose Apps, and in its list “Flint quick note”. On some phones it is called Open app.',
+      'Open the side button’s page, below. It is in Advanced features, Side button, Double press.',
+      'Choose Apps, tap the wheel beside it, and pick “Flint quick note” in the list.',
     ]
   : [
       'Look in your phone’s settings for its button or gesture: on a Pixel it is Gestures, Quick Tap.',
@@ -107,7 +135,6 @@ const STEPS = quickCapture.samsung
 
 /** What Flint can't do itself: no app may change what a phone's button opens. */
 export function QuickButton(props: { readonly onBack: () => void }): ReactElement {
-  const { say } = useFlint();
   const [listed, setListed] = useState(quickCapture.isListed);
   return (
     <Page
@@ -136,15 +163,12 @@ export function QuickButton(props: { readonly onBack: () => void }): ReactElemen
         ))}
         <View style={styles.button}>
           <Button
-            label="Open the phone’s settings"
+            label={
+              quickCapture.samsung ? 'Open the side button’s page' : 'Open the phone’s settings'
+            }
             primary
             disabled={!listed}
-            onPress={() => {
-              if (Platform.OS === 'android')
-                Linking.sendIntent('android.settings.SETTINGS').catch(() =>
-                  say('The phone’s settings couldn’t be opened'),
-                );
-            }}
+            onPress={quickCapture.openButtonSettings}
           />
         </View>
       </Card>
@@ -163,6 +187,8 @@ export function QuickButton(props: { readonly onBack: () => void }): ReactElemen
 }
 
 const styles = StyleSheet.create({
+  there: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 38 },
+  thereText: { fontFamily: font.regular, fontSize: 14, color: color.textSecondary },
   step: {
     width: 20,
     textAlign: 'center',
