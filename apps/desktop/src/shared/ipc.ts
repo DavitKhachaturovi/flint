@@ -911,11 +911,7 @@ export type TourAction =
   | { readonly kind: 'remove' };
 
 /** What a walkthrough step waits for, seen by main (D-116). */
-export type TourEvent =
-  | 'captured'
-  | 'shorthand'
-  | 'reminder'
-  | 'mini-open';
+export type TourEvent = 'captured' | 'shorthand' | 'reminder' | 'mini-open';
 
 /** D-67, D-100: how the main window looks (sent when it changes). */
 export interface Appearance {
