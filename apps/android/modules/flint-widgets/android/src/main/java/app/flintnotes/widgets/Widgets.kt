@@ -279,7 +279,14 @@ object Widgets {
       Links.pending(context, "write-today", Links.write(context, name = "Today", pinned = true)),
     )
     if (hidden(snapshot)) views.message("", "Text is hidden. Tap to open Flint.", open)
-    else if (tasks.isEmpty()) views.message("Nothing left for today", "", open)
+    else if (tasks.isEmpty()) {
+      val done = today.optInt("done") > 0
+      views.message(
+        if (done) "All done for today" else "Nothing pinned for today",
+        if (done) "" else "+ adds a task here.",
+        open,
+      )
+    }
     else views.rows(context, taskRows(context, tasks, ticks))
     return views
   }
@@ -324,7 +331,7 @@ object Widgets {
     if (hidden(snapshot)) views.message("", "Text is hidden. Tap to open Flint.", open)
     // (Just chosen: Flint is fetching its tasks.)
     else if (rows == null) views.message("", "One moment…", open)
-    else if (tasks.isEmpty()) views.message("Nothing left here", "", open)
+    else if (tasks.isEmpty()) views.message("Nothing left here", "+ adds a task.", open)
     else views.rows(context, taskRows(context, tasks, ticks))
     return views
   }
@@ -347,6 +354,7 @@ object Widgets {
     views.setViewVisibility(R.id.flint_head, View.GONE)
     val edge = (10 * context.resources.displayMetrics.density).toInt()
     views.setViewPadding(R.id.flint_rows, 0, edge, 0, edge)
+    views.setViewPadding(R.id.flint_message, 2 * edge, 2 * edge, 2 * edge, 2 * edge)
     if (hidden(snapshot)) {
       views.message("", "Text is hidden. Tap to open Flint.", open)
       return views

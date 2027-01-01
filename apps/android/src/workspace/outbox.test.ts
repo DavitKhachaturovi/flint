@@ -251,6 +251,14 @@ describe('What the widgets show (MOB-22)', () => {
     ]);
   });
 
+  it('knows whether an empty Today is done, or has nothing pinned', async () => {
+    const flint = await Workspace.open(files(), NOW);
+    await flint.setDone('bb22', true, NOW);
+    expect(widgetSnapshot(flint, [], NOW).today).toEqual({ open: 0, done: 1, rows: [] });
+    const tomorrow = new Date(2026, 2, 11, 8);
+    expect(widgetSnapshot(flint, [], tomorrow).today).toEqual({ open: 0, done: 0, rows: [] });
+  });
+
   it('shows a task without an ID, but it can’t be ticked there', async () => {
     const flint = await Workspace.open(files(), NOW);
     const rows = widgetSnapshot(flint, ['inbox'], NOW).lists['inbox'];

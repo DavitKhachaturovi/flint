@@ -39,7 +39,12 @@ export interface WidgetList {
 export interface WidgetSnapshot {
   readonly version: 1;
   readonly hidden: boolean;
-  readonly today: { readonly open: number; readonly rows: readonly WidgetRow[] };
+  readonly today: {
+    readonly open: number;
+    /** Pinned and done today: an empty Today then says so. */
+    readonly done: number;
+    readonly rows: readonly WidgetRow[];
+  };
   /** Today's and tomorrow's reminders, so that midnight needs no Flint. */
   readonly days: Readonly<Record<string, readonly WidgetReminder[]>>;
   /** Every task list, to choose one from; the names are needed even when texts are hidden. */
@@ -111,6 +116,7 @@ export function widgetSnapshot(
     hidden,
     today: {
       open: today.open,
+      done: today.pinned.filter(({ done }) => done).length,
       rows: hidden
         ? []
         : today.pinned

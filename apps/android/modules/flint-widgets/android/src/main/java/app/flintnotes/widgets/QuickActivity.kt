@@ -7,6 +7,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
+import android.transition.ChangeBounds
+import android.transition.TransitionManager
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -17,6 +19,7 @@ import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import androidx.core.content.edit
+import androidx.core.widget.doAfterTextChanged
 import kotlin.math.max
 
 /**
@@ -37,6 +40,7 @@ class QuickActivity : Activity() {
   /** It was on screen: before that, Android may stop it while the phone wakes or is unlocked. */
   private var seen = false
   private var lift = 0
+  private var shownLines = 1
 
   private val prefs
     get() = getSharedPreferences("flint-widgets", Context.MODE_PRIVATE)
@@ -87,6 +91,16 @@ class QuickActivity : Activity() {
       val enter = action == EditorInfo.IME_NULL && event?.action == android.view.KeyEvent.ACTION_DOWN
       if (!note && (action == EditorInfo.IME_ACTION_DONE || enter)) save()
       !note
+    }
+    // One line until the text needs a second; from the third on it scrolls in there.
+    field.doAfterTextChanged {
+      val lines = field.lineCount.coerceIn(1, 2)
+      if (lines == shownLines) return@doAfterTextChanged
+      shownLines = lines
+      TransitionManager.beginDelayedTransition(
+        findViewById(R.id.flint_quick),
+        ChangeBounds().setDuration(120),
+      )
     }
     if (android.os.Build.VERSION.SDK_INT >= 33)
       onBackInvokedDispatcher.registerOnBackInvokedCallback(

@@ -23,14 +23,16 @@
       android:gravity="top|start"
       android:imeOptions="actionDone|flagNoExtractUi"
       android:inputType="textCapSentences|textAutoCorrect|textMultiLine"
-      android:maxLines="7"
-      android:minHeight="58dp"
-      android:padding="0dp"
+      android:maxLines="2"
+      android:paddingStart="0dp"
+      android:paddingTop="3dp"
+      android:paddingEnd="0dp"
+      android:paddingBottom="3dp"
       android:textColor="@color/flint_highlight"
       android:textColorHighlight="#529AA0AB"
       android:textColorHint="@color/flint_faint"
       android:textSize="20sp" />
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:gravity="center_vertical" android:orientation="horizontal">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:gravity="center_vertical" android:orientation="horizontal">
       <LinearLayout android:layout_width="wrap_content" android:layout_height="48dp" android:background="@drawable/flint_segments" android:orientation="horizontal" android:padding="4dp">
         <TextView android:id="@+id/flint_as_task" android:layout_width="wrap_content" android:layout_height="match_parent" android:background="@drawable/flint_segment" android:gravity="center" android:paddingStart="14dp" android:paddingEnd="14dp" android:text="Task" android:textSize="14sp" />
         <TextView android:id="@+id/flint_as_note" android:layout_width="wrap_content" android:layout_height="match_parent" android:background="@drawable/flint_segment" android:gravity="center" android:paddingStart="14dp" android:paddingEnd="14dp" android:text="Note" android:textSize="14sp" />
