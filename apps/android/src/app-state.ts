@@ -1,7 +1,7 @@
 import type { LinkPattern } from '@flint/core/links';
+import type { Picked } from '@flint/core/shorthand';
 import { File, Paths } from 'expo-file-system';
 import type { Draft } from './workspace/drafts';
-import type { Picked } from './workspace/picked';
 import { usedList } from './workspace/recent-lists';
 import { openedPlace, type Place } from './workspace/recent-places';
 import type { Rung } from './workspace/reminder-plan';

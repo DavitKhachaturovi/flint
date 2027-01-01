@@ -197,6 +197,91 @@ describe('changes made outside Flint (DATA-06)', () => {
   });
 });
 
+describe('a list picked for ## is meant, whatever is in its name (CAP-05, SPACE-04, D-232)', () => {
+  const header = (listId: string): string => `---\nflint: 1\nid: ${listId}\nmode: tasks\n---\n`;
+  const names = [
+    ['R&D', 'rnd1', 'R&D'],
+    ["Alex's list", 'alx1', "Alex's-list"],
+    ['🛒 Shop', 'shp1', '🛒-Shop'],
+  ] as const;
+  const list = (name: string): Promise<string> => readFile(join(folder, `${name}.md`), 'utf8');
+  const files = async (): Promise<string[]> =>
+    (await readdir(folder)).filter((name) => name.endsWith('.md')).sort();
+  beforeEach(async () => {
+    for (const [name, listId] of names) await writeFile(join(folder, `${name}.md`), header(listId));
+  });
+
+  it.each(names)('%s, from the capture popup', async (name, listId, token) => {
+    const workspace = await open();
+    const before = await files();
+    const outcome = await workspace.capture(
+      {
+        text: `Eggs ##${token} !h\nbrown ones`,
+        chooseNewList: false,
+        picked: { id: listId, token },
+      },
+      now,
+    );
+    expect(outcome).toMatchObject({ kind: 'saved', listName: name, createdList: null });
+    expect(await list(name)).toMatch(
+      /- \[ \] Eggs \[priority:: high\] \[id:: \w+\]\n {4}brown ones/,
+    );
+    expect(await files()).toEqual(before);
+  });
+
+  it.each(names)('%s, from a composer', async (name, listId, token) => {
+    const workspace = await open();
+    const before = await files();
+    const outcome = await workspace.change(
+      'inbox',
+      { kind: 'add', text: `Eggs ##${token}`, where: 'top', picked: { id: listId, token } },
+      now,
+    );
+    expect(outcome).toMatchObject({ listId, listName: name });
+    expect(await list(name)).toMatch(/- \[ \] Eggs \[id:: /);
+    expect(await files()).toEqual(before);
+  });
+
+  it('a new list picked by its name is made, also one like another list', async () => {
+    const workspace = await open();
+    await workspace.change(
+      'inbox',
+      { kind: 'add', text: 'Ask ##Q&A', where: 'top', picked: { id: null, token: 'Q&A' } },
+      now,
+    );
+    expect(await list('Q&A')).toMatch(/- \[ \] Ask \[id:: /);
+    await workspace.capture(
+      { text: 'Tea ##Alex', chooseNewList: false, picked: { id: null, token: 'Alex' } },
+      now,
+    );
+    expect(await list('Alex')).toMatch(/- \[ \] Tea \[id:: /);
+  });
+
+  it('typed, not picked: read as before, adding or editing a title', async () => {
+    const workspace = await open();
+    const added = await workspace.change(
+      'inbox',
+      { kind: 'add', text: 'Eggs ##R&D', where: 'top' },
+      now,
+    );
+    expect(added).toMatchObject({ listName: 'R' });
+    expect(await list('R')).toContain('- [ ] Eggs&D [id:: ');
+    await workspace.capture({ text: 'Plain', chooseNewList: false }, now);
+    const key = id.exec(await inbox())?.[1] ?? '';
+    await workspace.change('inbox', { kind: 'edit', key, text: "Plain ##Alex's-list" }, now);
+    expect(await list("Alex's list")).toContain("- [ ] Plain's-list [id:: ");
+  });
+
+  it('a kept draft remembers what was picked (CAP-08)', async () => {
+    const path = join(base, 'drafts.json');
+    const draft = { title: 'Eggs ##R&D', blocks: [], picked: { id: 'rnd1', token: 'R&D' } };
+    await new DraftFile(path).set(draft);
+    expect(await new DraftFile(path).load()).toEqual(draft);
+    await writeFile(path, JSON.stringify({ draft: { ...draft, picked: { id: 4 } } }));
+    expect(await new DraftFile(path).load()).toEqual({ title: 'Eggs ##R&D', blocks: [] });
+  });
+});
+
 describe('drafts (CAP-08)', () => {
   const thought = { title: 'half a thought', blocks: [{ kind: 'note', text: 'more' }] } as const;
   const empty = { title: '', blocks: [] };

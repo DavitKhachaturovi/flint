@@ -1,6 +1,6 @@
 import type { FocusExtras } from './focus.js';
 import type { LinkPattern } from './link-patterns.js';
-import type { CaptureBlock, ListInfo, TextRange } from '@flint/core/shorthand';
+import type { CaptureBlock, ListInfo, PickedList, TextRange } from '@flint/core/shorthand';
 
 /**
  * IPC between the main process and renderers. Renderers only reach the OS through the typed
@@ -366,6 +366,8 @@ export interface CaptureDraft {
   readonly blocks: readonly CaptureBlock[];
   /** Stretches of the title that came from a selection or paste: plain text, never shorthand (D-45). */
   readonly inert?: readonly TextRange[];
+  /** The list picked for the title's `##` (SPACE-04, D-232). */
+  readonly picked?: PickedList;
   /** CAP-12, D-198: Note mode: it goes into this note (none: a task). */
   readonly note?: CaptureNote;
 }
@@ -431,8 +433,8 @@ export interface PopupSubmit {
   readonly keyAt: number;
   /** Tab on the close-match card: create the typed list instead (D-25). */
   readonly chooseNewList: boolean;
-  /** SPACE-04 (D-189 Q2): the list picked in the `##` menu (it wins while `##` still names it). */
-  readonly listId?: string;
+  /** SPACE-04, D-232: the list picked for `##` (it wins while its `##` is the one that counts). */
+  readonly picked?: PickedList;
 }
 
 export interface PopupSubmitAck {
@@ -1039,8 +1041,8 @@ export type ListChange =
       readonly id?: string;
       /** D-25, D-87: Tab on the close-match card: create the typed list instead. */
       readonly chooseNewList?: boolean;
-      /** SPACE-04 (D-189 Q2): the list picked in the `##` menu (it wins while `##` names it). */
-      readonly listId?: string;
+      /** SPACE-04, D-232: the list picked for `##` (it wins while its `##` is the one that counts). */
+      readonly picked?: PickedList;
     }
   | { readonly kind: 'edit'; readonly key: string; readonly text: string }
   /** TASK-05, D-49: a task's body, as typed in its plain field. */

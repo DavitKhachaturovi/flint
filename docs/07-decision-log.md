@@ -2234,3 +2234,10 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 ### D-231 — On the phone, what scrolls in a sheet keeps its swipes (MOB-01)
 
 - **Date:** 1 Jan 2027 · **Status:** Decided (Davit: the space menu closed instead of scrolling back up). Fix. A list longer than its place in a sheet, and the time wheels, only scroll; the sheet is pulled down by its bar and what is around the list. A menu short enough to show whole can still be pulled anywhere.
+
+### D-232 — A list picked for `##` is meant, whatever is in its name (CAP-05, CAP-08, CAP-11, SPACE-04)
+
+- **Date:** 1 Jan 2027 · **Status:** Fix. For the version after 1.16.0. After picking `R&D`, `Alex's list` or `🛒 Shop` the desktop read only the part of the name the shorthand knows: a new list "R", or the rest of the name left in the title.
+- What the phone does (D-230) is now core's (`shorthand/picked.ts`), for both apps: the picked list travels with how its `##` was written, in place of its ID alone. In the popup and the composers (mini's too): the `##` menu, the close-match card, the # button, and "New list" there, which now makes that list also when another is called nearly so. Kept drafts remember it.
+- **Typed `##` text is read exactly as before,** also while a title is edited (there is no menu there). *Not chosen:* more characters in a `##` name, which would change how existing text is read.
+- **Proposed:** a list chosen with the # button, or in a draft that comes back, doesn't open the `##` menu again (D-40).

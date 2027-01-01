@@ -1230,7 +1230,11 @@ async function start(): Promise<void> {
     if (change.kind === 'many') for (const each of change.changes) tourChange(each, now);
     else if (change.kind === 'add') {
       const parsed = workspace.parse(
-        { text: change.text, chooseNewList: change.chooseNewList ?? false },
+        {
+          text: change.text,
+          chooseNewList: change.chooseNewList ?? false,
+          ...(change.picked && { picked: change.picked }),
+        },
         now,
       );
       if (parsed.counts.priority + parsed.counts.reminder + parsed.counts.list > 0)

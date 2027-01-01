@@ -5,15 +5,15 @@ import {
   composeCapture,
   escapeInert,
   isCodeBlock,
-  listToken,
   listTokenAt,
   parseCapture,
-  normalizeListName,
+  parsePicked,
   shiftRanges,
   suggestLists,
   type CaptureBlock,
   type CaptureParse,
   type ListInfo,
+  type PickedList,
   type TextRange,
   type Token,
   type TokenKind,
@@ -38,7 +38,7 @@ import {
   openTimePicker,
   type PickerHost,
 } from '../pickers/pickers.js';
-import { listShorthand, PRIORITY_TOKENS, timeShorthand } from '../../shared/tokens.js';
+import { pickedList, PRIORITY_TOKENS, timeShorthand } from '../../shared/tokens.js';
 import { isTextField, openMenu, textFieldMenu } from '../menu/menu.js';
 import { highlightLines } from '../highlight/highlight.js';
 import {
@@ -105,11 +105,11 @@ let cardAcceptedFor: string | null = null;
 let suggestions: ListInfo[] = [];
 let selected = -1;
 /**
- * SPACE-04 (D-189 Q2): the list picked in the `##` menu: its ID goes with the capture while the
- * `##` name still names it, so a list of another space is reached even where Personal has one of
- * the same name (by name alone, Personal's wins).
+ * SPACE-04, D-232: the list picked for `##` (the menu, the card, the # button): it goes with the
+ * capture and the draft, so it is meant whatever is in its name, and also where Personal has one of
+ * the same name.
  */
-let chosen: ListInfo | null = null;
+let picked: PickedList | null = null;
 let parsed: CaptureParse = parseCapture('', { now: new Date(), lists });
 /**
  * D-45: stretches of the title that came from a selection or a paste. They are plain text: their
@@ -125,6 +125,7 @@ function draft(): CaptureDraft {
   return {
     title: input.value,
     blocks,
+    ...(picked && input.value.includes(`##${picked.token}`) ? { picked } : {}),
     ...(inert.length > 0 ? { inert } : {}),
     ...(noteTarget !== null ? { note: noteTarget } : {}),
   };
@@ -168,7 +169,8 @@ function reportContent(): void {
 /** The `##` token the caret is in (CAP-05), with its text. */
 function tokenAtCaret(): { start: number; end: number; typed: string; text: string } | null {
   if (noteTarget !== null) return null;
-  const token = listTokenAt(input.value, input.selectionStart ?? input.value.length);
+  const caret = input.selectionStart ?? input.value.length;
+  const token = listTokenAt(input.value, caret, picked?.token);
   // A `##` from a selection or paste is plain text (D-45): no menu for it.
   if (!token || inert.some((range) => token.start >= range.start && token.start < range.end))
     return null;
@@ -183,11 +185,11 @@ function update(): void {
     noteTarget === null || input.value === '' ? inert : [{ start: 0, end: input.value.length }],
   );
   toShown = escaped.toOriginal;
-  let next = parseCapture(escaped.text, { now, lists });
+  let next = parsePicked(escaped.text, { now, lists }, picked);
   let flippedFrom: ListInfo | null = null;
   if (chooseNewFor && next.target.kind === 'close-match' && next.target.name === chooseNewFor) {
     flippedFrom = next.target.list;
-    next = parseCapture(escaped.text, { now, lists, chooseNewList: true });
+    next = parsePicked(escaped.text, { now, lists, chooseNewList: true }, picked);
   } else {
     chooseNewFor = null;
   }
@@ -256,8 +258,8 @@ function changed(live = false): void {
 function chooseList(list: ListInfo): void {
   const token = tokenAtCaret();
   if (!token) return;
-  input.setRangeText(`##${listToken(list.name)}`, token.start, token.end, 'end');
-  chosen = list;
+  picked = pickedList(list.id, list.name);
+  input.setRangeText(`##${picked.token}`, token.start, token.end, 'end');
   changed(true);
 }
 
@@ -278,7 +280,8 @@ function acceptChoice(): void {
   const target = parsed.target;
   const token = parsed.tokens.find((item) => item.kind === 'list' && item.role === 'winner');
   if (target.kind === 'close-match' && token) {
-    const spelled = `##${listToken(target.list.name)}`;
+    picked = pickedList(target.list.id, target.list.name);
+    const spelled = `##${picked.token}`;
     input.setRangeText(spelled, toShown(token.start), toShown(token.end), 'end');
     // The cursor now sits on the token; its menu counts as answered too.
     menuAcceptedFor = spelled;
@@ -414,6 +417,9 @@ function apply(state: Omit<PopupShown, 'hotkeyAt'>, replace: boolean): void {
   if (replace || (empty && draftHas)) {
     input.value = state.draft.title;
     inert = [...(state.draft.inert ?? [])];
+    picked = state.draft.picked ?? null;
+    // Chosen before: no menu for it again (D-40).
+    menuAcceptedFor = picked && `##${picked.token}`;
     lastTitle = input.value;
     blocks = [...state.draft.blocks];
     expanded.clear();
@@ -436,6 +442,7 @@ function saveDraft(now = false): void {
 function clear(): void {
   input.value = '';
   inert = [];
+  picked = null;
   lastTitle = '';
   blocks = [];
   expanded.clear();
@@ -456,14 +463,6 @@ function submit(): void {
   // CAP-12: a note takes it exactly as typed.
   const text = composeCapture(noteTarget === null ? parsedTitle() : input.value, current.blocks);
   const chooseNewList = chooseNewFor !== null && parsed.target.kind === 'new';
-  // SPACE-04: the picked list, while the `##` token still names it (the main process checks too).
-  const picked =
-    chosen &&
-    (parsed.target.kind === 'existing' || parsed.target.kind === 'close-match') &&
-    normalizeListName(parsed.target.list.name) === normalizeListName(chosen.name)
-      ? chosen.id
-      : null;
-  chosen = null;
   void attaching
     .then(() =>
       window.flintPopup.submit({
@@ -471,7 +470,7 @@ function submit(): void {
         keyAt,
         chooseNewList,
         draft: current,
-        ...(picked ? { listId: picked } : {}),
+        ...(current.picked ? { picked: current.picked } : {}),
       }),
     )
     .then((ack) => {
@@ -705,16 +704,29 @@ input.addEventListener('keydown', (event) => {
 // Losing focus doesn't always close the popup any more (D-41); the draft is saved either way.
 window.addEventListener('blur', () => saveDraft(true));
 
-/**
- * CAP-11, D-57: a picker's choice becomes the shorthand typing would give. The token of that kind
- * already in the title is replaced (never left behind as text, D-25); null removes it.
- */
-function replaceToken(kind: TokenKind, token: string | null): void {
+function removeTokens(kind: TokenKind): void {
   for (let guard = 0; guard < 10; guard++) {
     const found = parsed.tokens.find((item) => item.kind === kind);
     if (!found) break;
     removeToken(found);
   }
+}
+
+/** The # button's choice (D-232): what stood there goes as it was picked, then the new one is. */
+function replaceList(next: PickedList | null): void {
+  removeTokens('list');
+  picked = next;
+  // Chosen already: no menu for it (D-40).
+  menuAcceptedFor = next && `##${next.token}`;
+  replaceToken('list', menuAcceptedFor);
+}
+
+/**
+ * CAP-11, D-57: a picker's choice becomes the shorthand typing would give. The token of that kind
+ * already in the title is replaced (never left behind as text, D-25); null removes it.
+ */
+function replaceToken(kind: TokenKind, token: string | null): void {
+  removeTokens(kind);
   if (token) {
     input.setSelectionRange(input.value.length, input.value.length);
     insertToken(token);
@@ -761,14 +773,13 @@ for (const tool of document.querySelectorAll<HTMLButtonElement>('.tool[data-pick
       );
     else if (kind === 'list')
       openListPicker(host, lists, { placeholder: 'Capture into list…' }, (pick) =>
-        replaceToken(
-          'list',
+        replaceList(
           'newList' in pick
-            ? listShorthand(pick.newList)
+            ? pickedList(null, pick.newList)
             : // Inbox is where a capture goes anyway: no token needed.
               pick.list.id === 'inbox'
               ? null
-              : listShorthand(pick.list.name),
+              : pickedList(pick.list.id, pick.list.name),
         ),
       );
     else if (kind === 'time')
