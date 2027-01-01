@@ -2,6 +2,18 @@
 
 Detailed notes for every build handed out (D-64). Newest first. The app's What's new card shows the shorter, plain-language [`whats-new.md`](whats-new.md) instead (D-117).
 
+## Flint for Android 1.6.0 (1 Jan 2027)
+
+The home screen and quick capture on the phone. Only the phone app; the desktop stays at 1.16.0.
+
+- **Five widgets (MOB-22; D-230, mockup 26):** Today, one list, the day's reminders, the write bar, New task. Ticks go into a queue on disk and are saved once by Flint's own code, also when it is closed. Cards are as high as what is in them and say why they are empty. Titles only, never a note's text; with "Hide the task's text" only how many are left.
+- **The small window (MOB-23; D-230, mockup 28):** chips and full menus for priority, list and reminder, read by Flint's own parser; a task or a note; a draft is kept for a day. The write bar moves down to the keyboard and becomes it.
+- **Ways to it (MOB-23):** the widgets, a Quick Settings tile, Flint's icon, and "Flint quick note" for a phone's button. On the lock screen only an empty field. Samsung asks for an unlock at its side button and its lock screen's corners; no app can change that.
+- **What was picked in the `##` menu (SPACE-04):** it is meant whatever is in its name ("R&D"), and "New list" makes one though another is called nearly so.
+- **Sheets (MOB-01; D-231):** what scrolls in a sheet keeps its swipes.
+- **After Android stopped Flint (D-230):** it no longer opens what an earlier tap, share or notification asked for.
+- **Tried:** by Davit on a Samsung (One UI 9): widgets, the write bar, the tile on the locked phone, the side button. Two reviews, their findings fixed. **Not tried:** a tick on two devices with a real account; other makers' home screens than Samsung's and the emulator's.
+
 ## 1.16.0 (1 Jan 2027)
 
 Spaces that can be renamed and kept, and what joining, making and leaving spaces on the phone (Flint for Android 1.5.0) needed from the shared parts.

@@ -2215,7 +2215,7 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 
 ### D-230 — Home screen widgets, and quick capture from the phone's button (MOB-22, MOB-23)
 
-- **Date:** 1 Jan 2027 · **Status:** Widgets and ways chosen by Davit from mockup 26; details Proposed. For the version after Android 1.5.0.
+- **Date:** 1 Jan 2027 · **Status:** Widgets and ways chosen by Davit from mockup 26; details Proposed. In Flint for Android 1.6.0.
 - **Five widgets of twelve drawn:** Today as a list, the write bar, one button, one list, the day's reminders. *Recommended were* four (one note in place of the button and the reminders). *Not selected:* Today in words, Today small, four buttons, one note, the latest notes, the next reminder, all in one.
 - **The ways to write (Davit: all of them):** as drawn, with a switch for writing without unlocking.
 - **One writer.** A widget and the small window only put what was done into a queue on disk; Flint's JavaScript applies it by the app's own code, open or with no screen, so a tick can't race Flint or a sync. An entry leaves the queue once it is saved. A new task has its ID in the queue before it is saved, so being stopped in between saves it once.

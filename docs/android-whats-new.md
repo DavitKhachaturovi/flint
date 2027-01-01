@@ -2,6 +2,14 @@
 
 The text of each phone release on GitHub (D-165), which Settings → About → What's new opens. The phone has its own version numbers and its own tags, `android-v<version>`. Newest first, 2–5 highlights in plain language, as in [`whats-new.md`](whats-new.md); written with every version bump of `apps/android/package.json`.
 
+## 1.6.0 (1 Jan 2027)
+
+- **Flint on your home screen:** five widgets: Today, one list, the day's reminders, a write bar and a New task button. Hold an empty place on your home screen, tap **Widgets** and choose Flint. Tick tasks off right there.
+- **Write without opening Flint:** tap the write bar, and it becomes a small window over whatever you are doing. Buttons and menus set the priority, list and reminder, or type `!`, `##` and `@`.
+- **More ways to open it:** a Quick Settings tile, Flint's icon (hold it), or your phone's side button. Settings → **Quick capture** shows how to set up each one.
+- **Write on the lock screen** with the tile, without unlocking. Your lists and drafts stay hidden, and you can switch it off. Samsung's side button asks you to unlock first.
+- **Fixed:** long lists and the time wheels scroll instead of pulling their sheet down, and **New list** in the `##` menu always makes a new list.
+
 ## 1.5.0 (1 Jan 2027)
 
 - **Make a space on your phone:** tap the title in **Lists** or **Notes**, then **New space**: for all your devices, with other people, or only on this phone.

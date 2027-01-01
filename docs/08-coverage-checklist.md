@@ -1502,7 +1502,7 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 3 | The automatic checks go on while an update is ready; one "Update ready" toast a session | APP-06 · Built (Proposed) | 02, D-225, `updates.test.ts` |
 | 4 | Motion: the status line fades when what it says changes (not on every percent), Check for updates dims | UI-10 · Built | D-89, `motion.spec.ts` |
 
-## After Android 1.5.0: the home screen (D-230)
+## Flint for Android 1.6.0: the home screen (D-230)
 
 | # | Item | ID · status | Where |
 |---|---|---|---|
