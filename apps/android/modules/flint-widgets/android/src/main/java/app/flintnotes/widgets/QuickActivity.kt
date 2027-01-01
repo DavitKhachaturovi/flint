@@ -14,6 +14,7 @@ import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputType
 import android.transition.ChangeBounds
 import android.transition.TransitionManager
@@ -479,14 +480,17 @@ class QuickActivity : Activity(), QuickReader.Window {
       TIME -> parts.time(LocalDate.now(), 15, 0) { pick(REMINDER, it) }.forEach(rows::addView)
     }
     menu.scrollTo(0, 0)
-    val fresh = !menu.isVisible || menu.alpha < 1f
+    val fresh = !menu.isVisible
+    if (fresh) {
+      menu.alpha = 0f
+      menu.scaleX = 0.97f
+      menu.scaleY = 0.97f
+    }
     menu.isVisible = true
     place()
-    if (!fresh) return
+    // (On its way in or out, it goes on from where it is: typing on must not make it blink.)
+    if (!fresh && menu.alpha == 1f) return
     menu.animate().cancel()
-    menu.alpha = 0f
-    menu.scaleX = 0.97f
-    menu.scaleY = 0.97f
     menu.pivotX = parts.px(40).toFloat()
     menu.pivotY = menu.layoutParams.height.toFloat()
     menu.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(SHORT).start()
@@ -713,6 +717,15 @@ class QuickActivity : Activity(), QuickReader.Window {
     return RectF(wide - right, middle - half, right, middle + half)
   }
 
+  /** A real keyboard is there, and Android shows none on the screen beside it. */
+  private fun realKeyboard(): Boolean {
+    val there = resources.configuration.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+    // (Android's own name for "Show on-screen keyboard"; not there to read: as if it were off.)
+    val both =
+      runCatching { Settings.Secure.getInt(contentResolver, "show_ime_with_hard_keyboard", 0) }
+    return there && both.getOrDefault(0) == 0
+  }
+
   private fun enter(again: Boolean) {
     root.setOnApplyWindowInsetsListener { _, insets ->
       follow(insets)
@@ -722,7 +735,7 @@ class QuickActivity : Activity(), QuickReader.Window {
     root.postDelayed({
       coming = false
       root.rootWindowInsets?.let(::follow)
-    }, if (resources.configuration.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO) 0 else 2_500)
+    }, if (realKeyboard()) 0 else 2_500)
     field.requestFocus()
     val from = if (again) null else barOf(intent)
     bar = from
@@ -832,6 +845,8 @@ class QuickActivity : Activity(), QuickReader.Window {
   }
 
   private var fallen = 0f
+  /** Where the window's top will be once the list's chip is there. */
+  private var spared: Int? = null
 
   /** With no bar to come from: up from a little below, and back. */
   private fun rise(from: Float, to: Float, end: () -> Unit) {
@@ -893,8 +908,14 @@ class QuickActivity : Activity(), QuickReader.Window {
       was.alpha = (1f - t / 0.55f).coerceIn(0f, 1f)
     }
     val kind = open ?: return
+    // A list that is typed gets its chip, a moment later when Flint is only starting: the menu leaves
+    // room for it from the start, or its rows would move away from under a finger.
+    val line = findViewById<View>(R.id.flint_chips_line)
+    if (kind != LIST || !typed || half()?.second.isNullOrEmpty()) spared = null
+    else if (!line.isVisible && !card.isLayoutRequested) spared = card.top - parts.px(CHIPS)
+    val above = minOf(top, (spared ?: card.top) - lift + fallen)
     // Over the window, never over the clock; longer, it scrolls.
-    val room = top - parts.px(8) - parts.px(44)
+    val room = above - parts.px(8) - parts.px(44)
     rows.measure(
       View.MeasureSpec.makeMeasureSpec(parts.px(252), View.MeasureSpec.EXACTLY),
       View.MeasureSpec.UNSPECIFIED,
@@ -902,7 +923,7 @@ class QuickActivity : Activity(), QuickReader.Window {
     val high = minOf(rows.measuredHeight, room.toInt().coerceAtLeast(parts.px(96)))
     if (menu.layoutParams.height != high)
       menu.layoutParams = menu.layoutParams.apply { height = high }
-    menu.translationY = -(root.height - top) - parts.px(8)
+    menu.translationY = -(root.height - above) - parts.px(8)
     val left = mapOf(PRIORITY to 12, LIST to 44).getOrDefault(kind, 92)
     val most = root.width - parts.px(252 + 12)
     menu.translationX = minOf(parts.px(left), most).toFloat()
@@ -913,6 +934,9 @@ class QuickActivity : Activity(), QuickReader.Window {
     const val DRAFT_NOTE = "draft-note"
     const val DRAFT_AT = "draft-at"
     const val KEYBOARD = "keyboard-height"
+
+    /** The chips' line in flint_quick.xml, its padding too. */
+    const val CHIPS = 52
     const val SHORT = 150L
     const val MOVE = 260L
     val EASE = PathInterpolator(0.2f, 0.9f, 0.3f, 1f)
