@@ -183,6 +183,8 @@ export function Settings(props: {
   readonly onMobile: () => void;
   readonly onLinks: () => void;
   readonly onQuick: () => void;
+  /** Get started again, in Inbox (MOB-12, D-233). */
+  readonly onGuide: () => void;
   readonly links: LinkSettings;
   readonly snooze: number;
 }): ReactElement {
@@ -376,17 +378,21 @@ export function Settings(props: {
         <About label="Privacy" url={`${SITE}/privacy/`} />
         <Text style={styles.aboutText}> · </Text>
         <About label="What’s new" url={releasePage(VERSION)} />
+        <Text style={styles.aboutText}> · </Text>
+        <About label="Get started" onPress={props.onGuide} />
       </View>
     </ScrollView>
   );
 }
 
-function About(props: { readonly label: string; readonly url: string }): ReactElement {
+function About(
+  props: { readonly label: string } & ({ readonly url: string } | { readonly onPress: () => void }),
+): ReactElement {
   return (
     <Pressable
-      accessibilityRole="link"
+      accessibilityRole={'url' in props ? 'link' : 'button'}
       hitSlop={{ top: 16, bottom: 16, left: 4, right: 4 }}
-      onPress={() => void Linking.openURL(props.url)}
+      onPress={() => ('url' in props ? void Linking.openURL(props.url) : props.onPress())}
       style={({ pressed }) => pressed && styles.faded}
     >
       <Text style={styles.aboutText}>{props.label}</Text>
@@ -589,7 +595,7 @@ const styles = StyleSheet.create({
   /** 8 px after a value (mockup 14), in a row with 12 px between its parts. */
   chevron: { marginLeft: -4 },
   mono: { fontFamily: font.mono },
-  about: { flexDirection: 'row', marginHorizontal: 20, marginTop: 18 },
+  about: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: 20, marginTop: 18 },
   aboutText: { fontFamily: font.regular, fontSize: size.meta, color: color.textMuted },
   faded: { opacity: 0.6 },
   form: { gap: 10, padding: 16 },

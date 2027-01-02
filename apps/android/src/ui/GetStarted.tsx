@@ -48,6 +48,8 @@ function Turning(props: { readonly open: boolean; readonly size: number }): Reac
 export function GetStarted(props: {
   readonly guide: Guide | null;
   readonly onGuide: (guide: Guide) => void;
+  /** Grows each time Settings asks for it again: it opens. */
+  readonly asked: number;
   /** Not while tasks are being marked. */
   readonly hidden: boolean;
   readonly synced: boolean;
@@ -69,6 +71,10 @@ export function GetStarted(props: {
   }, [guide, props.guide, onGuide]);
   const [folded, setFolded] = useState<boolean | null>(null);
   const [chosen, setChosen] = useState<GuidePoint | 'none' | null>(null);
+  const { asked } = props;
+  useEffect(() => {
+    if (asked > 0) setFolded(false);
+  }, [asked]);
   const small = folded ?? props.tasks;
   const done = guide?.done ?? [];
   // One more is done: on to the next that is left.

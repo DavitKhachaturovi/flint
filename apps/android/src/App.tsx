@@ -253,6 +253,8 @@ function Main(): ReactElement {
   const [hint, setHint] = useState(() => !(appState().swiped ?? false));
   const [started, setStarted] = useState(() => appState().started ?? false);
   const [guide, setGuide] = useState<Guide | null>(() => appState().guide ?? null);
+  /** How often it was asked for in Settings: then it opens, whatever Inbox has. */
+  const [guideAsked, setGuideAsked] = useState(0);
   const keepGuide = useCallback((next: Guide): void => {
     setGuide(next);
     saveAppState({ guide: next });
@@ -926,6 +928,7 @@ function Main(): ReactElement {
                 guide={
                   <GetStarted
                     guide={guide}
+                    asked={guideAsked}
                     onGuide={keepGuide}
                     hidden={selecting}
                     synced={syncView.email !== null}
@@ -993,6 +996,11 @@ function Main(): ReactElement {
                 snooze={snooze}
                 onLinks={() => push({ kind: 'links' })}
                 onQuick={() => push({ kind: 'quick' })}
+                onGuide={() => {
+                  keepGuide(NEW_GUIDE);
+                  setGuideAsked((times) => times + 1);
+                  choose('inbox');
+                }}
                 onSnooze={() => setSheet({ kind: 'snooze' })}
                 onAccount={(key) => setSheet({ kind: 'account', key })}
                 onSpace={(id) => setSheet({ kind: 'space', id })}
