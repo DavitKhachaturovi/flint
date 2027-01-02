@@ -2,6 +2,13 @@
 
 What the app shows in its **What's new** card after an update (APP-15, D-117). Newest first. Each version gets 2–5 highlights in plain language: what's new and how to use it (e.g. "Mini mode for calls: Ctrl+Alt+Space"). No decision numbers, tests or file names; those stay in [`release-notes.md`](release-notes.md), the detailed log. Written with every version bump.
 
+## 1.17.0 (2 Jan 2027)
+
+- **A new walkthrough:** five short steps with what you might not expect of Flint, such as writing from any app, shorthand and mini mode. Then you pick what else interests you: sync, sharing, AI agents, the Focus timer, locked notes or the keyboard. To see it, open Settings → About → **Replay walkthrough**.
+- **Mini mode's tab:** the walkthrough lets you try it. Rest the mouse on the small Flint at the edge of your screen to peek, and click it to keep it open.
+- **Lists with any name after `##`:** picking "R&D", "Alex's list" or a name with an emoji now puts the task in that list, with nothing of the name left in its title.
+- **A hotkey another app already uses:** the walkthrough says so and opens quick capture for you. Choose other keys in Settings → Capture.
+
 ## 1.16.0 (1 Jan 2027)
 
 - **Rename a space:** in Space settings, or press Ctrl+K and type "rename". Everyone in it sees the new name.

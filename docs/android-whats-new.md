@@ -2,6 +2,12 @@
 
 The text of each phone release on GitHub (D-165), which Settings → About → What's new opens. The phone has its own version numbers and its own tags, `android-v<version>`. Newest first, 2–5 highlights in plain language, as in [`whats-new.md`](whats-new.md); written with every version bump of `apps/android/package.json`.
 
+## 1.7.0 (2 Jan 2027)
+
+- **Get started:** a small card in your Inbox with four things worth knowing: bringing your lists from your PC, writing without opening Flint, shorthand, and spaces. Each has a button that does it or takes you there.
+- **It stays out of your way:** the points tick themselves off, the card folds to one line once you have tasks, and × closes it for good.
+- **Already using Flint?** It won't appear by itself. Open it from the last line of Settings.
+
 ## 1.6.0 (1 Jan 2027)
 
 - **Flint on your home screen:** five widgets: Today, one list, the day's reminders, a write bar and a New task button. Hold an empty place on your home screen, tap **Widgets** and choose Flint. Tick tasks off right there.

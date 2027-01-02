@@ -1517,14 +1517,14 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 9 | The write bar becomes the window and comes back, also when Flint is stopped meanwhile | MOB-22, MOB-23 · Built | 05 §8, D-230 |
 | 10 | What was picked in the `##` menu is meant, whatever is in its name; "New list" makes one | MOB-23, SPACE-04 · Built | D-230, `picked.test.ts` |
 
-## After 1.16.0: lists picked for `##` (D-232)
+## 1.17.0: lists picked for `##` (D-232)
 
 | # | Item | ID · status | Where |
 |---|---|---|---|
 | 1 | A picked list is meant, whatever is in its name: popup, composer and mini; the `##` menu, the close-match card, the # button | CAP-05, CAP-11, SPACE-04 · Built | 02, D-232, `picked.test.ts`, `list-names.spec.ts` |
 | 2 | "New list" makes the list it names; a kept draft remembers what was picked | CAP-05, CAP-08 · Built | 02, D-232, `workspace.test.ts`, `list-names.spec.ts` |
 
-## After 1.16.0 and Android 1.6.0: the walkthrough anew (D-233)
+## 1.17.0 and Android 1.7.0: the walkthrough anew (D-233)
 
 | # | Item | ID · status | Where |
 |---|---|---|---|

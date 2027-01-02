@@ -2,6 +2,17 @@
 
 Detailed notes for every build handed out (D-64). Newest first. The app's What's new card shows the shorter, plain-language [`whats-new.md`](whats-new.md) instead (D-117).
 
+## 1.17.0 and Flint for Android 1.7.0 (2 Jan 2027)
+
+The introduction to Flint drawn anew, on both.
+
+- **The walkthrough (APP-10, APP-13; D-233, mockup 29):** five steps instead of eight (the folder, capture from any app, shorthand, reminders, mini with its tab), then six choices at their real places (sync, spaces, AI agents, Focus, locked notes, Ctrl+K). Lists, notes and pinning aren't explained any more. A choice's button starts the real thing while a small card waits. Only fresh installs get it by itself.
+- **The mini step (MINI-04; D-233):** the real tab pulses at the edge of the screen, and the step waits until mini was seen peeking and was opened.
+- **The keys on the cards (APP-08, APP-10; D-233)** are the ones that are set. When another app has the capture hotkey, the card says so and opens the popup itself; before, the step never moved on.
+- **A list picked for `##` (CAP-05, CAP-08, CAP-11, SPACE-04; D-232):** it is meant whatever is in its name, in the popup, the composers and mini, and "New list" makes the list it names. Typed `##` text is read as before.
+- **Flint for Android 1.7.0 (MOB-12; D-233, mockup 30):** Get started in Inbox on a new phone, and from Settings on any.
+- **Tried:** both introductions by Davit, on a PC and a Samsung. **Not tried by hand:** D-232 on the desktop; Get started's sync point with a real account.
+
 ## Flint for Android 1.6.0 (1 Jan 2027)
 
 The home screen and quick capture on the phone. Only the phone app; the desktop stays at 1.16.0.

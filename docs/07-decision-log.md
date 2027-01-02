@@ -2237,14 +2237,14 @@ Status: **Decided** (confirmed by Davit) or **Proposed** (designed by Claude, ne
 
 ### D-232 — A list picked for `##` is meant, whatever is in its name (CAP-05, CAP-08, CAP-11, SPACE-04)
 
-- **Date:** 1 Jan 2027 · **Status:** Fix. For the version after 1.16.0. After picking `R&D`, `Alex's list` or `🛒 Shop` the desktop read only the part of the name the shorthand knows: a new list "R", or the rest of the name left in the title.
+- **Date:** 1 Jan 2027 · **Status:** Fix. In 1.17.0. After picking `R&D`, `Alex's list` or `🛒 Shop` the desktop read only the part of the name the shorthand knows: a new list "R", or the rest of the name left in the title.
 - What the phone does (D-230) is now core's (`shorthand/picked.ts`), for both apps: the picked list travels with how its `##` was written, in place of its ID alone. In the popup and the composers (mini's too): the `##` menu, the close-match card, the # button, and "New list" there, which now makes that list also when another is called nearly so. Kept drafts remember it.
 - **Typed `##` text is read exactly as before,** also while a title is edited (there is no menu there). *Not chosen:* more characters in a `##` name, which would change how existing text is read.
 - **Proposed:** a list chosen with the # button, or in a draft that comes back, doesn't open the `##` menu again (D-40).
 
 ### D-233 — The walkthrough drawn anew: five steps, then you choose; Get started on the phone (APP-10, APP-13, MOB-12)
 
-- **Date:** 1 Jan 2027 · **Status:** Decided by Davit from mockups 29 and 30; details Proposed. Replaces D-113's eight steps and D-120's words; on the phone, D-213's "no walkthrough". For the versions after 1.16.0 and Android 1.6.0.
+- **Date:** 1 Jan 2027 · **Status:** Decided by Davit from mockups 29 and 30; details Proposed. Replaces D-113's eight steps and D-120's words; on the phone, D-213's "no walkthrough". In 1.17.0 and Flint for Android 1.7.0.
 - **Why:** it was written before sync, spaces, sharing and AI agents. Davit: nobody needs lists, notes and to-dos explained; what people wouldn't expect of Flint should be in it.
 - **Desktop:** five steps everyone gets (the folder, capture from any app, shorthand, reminders, mini with its tab), then six choices (sync, spaces and sharing, AI agents, Focus, locked notes, Ctrl+K). Someone who works alone doesn't click through sharing. *Not chosen:* all of it in a row (eleven steps: most would leave halfway); a checklist in the corner (easily closed and forgotten).
 - **Left out:** the step about lists, notes and quick notes; pinning to Today. "Nothing leaves your computer" wasn't true with sync: now no Flint account and no Flint server.
