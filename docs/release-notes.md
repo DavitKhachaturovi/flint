@@ -2,9 +2,9 @@
 
 Detailed notes for every build handed out (D-64). Newest first. The app's What's new card shows the shorter, plain-language [`whats-new.md`](whats-new.md) instead (D-117).
 
-## 1.17.0 and Flint for Android 1.7.0 (2 Jan 2027)
+## 1.17.0 (2 Jan 2027)
 
-The introduction to Flint drawn anew, on both.
+The introduction to Flint drawn anew, here and in Flint for Android 1.7.0.
 
 - **The walkthrough (APP-10, APP-13; D-233, mockup 29):** five steps instead of eight (the folder, capture from any app, shorthand, reminders, mini with its tab), then six choices at their real places (sync, spaces, AI agents, Focus, locked notes, Ctrl+K). Lists, notes and pinning aren't explained any more. A choice's button starts the real thing while a small card waits. Only fresh installs get it by itself.
 - **The mini step (MINI-04; D-233):** the real tab pulses at the edge of the screen, and the step waits until mini was seen peeking and was opened.
