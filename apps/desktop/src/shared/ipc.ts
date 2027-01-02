@@ -907,11 +907,18 @@ export type TourAction =
   | { readonly kind: 'start' }
   | { readonly kind: 'step'; readonly step: number }
   | { readonly kind: 'end' }
+  /** D-233: the capture popup, for who can't use its hotkey (another app has it). */
+  | { readonly kind: 'capture' }
+  /**
+   * D-233: the mini step is up: mini's tab is at its edge and pulses until the step is over. Answers
+   * the side it is on (`left`, `right`), or null when resting on it opens nothing (Settings).
+   */
+  | { readonly kind: 'mini' }
   /** D-116, D-117: what the tour made goes to Trash as one undoable step; ends it. */
   | { readonly kind: 'remove' };
 
 /** What a walkthrough step waits for, seen by main (D-116). */
-export type TourEvent = 'captured' | 'shorthand' | 'reminder' | 'mini-open';
+export type TourEvent = 'captured' | 'shorthand' | 'reminder' | 'mini-peek' | 'mini-open';
 
 /** D-67, D-100: how the main window looks (sent when it changes). */
 export interface Appearance {
@@ -1378,6 +1385,8 @@ export interface MiniEdgeState {
   readonly view: MiniEdgeView | null;
   /** The cursor rests on the tab: it nudges out. */
   readonly hover: boolean;
+  /** D-233: the walkthrough points at the tab: it pulses. */
+  readonly hint: boolean;
 }
 
 /** D-177 Q2: the tab dragged: its side and top (page pixels); `done` when let go. */

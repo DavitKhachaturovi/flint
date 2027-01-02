@@ -27,12 +27,14 @@ export function EdgeTab(props: {
   readonly tab: MiniTabLayout;
   readonly view: MiniEdgeView;
   readonly hover: boolean;
+  /** D-233: the walkthrough points at it. */
+  readonly hint: boolean;
   /** The window is moving (another side): hidden until it is there. */
   readonly moving: boolean;
   readonly alerts: number;
   readonly focus: EdgeFocus | null;
 }): ReactElement {
-  const { tab, view, hover, moving, alerts, focus } = props;
+  const { tab, view, hover, hint, moving, alerts, focus } = props;
   const element = useRef<HTMLDivElement>(null);
   // While dragged: where it is (page pixels), and the side it is on.
   const [drag, setDrag] = useState<{ top: number; side: 'left' | 'right' } | null>(null);
@@ -184,6 +186,7 @@ export function EdgeTab(props: {
         }}
       >
         <img className="mini-edge-icon" src={flintIcon} alt="" draggable={false} />
+        {hint && view === 'collapsed' && <span className="mini-edge-hint" aria-hidden="true" />}
         {focus && (
           <svg className="mini-edge-line" viewBox="0 0 56 56" aria-hidden="true">
             <path className="track" d={LINE} />

@@ -130,6 +130,8 @@ export interface Mini {
   readonly setHideFromSharing: (hide: boolean) => void;
   /** MINI-04, D-177 Q8: shown as the edge tab, without the focus (Flint starting). */
   readonly startCollapsed: () => void;
+  /** D-233: the walkthrough points at the tab (it pulses), or no longer. */
+  readonly setHint: (on: boolean) => void;
   /** D-177: at the edge now, and how (tests read it). */
   readonly edge: () => {
     readonly mode: 'card' | 'tab';
@@ -151,6 +153,8 @@ export function createMini(options: {
   readonly alertWaiting: () => boolean;
   /** Shown, on screen (D-116: the walkthrough's last step waits for it). */
   readonly onShown?: () => void;
+  /** The cursor resting on the tab brought the card out (D-233: the walkthrough waits for it). */
+  readonly onPeek?: () => void;
   /** Hidden (×, the hotkey, the command): what it showed is left. */
   readonly onHidden: () => void;
   readonly log: (message: string) => void;
@@ -390,6 +394,7 @@ export function createMini(options: {
         const before = edge;
         edge = next;
         if (before.view !== next.view || tabHovered(before) !== tabHovered(next)) applyEdge();
+        if (before.view === 'collapsed' && next.view === 'peek') options.onPeek?.();
       }
     }
     // D-114: the window in front while mini isn't, so a click into mini knows where to go back.
@@ -412,9 +417,11 @@ export function createMini(options: {
   /** D-177: the tab (and a peek) always on top, whatever the pin says; the pin is the open card's. */
   const onTopNow = (): boolean => (mode === 'tab' && edge.view !== 'open') || options.onTop();
 
+  let hint = false;
   const edgeState = (): MiniEdgeState => ({
     view: mode === 'tab' ? edge.view : null,
     hover: mode === 'tab' && tabHovered(edge),
+    hint,
   });
   let lastFocusable: boolean | null = null;
   /** The view changed: the window follows (a click on the tab never takes the focus), the page too. */
@@ -859,6 +866,11 @@ export function createMini(options: {
     hide,
     // D-177 Q4: the hotkey goes back where it came from: from the tab or a peek it opens mini and,
     // again, collapses it; from hidden it opens and hides as before.
+    setHint: (on) => {
+      if (on === hint) return;
+      hint = on;
+      send(Channels.miniEdge, edgeState());
+    },
     toggle: () => {
       if (!shownNow()) show(true);
       else if (mode === 'tab') {

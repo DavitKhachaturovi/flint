@@ -655,7 +655,7 @@ export function MiniApp(): ReactElement {
   const quick = lists.find((list) => list.id === noteId) ?? null;
   // MINI-04, D-177: at the screen's edge (null: an ordinary card); collapsed, the card is tucked
   // into the edge and only the tab shows.
-  const [edge, setEdge] = useState<MiniEdgeState>({ view: null, hover: false });
+  const [edge, setEdge] = useState<MiniEdgeState>({ view: null, hover: false, hint: false });
   useEffect(() => {
     void window.flintMini.edge().then((state) => {
       if (state) setEdge(state);
@@ -711,6 +711,7 @@ export function MiniApp(): ReactElement {
           tab={stage.tab}
           view={edge.view}
           hover={edge.hover}
+          hint={edge.hint}
           moving={stage.moving}
           alerts={alerts.length}
           focus={edgeFocus}

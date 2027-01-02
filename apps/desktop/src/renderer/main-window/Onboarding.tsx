@@ -13,6 +13,7 @@ import { bodyHtml } from '../../shared/body-markdown.js';
 import type { FolderChoice, OnboardingState, TourEvent } from '../../shared/ipc.js';
 import { entriesSince, readWhatsNew, type WhatsNewEntry } from '../../shared/whats-new.js';
 import flintIcon from '../../../../../assets/icon/flint-icon-512.svg';
+import { displayAccelerator } from '../../shared/accelerator.js';
 import { FOCUS_ID } from '../../shared/focus.js';
 import {
   AgentIcon,
@@ -25,6 +26,7 @@ import {
   ReminderBellIcon,
   SearchIcon,
 } from './icons.js';
+import { useHotkeys } from './Hotkeys.js';
 import { FolderChangePanel } from './Settings.js';
 
 /**
@@ -68,8 +70,11 @@ const Token = (props: { readonly children: ReactNode }): ReactElement => (
 );
 
 /** What the card shows of something outside the window: a picture, nothing in it takes a click. */
-const Picture = (props: { readonly children: ReactNode }): ReactElement => (
-  <div className="tour-picture" aria-hidden="true">
+const Picture = (props: {
+  readonly children: ReactNode;
+  readonly side?: 'left' | 'right';
+}): ReactElement => (
+  <div className={`tour-picture ${props.side ?? ''}`} aria-hidden="true">
     {props.children}
   </div>
 );
@@ -103,8 +108,9 @@ const ReminderPicture = (): ReactElement => (
     </div>
   </Picture>
 );
-const MiniPicture = (): ReactElement => (
-  <Picture>
+/** Mini coming out of its tab as the mouse rests on it, and going back (D-233). */
+const MiniPicture = (props: { readonly side: 'left' | 'right' }): ReactElement => (
+  <Picture side={props.side}>
     <div className="tour-mini">
       <span className="tour-mini-tabs">
         <span className="on">Today</span>
@@ -115,6 +121,9 @@ const MiniPicture = (): ReactElement => (
       <span className="tour-mini-row">Reply to Alex</span>
     </div>
     <img className="tour-edge" src={flintIcon} alt="" />
+    <svg className="tour-cursor" viewBox="0 0 16 20">
+      <path d="M2 1.5v14l3.6-3.3 2.4 5.6 2.5-1.1-2.4-5.5H13z" />
+    </svg>
   </Picture>
 );
 
@@ -123,12 +132,27 @@ export type TourPlace = 'inbox' | 'agents' | 'focus';
 /** What a stop's button starts, in App. */
 export type TourStart = 'sync' | 'space' | 'agents' | 'focus';
 
+/** The hotkeys as they are set; null: another app has it, so it doesn't work. */
+interface Keys {
+  readonly capture: string | null;
+  readonly selection: string | null;
+  readonly mini: string | null;
+}
+/** Flint's own, until the real ones are known. */
+const OWN_KEYS: Keys = {
+  capture: 'Ctrl+Shift+Space',
+  selection: 'Ctrl+Shift+X',
+  mini: 'Ctrl+Alt+Space',
+};
+
 interface Step {
   readonly title: string;
-  readonly text: ReactNode;
+  readonly text: ReactNode | ((keys: Keys) => ReactNode);
   readonly picture?: ReactElement;
   /** What the ring goes around (each a selector; the first found of each). None: centred card. */
   readonly targets: readonly string[];
+  /** In the middle, whatever the ring is on (mini opens over the window's corner). */
+  readonly central?: boolean;
   /** Used when none of `targets` is on screen. */
   readonly fallback?: readonly string[];
   readonly place?: TourPlace;
@@ -150,10 +174,25 @@ const STEPS: readonly Step[] = [
   },
   {
     title: 'Write from any app',
-    text: (
+    text: ({ capture, selection }) => (
       <>
-        Press <Key>Ctrl+Shift+Space</Key> wherever you are, type, and press Enter. It waits in your
-        Inbox. Selected some text? <Key>Ctrl+Shift+X</Key> captures that.
+        {capture ? (
+          <>
+            Press <Key>{capture}</Key> wherever you are, type, and press Enter. It waits in your
+            Inbox.
+          </>
+        ) : (
+          <>
+            Type, press Enter, and it waits in your Inbox. Another app on this PC already uses this
+            hotkey, so choose your own in Settings &rarr; Capture to open it from anywhere.
+          </>
+        )}
+        {selection && (
+          <>
+            {' '}
+            Selected some text? <Key>{selection}</Key> captures that.
+          </>
+        )}
       </>
     ),
     picture: <CapturePicture />,
@@ -191,19 +230,15 @@ const STEPS: readonly Step[] = [
   },
   {
     title: 'A small Flint for calls',
-    text: (
-      <>
-        <Key>Ctrl+Alt+Space</Key> keeps Today on top of your other apps, hidden when you share your
-        screen. Put away, it waits as a small tab at the edge of your screen: rest the mouse on it
-        to peek.
-      </>
-    ),
-    picture: <MiniPicture />,
+    text: 'Mini mode keeps Today on top of your other apps, hidden when you share your screen. It waits as a small tab at the edge.',
     targets: ['.mini-toggle'],
-    until: 'mini-open',
-    tryIt: 'Open it',
+    central: true,
   },
 ];
+/** The fifth: two things to try, both with mini itself (D-233). */
+const MINI_STEP = STEPS.length - 1;
+/** Both done: how long the second tick is seen before the next card. */
+const DONE_MS = 900;
 /** After the fifth: what else there is. */
 const CHOICES_STEP = STEPS.length;
 
@@ -449,6 +484,19 @@ function CardButton(props: {
   );
 }
 
+/** One thing to try, ticked once it was done. */
+const TourTask = (props: {
+  readonly done: boolean;
+  readonly children: ReactNode;
+}): ReactElement => (
+  <li className={props.done ? 'done' : ''} aria-label={props.done ? 'Done' : undefined}>
+    <span className="tour-tick" aria-hidden="true">
+      {props.done && <CheckIcon size={10} />}
+    </span>
+    <span>{props.children}</span>
+  </li>
+);
+
 /** How the walkthrough ended, for App (D-115: Esc and Skip all say where to replay it). */
 export type TourEnd = 'done' | 'skipped' | 'remove';
 
@@ -477,6 +525,17 @@ export function Walkthrough(props: {
   const at = waiting ? 'waiting' : (stop?.id ?? String(step));
   const holes = useHoles(current);
   const view = useWindowSize();
+  const { view: hotkeys } = useHotkeys();
+  const keys = useMemo<Keys>(() => {
+    if (!hotkeys) return OWN_KEYS;
+    const shown = (name: keyof Keys): string | null =>
+      hotkeys[name].registered ? displayAccelerator(hotkeys[name].accelerator) : null;
+    return { capture: shown('capture'), selection: shown('selection'), mini: shown('mini') };
+  }, [hotkeys]);
+  /** The mini step: the side its tab is on (null: resting on it opens nothing), and what was done. */
+  const [miniSide, setMiniSide] = useState<'left' | 'right' | null>('right');
+  const [peeked, setPeeked] = useState(false);
+  const [opened, setOpened] = useState(false);
   const card = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
 
@@ -526,6 +585,27 @@ export function Walkthrough(props: {
     [until, next],
   );
 
+  // D-233: mini's tab pulses at the edge of the screen; the step is done once it was seen both ways.
+  const onMini = step === MINI_STEP && !waiting;
+  useEffect(() => {
+    if (!onMini) return;
+    setPeeked(false);
+    setOpened(false);
+    void window.flintMain
+      .tour({ kind: 'mini' })
+      .then((side) => setMiniSide(side === 'left' || side === 'right' ? side : null));
+    return onTourEvent((event) => {
+      if (event === 'mini-peek') setPeeked(true);
+      else if (event === 'mini-open') setOpened(true);
+    });
+  }, [onMini]);
+  const miniDone = onMini && opened && (peeked || miniSide === null);
+  useEffect(() => {
+    if (!miniDone) return;
+    const timer = setTimeout(next, DONE_MS);
+    return () => clearTimeout(timer);
+  }, [miniDone, next]);
+
   // D-115: Esc ends it (as Skip all), unless a menu, picker or the palette takes it first; from a
   // stop it goes back. While the tour waits, Esc is the app's.
   useEffect(() => {
@@ -547,7 +627,12 @@ export function Walkthrough(props: {
     if (!element || waiting) return;
     const { width, height } = element.getBoundingClientRect();
     const sidebar = document.querySelector('.sidebar')?.getBoundingClientRect();
-    const placed = cardPlace(holes, { width, height }, view, sidebar ? sidebar.right : null);
+    const placed = cardPlace(
+      current?.central ? [] : holes,
+      { width, height },
+      view,
+      sidebar ? sidebar.right : null,
+    );
     setPlace((now) => (now?.left === placed.left && now.top === placed.top ? now : placed));
   });
   // D-125: once placed, a card moving out of the way glides there (not from where it was measured).
@@ -633,7 +718,7 @@ export function Walkthrough(props: {
           </span>
         )}
       </div>
-      {current?.picture}
+      {step === MINI_STEP && !stop ? <MiniPicture side={miniSide ?? 'right'} /> : current?.picture}
       {!stop && step === 0 ? (
         <>
           <p className="spotlight-text">
@@ -665,7 +750,44 @@ export function Walkthrough(props: {
           </p>
         </>
       ) : (
-        <p className="spotlight-text">{current?.text}</p>
+        <p className="spotlight-text">
+          {typeof current?.text === 'function' ? current.text(keys) : current?.text}
+        </p>
+      )}
+      {step === MINI_STEP && !stop && (
+        <ul className="tour-tasks">
+          {miniSide && (
+            <TourTask done={peeked}>
+              {opened && !peeked ? (
+                <>
+                  Now put it away with <Key>Ctrl+M</Key>, and rest the mouse on the small Flint at
+                  the {miniSide} edge of your screen.
+                </>
+              ) : (
+                <>
+                  Rest the mouse on the small Flint at the {miniSide} edge of your screen. It peeks
+                  out.
+                </>
+              )}
+            </TourTask>
+          )}
+          <TourTask done={opened}>
+            Click it
+            {keys.mini && (
+              <>
+                , or press <Key>{keys.mini}</Key>,
+              </>
+            )}{' '}
+            to keep it open.
+          </TourTask>
+        </ul>
+      )}
+      {current?.until === 'captured' && !keys.capture && (
+        <div className="spotlight-folder">
+          <CardButton onClick={() => void window.flintMain.tour({ kind: 'capture' })}>
+            Open it now
+          </CardButton>
+        </div>
       )}
       {current?.tryIt && (
         <p className="spotlight-note try">{current.tryIt}, and it goes on by itself.</p>

@@ -696,6 +696,32 @@ body {
   }
 }
 
+/* D-233: the walkthrough's mini step points at the tab: a ring going out from the icon, again and
+   again until the step is over (a still ring under reduce-motion). */
+.mini-edge-hint {
+  position: absolute;
+  inset: 4px;
+  border: 2px solid var(--fl-strong-bg);
+  border-radius: 15px;
+  /* Seen over a light app too. */
+  box-shadow: 0 0 0 1.5px var(--fl-strong-fg);
+  opacity: 0.6;
+  pointer-events: none;
+  animation: mini-edge-hint calc(var(--fl-dur-complete) * 5) cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+}
+
+@keyframes mini-edge-hint {
+  from {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  70%,
+  to {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+
 /* D-177 Q2: the corner spots while the tab is dragged: the icon's rounded square, half past the
    edge as the tab is. */
 .mini-edge-spot {

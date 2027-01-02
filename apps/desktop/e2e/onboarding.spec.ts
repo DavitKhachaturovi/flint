@@ -105,6 +105,24 @@ const onStep = (main: Page, step: number): Promise<void> =>
     main.locator('.spotlight-card').getByRole('img', { name: `Step ${step} of 5` }),
   ).toBeVisible();
 
+/** A test hook of main's, called by its name. */
+const hook = (name: string): Promise<unknown> =>
+  (app as ElectronApplication).evaluate(
+    (_electron, key) =>
+      (globalThis as { __flintE2E?: Record<string, (() => unknown) | undefined> }).__flintE2E?.[
+        key
+      ]?.(),
+    name,
+  );
+
+/** Where the cursor is for mini's tab (tests never use the real one). */
+const pointer = (at: 'tab' | null): Promise<void> =>
+  (app as ElectronApplication).evaluate((_electron, value) => {
+    const found = (globalThis as { __flintE2E?: Record<string, unknown> }).__flintE2E ?? {};
+    if (value) found['miniPointer'] = value;
+    else delete found['miniPointer'];
+  }, at);
+
 /** What the card covers of what it is about. */
 const covered = (main: Page): Promise<string[]> =>
   main.evaluate(() => {
@@ -195,8 +213,23 @@ test('a fresh install: five steps, each moving on when it is done; Remove what I
   await onStep(main, 5);
   await expect(card).toContainText('A small Flint for calls');
   await expect(main.locator('.spotlight-ring')).toHaveCount(1);
+  // D-233: mini's tab is at its edge and pulses; the step waits for both: seen peeking, and opened.
+  await expect.poll(() => hook('miniEdge')).toMatchObject({ mode: 'tab', view: 'collapsed' });
+  const miniPage = (): Page | undefined =>
+    app?.windows().find((page) => page.url().includes('mini') && !page.isClosed());
+  await expect.poll(() => miniPage() !== undefined, { timeout: 15_000 }).toBe(true);
+  const mini = miniPage() as Page;
+  await expect(mini.locator('.mini-edge-hint')).toHaveCount(1);
   await main.locator('.mini-toggle').click();
+  await expect(card.locator('.tour-tasks .done')).toHaveCount(1);
+  await expect(card).toContainText('Now put it away with Ctrl+M');
+  await hook('miniToggle');
+  await expect.poll(() => hook('miniEdge')).toMatchObject({ mode: 'tab', view: 'collapsed' });
+  await onStep(main, 5);
+  await pointer('tab');
   await expect(card).toContainText('What else would help you?');
+  await pointer(null);
+  await expect(mini.locator('.mini-edge-hint')).toHaveCount(0);
   await expect(main.locator('.tour-choice')).toHaveCount(6);
   await expect(main.locator('.spotlight-ring')).toHaveCount(0);
   await app?.evaluate(() =>
@@ -215,6 +248,40 @@ test('a fresh install: five steps, each moving on when it is done; Remove what I
   // The caret is still in the composer, whose own undo Ctrl+Z is: the message's Undo.
   await main.locator('.toast').getByRole('button', { name: 'Undo' }).click();
   await expect.poll(async () => (await inbox()).match(made)?.length ?? 0).toBe(3);
+});
+
+test('another app has the capture hotkey: the card says so and opens the window itself (APP-10, D-233)', async () => {
+  await fresh(
+    { lastSeenVersion: VERSION },
+    { step: 1, restart: true, baseline: { lists: ['inbox'], tasks: [] } },
+  );
+  const { app: started, main } = await launch();
+  // Which hotkeys are free depends on the machine: this test says so itself.
+  await started.evaluate(({ ipcMain }) => {
+    const taken = (accelerator: string) => ({ accelerator, registered: false });
+    ipcMain.removeHandler('main:hotkeys');
+    ipcMain.handle('main:hotkeys', () => ({
+      capture: taken('Control+Shift+Space'),
+      selection: { accelerator: 'Control+Shift+F9', registered: true },
+      mini: taken('Control+Alt+Space'),
+      miniSelection: taken('Control+Alt+X'),
+    }));
+  });
+  await main.evaluate(() => window.dispatchEvent(new Event('flint:hotkeys-changed')));
+  const card = main.locator('.spotlight-card');
+  await expect(card).toContainText('Another app on this PC already uses this hotkey');
+  await expect(card).not.toContainText('Ctrl+Shift+Space');
+  // The keys as they are set.
+  await expect(card).toContainText('Ctrl+Shift+F9');
+  await card.getByRole('button', { name: 'Open it now' }).click();
+  const popupPage = (): Page | undefined =>
+    started.windows().find((page) => page.url().includes('capture-popup'));
+  await expect.poll(() => popupPage() !== undefined, { timeout: 15_000 }).toBe(true);
+  const popup = popupPage() as Page;
+  await popup.locator('#capture').fill('call the bank');
+  await onStep(main, 2);
+  await popup.locator('#capture').press('Enter');
+  await onStep(main, 3);
 });
 
 test('what else there is: each choice at its real place, ticked once seen; its button starts it and the tour waits (APP-10, D-233)', async () => {

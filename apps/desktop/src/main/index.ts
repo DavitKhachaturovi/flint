@@ -777,6 +777,7 @@ async function start(): Promise<void> {
     hoverOpens: () => settingsFile.current.miniHoverOpens,
     alertWaiting: () => alerts.length > 0,
     onShown: () => tourEvent('mini-open'),
+    onPeek: () => tourEvent('mini-peek'),
     onHidden: () => noteEditors.leaveAll('mini'),
     log,
   });
@@ -2038,9 +2039,31 @@ async function start(): Promise<void> {
     tourInterrupted = false;
     return state;
   });
+  /** D-233: the walkthrough's mini step brought the tab out (mini was hidden). */
+  let tourTab = false;
+  const endMiniStep = (over: boolean): void => {
+    mini.setHint(false);
+    // Hidden before the tour, and not opened in it: hidden again.
+    const { mode, view } = mini.edge();
+    if (over && tourTab && mode === 'tab' && view === 'collapsed') mini.hide();
+    if (over) tourTab = false;
+  };
   ipcMain.handle(Channels.mainTour, async (event, action: unknown): Promise<string | null> => {
     if (!owns(event.sender) || typeof action !== 'object' || action === null) return null;
     const { kind } = action as TourAction;
+    if (kind === 'capture') {
+      popup.show(epochNow());
+      return null;
+    }
+    if (kind === 'mini') {
+      if (!mini.visible()) {
+        tourTab = true;
+        mini.startCollapsed();
+      }
+      mini.setHint(true);
+      return settingsFile.current.miniHoverOpens ? (mini.edge().tab?.side ?? 'right') : null;
+    }
+    endMiniStep(kind === 'end' || kind === 'remove');
     if (kind === 'start') {
       await tour.start(workspace.tourBaseline());
       tourFrom = 0;
@@ -2956,6 +2979,7 @@ async function start(): Promise<void> {
             `capture saved to a note; Enter → durably on disk ${(epochNow() - capture.keyAt).toFixed(1)} ms`,
           );
           notice = null;
+          tourEvent('captured');
         }
         await drafts.clearIf(capture.draft, attachments);
         e2eHooks()?.captured.push(capture.text);

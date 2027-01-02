@@ -7409,11 +7409,19 @@ img.fl-found {
 
 .tour-mini {
   gap: 3px;
+  position: absolute;
+  right: 30px;
   width: 176px;
-  margin-right: 20px;
   padding: 7px 8px 8px;
   border-radius: 14px;
-  animation-name: tour-slide;
+  --away: 230px;
+  animation: tour-peek 6s var(--fl-ease-spring) infinite;
+}
+
+.tour-picture.left .tour-mini {
+  right: auto;
+  left: 30px;
+  --away: -230px;
 }
 
 .tour-mini-tabs {
@@ -7459,6 +7467,118 @@ img.fl-found {
   right: -16px;
   width: 32px;
   height: 32px;
+}
+
+.tour-picture.left .tour-edge {
+  right: auto;
+  left: -16px;
+}
+
+/* The mouse goes to the tab, rests on it, and leaves; mini comes out and goes back. Without
+   motion: mini out, the mouse on its tab. */
+.tour-cursor {
+  position: absolute;
+  top: 54px;
+  right: 2px;
+  width: 13px;
+  height: 16px;
+  fill: var(--fl-strong-bg);
+  stroke: var(--fl-strong-fg);
+  stroke-width: 1.2;
+  --from: -120px;
+  animation: tour-cursor 6s ease-in-out infinite;
+}
+
+.tour-picture.left .tour-cursor {
+  right: auto;
+  left: 2px;
+  --from: 120px;
+}
+
+@keyframes tour-peek {
+  0%,
+  26% {
+    transform: translateX(var(--away));
+  }
+
+  36%,
+  80% {
+    transform: none;
+  }
+
+  90%,
+  to {
+    transform: translateX(var(--away));
+  }
+}
+
+@keyframes tour-cursor {
+  0% {
+    transform: translate(var(--from), 34px);
+    opacity: 0;
+  }
+
+  6% {
+    transform: translate(var(--from), 34px);
+    opacity: 1;
+  }
+
+  20%,
+  70% {
+    transform: none;
+    opacity: 1;
+  }
+
+  80%,
+  to {
+    transform: translate(var(--from), 34px);
+    opacity: 0;
+  }
+}
+
+/* Two things to try, ticked once done. */
+.tour-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--fl-text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.tour-tasks li {
+  display: flex;
+  gap: 10px;
+  transition: color var(--fl-dur-state);
+}
+
+.tour-tasks .done {
+  color: var(--fl-text-muted);
+}
+
+.tour-tick {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border: 1.5px solid var(--fl-checkbox-border);
+  border-radius: 50%;
+  color: var(--fl-strong-fg);
+  transition:
+    background-color var(--fl-dur-state),
+    border-color var(--fl-dur-state);
+}
+
+.done .tour-tick {
+  border-color: var(--fl-accent);
+  background: var(--fl-accent);
 }
 
 @keyframes tour-arrive {
