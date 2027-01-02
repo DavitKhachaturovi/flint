@@ -1532,3 +1532,6 @@ Every item of Davit's first feedback batch, with its ID, status and milestone.
 | 2 | Six choices at their real places, ticked once seen; Esc goes back | APP-10, APP-13 · Built | 02, D-233, `onboarding.spec.ts` |
 | 3 | A choice's button starts the real thing, nothing dimmed; a small card to go on | APP-10 · Built | 02, D-233, `onboarding.spec.ts` |
 | 4 | Get started in the phone's Inbox: four points that tick themselves, one line with tasks, gone for good; only on a new phone | MOB-12 · Built | 02, mockup 30, `guide.test.ts` |
+| 5 | A capture hotkey another app has: the card says so and opens the popup; the keys shown are the ones set | APP-10 · Built | 02, D-233, `onboarding.spec.ts` |
+| 6 | The mini step: the real tab pulses, both peeking and opening are tried | APP-10, MINI-04 · Built | 02, D-233, `onboarding.spec.ts` |
+| 7 | Get started again from the phone's Settings | MOB-12 · Built | 02, D-233 |
