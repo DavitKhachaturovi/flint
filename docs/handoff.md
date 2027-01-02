@@ -4,7 +4,7 @@ For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/READM
 
 ## 0f. The walkthrough anew: built, not released (1 Jan 2027)
 
-D-233 (APP-10, MOB-12, mockups 29 and 30), on `next` for the desktop version after 1.16.0 and the phone's after 1.6.0. The next desktop version's What's new also needs D-232 (lists like `R&D` after `##`). Then Google Play (D-226).
+D-233 (APP-10, MOB-12, mockups 29 and 30), on `next` for the desktop version after 1.16.0 and the phone's after 1.6.0. Tried by Davit on both (2 Jan 2027). The next desktop version's What's new also needs D-232 (lists like `R&D` after `##`). Then Google Play (D-226).
 
 ## 0e. Home screen widgets and quick capture on the phone: Flint for Android 1.6.0, released (1 Jan 2027)
 
