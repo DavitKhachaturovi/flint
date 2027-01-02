@@ -2,9 +2,9 @@
 
 For the next working session (Claude or Davit). Read `CLAUDE.md` and `docs/README.md` first; this page only says where things stand and what to do next. The spec is `docs/` as always; the decisions are in `docs/07-decision-log.md` (spaces: D-189 and D-190, sync: D-161).
 
-## 0f. 1.17.0 and Flint for Android 1.7.0: being released (2 Jan 2027)
+## 0f. 1.17.0 and Flint for Android 1.7.0: released (2 Jan 2027)
 
-The walkthrough anew (D-233: APP-10, MOB-12, mockups 29 and 30), tried by Davit on a PC and a Samsung, and lists like `R&D` after `##` on the desktop (D-232), not tried by hand. Both from one commit, tags `v1.17.0` and `android-v1.7.0`. Next: Google Play (D-226).
+The walkthrough anew (D-233: APP-10, MOB-12, mockups 29 and 30), tried by Davit on a PC and a Samsung, and lists like `R&D` after `##` on the desktop (D-232), not tried by hand. Both from one commit (`5f56b0d`, tags `v1.17.0` and `android-v1.7.0`; the published files were checked). Next: Google Play (D-226).
 
 ## 0e. Home screen widgets and quick capture on the phone: Flint for Android 1.6.0, released (1 Jan 2027)
 
