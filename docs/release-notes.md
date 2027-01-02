@@ -11,6 +11,7 @@ The introduction to Flint drawn anew, here and in Flint for Android 1.7.0.
 - **The keys on the cards (APP-08, APP-10; D-233)** are the ones that are set. When another app has the capture hotkey, the card says so and opens the popup itself; before, the step never moved on.
 - **A list picked for `##` (CAP-05, CAP-08, CAP-11, SPACE-04; D-232):** it is meant whatever is in its name, in the popup, the composers and mini, and "New list" makes the list it names. Typed `##` text is read as before.
 - **Flint for Android 1.7.0 (MOB-12; D-233, mockup 30):** Get started in Inbox on a new phone, and from Settings on any.
+- **The website, the privacy policy and the terms at flintnotes.app (WEB-01; 2 Jan 2027):** the policy now says what Flint does with the clipboard, what a lock on a note is and isn't, how a work or school account differs and where its access ends, and names the devices and locks in sync's bookkeeping. The terms name Microsoft beside Google. The home page has locked notes, the phone and its home screen; the spaces video and the link preview name OneDrive and Android.
 - **Tried:** both introductions by Davit, on a PC and a Samsung. **Not tried by hand:** D-232 on the desktop; Get started's sync point with a real account.
 
 ## Flint for Android 1.6.0 (1 Jan 2027)

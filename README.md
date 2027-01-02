@@ -14,16 +14,17 @@ I built Flint for myself. I wanted one app that does both a real task list (like
 
 ## What makes it different
 
-- **Capture from anywhere.** `Ctrl+Shift+Space` opens a tiny popup over any app; type and press Enter. `Ctrl+Shift+X` captures the text you've selected, in a browser, Teams or a terminal.
+- **Capture from anywhere.** `Ctrl+Shift+Space` opens a tiny popup over any app; type and press Enter. `Ctrl+Shift+X` captures the text you've selected, in a browser, Teams or a terminal. `Ctrl+J` in the popup puts it into a note instead of a list.
 - **Shorthand while you type.** `!h` sets priority, `@15:00` a reminder, `##work` a list, shown live as chips.
 - **Made for code.** Paste JSON, a stack trace or code and it becomes a code block with quiet grayscale highlighting. Screenshots paste straight in.
 - **Mini mode for calls.** `Ctrl+Alt+Space` opens a small always-on-top window with Today, any task list (Inbox by default) and a note; `Ctrl+Alt+X` sends the text you've selected in any app to that note. Tuck it into the edge of the screen and it peeks out when you rest the mouse there. It's left out of screen shares, and so is the capture popup.
 - **Your clipboard history, beside your tasks.** Windows' clipboard history (Win+V) in the side panel, one click to insert into whatever you're typing in Flint. Its contents stay hidden until you hover, so screen shares don't leak what you copied.
 - **Short links you define by example.** Paste one link and type how it should look (`AB#1234`, `PROJ-42`); Flint works out the pattern and links it everywhere, both ways.
 - **Plain markdown files.** Every list and note is a `.md` file in a folder you choose, readable in Obsidian (Dataview-compatible fields) or any editor. No Flint account, no lock-in.
-- **Sync through your own Google Drive or OneDrive.** Keep chosen lists, notes and groups in step across your PCs (or everything), and switch between the two whenever you like: plain `.md` files in a Flint folder of your own, merged task by task, and where two PCs changed the same lines of a note both versions are kept for you to pick. There's no Flint server, and for this Flint can't open your other files there.
-- **Spaces, private or shared.** Keep work, home and side projects apart (`Ctrl+Shift+S` switches). A space stays on this PC, syncs to your own PCs, or is shared with people through your Google Drive or OneDrive: they click the link in your invite, and changes show within seconds while Flint is open. Pins and reminders stay each person's own.
-- **On your phone too.** Flint for Android has quick capture, Today, your lists and notes with the same editor, and reminders. Its home screen widgets let you tick tasks off and write new ones without opening it. It syncs what you choose through your own Google Drive or OneDrive, and other apps can share to it. Your spaces are there too: make, share and join them on either one.
+- **Sync through your own Google Drive or OneDrive.** Keep chosen lists, notes and groups (or everything) in step across your PCs and your phone, and switch between the two whenever you like: plain `.md` files in a Flint folder of your own, merged task by task, and where two devices changed the same lines of a note both versions are kept for you to pick. OneDrive works with a work or school account too, if your organisation allows Flint. There's no Flint server, and for this Flint can't open your other files there.
+- **Spaces, private or shared.** Keep work, home and side projects apart (`Ctrl+Shift+S` switches). A space stays on one device, syncs to your own devices, or is shared with people through your Google Drive or OneDrive: they click the link in your invite, and changes show within seconds while Flint is open. Pins and reminders stay each person's own.
+- **On your phone too.** Flint for Android has quick capture, Today, your lists and notes with the same editor, and reminders. Its home screen widgets let you tick tasks off and write new ones without opening it, and with its Quick Settings tile you can write one while the phone is locked. It syncs what you choose through your own Google Drive or OneDrive, and other apps can share to it. Your spaces are there too: make, share and join them on either one.
+- **Locked notes.** Lock a note and only its title shows until Windows Hello, or your phone's screen lock, opens it; it locks again when you leave it. It hides the note and doesn't encrypt the file, so don't keep passwords in it.
 - **Works with AI agents.** Turn it on in Settings → AI agents and Claude, Cursor, VS Code and other MCP apps can find, read, add and change your tasks and notes; for scripts there's the `flint` command, and for Claude a skill that teaches it how Flint works. It's off by default, can be read-only, any list can be hidden, and you can undo what an agent changed.
 - **Today, pins and real reminders.** Pin tasks from any list into Today; reminders arrive as Windows notifications, also during Do Not Disturb (with Windows' default settings).
 - **Inbox triage.** Sort a pile of captures one task at a time with single keys.
@@ -35,7 +36,7 @@ I built Flint for myself. I wanted one app that does both a real task list (like
 
 Download the latest `Flint-Setup-x.y.z.exe` from [Releases](https://github.com/DavitKhachaturovi/flint/releases) (Windows 11 x64; Windows 10 should work but isn't tested). It installs for you only, with no admin rights. The installer isn't code-signed yet, so Windows SmartScreen will warn you: choose **More info → Run anyway**. Flint updates itself from GitHub Releases afterwards (you can turn that off in Settings → About).
 
-**Android 12 or newer:** open [Flint for Android](https://github.com/DavitKhachaturovi/flint/releases?q=%22Flint-Android%22&expanded=true) on your phone, download `Flint-Android-x.y.z.apk` and open it. Android asks once whether your browser may install apps. It isn't in the Play Store yet, so new versions are installed the same way, over the old one; Settings → About says when there is one.
+**Android 12 or newer:** open [Flint for Android](https://github.com/DavitKhachaturovi/flint/releases?q=%22Flint-Android%22&expanded=true) on your phone, download `Flint-Android-x.y.z.apk` and open it. Android asks once whether your browser may install apps. It isn't in the Play Store yet, so new versions are installed the same way, over the old one; Flint's Settings say when there is one.
 
 ## Privacy
 
@@ -65,7 +66,7 @@ npm run e2e                                  # build, then the Electron end-to-e
 npm run dist -w @flint/desktop               # the installer: apps/desktop/dist-installer/Flint-Setup-<version>.exe
 ```
 
-The end-to-end tests keep their windows off-screen and never touch your clipboard; the capture popup's tests bring it to the front for a moment, as the hotkey does, so avoid typing while they run. `docs/` is the spec (start with [`docs/README.md`](docs/README.md)); [`CLAUDE.md`](CLAUDE.md) has the working rules. Releases are built by GitHub Actions from a `v*` tag.
+The end-to-end tests keep their windows off-screen and never touch your clipboard; the capture popup's tests bring it to the front for a moment, as the hotkey does, so avoid typing while they run. `docs/` is the spec (start with [`docs/README.md`](docs/README.md)); [`CLAUDE.md`](CLAUDE.md) has the working rules. Releases are built by GitHub Actions: the desktop's from a `v*` tag, the phone's from an `android-v*` tag.
 
 ## License
 

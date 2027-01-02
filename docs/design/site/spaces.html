@@ -37,7 +37,7 @@
 .lap .main{padding:44px 24px 20px}
 .lap .side{width:216px}
 .compl{display:flex;align-items:center;gap:10px;padding:12px 16px;font-size:13.5px;color:#8E9196}
-/* The way between them: your Google Drive. */
+/* The way between them: your Google Drive or OneDrive. */
 .link{position:absolute;left:0;top:0;z-index:15;transition:opacity 400ms ease}
 .drive{position:absolute;left:960px;top:92px;z-index:16;transform:translate(-50%,-50%);display:flex;align-items:center;gap:12px;height:54px;padding:0 20px 0 16px;border-radius:18px;background:#1B1D20;box-shadow:0 0 0 1px #3A3D42,0 20px 40px -10px #000;font-size:17px;font-weight:500;color:#ECEDEE;transition:opacity 400ms ease}
 .dot{position:absolute;left:0;top:0;z-index:17;width:14px;height:14px;border-radius:50%;background:#FFFFFF;box-shadow:0 0 18px 5px rgba(255,255,255,.55);opacity:0}
@@ -74,7 +74,7 @@
   }
   function reset() {
     $('stage').innerHTML = '<div class="desk"></div>' +
-      '<svg class="link off2" id="link" width="1920" height="1080" fill="none" stroke="#6B7078" stroke-width="2" stroke-dasharray="2 9" stroke-linecap="round"><path d="' + LEFT + '"/><path d="' + RIGHT + '"/></svg><div class="dot" id="dot"></div><div class="drive off2" id="drive"><span id="drive-in" style="display:flex">' + ic('cloudok', 24, 1.8) + '</span>Google Drive</div>' +
+      '<svg class="link off2" id="link" width="1920" height="1080" fill="none" stroke="#6B7078" stroke-width="2" stroke-dasharray="2 9" stroke-linecap="round"><path d="' + LEFT + '"/><path d="' + RIGHT + '"/></svg><div class="dot" id="dot"></div><div class="drive off2" id="drive"><span id="drive-in" style="display:flex">' + ic('cloudok', 24, 1.8) + '</span>Your Google Drive or OneDrive</div>' +
       '<div class="pc" id="pc"><div class="stand"></div><div class="bez"></div><div class="scr" id="mine">' + K.side({ today: 4, inbox: 3, focus: 2, lists: PERSONAL }) + K.caps() + page({ open: 'open', sub: 'sub', comp: 'me', rows: 'rows', p: 'a', compl: 'compl', line: ic('cloudok', 15, 1.9) + 'Synced with Google Drive · 2 min ago' }) +
         '<div class="menu off" id="menu" style="left:150px;top:438px"><div class="mi">Rename</div><div class="mi">Duplicate</div><div class="mi" id="mv">Move to space<span class="h">' + ic('chev', 11, 2.4) + '</span></div><div class="mi">Sync with Google Drive<span class="h">' + ic('check', 13, 2.6) + '</span></div><div class="mi">Convert to note</div><div class="mdiv"></div><div class="mi">Delete</div></div>' +
         '<div class="menu off" id="submenu" style="left:392px;top:502px;width:264px"><div class="sm" id="to-home"><span class="stile l">H</span><span>Home<small>Shares it with Sam</small></span></div><div class="mdiv"></div><div class="mi">' + ic('plus') + 'New shared space…</div></div>' +

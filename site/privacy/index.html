@@ -72,7 +72,7 @@
       <main class="doc">
         <p class="label">Privacy policy</p>
         <h1>Your notes stay yours.</h1>
-        <p class="updated">Last updated 1 January 2027</p>
+        <p class="updated">Last updated 2 January 2027</p>
 
         <div class="summary">
           <p>
@@ -104,6 +104,20 @@
             <strong>Settings and app state</strong> (window positions, hotkeys, drafts) are in
             Flint's app data folder on your PC. Snapshots and logs stay on your PC too; logs are
             never uploaded.
+          </li>
+          <li>
+            <strong>Your clipboard:</strong> beside a task or note, Flint can show the clipboard
+            history that Windows keeps, if you turned that on in Windows. Flint reads it from
+            Windows while you use Flint, and doesn't save or send it. When you capture selected text
+            with a hotkey, Flint copies it as <code>Ctrl+C</code> does and then puts back what was
+            on your clipboard.
+          </li>
+          <li>
+            <strong>Locked notes</strong> (from version 1.13 on, and 1.2 on a phone) show only their
+            title until you unlock them with Windows Hello or your phone's screen lock. Windows or
+            Android checks your fingerprint, face or PIN and tells Flint only whether it was you. A
+            lock hides a note, it doesn't encrypt it: anyone who can open your Flint folder, or the
+            Google Drive or OneDrive it syncs to, can read the file.
           </li>
           <li>
             Nothing of this is sent anywhere, except what you choose to sync, share or let an AI
@@ -208,8 +222,9 @@
             <strong>What goes to your Drive:</strong> only the lists, notes and groups you choose
             (or everything, if you choose Everything), as plain markdown files in a folder named
             Flint, with the attachments they use and a little bookkeeping (which items are synced,
-            task timestamps, which of your PCs has a linked file). Files linked from outside the
-            Flint folder never sync.
+            locked or hidden from AI agents, when tasks were made and changed and by which agent,
+            the names of your devices, which of your PCs has a linked file). Files linked from
+            outside the Flint folder never sync.
           </li>
           <li>
             <strong>Where it goes:</strong> straight from your PC to your own Google Drive. There is
@@ -225,8 +240,8 @@
             version 1.9.1, Flint also asks Google to end its access, which can sign Flint out on
             your other devices; later versions leave those signed in. To end Flint's access
             everywhere, remove it at any time at
-            <a class="link" href="https://myaccount.google.com/permissions"
-              >myaccount.google.com/permissions</a
+            <a class="link" href="https://myaccount.google.com/connections"
+              >myaccount.google.com/connections</a
             >. Your files in Drive stay until you delete them.
           </li>
         </ul>
@@ -266,11 +281,19 @@
             and is sent only to Microsoft.
           </li>
           <li>
+            <strong>A work or school account</strong> (from version 1.14 on) works only if your
+            organisation allows Flint. Its OneDrive belongs to your organisation, whose
+            administrators may be able to see the files in it and how the account is used.
+          </li>
+          <li>
             <strong>Stopping:</strong> Disconnect in Settings removes the sign-in from your PC. To
             end Flint's access everywhere, remove it at
             <a class="link" href="https://account.live.com/consent/Manage"
               >account.live.com/consent/Manage</a
-            >. Your files in OneDrive stay until you delete them.
+            >, or for a work or school account at
+            <a class="link" href="https://myapps.microsoft.com">myapps.microsoft.com</a> (Flint's
+            menu there, then Manage your application). If an administrator approved Flint for
+            everyone, only they can end it. Your files in OneDrive stay until you delete them.
           </li>
         </ul>
 
@@ -279,14 +302,14 @@
           When you switch your own lists from one to the other, Flint copies them to the new place.
           The files in the old place stay there until you delete them, or until you switch back and
           your current lists replace them. A small file left in the old place says which account
-          your lists went to, with its e-mail address, so that your other PCs can offer to switch
-          too. It is in your own files; we never see it.
+          your lists went to, with its e-mail address, so that your other devices can offer to
+          switch too. It is in your own files; we never see it.
         </p>
 
         <h2>Shared spaces</h2>
         <p>
-          A space is a separate set of lists and notes. It can stay on your PC, sync to your own
-          PCs, or be shared with people. Nothing is shared until you make a shared space or join
+          A space is a separate set of lists and notes. It can stay on one device, sync to your own
+          devices, or be shared with people. Nothing is shared until you make a shared space or join
           one. In a shared space:
         </p>
         <ul>
@@ -327,9 +350,9 @@
         </p>
         <ul>
           <li>
-            Agents can read every list and note you haven't hidden from them, shared spaces
-            included. They can also change them, unless you make agents read-only; a shared space is
-            read-only for them until you allow changes there.
+            Agents can read every list and note you haven't hidden from them or locked, shared
+            spaces included. They can also change them, unless you make agents read-only; a shared
+            space is read-only for them until you allow changes there.
           </li>
           <li>
             Flint itself sends nothing. What an agent reads goes to that agent's AI provider (for
@@ -350,7 +373,8 @@
           trackers or third-party fonts and scripts. GitHub, as the host, may log visitors' IP
           addresses for security, as described in GitHub's own privacy statement. When you open an
           invite to a space, the part of the link that names the space stays in your browser and is
-          never sent to the site.
+          never sent to the site. For Flint on a phone, Android looks up a small public file here to
+          confirm that invite links belong to Flint.
         </p>
 
         <h2>Changes</h2>
